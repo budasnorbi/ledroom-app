@@ -4,6 +4,7 @@ node-addon-win/build
 reader-dll/x64
 reader-dll/reader/x64
 reader-dll/.vs
-reader-dylib/build
+reader-dylib/DerivedData
+reader-dylib/reader-dylib.xcodeproj/
 node-addon-mac/build
 ext-parser/parses

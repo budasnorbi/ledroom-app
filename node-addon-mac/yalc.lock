@@ -1,0 +1,9 @@
+{
+  "version": "v1",
+  "packages": {
+    "rekordbox-reader": {
+      "signature": "15d7b2c11fc76d97fb4ad75518b939ee",
+      "file": true
+    }
+  }
+}

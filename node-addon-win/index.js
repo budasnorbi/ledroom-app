@@ -5,6 +5,7 @@ const decryptKey =
   "402fd482c38817c35ffa8ffb8c7d93143b749e7d315df7a81732a1ff43608497";
 
 async function getSongByID(songId) {
+  return masterDBPath;
   return new Promise((res, rej) => {
     const db = new sqlite3.Database(masterDBPath, (error) => {
       if (error) {

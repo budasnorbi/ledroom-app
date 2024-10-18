@@ -1,11 +1,8 @@
-export enum ChangeIndexes {
-  d1ChannelFader = 0,
-  d1SongId = 1,
-  d1CurrentTime = 2,
-  d2ChannelFader = 3,
-  d2SongId = 4,
-  d2CurrentTime = 5,
-}
+export type Beat = {
+  phase: number;
+  bpm: number;
+  time: number;
+};
 
 export type Changes = [
   d1ChannelFader: number,
@@ -98,8 +95,86 @@ export interface djmdContent {
   updated_at: number;
 }
 
-declare module "rekordbox-reader" {
-  export function trackChanges(callback: (changes: Changes) => void): void;
-  export function getSongByID(songId: number | string): Promise<djmdContent>;
-  export function getSonPhrases(songId: number | string): Promise<any>;
+export interface djmdKey {
+  ID: string;
+  ScaleName: string;
+  Seq: number;
+  UUID: string;
+  rb_data_status: number;
+  rb_local_data_status: number;
+  rb_local_deleted: number;
+  rb_local_synced: number;
+  usn: number;
+  rb_local_usn: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export enum MOOD_1 {
+  INTRO_1 = "Intro 1",
+  INTRO_2 = "Intro 2",
+  UP_1 = "Up 1",
+  UP_2 = "Up 2",
+  UP_3 = "Up 3",
+  DOWN = "Down",
+  CHORUS_1 = "CHORUS_1",
+  CHORUS_2 = "CHORUS_2",
+  OUTRO_1 = "Outro 1",
+  OUTRO_2 = "Outro 2",
+}
+
+export enum MOOD_2 {
+  INTRO = "Intro",
+  VERSE_1 = "Verse 1",
+  VERSE_2 = "Verse 2",
+  VERSE_3 = "Verse 3",
+  VERSE_4 = "Verse 4",
+  VERSE_5 = "Verse 5",
+  VERSE_6 = "Verse 6",
+  BRIDGE = "Bridge",
+  CHORUS = "Chorus",
+  OUTRO = "Outro",
+}
+
+export enum MOOD_3 {
+  INTRO = "Intro",
+  VERSE_1 = "Verse 1",
+  VERSE_2 = "Verse 2",
+  BRIDGE = "Bridge",
+  CHORUS = "Chorus",
+  OUTRO = "Outro",
+}
+
+interface BaseData {
+  tempo: number;
+  firstBeatTime: number;
+}
+interface MOOD_1_DATA extends BaseData {
+  mood: 1;
+  phrases: { name: MOOD_1; barStart: number }[];
+}
+
+interface MOOD_2_DATA extends BaseData {
+  mood: 2;
+  phrases: { name: MOOD_2; barStart: number }[];
+}
+
+interface MOOD_3_DATA extends BaseData {
+  mood: 3;
+  phrases: { name: MOOD_3; barStart: number }[];
+}
+
+export class Reader {
+  private decryptKey: string;
+  constructor(dbPath: string, analyzedFolderPath: string);
+
+  public trackChanges(callback: (changes: Changes) => void): void;
+
+  public getSongAnalyzedData(
+    songId: number | string
+  ): Promise<MOOD_1_DATA | MOOD_2_DATA | MOOD_3_DATA | null>;
+
+  public getSongByID(songId: string | number): Promise<djmdContent | null>;
+
+  public getSongBeats(songId: string | number): Beat[];
 }

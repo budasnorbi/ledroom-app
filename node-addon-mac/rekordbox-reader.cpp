@@ -8,6 +8,10 @@
 #include <codecvt>
 #include <locale>
 #include <string>
+#include <vector>
+#include <sstream>
+#include <iomanip>
+#include <unistd.h>
 
 using namespace v8;
 #define MAX_PATH 4096
@@ -128,34 +132,34 @@ void WorkAsync(uv_work_t *req)
     ChangesStruct *_mystruct = new ChangesStruct();
     std::vector<std::variant<double, uint32_t>> *data = new std::vector<std::variant<double, uint32_t>>();
 
+    void *dylibHandle = NULL;
+    dylibHandle = dlopen(strAbsolutePath.c_str(), RTLD_LAZY);
+    if (dylibHandle == NULL)
+    {
+        // Handle error
+        printf("%s", "dll error");
+        return;
+    }
+    DylibFunction1 getData = reinterpret_cast<DylibFunction1>(dlsym(dylibHandle, "getData"));
+
+    const char *error = NULL;
+    error = dlerror();
+
+    if (error)
+    {
+        printf("%s", "error");
+        dlclose(dylibHandle);
+        return;
+    }
+
+    if (getData == NULL)
+    {
+        printf("%s", "error");
+        dlclose(dylibHandle);
+    }
+
     while (true)
     {
-        void *dylibHandle = NULL;
-        dylibHandle = dlopen("./reader.dylib", RTLD_LAZY);
-        if (dylibHandle == NULL)
-        {
-            // Handle error
-            printf("%s", "dll error");
-            return;
-        }
-
-        DylibFunction1 getData = reinterpret_cast<DylibFunction1>(dlsym(dylibHandle, "getData"));
-
-        const char *error = NULL;
-        error = dlerror();
-        if (error)
-        {
-            printf("%s", "error");
-            dlclose(dylibHandle);
-            return;
-        }
-
-        if (getData == NULL)
-        {
-            printf("%s", "error");
-            dlclose(dylibHandle);
-        }
-
         ChangesStruct *mystruct = getData();
 
         if (_mystruct->data != mystruct->data)
@@ -176,8 +180,10 @@ void WorkAsync(uv_work_t *req)
         }
 
         delete mystruct;
-        dlclose(dylibHandle);
+        usleep(500);
     }
+
+    dlclose(dylibHandle);
 }
 
 void WorkAsyncComplete(uv_work_t *req, int status)

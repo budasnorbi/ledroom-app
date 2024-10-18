@@ -10,6 +10,7 @@ struct Changes
     std::vector<unsigned char> data = {};
 };
 
-extern "C" {
+extern "C"
+{
     Changes *getData();
 }
