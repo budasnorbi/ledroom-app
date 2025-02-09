@@ -1,0 +1,36 @@
+{
+  "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
+  "include": [
+    "src/renderer/env.d.ts",
+    "src/renderer/**/*",
+    "src/renderer/**/*.tsx",
+    "src/main/trpc-server.ts",
+  ],
+  "compilerOptions": {
+    "types": ["./types.d.ts"],
+    "strict": true,
+    "baseUrl": "./",
+    "composite": true,
+    "jsx": "react-jsx",
+    "noImplicitAny": false,
+    "noEmit": true,
+    "sourceMap": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "module": "ESNext",
+    "moduleResolution": "node",
+    "target": "ESNext",
+    "lib": [
+      "esnext",
+      "dom"
+    ],
+    "paths": {
+      "@render/*": [
+        "src/renderer/*"
+      ],
+      "@backend/*": [
+        "src/main/*"
+      ],
+    }
+  }
+}
