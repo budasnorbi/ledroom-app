@@ -6,3 +6,5 @@ packages/rekordbox-reader/build
 *.log*
 .yalc
 .env
+packages/rekordbox-reader/reader-dll/reader/x64/
+packages/rekordbox-reader/reader-dll/.vs

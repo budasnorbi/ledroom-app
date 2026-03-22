@@ -192,6 +192,10 @@ importers:
       node-gyp:
         specifier: ^10.0.0
         version: 10.3.1
+    devDependencies:
+      rimraf:
+        specifier: 6.0.1
+        version: 6.0.1
 
 packages:
 

@@ -22,7 +22,7 @@ export type Changes = [
   d1ChannelFader: number,
   d1Time: number,
   d1Tempo: number,
-  d1IsPlaying: number,
+  d1IsPlaying: boolean,
   d1SongId: number,
   d1LowKnob: number,
   d1MidKnob: number,
@@ -31,7 +31,7 @@ export type Changes = [
   d2ChannelFader: number,
   d2Time: number,
   d2Tempo: number,
-  d2IsPlaying: number,
+  d2IsPlaying: boolean,
   d2SongId: number,
   d2LowKnob: number,
   d2MidKnob: number,
@@ -39,5 +39,5 @@ export type Changes = [
 ];
 
 declare module "rekordbox-reader" {
-  export function trackChanges(callback: (changes: Changes) => void): void;
+  export function trackChanges(callback: (changes: Float64Array | null) => void): void;
 }
