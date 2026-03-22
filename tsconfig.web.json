@@ -5,6 +5,7 @@
     "src/renderer/**/*",
     "src/renderer/**/*.tsx",
     "src/main/trpc-server.ts",
+    "src/main/nest/**/*",
   ],
   "compilerOptions": {
     "types": ["./types.d.ts"],
@@ -26,6 +27,9 @@
     ],
     "paths": {
       "@render/*": [
+        "src/renderer/*"
+      ],
+      "@renderer/*": [
         "src/renderer/*"
       ],
       "@backend/*": [

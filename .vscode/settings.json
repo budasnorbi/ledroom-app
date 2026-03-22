@@ -1,11 +1,15 @@
 {
+  "js/ts.validate.enabled": true,
+  "files.eol": "\n",
+  "files.associations": {
+    "iostream": "cpp"
+  },
   "editor.formatOnSave": true,
   "editor.defaultFormatter": "esbenp.prettier-vscode",
-  "typescript.validate.enable": true,
+  "tailwindCSS.experimental.classRegex": [["classList={{([^;]*)}}", "\\s*?[\"'`]([^\"'`]*).*?:"]],
   "editor.codeActionsOnSave": {
     "source.organizeImports": "explicit",
-    "source.fixAll": "explicit"
+    "source.fixAll": "never"
   },
-  "prettier.endOfLine": "lf",
-  "files.eol": "\n"
+  "js/ts.experimental.useTsgo": true
 }

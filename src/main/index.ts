@@ -1,6 +1,12 @@
 import { electronApp, is, optimizer } from "@electron-toolkit/utils";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
-import { join } from "path";
+import { app, BrowserWindow, ipcMain, net, protocol, shell } from "electron";
+import fs from "fs";
+import path, { join } from "path";
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: "audio", privileges: { stream: true, corsEnabled: true, supportFetchAPI: true } },
+  { scheme: "image", privileges: { corsEnabled: true, supportFetchAPI: true } }
+]);
 
 import { bootstrapNest } from "./nest/main";
 
@@ -40,6 +46,24 @@ async function init() {
   // initialization and is ready to create browser windows.
   // Some APIs can only be used after this event occurs.
   app.whenReady().then(async () => {
+    protocol.handle("audio", (request) => {
+      const filePath = decodeURIComponent(request.url.replace("audio:///", ""));
+      const ext = path.extname(filePath).toLowerCase();
+      const contentType = ext === ".wav" ? "audio/wav" : ext === ".flac" ? "audio/flac" : "audio/mpeg";
+
+      try {
+        const data = fs.readFileSync(filePath);
+        return new Response(data.buffer as ArrayBuffer, {
+          status: 200,
+          headers: { "Content-Type": contentType }
+        });
+      } catch {
+        return new Response(null, { status: 404 });
+      }
+    });
+    protocol.handle("image", (request) =>
+      net.fetch(request.url.replace("image://", "file://"))
+    );
     // Set app user model id for windows
     electronApp.setAppUserModelId("com.electron");
     const { trpc } = await bootstrapNest();

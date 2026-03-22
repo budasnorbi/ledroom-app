@@ -1,3 +1,3 @@
-import { TrpcService } from "./nest/shared/trpc/trpc.service";
+import { TrpcControllerService } from "./nest/features/trpc/trpc.controller";
 
-export type AppRouter = TrpcService["appRouter"];
+export type AppRouter = TrpcControllerService["appRouter"];

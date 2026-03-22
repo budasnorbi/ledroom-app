@@ -1,5 +1,8 @@
 node_modules
 dist
 out
+packages/rekordbox-reader/build
 .DS_Store
 *.log*
+.yalc
+.env
