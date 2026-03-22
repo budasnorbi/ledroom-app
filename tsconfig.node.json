@@ -1,6 +1,6 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
-  "include": ["electron.vite.config.*", "src/main/**/*"],
+  "include": ["electron.vite.config.*", "src/backend/**/*"],
   "compilerOptions": {
     "types": ["electron-vite/node", "./types.d.ts"],
     "strict": true,

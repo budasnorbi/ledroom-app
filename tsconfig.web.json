@@ -1,11 +1,11 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
   "include": [
-    "src/renderer/env.d.ts",
-    "src/renderer/**/*",
-    "src/renderer/**/*.tsx",
-    "src/main/trpc-server.ts",
-    "src/main/nest/**/*",
+    "src/frontend/env.d.ts",
+    "src/frontend/**/*",
+    "src/frontend/**/*.tsx",
+    "src/backend/trpc-server.ts",
+    "src/backend/nest/**/*",
   ],
   "compilerOptions": {
     "types": ["./types.d.ts"],
@@ -27,13 +27,13 @@
     ],
     "paths": {
       "@render/*": [
-        "src/renderer/*"
+        "src/frontend/*"
       ],
       "@renderer/*": [
-        "src/renderer/*"
+        "src/frontend/*"
       ],
       "@backend/*": [
-        "src/main/*"
+        "src/backend/*"
       ],
     }
   }

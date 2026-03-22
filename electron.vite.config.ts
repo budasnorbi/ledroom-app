@@ -10,20 +10,29 @@ export default defineConfig(({}) => {
   return {
     main: {
       plugins: [swcPlugin()],
-      build: { externalizeDeps: true }
+      build: {
+        lib: { entry: join(__dirname, "src/backend/index.ts") },
+        externalizeDeps: true
+      }
     },
     preload: {
       build: {
-        lib: { entry: join(__dirname, "src/main/preload.ts") },
+        lib: { entry: join(__dirname, "src/backend/preload.ts") },
         externalizeDeps: true
       }
     },
     renderer: {
+      root: join(__dirname, "src/frontend"),
+      build: {
+        rollupOptions: {
+          input: join(__dirname, "src/frontend/index.html")
+        }
+      },
       resolve: {
         alias: {
-          "@renderer": join(__dirname, "src/renderer/"),
-          "@render": join(__dirname, "src/renderer/"),
-          "@main": join(__dirname, "src/main")
+          "@renderer": join(__dirname, "src/frontend/"),
+          "@render": join(__dirname, "src/frontend/"),
+          "@backend": join(__dirname, "src/backend")
         }
       },
       plugins: [react(), tailwindcss()]
