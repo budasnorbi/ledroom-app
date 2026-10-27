@@ -10,6 +10,9 @@
         "defines": [
           "_GNU_SOURCE"
         ],
+        "libraries": [
+          "version.lib"
+        ],
         "cflags!": [
           "-fno-exceptions"
         ],
