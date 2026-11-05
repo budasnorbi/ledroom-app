@@ -34,7 +34,7 @@ done
 if grep -q '^IMPORT_PLAYLIST=' .env 2>/dev/null; then set_ini Import Playlist "$(envval IMPORT_PLAYLIST)"; fi
 
 ent="$SUPPORT_DIR/entitlements.plist"
-codesign -d --entitlements - --xml "$REKORDBOX_APP" > "$ent"
+codesign -d --entitlements - --xml "$REKORDBOX_APP" > "$ent" 2>/dev/null
 # Lets StemMixer patch two instructions at load time (the wider 2-deck mixer gap
 # for the in-mixer stem knobs); without it the hardened runtime kills the process.
 /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-executable-page-protection bool true" "$ent" 2>/dev/null ||
@@ -42,7 +42,8 @@ codesign -d --entitlements - --xml "$REKORDBOX_APP" > "$ent"
 
 rm -rf "$STEMMIXER_APP"
 cp -cR "$REKORDBOX_APP" "$STEMMIXER_APP" 2>/dev/null || cp -R "$REKORDBOX_APP" "$STEMMIXER_APP"
-xattr -cr "$STEMMIXER_APP"
+# macOS's own xattr: a pip/Homebrew "xattr" earlier in PATH has no -r
+/usr/bin/xattr -cr "$STEMMIXER_APP"
 macos="$STEMMIXER_APP/Contents/MacOS"
 cp build/mac/libcld.0.orig.dylib "$macos/libcld.0.orig.dylib"
 cp build/mac/libcld.0.dylib "$macos/libcld.0.dylib"
