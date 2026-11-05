@@ -1412,9 +1412,13 @@ void HideStrips() {
 
 void UpdateStrips() {
   uintptr_t panel = g_mixerPanel;
+  // The window that shows the mixer: tooltips and popups are JUCE windows too,
+  // and moving the knob views into one of them blanks the columns until it closes.
+  uintptr_t root = panel, parent = 0;
+  for (int depth = 0; depth < 64 && SafeRead(root + kCompParent, &parent) && parent; ++depth) root = parent;
   NSWindow* win = nil;
   for (NSWindow* w in NSApp.windows)
-    if (w != g_panelWindow && TopComponentOf(w) && w.visible) win = w;
+    if (w.visible && root && TopComponentOf(w) == root) win = w;
   if (!g_layoutWide || !panel || !win || !g_isShowing(reinterpret_cast<void*>(panel))) return HideStrips();
   uintptr_t top = TopComponentOf(win);
   int topB[4], box[4], px, py;
