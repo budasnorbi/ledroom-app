@@ -16,7 +16,9 @@ if (fs.existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
 
 const GUEST_PORT = Number(process.env.GUEST_PORT || 3000);
 const DJ_PORT = Number(process.env.DJ_PORT || 3001);
-const OUT_DIR = process.env.OUT_DIR || 'D:\\Music\\PartyRequests';
+const OUT_DIR = (process.env.OUT_DIR || 'D:\\Music\\PartyRequests').replace(/^~(?=$|[\/\\])/, os.homedir());
+// Homebrew's bin isn't on PATH when started from GUI apps / old terminals; yt-dlp also needs it to find ffmpeg.
+if (process.platform === 'darwin') process.env.PATH = `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`;
 const YTDLP = process.env.YTDLP || 'yt-dlp';
 const MAX_DURATION_SEC = Number(process.env.MAX_DURATION_SEC || 600);
 const RATE_LIMIT = {
@@ -366,7 +368,7 @@ dj.post('/api/requests/:id/retry', (req, res) => {
 });
 
 dj.post('/api/open-folder', (req, res) => {
-  exec(`explorer "${OUT_DIR}"`);
+  exec(`${process.platform === 'darwin' ? 'open' : 'explorer'} "${OUT_DIR}"`);
   res.json({ ok: true });
 });
 
