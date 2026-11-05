@@ -1,0 +1,10 @@
+# machine-specific settings
+.env
+
+# build output
+build/
+
+# analysis scratch: disassembly dumps, xref caches, screenshots
+work/
+*.pkl
+__pycache__/

@@ -1,0 +1,2142 @@
+// StemMixer - per-stem volume sliders for rekordbox 7.2.14.
+//
+// Built as a proxy VERSION.dll: rekordbox.exe imports VERSION.dll, so a copy
+// placed next to the exe is loaded at process start. All real version.dll
+// exports are forwarded to the system copy.
+//
+// What it does:
+//  * inline-hooks the deck player factory to learn every audio graph that owns
+//    deck players (graph + 0x420 = juce::Array of player interfaces, deck order)
+//  * vtable-hooks IPlayer::setPartIsoValue / setPartMute so changes made by
+//    rekordbox itself (STEM ISO knobs, MIDI) are mirrored into the sliders
+//  * shows a small always-on-top panel with 4 decks x 4 stem faders that call
+//    IPlayer::setPartIsoValue (the same path the STEM ISO knobs use)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#define _CRT_SECURE_NO_WARNINGS
+#include <windows.h>
+#include <windowsx.h>
+#include <mmsystem.h>
+#include <commctrl.h>
+#include <objidl.h>
+#include <gdiplus.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <atomic>
+#include <climits>
+#include <map>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "offsets.h"
+
+#pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "winmm.lib")
+#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='amd64' publicKeyToken='6595b64144ccf1df' language='*'\"")
+
+#define FWD(name) __pragma(comment(linker, "/export:" #name "=C:\\Windows\\System32\\version." #name))
+FWD(GetFileVersionInfoA)
+FWD(GetFileVersionInfoByHandle)
+FWD(GetFileVersionInfoExA)
+FWD(GetFileVersionInfoExW)
+FWD(GetFileVersionInfoSizeA)
+FWD(GetFileVersionInfoSizeExA)
+FWD(GetFileVersionInfoSizeExW)
+FWD(GetFileVersionInfoSizeW)
+FWD(GetFileVersionInfoW)
+FWD(VerFindFileA)
+FWD(VerFindFileW)
+FWD(VerInstallFileA)
+FWD(VerInstallFileW)
+FWD(VerLanguageNameA)
+FWD(VerLanguageNameW)
+FWD(VerQueryValueA)
+FWD(VerQueryValueW)
+
+namespace {
+
+constexpr int kDecks = 4;
+constexpr int kStems = 4;
+
+// Column order on screen. The PART id behind each column comes from the ini
+// file (rekordbox's internal enum order is not exposed anywhere readable).
+const wchar_t* kStemNames[kStems] = {L"VOCAL", L"INST", L"BASS", L"DRUMS"};
+int g_partId[kStems] = {1, 0, 3, 2};  // default: PART {INST=0, VOCAL=1, DRUMS=2, BASS=3}
+
+uintptr_t g_base = 0;
+HMODULE g_self = nullptr;
+wchar_t g_logPath[MAX_PATH];
+wchar_t g_iniPath[MAX_PATH];
+
+std::mutex g_mx;
+std::vector<void*> g_graphs;              // audio graphs that own deck players
+int g_value[kDecks][kStems];              // slider positions 0..255
+void* g_lastSource[64];                   // (graph, deck) -> last seen audio source, for track change detection
+
+HWND g_wnd = nullptr;
+HWND g_slider[kDecks][kStems];
+HWND g_label[kDecks][kStems];
+HWND g_deckTitle[kDecks];
+HWND g_midiStatus = nullptr;  // learn prompts / MIDI help line
+std::vector<HWND> g_deckCtl[kDecks];      // every control belonging to a deck column
+int g_shownDecks = 0;
+unsigned g_timerTicks = 0;
+const float* g_gainTable = nullptr;
+HWND g_owner = nullptr;                   // rekordbox main window
+HWND g_strip[kDecks];                     // in-mixer stem faders, one per channel
+bool g_fourStems = false;
+
+thread_local bool t_ourCall = false;
+
+constexpr UINT WM_APP_SYNC = WM_APP + 1;
+constexpr int kHotkeyId = 0x5157;
+
+void Log(const char* fmt, ...) {
+  FILE* f = _wfopen(g_logPath, L"a");
+  if (!f) return;
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  fprintf(f, "%02d:%02d:%02d.%03d ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(f, fmt, ap);
+  va_end(ap);
+  fputc('\n', f);
+  fclose(f);
+}
+
+// ---------------------------------------------------------------- memory access
+
+template <class T>
+bool SafeRead(const void* p, T* out) {
+  __try {
+    memcpy(out, p, sizeof(T));
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+using SetPartIsoFn = void(__fastcall*)(void* iface, int part, double value);
+using SetPartMuteFn = void(__fastcall*)(void* iface, int part, bool mute);
+using CreateDeckPlayerFn = void*(__fastcall*)(void* graph, void* cfg, void* a3, void* a4);
+
+SetPartIsoFn g_origSetIso = nullptr;
+SetPartMuteFn g_origSetMute = nullptr;
+CreateDeckPlayerFn g_origCreate = nullptr;
+
+// Strips DjPlayerStreamingEventSender decorators; returns the real player or null.
+void* UnwrapPlayer(void* p) {
+  for (int depth = 0; p && depth < 4; ++depth) {
+    uintptr_t vt = 0;
+    if (!SafeRead(p, &vt)) return nullptr;
+    if (vt == g_base + rb::kRvaPlayerIfaceVtbl) return p;
+    if (vt != g_base + rb::kRvaStreamingSenderVtbl) return nullptr;
+    if (!SafeRead(static_cast<char*>(p) + rb::kSenderInner, &p)) return nullptr;
+  }
+  return nullptr;
+}
+
+bool CallSetIso(void* iface, int part, double v) {
+  __try {
+    t_ourCall = true;
+    g_origSetIso(iface, part, v);
+    t_ourCall = false;
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    t_ourCall = false;
+    return false;
+  }
+}
+
+bool SafeStrEq(const char* p, const char* lit) {
+  __try {
+    return p && strcmp(p, lit) == 0;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+bool SafeAtoi(const char* p, int* out) {
+  __try {
+    if (!p) return false;
+    *out = atoi(p);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+// Reads an integer value from rekordbox's live settings (rekordbox3.settings).
+bool ReadSettingInt(const char* key, int* out) {
+  char* inst = nullptr;
+  char* props = nullptr;
+  if (!SafeRead(reinterpret_cast<void*>(g_base + rb::kRvaSettingsInstance), &inst) || !inst) return false;
+  if (!SafeRead(inst + rb::kSettingsPropertySet, &props) || !props) return false;
+  const char** keys = nullptr;
+  const char** values = nullptr;
+  int n = 0;
+  if (!SafeRead(props + rb::kPropKeysData, &keys) || !SafeRead(props + rb::kPropKeysCount, &n) ||
+      !SafeRead(props + rb::kPropValuesData, &values) || !keys || !values || n <= 0 || n > 100000)
+    return false;
+  for (int i = 0; i < n; ++i) {
+    const char* k = nullptr;
+    if (!SafeRead(keys + i, &k) || !SafeStrEq(k, key)) continue;
+    const char* v = nullptr;
+    return SafeRead(values + i, &v) && SafeAtoi(v, out);
+  }
+  return false;
+}
+
+// Number of decks in the current rekordbox layout (2 or 4), 0 if unknown.
+int ReadDeckCount() {
+  int layout = 0;
+  if (!ReadSettingInt(rb::kDjLayoutKey, &layout)) return 0;
+  if (layout & 0x4) return 4;
+  if (layout & 0x2) return 2;
+  return 0;
+}
+
+bool FourStemsEnabled() {
+  int v = 0;
+  return ReadSettingInt(rb::kEnable4StemsKey, &v) && v != 0;
+}
+
+// Deck players of one graph, in deck order.
+int GraphPlayers(void* graph, void** out, int max) {
+  void** data = nullptr;
+  int n = 0;
+  auto g = static_cast<char*>(graph);
+  if (!SafeRead(g + rb::kGraphPlayersData, &data) || !SafeRead(g + rb::kGraphPlayersCount, &n)) return 0;
+  if (!data || n <= 0 || n > 16) return 0;
+  int k = 0;
+  for (int i = 0; i < n && k < max; ++i) {
+    void* p = nullptr;
+    SafeRead(data + i, &p);
+    out[k++] = UnwrapPlayer(p);
+  }
+  return k;
+}
+
+int DeckOfIface(void* iface) {
+  std::lock_guard<std::mutex> lk(g_mx);
+  for (void* g : g_graphs) {
+    void* players[16];
+    int n = GraphPlayers(g, players, 16);
+    for (int i = 0; i < n; ++i)
+      if (players[i] == iface) return i;
+  }
+  return -1;
+}
+
+void ApplyStem(int deck, int stem) {
+  double v = g_value[deck][stem] / double(rb::kIsoSteps);
+  std::lock_guard<std::mutex> lk(g_mx);
+  for (void* g : g_graphs) {
+    void* players[16];
+    int n = GraphPlayers(g, players, 16);
+    if (deck < n && players[deck]) CallSetIso(players[deck], g_partId[stem], v);
+  }
+}
+
+void ApplyDeck(int deck) {
+  for (int s = 0; s < kStems; ++s) ApplyStem(deck, s);
+}
+
+// Gains live in the per-track audio source, so a freshly loaded track starts
+// at unity again. Re-apply non-unity faders whenever a deck's source changes.
+void PollTrackChanges() {
+  std::vector<int> changed;
+  {
+    std::lock_guard<std::mutex> lk(g_mx);
+    for (size_t gi = 0; gi < g_graphs.size(); ++gi) {
+      void* players[16];
+      int n = GraphPlayers(g_graphs[gi], players, 16);
+      for (int d = 0; d < n && d < kDecks; ++d) {
+        void* core = nullptr;
+        void* src = nullptr;
+        if (players[d]) {
+          SafeRead(static_cast<char*>(players[d]) + rb::kIfaceCore, &core);
+          if (core) SafeRead(static_cast<char*>(core) + rb::kCoreSource, &src);
+        }
+        size_t slot = (gi * kDecks + d) % 64;
+        if (g_lastSource[slot] != src) {
+          g_lastSource[slot] = src;
+          if (src) changed.push_back(d);
+        }
+      }
+    }
+  }
+  for (int d : changed) {
+    bool any = false;
+    for (int s = 0; s < kStems; ++s) any |= g_value[d][s] != rb::kIsoUnity;
+    if (any) {
+      Log("deck %d: new audio source, re-applying stem levels", d + 1);
+      ApplyDeck(d);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- hooks
+
+void* __fastcall HookCreateDeckPlayer(void* graph, void* cfg, void* a3, void* a4) {
+  void* r = g_origCreate(graph, cfg, a3, a4);
+  std::lock_guard<std::mutex> lk(g_mx);
+  bool known = false;
+  for (void* g : g_graphs) known |= g == graph;
+  if (!known) {
+    g_graphs.push_back(graph);
+    Log("audio graph %p registered", graph);
+  }
+  int n = 0;
+  SafeRead(static_cast<char*>(graph) + rb::kGraphPlayersCount, &n);
+  Log("deck player created: graph %p, players now %d", graph, n);
+  return r;
+}
+
+void __fastcall HookSetIso(void* iface, int part, double value) {
+  g_origSetIso(iface, part, value);
+  if (t_ourCall) return;
+  int deck = DeckOfIface(iface);
+  Log("rekordbox setPartIsoValue: deck %d part %d value %.3f", deck + 1, part, value);
+  if (deck < 0 || deck >= kDecks) return;
+  for (int s = 0; s < kStems; ++s) {
+    if (g_partId[s] != part) continue;
+    g_value[deck][s] = int(std::lround(value * rb::kIsoSteps));
+    if (g_wnd) PostMessageW(g_wnd, WM_APP_SYNC, deck, s);
+  }
+}
+
+// Safety net: re-sends every non-unity level (cheap, and harmless when unchanged),
+// in case rekordbox resets the stem gains somewhere without going through the hook.
+void ReapplyLevels() {
+  for (int d = 0; d < kDecks; ++d)
+    for (int s = 0; s < kStems; ++s)
+      if (g_value[d][s] != rb::kIsoUnity) ApplyStem(d, s);
+}
+
+// Loading a track makes rekordbox unmute every stem part of the deck at once
+// (parts 0, 1, 2 within the same millisecond). That is used to reset the deck's
+// stem knobs to 0 dB for the new track.
+ULONGLONG g_unmuteTime[kDecks][kStems];
+
+void ResetDeckLevels(int d) {
+  for (int s = 0; s < kStems; ++s) g_value[d][s] = rb::kIsoUnity;
+  ApplyDeck(d);
+  for (int s = 0; s < kStems; ++s)
+    if (g_wnd) PostMessageW(g_wnd, WM_APP_SYNC, d, s);
+  Log("deck %d: track loaded, stem levels reset", d + 1);
+}
+
+void __fastcall HookSetMute(void* iface, int part, bool mute) {
+  g_origSetMute(iface, part, mute);
+  int d = DeckOfIface(iface);
+  Log("rekordbox setPartMute: deck %d part %d mute %d", d + 1, part, int(mute));
+  if (d < 0 || d >= kDecks || part < 0 || part >= kStems || mute) return;
+  ULONGLONG now = GetTickCount64();
+  g_unmuteTime[d][part] = now;
+  for (int p = 0; p < 3; ++p)  // INST, VOCAL, DRUMS exist in both 3- and 4-stem mode
+    if (now - g_unmuteTime[d][p] > 50) return;
+  for (int p = 0; p < kStems; ++p) g_unmuteTime[d][p] = 0;
+  ResetDeckLevels(d);
+}
+
+bool PatchVtableSlot(int slot, void* hook, void** orig, uint32_t expectRva) {
+  auto entry = reinterpret_cast<uintptr_t*>(g_base + rb::kRvaPlayerIfaceVtbl) + slot;
+  if (*entry != g_base + expectRva) return false;
+  DWORD old;
+  if (!VirtualProtect(entry, sizeof(*entry), PAGE_READWRITE, &old)) return false;
+  *orig = reinterpret_cast<void*>(*entry);
+  *entry = reinterpret_cast<uintptr_t>(hook);
+  VirtualProtect(entry, sizeof(*entry), old, &old);
+  return true;
+}
+
+bool InlineHook(uintptr_t target, const uint8_t* prologue, size_t len, void* hook, void** orig) {
+  if (memcmp(reinterpret_cast<void*>(target), prologue, len) != 0 || len < 14) return false;
+  auto tramp = static_cast<uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+  if (!tramp) return false;
+  // trampoline: original (position independent) prologue, then jmp [rip+0] -> target+len
+  memcpy(tramp, prologue, len);
+  uint8_t* j = tramp + len;
+  j[0] = 0xff; j[1] = 0x25; *reinterpret_cast<uint32_t*>(j + 2) = 0;
+  *reinterpret_cast<uintptr_t*>(j + 6) = target + len;
+  FlushInstructionCache(GetCurrentProcess(), tramp, 64);
+
+  DWORD old;
+  if (!VirtualProtect(reinterpret_cast<void*>(target), len, PAGE_EXECUTE_READWRITE, &old)) return false;
+  auto t = reinterpret_cast<uint8_t*>(target);
+  t[0] = 0xff; t[1] = 0x25; *reinterpret_cast<uint32_t*>(t + 2) = 0;
+  *reinterpret_cast<uintptr_t*>(t + 6) = reinterpret_cast<uintptr_t>(hook);
+  for (size_t i = 14; i < len; ++i) t[i] = 0x90;
+  VirtualProtect(reinterpret_cast<void*>(target), len, old, &old);
+  FlushInstructionCache(GetCurrentProcess(), t, len);
+  *orig = tramp;
+  return true;
+}
+
+// Widens the gap between the two decks in the 2-deck layout and keeps the
+// mixer itself at its original size in the middle of that gap.
+using ResizedFn = void(__fastcall*)(void* self);
+ResizedFn g_origMixerResized = nullptr;
+
+void __fastcall HookMixerResized(void* self) {
+  auto p = static_cast<char*>(self);
+  int* rects = nullptr;
+  int n = 0;
+  int saved[8];
+  bool adjusted = false;
+  if (SafeRead(p + rb::kMixerDeckRects, &rects) && SafeRead(p + rb::kMixerDeckRects + 0xc, &n) && rects && n == 2) {
+    int gap = rects[4] - (rects[0] + rects[2]);  // Rectangle<int> {x, y, w, h} x 2
+    if (gap == rb::kMixerGap2Deck + 2 * rb::kStemColumnW) {
+      memcpy(saved, rects, sizeof(saved));
+      rects[2] += rb::kStemColumnW;  // left deck area reaches into the gap
+      rects[4] -= rb::kStemColumnW;  // right deck area too
+      rects[6] += rb::kStemColumnW;
+      adjusted = true;
+    }
+  }
+  g_origMixerResized(self);
+  if (adjusted) memcpy(rects, saved, sizeof(saved));
+}
+
+bool PatchCode(uintptr_t addr, const uint8_t* expect, const uint8_t* data, size_t len) {
+  if (memcmp(reinterpret_cast<void*>(addr), expect, len) != 0) return false;
+  DWORD old;
+  if (!VirtualProtect(reinterpret_cast<void*>(addr), len, PAGE_EXECUTE_READWRITE, &old)) return false;
+  memcpy(reinterpret_cast<void*>(addr), data, len);
+  VirtualProtect(reinterpret_cast<void*>(addr), len, old, &old);
+  FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(addr), len);
+  return true;
+}
+
+bool InstallLayoutPatch() {
+  auto slot = reinterpret_cast<uintptr_t*>(g_base + rb::kRvaMixerPanelVtbl) + rb::kSlotResized;
+  if (*slot != g_base + rb::kRvaMixerPanelResized) return false;
+  const uint8_t expect[5] = {0xb9, rb::kMixerGap2Deck, 0, 0, 0};
+  const uint8_t wide[5] = {0xb9, uint8_t(rb::kMixerGap2Deck + 2 * rb::kStemColumnW), 0, 0, 0};
+  if (!PatchCode(g_base + rb::kRvaMixerGapImm, expect, wide, sizeof(wide))) return false;
+  DWORD old;
+  VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old);
+  g_origMixerResized = reinterpret_cast<ResizedFn>(*slot);
+  *slot = reinterpret_cast<uintptr_t>(&HookMixerResized);
+  VirtualProtect(slot, sizeof(*slot), old, &old);
+  return true;
+}
+
+// ---------------------------------------------------------------- STEM waveform
+//
+// With "STEM Waveform Display" on, rekordbox builds the scrolling waveform from
+// the stems that are not muted: it reads each audible part's PCM and adds them
+// up. Two small code patches in that loop make the waveform follow the stem
+// knobs too: every part's PCM is scaled by its knob gain before the sum, and the
+// per-part path is also taken when nothing is muted but a knob is off 0 dB.
+// After a knob change a worker thread renders the deck's waveform tiles again
+// and swaps each one in place, so the old picture stays until the new one is
+// ready (a mute instead drops every tile and the waveform reloads from scratch).
+// Stretches whose stems are not separated yet keep the plain full-mix waveform.
+
+int DeckOfState(void* state) {
+  if (!state) return -1;
+  std::lock_guard<std::mutex> lk(g_mx);
+  for (void* g : g_graphs) {
+    void* players[16];
+    int n = GraphPlayers(g, players, 16);
+    for (int i = 0; i < n && i < kDecks; ++i) {
+      void* s = nullptr;
+      if (players[i] && SafeRead(static_cast<char*>(players[i]) + rb::kIfaceState, &s) && s == state) return i;
+    }
+  }
+  return -1;
+}
+
+int DeckOfZoomInner(char* inner) {
+  void* state = nullptr;
+  return inner && SafeRead(inner + rb::kZoomInnerState, &state) ? DeckOfState(state) : -1;
+}
+
+bool DeckHasLevels(int d) {
+  for (int s = 0; s < kStems; ++s)
+    if (g_value[d][s] != rb::kIsoUnity) return true;
+  return false;
+}
+
+bool StemWaveformOn() {
+  int v = 0;
+  return ReadSettingInt(rb::kStemWaveformKey, &v) && v != 0;
+}
+
+using StemCountFn = int(__fastcall*)(int mode);
+using StemModeFn = int(__fastcall*)();
+using PartsReadyFn = bool(__fastcall*)(void* container, int partIndex, int start, int count);
+
+// Gate: true = build this stretch [start, start + count) from the separate parts.
+// Only when the deck has a knob off 0 dB and every part is separated there;
+// otherwise the full mix keeps the waveform from going blank.
+std::atomic<int> g_gateFallbacks{0};  // stretches drawn from the full mix (stems not separated yet)
+
+
+bool __fastcall WaveNeedsParts(char* inner, int start, int count) {
+  int d = DeckOfZoomInner(inner);
+  if (d < 0 || !DeckHasLevels(d) || !StemWaveformOn()) return false;
+  void* container = nullptr;
+  if (!SafeRead(inner + rb::kZoomStemContainer, &container) || !container) return false;
+  __try {
+    int n = reinterpret_cast<StemCountFn>(g_base + rb::kRvaStemCount)(reinterpret_cast<StemModeFn>(g_base + rb::kRvaStemMode)());
+    if (n <= 0) return false;
+    for (int p = 1; p <= n; ++p)
+      if (!reinterpret_cast<PartsReadyFn>(g_base + rb::kRvaStemPartReady)(container, p, start, count)) {
+        ++g_gateFallbacks;
+        return false;
+      }
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+using ReadPartFn = int(__fastcall*)(void* part, void* buf, int start, int count, bool flag);
+bool g_waveLogged[kDecks];
+
+int __fastcall WaveReadPart(void* part, float* buf, int start, int count, uint64_t flag, void** vtbl, uint64_t partIndex, char* inner) {
+  int r = reinterpret_cast<ReadPartFn>(vtbl[6])(part, buf, start, count, (flag & 0xff) != 0);
+  int d = DeckOfZoomInner(inner);
+  int p = int(partIndex & 0xffffffff) - 1;  // PART
+  if (d < 0 || count <= 0 || !buf) return r;
+  for (int s = 0; s < kStems; ++s) {
+    if (g_partId[s] != p) continue;
+    float gain = g_gainTable[std::clamp(g_value[d][s], 0, rb::kIsoSteps)];
+    if (!g_waveLogged[d]) {
+      g_waveLogged[d] = true;
+      Log("deck %d: STEM waveform follows the stem knobs", d + 1);
+    }
+    if (gain != 1.0f)
+      for (int i = 0; i < count * 4; ++i) buf[i] *= gain;  // frames of 4 floats (L, R, 2 unused)
+  }
+  return r;
+}
+
+// Executable memory within +-2 GB of the exe, for rel32 calls into the stubs.
+uint8_t* AllocNear(size_t size) {
+  auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(g_base + reinterpret_cast<IMAGE_DOS_HEADER*>(g_base)->e_lfanew);
+  uintptr_t a = (g_base + nt->OptionalHeader.SizeOfImage + 0xffff) & ~uintptr_t(0xffff);
+  for (int i = 0; i < 16384; ++i, a += 0x10000)
+    if (void* p = VirtualAlloc(reinterpret_cast<void*>(a), size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE))
+      return static_cast<uint8_t*>(p);
+  return nullptr;
+}
+
+struct Asm {
+  uint8_t* p;
+  void b(std::initializer_list<uint8_t> bytes) { for (uint8_t x : bytes) *p++ = x; }
+  void movRaxImm(uintptr_t v) { b({0x48, 0xb8}); memcpy(p, &v, 8); p += 8; }
+};
+
+bool InstallWaveformPatch() {
+  if (memcmp(reinterpret_cast<void*>(g_base + rb::kRvaZoomStemGate), rb::kZoomStemGateBytes, sizeof(rb::kZoomStemGateBytes)) != 0 ||
+      memcmp(reinterpret_cast<void*>(g_base + rb::kRvaZoomPartRead), rb::kZoomPartReadBytes, sizeof(rb::kZoomPartReadBytes)) != 0)
+    return false;
+  uint8_t* mem = AllocNear(4096);
+  if (!mem) return false;
+
+  // Gate stub, called in place of "cmp dword [rdi+0Ch],0 / je full_mix":
+  // non-empty hidden list -> parts path (return); else ask WaveNeedsParts(r13, ebp = start, ebx = count).
+  uint8_t* gate = mem;
+  Asm a{gate};
+  a.b({0x83, 0x7f, 0x0c, 0x00});        // cmp dword [rdi+0Ch], 0
+  a.b({0x75, 0x00});                    // jne ret
+  uint8_t* j1 = a.p - 1;
+  a.b({0x48, 0x83, 0xec, 0x28});        // sub rsp, 28h
+  a.b({0x4c, 0x89, 0xe9});              // mov rcx, r13
+  a.b({0x89, 0xea});                    // mov edx, ebp
+  a.b({0x41, 0x89, 0xd8});              // mov r8d, ebx
+  a.movRaxImm(reinterpret_cast<uintptr_t>(&WaveNeedsParts));
+  a.b({0xff, 0xd0});                    // call rax
+  a.b({0x48, 0x83, 0xc4, 0x28});        // add rsp, 28h
+  a.b({0x84, 0xc0});                    // test al, al
+  a.b({0x75, 0x00});                    // jne ret
+  uint8_t* j2 = a.p - 1;
+  a.b({0x48, 0x83, 0xc4, 0x08});        // add rsp, 8 (drop return address)
+  a.movRaxImm(g_base + rb::kRvaZoomFullMixPath);
+  a.b({0xff, 0xe0});                    // jmp rax
+  *j1 = uint8_t(a.p - (j1 + 1));
+  *j2 = uint8_t(a.p - (j2 + 1));
+  a.b({0xc3});                          // ret
+
+  // Part read stub, called in place of "call [rax+30h] / cmp eax,ebp":
+  // WaveReadPart(part, buf, start, count, flag, vtable, rdi = part index, r13 = inner).
+  uint8_t* read = a.p;
+  a.b({0x48, 0x83, 0xec, 0x48});        // sub rsp, 48h
+  a.b({0x4c, 0x8b, 0x54, 0x24, 0x70});  // mov r10, [rsp+70h] (caller's 5th argument)
+  a.b({0x4c, 0x89, 0x54, 0x24, 0x20});  // mov [rsp+20h], r10
+  a.b({0x48, 0x89, 0x44, 0x24, 0x28});  // mov [rsp+28h], rax
+  a.b({0x48, 0x89, 0x7c, 0x24, 0x30});  // mov [rsp+30h], rdi
+  a.b({0x4c, 0x89, 0x6c, 0x24, 0x38});  // mov [rsp+38h], r13
+  a.movRaxImm(reinterpret_cast<uintptr_t>(&WaveReadPart));
+  a.b({0xff, 0xd0});                    // call rax
+  a.b({0x48, 0x83, 0xc4, 0x48});        // add rsp, 48h
+  a.b({0x3b, 0xc5});                    // cmp eax, ebp
+  a.b({0xc3});                          // ret
+  FlushInstructionCache(GetCurrentProcess(), mem, 4096);
+
+  auto call5 = [](uintptr_t at, uint8_t* to, uint8_t* out) {
+    out[0] = 0xe8;
+    int32_t rel = int32_t(reinterpret_cast<intptr_t>(to) - intptr_t(at + 5));
+    memcpy(out + 1, &rel, 4);
+  };
+  uint8_t gatePatch[10];
+  call5(g_base + rb::kRvaZoomStemGate, gate, gatePatch);
+  const uint8_t nop5[5] = {0x0f, 0x1f, 0x44, 0x00, 0x00};
+  memcpy(gatePatch + 5, nop5, 5);
+  uint8_t readPatch[5];
+  call5(g_base + rb::kRvaZoomPartRead, read, readPatch);
+  return PatchCode(g_base + rb::kRvaZoomPartRead, rb::kZoomPartReadBytes, readPatch, sizeof(readPatch)) &&
+         PatchCode(g_base + rb::kRvaZoomStemGate, rb::kZoomStemGateBytes, gatePatch, sizeof(gatePatch));
+}
+
+// Re-renders the waveform tiles of decks whose levels changed. Each tile is
+// rendered into a new tile object the same way rekordbox's own tile job does it
+// (the image keeps the render parameters at +0x254..+0x297), then swapped into
+// the image's tile map under the map lock. Painting takes its own reference to
+// every tile, so the old tile stays valid until it is released.
+using VoidFn = void(__fastcall*)(void*);
+int Children(char* comp, char** out, int max);
+
+using NewFn = void*(__cdecl*)(size_t);
+using TileCtorFn = char*(__fastcall*)(char* tile, bool);
+using TileInitFn = void(__fastcall*)(char* tile, void* data, void* source, int a, int b, int c, int d);
+using TileRenderFn = int(__fastcall*)(char* tile, int index, int a, int b, int c, int flags, const void* color);
+using DeleteFn = void(__fastcall*)(void* obj, int flags);
+
+void SpinEnter(void* lock) { reinterpret_cast<VoidFn>(g_base + rb::kRvaSpinLockEnter)(lock); }
+void SpinExit(void* lock) { InterlockedExchange(static_cast<volatile LONG*>(lock), 0); }
+
+// Drops one reference of a rekordbox ref-counted object (count at obj + refOff).
+void Release(char* obj, uint32_t refOff) {
+  if (obj && InterlockedDecrement(reinterpret_cast<volatile LONG*>(obj + refOff)) == 0)
+    reinterpret_cast<DeleteFn>((*reinterpret_cast<void***>(obj))[0])(obj, 1);
+}
+
+// std::map<int, Tile*> node: left +0, parent +8, right +0x10, isnil +0x19, key +0x20, value +0x28
+void CollectTileKeys(char* node, int* keys, int* n, int max, int depth) {
+  if (depth > 64 || *n >= max || node[0x19]) return;
+  CollectTileKeys(*reinterpret_cast<char**>(node), keys, n, max, depth + 1);
+  if (*n < max) keys[(*n)++] = *reinterpret_cast<int*>(node + 0x20);
+  CollectTileKeys(*reinterpret_cast<char**>(node + 0x10), keys, n, max, depth + 1);
+}
+
+char* FindTileNode(char* head, int key) {
+  char* n = *reinterpret_cast<char**>(head + 8);
+  for (int depth = 0; n && !n[0x19] && depth < 64; ++depth) {
+    int k = *reinterpret_cast<int*>(n + 0x20);
+    if (k == key) return n;
+    n = key < k ? *reinterpret_cast<char**>(n) : *reinterpret_cast<char**>(n + 0x10);
+  }
+  return nullptr;
+}
+
+int TileKeys(char* img, int* keys, int max) {
+  int n = 0;
+  __try {
+    SpinEnter(img + rb::kImgTileLock);
+    char* head = *reinterpret_cast<char**>(img + rb::kImgTiles);
+    if (head) CollectTileKeys(*reinterpret_cast<char**>(head + 8), keys, &n, max, 0);
+    SpinExit(img + rb::kImgTileLock);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    SpinExit(img + rb::kImgTileLock);
+  }
+  return n;
+}
+
+// Renders tile `index` of image `img` into a new tile (one reference held), or null.
+char* RenderTile(char* img, int index) {
+  __try {
+    auto at = [img](uint32_t off) { return *reinterpret_cast<int*>(img + off); };
+    auto tile = static_cast<char*>(reinterpret_cast<NewFn>(g_base + rb::kRvaOperatorNew)(rb::kTileSize));
+    if (!tile) return nullptr;
+    tile = reinterpret_cast<TileCtorFn>(g_base + rb::kRvaTileCtor)(tile, true);
+    InterlockedIncrement(reinterpret_cast<volatile LONG*>(tile + rb::kTileRef));
+    reinterpret_cast<TileInitFn>(g_base + rb::kRvaTileInit)(tile, *reinterpret_cast<void**>(img + 0x260), *reinterpret_cast<void**>(img + 0x268),
+                                                            at(0x270), at(0x274), at(0x278), at(0x27c));
+    uint8_t color[12];
+    memcpy(color, img + 0x28c, sizeof(color));
+    int r = reinterpret_cast<TileRenderFn>(g_base + rb::kRvaTileRender)(tile, index, at(0x254), at(0x280), at(0x284), at(0x288), color);
+    if (r < 0) {
+      Release(tile, rb::kTileRef);
+      return nullptr;
+    }
+    return tile;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return nullptr;
+  }
+}
+
+// Puts `tile` (its reference passes to the map) in place of tile `index`.
+bool SwapTile(char* img, int index, char* tile) {
+  char* old = nullptr;
+  bool done = false;
+  __try {
+    SpinEnter(img + rb::kImgTileLock);
+    char* head = *reinterpret_cast<char**>(img + rb::kImgTiles);
+    if (char* node = head ? FindTileNode(head, index) : nullptr) {
+      old = *reinterpret_cast<char**>(node + 0x28);
+      *reinterpret_cast<char**>(node + 0x28) = tile;
+      done = true;
+    }
+    SpinExit(img + rb::kImgTileLock);
+    Release(done ? old : tile, rb::kTileRef);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    SpinExit(img + rb::kImgTileLock);
+  }
+  return done;
+}
+
+// Current image of a waveform widget with one reference held, or null.
+char* AcquireImage(char* w, uint32_t field) {
+  char* img = nullptr;
+  __try {
+    SpinEnter(w + rb::kWidgetLock);
+    if ((*reinterpret_cast<uint32_t*>(w + rb::kWidgetFlags) & 1) && (img = *reinterpret_cast<char**>(w + field)) != nullptr)
+      InterlockedIncrement(reinterpret_cast<volatile LONG*>(img + rb::kImgRef));
+    SpinExit(w + rb::kWidgetLock);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    SpinExit(w + rb::kWidgetLock);
+    img = nullptr;
+  }
+  return img;
+}
+
+int g_waveShown[kDecks][kStems];  // levels the waveform tiles were last rendered with
+
+bool LevelsChanged() {
+  for (int d = 0; d < kDecks; ++d)
+    for (int s = 0; s < kStems; ++s)
+      if (g_waveShown[d][s] != g_value[d][s]) return true;
+  return false;
+}
+
+// Re-renders the tiles of `img` with index in [lo, hi] (inside == true) or
+// outside it (inside == false). Stops early when the levels move again.
+int RerenderTiles(char* img, int lo, int hi, bool inside) {
+  int keys[512];
+  int n = TileKeys(img, keys, 512);
+  int swapped = 0;
+  for (int i = 0; i < n; ++i) {
+    if ((keys[i] >= lo && keys[i] <= hi) != inside) continue;
+    if (!inside && LevelsChanged()) break;
+    if (char* tile = RenderTile(img, keys[i])) swapped += SwapTile(img, keys[i], tile);
+  }
+  return swapped;
+}
+
+void CollectWaveWidgets(char* comp, int depth, std::vector<char*>* out) {
+  if (depth > 40) return;
+  uintptr_t vt = 0;
+  if (SafeRead(comp, &vt) && vt == g_base + rb::kRvaWaveWidgetCompVtbl) out->push_back(comp - rb::kWaveWidgetComp);
+  std::vector<char*> kids(512);
+  kids.resize(Children(comp, kids.data(), int(kids.size())));
+  for (char* k : kids) CollectWaveWidgets(k, depth + 1, out);
+}
+
+int DeckOfWaveWidget(char* w, char** innerOut = nullptr) {
+  char* data = nullptr;
+  uintptr_t vt = 0;
+  char* inner = nullptr;
+  if (innerOut) *innerOut = nullptr;
+  if (!SafeRead(w + rb::kWidgetWaveData, &data) || !data || !SafeRead(data, &vt) || vt != g_base + rb::kRvaWaveDataZoomVtbl ||
+      !SafeRead(data + rb::kWaveDataZoomInner, &inner))
+    return -1;
+  if (innerOut) *innerOut = inner;
+  return DeckOfZoomInner(inner);
+}
+
+// The zoom worker keeps the computed waveform and only starts over when its
+// "hidden parts" list differs from the last call; a stored count of -1 never
+// matches, so the next tile request recomputes with the new levels.
+void InvalidateZoomCache(char* inner) {
+  __try {
+    InterlockedExchange(reinterpret_cast<volatile LONG*>(inner + rb::kZoomHiddenCount), -1);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
+UINT g_wmWave = 0;
+WNDPROC g_ownerProc = nullptr;
+HANDLE g_waveEvent = nullptr;
+
+using TileRangeFn = int(__fastcall*)(int pos, int length, int width, int tileWidth, int* range, bool flag);
+
+// Tile indices the widget shows now (as the painter computes them), widened a bit.
+bool VisibleTiles(char* w, int* lo, int* hi) {
+  __try {
+    auto at = [w](uint32_t off) { return *reinterpret_cast<int*>(w + off); };
+    int range[2] = {0, -1};
+    if (at(rb::kWidgetTileWidth) <= 0) return false;
+    reinterpret_cast<TileRangeFn>(g_base + rb::kRvaVisibleTiles)(at(0x7f8), at(0x810), at(0x7fc), at(rb::kWidgetTileWidth), range, false);
+    *lo = range[0] - 2;
+    *hi = range[1] + 2;
+    return *hi >= *lo;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+void PostRepaint(char* w, int lo, int hi) {
+  PostMessageW(g_owner, g_wmWave, WPARAM(uint32_t(lo)) | WPARAM(uint32_t(hi)) << 32, reinterpret_cast<LPARAM>(w));
+}
+
+// Visible tiles first (and shown right away), then the rest unless the levels
+// move again meanwhile; `visibleOnly` skips the rest.
+void RefreshWaveforms(unsigned mask, bool visibleOnly) {
+  auto peer = reinterpret_cast<char*>(GetWindowLongPtrW(g_owner, juce_layout::kPeerFromHwnd));
+  char* top = nullptr;
+  if (!peer || !SafeRead(peer + juce_layout::kPeerComponent, &top) || !top) return;
+  std::vector<char*> widgets;
+  CollectWaveWidgets(top, 0, &widgets);
+  struct Job { char* w; char* img; int lo, hi; };
+  std::vector<Job> jobs;
+  for (char* w : widgets) {
+    char* inner = nullptr;
+    int d = DeckOfWaveWidget(w, &inner);
+    if (d < 0 || !(mask >> d & 1)) continue;
+    InvalidateZoomCache(inner);
+    int lo = INT_MIN, hi = INT_MAX;
+    VisibleTiles(w, &lo, &hi);
+    for (uint32_t field : {rb::kWidgetImage, rb::kWidgetImage2})
+      if (char* img = AcquireImage(w, field)) {
+        if (RerenderTiles(img, lo, hi, true)) PostRepaint(w, lo, hi);
+        jobs.push_back({w, img, lo, hi});
+      }
+  }
+  for (const Job& j : jobs) {
+    if (!visibleOnly && !LevelsChanged() && RerenderTiles(j.img, j.lo, j.hi, false)) PostRepaint(j.w, INT_MIN, INT_MAX);
+    Release(j.img, rb::kImgRef);
+  }
+}
+
+DWORD WINAPI WaveThread(void*) {
+  bool pending = false;  // some stretches still show the full mix
+  for (;;) {
+    // While stems are still being separated (e.g. during playback), redraw once
+    // a second so newly separated stretches pick up the knob levels too.
+    unsigned forced = 0;
+    if (WaitForSingleObject(g_waveEvent, pending ? 1000 : INFINITE) == WAIT_TIMEOUT)
+      for (int d = 0; d < kDecks; ++d)
+        if (DeckHasLevels(d)) forced |= 1u << d;
+    pending = false;
+    for (;;) {  // until the tiles match the current levels
+      unsigned mask = forced, forced0 = forced;  // a timed refresh only needs the visible tiles
+      forced = 0;
+      for (int d = 0; d < kDecks; ++d)
+        for (int s = 0; s < kStems; ++s)
+          if (g_waveShown[d][s] != g_value[d][s]) {
+            g_waveShown[d][s] = g_value[d][s];
+            mask |= 1u << d;
+          }
+      if (!mask) break;
+      g_gateFallbacks = 0;
+      RefreshWaveforms(mask, mask == forced0);
+      pending = g_gateFallbacks > 0;
+    }
+  }
+}
+
+// The painter keeps one texture slot per tile index (std::map at widget +0x9c8)
+// and uploads a tile only when the slot's recorded size differs; -1 forces it.
+void InvalidateTextureSlots(char* node, int lo, int hi, int depth) {
+  if (depth > 64 || node[0x19]) return;
+  int key = *reinterpret_cast<int*>(node + 0x20);
+  if (key > lo) InvalidateTextureSlots(*reinterpret_cast<char**>(node), lo, hi, depth + 1);
+  if (key >= lo && key <= hi)
+    if (char* slot = *reinterpret_cast<char**>(node + 0x28))
+      InterlockedExchange(reinterpret_cast<volatile LONG*>(slot + rb::kTextureSlotWidth), -1);
+  if (key < hi) InvalidateTextureSlots(*reinterpret_cast<char**>(node + 0x10), lo, hi, depth + 1);
+}
+
+// Message thread: show the swapped tiles of a widget.
+void RepaintWidget(char* w, int lo, int hi) {
+  __try {
+    if (char* head = *reinterpret_cast<char**>(w + rb::kWidgetTextureSlots))
+      InvalidateTextureSlots(*reinterpret_cast<char**>(head + 8), lo, hi, 0);
+    char* upd = w + rb::kWidgetUpdater;
+    reinterpret_cast<VoidFn>((*reinterpret_cast<void***>(upd))[5])(upd);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
+// ---------------------------------------------------------------- watch folders
+//
+// [Import] WatchFolder1..9 in StemMixer.ini: audio files that appear in these
+// folders (subfolders included) are added to the rekordbox collection the same
+// way File > Import > Import Folder does it, so rekordbox's own duplicate check
+// and auto analysis apply. A file is imported once it is complete: its size has
+// not changed for one poll and nothing has it open for writing.
+
+using StringFromWideFn = void(__fastcall*)(void* str, const wchar_t* text);
+using ImporterFn = void*(__fastcall*)();
+using ImportPathsFn = int(__fastcall*)(void* importer, void* paths, int a, bool b, bool c);
+using SettingsFn = void*(__fastcall*)();
+using ProtectedFn = bool(__fastcall*)(void* settings);
+
+UINT g_wmImport = 0;
+std::vector<std::wstring> g_watchDirs;
+std::wstring g_importPlaylist;  // [Import] Playlist: name of the playlist new tracks go to
+DWORD g_watchIntervalMs = 5000;
+
+bool LibraryProtected() {
+  __try {
+    void* settings = reinterpret_cast<SettingsFn>(g_base + rb::kRvaAppSettings)();
+    return settings && reinterpret_cast<ProtectedFn>(g_base + rb::kRvaLibraryProtected)(settings);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return true;
+  }
+}
+
+// Runs a query on rekordbox's main database (master.db) and returns the integer
+// value of `column` in the first row, or -1. juce::var rows; message thread only.
+using DbQueryFn = int(__fastcall*)(void* db, void* sql, void* rows);
+using VarIndexFn = void*(__fastcall*)(void* var, int index);
+using VarPropFn = void*(__fastcall*)(void* var, const char* name);
+using VarToStringFn = void*(__fastcall*)(void* var, void* out);
+using StringToIntFn = int(__fastcall*)(void* str);
+using VarCountFn = int(__fastcall*)(void* var);
+
+int QueryFirstInt(void* sql, const char* column) {
+  int result = -1;
+  alignas(16) uint8_t rows[16] = {};
+  __try {
+    reinterpret_cast<VoidFn>(g_base + rb::kRvaVarInit)(rows);
+    if (reinterpret_cast<DbQueryFn>(g_base + rb::kRvaDbQuery)(reinterpret_cast<void*>(g_base + rb::kRvaMainDb), sql, rows) == 0 &&
+        reinterpret_cast<VarCountFn>(g_base + rb::kRvaVarCount)(rows) > 0) {
+      void* row = reinterpret_cast<VarIndexFn>(g_base + rb::kRvaVarIndex)(rows, 0);
+      void* value = reinterpret_cast<VarPropFn>(g_base + rb::kRvaVarProperty)(row, column);
+      void* text = nullptr;
+      reinterpret_cast<VarToStringFn>(g_base + rb::kRvaVarToString)(value, &text);
+      result = reinterpret_cast<StringToIntFn>(g_base + rb::kRvaStringToInt)(&text);
+      reinterpret_cast<VoidFn>(g_base + rb::kRvaStringDtor)(&text);
+    }
+    reinterpret_cast<VoidFn>(g_base + rb::kRvaVarDtor)(rows);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return -1;
+  }
+  return result;
+}
+
+bool MakeJuceString(void** out, const wchar_t* text);
+void FreeJuceString(void** s);
+
+// ID of the first normal (not folder, not intelligent) playlist called `name`, or -1.
+int PlaylistIdByName(const std::wstring& name) {
+  std::wstring quoted;
+  for (wchar_t c : name) quoted += c == L'\x27' ? std::wstring(L"''") : std::wstring(1, c);  // SQL-escape single quotes
+  std::wstring sql = L"select ID from djmdPlaylist where rb_local_deleted = 0 and Attribute = 0 and Name = '" + quoted + L"' order by Seq";
+  void* str = nullptr;
+  if (!MakeJuceString(&str, sql.c_str())) return -1;
+  int id = QueryFirstInt(&str, "ID");
+  FreeJuceString(&str);
+  return id > 0 ? id : -1;
+}
+
+// paths: juce::String[n] already constructed. Returns rekordbox's result, or INT_MIN on a crash.
+int CallImport(void** strings, int n, int playlistId) {
+  __try {
+    struct { void** data; int allocated; int used; } array{strings, n, n};  // juce::StringArray
+    void* importer = reinterpret_cast<ImporterFn>(g_base + rb::kRvaImporter)();
+    if (!importer) return INT_MIN;
+    return reinterpret_cast<ImportPathsFn>(g_base + rb::kRvaImportPaths)(importer, &array, playlistId, false, false);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return INT_MIN;
+  }
+}
+
+bool MakeJuceString(void** out, const wchar_t* text) {
+  __try {
+    reinterpret_cast<StringFromWideFn>(g_base + rb::kRvaStringFromWide)(out, text);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+void FreeJuceString(void** s) {
+  __try {
+    reinterpret_cast<VoidFn>(g_base + rb::kRvaStringDtor)(s);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
+// Message thread. Returns false when rekordbox refused (Library Protection on
+// or a crash in the call); the watcher then retries on its next poll.
+bool ImportFiles(const std::vector<std::wstring>& paths) {
+  if (paths.empty()) return true;
+  if (LibraryProtected()) {
+    Log("watch folder: %zu new file(s) waiting - Library Protection is on", paths.size());
+    return false;
+  }
+  int playlist = 0;  // 0 = collection only
+  if (!g_importPlaylist.empty()) {
+    playlist = PlaylistIdByName(g_importPlaylist);
+    if (playlist < 0) {
+      Log("watch folder: playlist '%ls' not found - importing into the collection only", g_importPlaylist.c_str());
+      playlist = 0;
+    }
+  }
+  std::vector<void*> strings(paths.size(), nullptr);
+  int n = 0;
+  for (const std::wstring& p : paths)
+    if (MakeJuceString(&strings[n], p.c_str())) ++n;
+  int r = CallImport(strings.data(), n, playlist);
+  for (int i = 0; i < n; ++i) FreeJuceString(&strings[i]);
+  Log("watch folder: imported %d file(s) into %s %d, rekordbox returned %d", n, playlist ? "playlist" : "collection", playlist, r);
+  for (const std::wstring& p : paths) {
+    char utf8[1024];
+    if (WideCharToMultiByte(CP_UTF8, 0, p.c_str(), -1, utf8, sizeof(utf8), nullptr, nullptr)) Log("  %s", utf8);
+  }
+  return r != INT_MIN;
+}
+
+bool IsAudioFile(const wchar_t* name) {
+  const wchar_t* dot = wcsrchr(name, L'.');
+  if (!dot) return false;
+  static const wchar_t* kExt[] = {L".mp3", L".m4a", L".aac", L".mp4", L".wav", L".aif", L".aiff", L".flac", L".alac", L".ogg"};
+  for (const wchar_t* e : kExt)
+    if (_wcsicmp(dot, e) == 0) return true;
+  return false;
+}
+
+struct SeenFile {
+  ULONGLONG size;
+  ULONGLONG stamp;  // newest of creation / last write time (copies keep the write time)
+  int stablePolls;
+  bool imported;
+  bool appeared;  // showed up while rekordbox was running (a moved file keeps old time stamps)
+};
+
+void ScanFolder(const std::wstring& dir, std::map<std::wstring, SeenFile>* out, int depth) {
+  if (depth > 16) return;
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do {
+    if (fd.cFileName[0] == L'.' && (!fd.cFileName[1] || (fd.cFileName[1] == L'.' && !fd.cFileName[2]))) continue;
+    std::wstring path = dir + L"\\" + fd.cFileName;
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+      if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) ScanFolder(path, out, depth + 1);
+      continue;
+    }
+    if (!IsAudioFile(fd.cFileName)) continue;
+    auto ft = [](const FILETIME& t) { return (ULONGLONG(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+    SeenFile f{};
+    f.size = (ULONGLONG(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+    f.stamp = std::max(ft(fd.ftCreationTime), ft(fd.ftLastWriteTime));
+    (*out)[path] = f;
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
+
+bool FileComplete(const std::wstring& path) {
+  // Fails while a copy or download still has the file open for writing.
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  CloseHandle(h);
+  return true;
+}
+
+ULONGLONG ReadLastImport() {
+  wchar_t buf[32];
+  GetPrivateProfileStringW(L"Import", L"LastImport", L"", buf, 32, g_iniPath);
+  return wcstoull(buf, nullptr, 10);
+}
+
+void SaveLastImport(ULONGLONG stamp) {
+  wchar_t buf[32];
+  swprintf(buf, 32, L"%llu", stamp);
+  WritePrivateProfileStringW(L"Import", L"LastImport", buf, g_iniPath);
+}
+
+std::mutex g_importMx;
+std::vector<std::wstring> g_importQueue;  // waiting for the message thread
+std::atomic<bool> g_importBusy{false};
+std::atomic<bool> g_importRefused{false};
+
+DWORD WINAPI WatchThread(void*) {
+  // Files newer than the last import are new; on the very first run everything
+  // in the folders counts as new (rekordbox skips tracks it already has).
+  ULONGLONG last = ReadLastImport();
+  std::map<std::wstring, SeenFile> known;
+  bool first = true;
+  for (;;) {
+    std::map<std::wstring, SeenFile> now;
+    for (const std::wstring& d : g_watchDirs) ScanFolder(d, &now, 0);
+    std::vector<std::wstring> ready;
+    ULONGLONG newest = last;
+    for (auto& [path, f] : now) {
+      auto it = known.find(path);
+      if (it != known.end()) {
+        f.imported = it->second.imported;
+        f.appeared = it->second.appeared;
+        f.stablePolls = it->second.size == f.size ? it->second.stablePolls + 1 : 0;
+      } else {
+        f.appeared = !first;
+      }
+      if (f.imported || (f.stamp <= last && !f.appeared)) continue;
+      if (f.stablePolls < 1 || f.size == 0 || !FileComplete(path)) continue;
+      ready.push_back(path);
+      newest = std::max(newest, f.stamp);
+    }
+    if (!ready.empty() && !g_importBusy) {
+      {
+        std::lock_guard<std::mutex> lk(g_importMx);
+        g_importQueue = ready;
+      }
+      g_importBusy = true;
+      g_importRefused = false;
+      PostMessageW(g_owner, g_wmImport, 0, 0);
+      for (int t = 0; g_importBusy && t < 1200; ++t) Sleep(100);  // the import runs on the message thread
+      if (g_importBusy) {
+        Log("watch folder: rekordbox did not take the import within 2 minutes");
+        g_importBusy = false;
+        g_importRefused = true;
+      }
+      if (!g_importRefused) {
+        for (const std::wstring& p : ready) now[p].imported = true;
+        last = newest;
+        SaveLastImport(last);
+      }
+    }
+    known.swap(now);
+    first = false;
+    Sleep(g_watchIntervalMs);
+  }
+}
+
+void HandleImportMessage() {
+  std::vector<std::wstring> paths;
+  {
+    std::lock_guard<std::mutex> lk(g_importMx);
+    paths.swap(g_importQueue);
+  }
+  g_importRefused = !ImportFiles(paths);
+  g_importBusy = false;
+}
+
+void StartWatchFolders() {
+  for (int i = 1; i <= 9; ++i) {
+    wchar_t key[16], dir[MAX_PATH];
+    swprintf(key, 16, L"WatchFolder%d", i);
+    GetPrivateProfileStringW(L"Import", key, L"", dir, MAX_PATH, g_iniPath);
+    size_t n = wcslen(dir);
+    while (n && (dir[n - 1] == L'\\' || dir[n - 1] == L'/' || dir[n - 1] == L' ')) dir[--n] = 0;
+    if (!n) continue;
+    DWORD attr = GetFileAttributesW(dir);
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+      Log("watch folder %ls not found - skipped", dir);
+      continue;
+    }
+    g_watchDirs.push_back(dir);
+    Log("watching %ls for new tracks", dir);
+  }
+  if (g_watchDirs.empty()) return;
+  wchar_t pl[256];
+  GetPrivateProfileStringW(L"Import", L"Playlist", L"", pl, 256, g_iniPath);
+  g_importPlaylist = pl;
+  if (!g_importPlaylist.empty()) Log("new tracks go to playlist '%ls'", pl);
+  if (!g_ownerProc) {
+    Log("watch folders disabled: main window subclass missing");
+    return;
+  }
+  g_watchIntervalMs = DWORD(std::clamp(int(GetPrivateProfileIntW(L"Import", L"IntervalSeconds", 5, g_iniPath)), 1, 3600)) * 1000u;
+  g_wmImport = RegisterWindowMessageW(L"StemMixerWatchImport");
+  CloseHandle(CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr));
+}
+
+LRESULT CALLBACK OwnerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  if (m == g_wmImport && g_wmImport) {
+    HandleImportMessage();
+    return 0;
+  }
+  if (m == g_wmWave && g_wmWave) {
+    RepaintWidget(reinterpret_cast<char*>(l), int(uint32_t(w)), int(uint32_t(uint64_t(w) >> 32)));
+    return 0;
+  }
+  return CallWindowProcW(g_ownerProc, h, m, w, l);
+}
+
+void InstallWaveRefresh() {
+  for (auto& row : g_waveShown)
+    for (int& v : row) v = rb::kIsoUnity;
+  g_wmWave = RegisterWindowMessageW(L"StemMixerWaveformRepaint");
+  g_ownerProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_owner, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&OwnerProc)));
+  if (!g_ownerProc) Log("main window subclass failed - waveform repaints may lag");
+  g_waveEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  CloseHandle(CreateThread(nullptr, 0, WaveThread, nullptr, 0, nullptr));
+}
+
+// Called every 50 ms: wakes the waveform worker when a level moved.
+void PollWaveRefresh() {
+  if (!g_waveEvent) return;
+  for (int d = 0; d < kDecks; ++d)
+    for (int s = 0; s < kStems; ++s)
+      if (g_waveShown[d][s] != g_value[d][s]) {
+        SetEvent(g_waveEvent);
+        return;
+      }
+}
+
+bool InstallMidiHook();
+void LoadMidiIni();
+
+bool InstallHooks() {
+  if (memcmp(reinterpret_cast<void*>(g_base + rb::kRvaSetPartIso), rb::kSetPartIsoBytes, sizeof(rb::kSetPartIsoBytes)) != 0) {
+    Log("unexpected code at setPartIsoValue - not rekordbox 7.2.14? StemMixer disabled");
+    return false;
+  }
+  if (!InlineHook(g_base + rb::kRvaCreateDeckPlayer, rb::kCreateDeckPlayerPrologue, sizeof(rb::kCreateDeckPlayerPrologue),
+                  reinterpret_cast<void*>(&HookCreateDeckPlayer), reinterpret_cast<void**>(&g_origCreate))) {
+    Log("deck player factory hook failed - StemMixer disabled");
+    return false;
+  }
+  if (!PatchVtableSlot(rb::kSlotSetPartIso, reinterpret_cast<void*>(&HookSetIso), reinterpret_cast<void**>(&g_origSetIso), rb::kRvaSetPartIso)) {
+    Log("vtable hook (iso) failed; using direct calls without mirroring");
+    g_origSetIso = reinterpret_cast<SetPartIsoFn>(g_base + rb::kRvaSetPartIso);
+  }
+  if (!PatchVtableSlot(rb::kSlotSetPartMute, reinterpret_cast<void*>(&HookSetMute), reinterpret_cast<void**>(&g_origSetMute), rb::kRvaSetPartMute))
+    Log("vtable hook (mute) failed");
+  g_gainTable = reinterpret_cast<const float*>(g_base + rb::kRvaIsoGainTable);
+  if (!InstallLayoutPatch()) Log("mixer layout patch failed - stem knobs disabled");
+  if (!InstallWaveformPatch()) Log("waveform patch failed - STEM waveform ignores the stem knobs");
+  LoadMidiIni();
+  if (!InstallMidiHook()) Log("midiInOpen hook failed - MIDI pad + jog control disabled");
+  return true;
+}
+
+// ---------------------------------------------------------------- UI
+
+constexpr int kColW = 54, kSliderH = 190, kDeckGap = 18, kMargin = 14;
+HBRUSH g_bg, g_panel;
+HFONT g_font, g_fontBold, g_fontTiny;
+const COLORREF kText = RGB(220, 220, 220), kBg = RGB(24, 24, 26), kStemColor[kStems] = {
+    RGB(0x4f, 0xc3, 0xf7), RGB(0xb3, 0x9d, 0xdb), RGB(0xff, 0xb7, 0x4d), RGB(0x81, 0xc7, 0x84)};
+
+void FormatValue(int pos, wchar_t* buf, size_t n) {
+  float g = g_gainTable ? g_gainTable[pos] : pos / 128.0f;
+  if (g <= 0.0001f)
+    swprintf(buf, n, L"-inf");
+  else
+    swprintf(buf, n, L"%+.1f dB", 20.0 * std::log10(g));
+}
+
+void SyncControl(int d, int s) {
+  if (g_strip[d]) InvalidateRect(g_strip[d], nullptr, FALSE);
+  SendMessageW(g_slider[d][s], TBM_SETPOS, TRUE, rb::kIsoSteps - g_value[d][s]);
+  wchar_t buf[32];
+  FormatValue(g_value[d][s], buf, 32);
+  SetWindowTextW(g_label[d][s], buf);
+}
+
+void LoadIni() {
+  for (int s = 0; s < kStems; ++s) g_partId[s] = GetPrivateProfileIntW(L"Parts", kStemNames[s], g_partId[s], g_iniPath);
+  for (int d = 0; d < kDecks; ++d)
+    for (int s = 0; s < kStems; ++s) g_value[d][s] = rb::kIsoUnity;
+}
+
+constexpr int kDeckW = kStems * kColW;
+constexpr int kPanelH = kMargin + 22 + 6 + 22 + 4 + kSliderH + 4 + 18 + 6 + 24 + 8 + 18 + kMargin;
+constexpr DWORD kPanelStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+
+// Shows the first n deck columns and sizes the panel to fit them.
+void SetShownDecks(int n) {
+  if (n == g_shownDecks) return;
+  g_shownDecks = n;
+  for (int d = 0; d < kDecks; ++d)
+    for (HWND c : g_deckCtl[d]) ShowWindow(c, d < n ? SW_SHOWNA : SW_HIDE);
+  RECT rc{0, 0, kMargin * 2 + n * kDeckW + (n - 1) * kDeckGap, kPanelH};
+  AdjustWindowRectEx(&rc, kPanelStyle, FALSE, WS_EX_TOOLWINDOW);
+  SetWindowPos(g_wnd, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  if (g_midiStatus)
+    SetWindowPos(g_midiStatus, nullptr, 0, 0, n * kDeckW + (n - 1) * kDeckGap, 18, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  Log("layout has %d decks", n);
+}
+
+void RefreshDeckCount() {
+  int n = ReadDeckCount();
+  SetShownDecks(n ? n : kDecks);
+}
+
+// ---------------------------------------------------------------- in-mixer stem knobs
+//
+// In the 2-deck layout the mixer is widened (see InstallLayoutPatch), leaving a
+// free column outside each channel's TRIM/HIGH/MID/LOW knob column. A
+// borderless window sits in that column and draws one knob per stem, in the
+// same rows and style as rekordbox's EQ knobs.
+//
+// Each channel's MixerControlComp owns the (hidden) PartIsoControlComp<deck>,
+// which tells which deck the channel belongs to.
+
+struct CompRect { int x, y, w, h; };  // screen pixels
+int g_knobTop[kDecks];  // logical y of the TRIM knob row inside each column
+
+bool SafePrefixIndex(const char* p, const char* prefix, int* idx) {
+  __try {
+    size_t n = strlen(prefix);
+    if (!p || strncmp(p, prefix, n) != 0 || p[n] < '0' || p[n] > '9' || p[n + 1]) return false;
+    *idx = p[n] - '0';
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+struct JuceComp {
+  char* ptr;
+  const char* name;
+  int x, y, w, h;  // absolute, logical
+  bool visible;
+};
+
+bool ReadComp(char* comp, int ox, int oy, JuceComp* out) {
+  uint32_t flags = 0;
+  int b[4];
+  if (!comp || !SafeRead(comp + juce_layout::kFlags, &flags) || !SafeRead(comp + juce_layout::kBounds, &b)) return false;
+  out->ptr = comp;
+  out->name = nullptr;
+  SafeRead(comp + juce_layout::kName, &out->name);
+  out->x = ox + b[0];
+  out->y = oy + b[1];
+  out->w = b[2];
+  out->h = b[3];
+  out->visible = (flags & juce_layout::kVisibleBit) != 0;
+  return true;
+}
+
+int Children(char* comp, char** out, int max) {
+  char** kids = nullptr;
+  int n = 0;
+  if (!SafeRead(comp + juce_layout::kChildren, &kids) || !SafeRead(comp + juce_layout::kChildCount, &n) || !kids || n <= 0 || n > 2000)
+    return 0;
+  int k = 0;
+  for (int i = 0; i < n && k < max; ++i)
+    if (SafeRead(kids + i, &out[k])) ++k;
+  return k;
+}
+
+// Walks the visible tree; for every channel records the free column next to
+// its knob column (left of it for channels left of the mixer centre).
+void FindMixerSlots(const JuceComp& c, const JuceComp* parent, int depth, CompRect* logical) {
+  if (depth > 40 || !c.visible) return;
+  std::vector<char*> kids(512);
+  kids.resize(Children(c.ptr, kids.data(), int(kids.size())));
+  std::vector<JuceComp> k(kids.size());
+  int m = 0;
+  for (char* kid : kids)
+    if (ReadComp(kid, c.x, c.y, &k[m])) ++m;
+  for (int i = 0; i < m; ++i) {
+    int d = -1;
+    if (!SafePrefixIndex(k[i].name, rb::kPartIsoCompPrefix, &d) || d < 0 || d >= kDecks || !parent) continue;
+    // c = this channel's MixerControlComp, parent = MixerControlPanel. The column
+    // spans the mixer box's full height so both read as one panel.
+    int box[4];
+    if (!SafeRead(parent->ptr + rb::kMixerBoxRect, &box) || box[2] <= 0) return;
+    int bx = parent->x + box[0], by = parent->y + box[1];
+    bool left = c.x + c.w / 2 < bx + box[2] / 2;
+    logical[d] = {left ? bx - rb::kStemColumnW : bx + box[2], by, rb::kStemColumnW, box[3]};
+    g_knobTop[d] = c.y - by;
+    return;
+  }
+  for (int i = 0; i < m; ++i) FindMixerSlots(k[i], &c, depth + 1, logical);
+}
+
+double g_uiScale = 1.0;
+bool g_layoutWide = false;  // current layout has the stem columns
+
+// rect[d].w == 0 when deck d has no visible mixer channel.
+void FindStripRects(CompRect rect[kDecks]) {
+  for (int d = 0; d < kDecks; ++d) rect[d] = {};
+  if (!g_layoutWide || !g_owner || IsIconic(g_owner) || !IsWindowVisible(g_owner)) return;
+  auto peer = reinterpret_cast<char*>(GetWindowLongPtrW(g_owner, juce_layout::kPeerFromHwnd));
+  char* topPtr = nullptr;
+  JuceComp top;
+  if (!peer || !SafeRead(peer + juce_layout::kPeerComponent, &topPtr) || !ReadComp(topPtr, 0, 0, &top) || top.w <= 0) return;
+  top.x = top.y = 0;  // work in coordinates relative to the top-level component
+  CompRect logical[kDecks] = {};
+  FindMixerSlots(top, nullptr, 0, logical);
+  // Component coordinates are logical; map them onto the window's client area.
+  RECT cr;
+  GetClientRect(g_owner, &cr);
+  POINT org{0, 0};
+  ClientToScreen(g_owner, &org);
+  g_uiScale = double(cr.right) / top.w;
+  for (int d = 0; d < kDecks; ++d)
+    if (logical[d].w > 0)
+      rect[d] = {org.x + int(std::lround(logical[d].x * g_uiScale)), org.y + int(std::lround(logical[d].y * g_uiScale)),
+                 int(std::lround(logical[d].w * g_uiScale)), int(std::lround(logical[d].h * g_uiScale))};
+}
+
+void UpdateStrips() {
+  bool four = FourStemsEnabled();
+  bool redraw = four != g_fourStems;
+  g_fourStems = four;
+  int layout = 0;
+  g_layoutWide = ReadSettingInt(rb::kDjLayoutKey, &layout) && layout == 0x12;
+  CompRect r[kDecks];
+  FindStripRects(r);
+  for (int d = 0; d < kDecks; ++d) {
+    HWND h = g_strip[d];
+    if (!h) continue;
+    if (r[d].w <= 0) {
+      if (IsWindowVisible(h)) ShowWindow(h, SW_HIDE);
+      continue;
+    }
+    RECT cur;
+    GetWindowRect(h, &cur);
+    if (cur.left != r[d].x || cur.top != r[d].y || cur.right - cur.left != r[d].w || cur.bottom - cur.top != r[d].h || !IsWindowVisible(h)) {
+      SetWindowPos(h, nullptr, r[d].x, r[d].y, r[d].w, r[d].h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+      redraw = true;
+    }
+    if (redraw) InvalidateRect(h, nullptr, FALSE);
+  }
+}
+
+// Stems top to bottom. 4 stems use the TRIM..LOW rows, 3 stems the HIGH..LOW rows.
+int StripStems(int* out) {
+  int n = 0;
+  for (int s = 0; s < kStems; ++s)
+    if (g_fourStems || s != 2) out[n++] = s;
+  return n;
+}
+
+// Knob centre (client pixels) of row i out of n.
+POINT KnobCenter(HWND h, int i, int n) {
+  RECT rc;
+  GetClientRect(h, &rc);
+  int d = int(GetWindowLongPtrW(h, GWLP_USERDATA));
+  double s = g_uiScale;
+  int row = i + (4 - n);
+  return {rc.right / 2, int(std::lround((g_knobTop[d] + row * rb::kKnobPitch + rb::kKnobSize / 2.0) * s))};
+}
+
+int StripStemAt(HWND h, int y) {
+  int cols[kStems];
+  int n = StripStems(cols);
+  int best = cols[0], bestDist = INT_MAX;
+  for (int i = 0; i < n; ++i) {
+    int dist = std::abs(KnobCenter(h, i, n).y - y);
+    if (dist < bestDist) { bestDist = dist; best = cols[i]; }
+  }
+  return best;
+}
+
+void SetStemValue(int d, int s, int v) {
+  if (v == g_value[d][s]) return;
+  g_value[d][s] = v;
+  ApplyStem(d, s);
+  if (g_wnd) PostMessageW(g_wnd, WM_APP_SYNC, d, s);
+  InvalidateRect(g_strip[d], nullptr, FALSE);
+}
+
+int g_dragStem = -1, g_dragStartY = 0, g_dragStartValue = 0;
+
+void PaintStrip(HWND h, int d) {
+  using namespace Gdiplus;
+  PAINTSTRUCT ps;
+  HDC wdc = BeginPaint(h, &ps);
+  RECT rc;
+  GetClientRect(h, &rc);
+  HDC dc = CreateCompatibleDC(wdc);
+  HBITMAP bmp = CreateCompatibleBitmap(wdc, rc.right, rc.bottom);
+  HGDIOBJ oldBmp = SelectObject(dc, bmp);
+  {
+    Graphics g(dc);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+    g.Clear(Color(255, 30, 30, 30));  // rekordbox mixer background
+
+    double s = g_uiScale;
+    float radius = float(9.5 * s);
+    Pen ring(Color(255, 62, 62, 62), float(2.2 * s));
+    Pen valuePen(Color(255, 30, 136, 229), float(2.2 * s));
+    SolidBrush pointer(Color(255, 235, 235, 235));
+    SolidBrush pointerOff(Color(255, 110, 110, 110));
+
+    int cols[kStems];
+    int n = StripStems(cols);
+    for (int i = 0; i < n; ++i) {
+      int st = cols[i];
+      POINT c = KnobCenter(h, i, n);
+      int v = g_value[d][st];
+      bool kill = v == 0;
+      RectF box(c.x - radius, c.y - radius, 2 * radius, 2 * radius);
+      // 300 degree arc open at the bottom; GDI+ angles are clockwise from 3 o'clock
+      g.DrawArc(&ring, box, 120.0f, 300.0f);
+      float angle = -150.0f + 300.0f * v / rb::kIsoSteps;  // 0 = straight up
+      float unity = -150.0f + 300.0f * rb::kIsoUnity / rb::kIsoSteps;
+      if (std::abs(angle - unity) > 0.5f) g.DrawArc(&valuePen, box, 270.0f + std::min(angle, unity), std::abs(angle - unity));
+      // pointer: small bar at the rim
+      GraphicsState state = g.Save();
+      g.TranslateTransform(float(c.x), float(c.y));
+      g.RotateTransform(angle);
+      g.FillRectangle(kill ? &pointerOff : &pointer, RectF(float(-1.1 * s), -radius - float(1.5 * s), float(2.2 * s), float(6.5 * s)));
+      g.Restore(state);
+    }
+  }
+  // Labels: rekordbox's TRIM/HIGH/MID/LOW use juce::Font("Arial", 10.0f, bold). JUCE
+  // height = ascent + descent (1.117 em for Arial) and JUCE fills the unhinted glyph
+  // outlines, which looks heavier than hinted text - so draw the outline as a path.
+  {
+    using namespace Gdiplus;
+    Graphics g(dc);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    double sc = g_uiScale;
+    FontFamily family(L"Arial");
+    StringFormat center(StringFormatFlagsNoWrap | StringFormatFlagsNoClip);
+    center.SetAlignment(StringAlignmentCenter);
+    center.SetLineAlignment(StringAlignmentCenter);
+    int cols[kStems];
+    int n = StripStems(cols);
+    for (int i = 0; i < n; ++i) {
+      int st = cols[i];
+      POINT c = KnobCenter(h, i, n);
+      Color col = g_value[d][st] == 0 ? Color(255, 110, 110, 110) : Color(255, 255, 255, 255);
+      SolidBrush fill(col);
+      GraphicsPath path;
+      RectF lr(-6.0f, float(c.y + 8 * sc), float(rc.right + 12), float(10 * sc));  // knob top + 20, 10 high
+      path.AddString(kStemNames[st], -1, &family, FontStyleBold, float(10.0 / 1.117 * sc), lr, &center);
+      g.FillPath(&fill, &path);
+    }
+  }
+  BitBlt(wdc, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
+  SelectObject(dc, oldBmp);
+  DeleteObject(bmp);
+  DeleteDC(dc);
+  EndPaint(h, &ps);
+}
+
+LRESULT CALLBACK StripProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  int d = int(GetWindowLongPtrW(h, GWLP_USERDATA));
+  switch (m) {
+    case WM_MOUSEACTIVATE:
+      return MA_NOACTIVATE;
+    case WM_LBUTTONDOWN:  // drag up/down like rekordbox knobs
+      g_dragStem = StripStemAt(h, GET_Y_LPARAM(l));
+      g_dragStartY = GET_Y_LPARAM(l);
+      g_dragStartValue = g_value[d][g_dragStem];
+      SetCapture(h);
+      return 0;
+    case WM_MOUSEMOVE:
+      if (g_dragStem >= 0 && GetCapture() == h) {
+        int dy = g_dragStartY - GET_Y_LPARAM(l);
+        SetStemValue(d, g_dragStem, std::clamp(g_dragStartValue + int(dy * rb::kIsoSteps / (150 * g_uiScale)), 0, rb::kIsoSteps));
+      }
+      return 0;
+    case WM_LBUTTONUP:
+      ReleaseCapture();
+      g_dragStem = -1;
+      return 0;
+    case WM_CAPTURECHANGED:
+      g_dragStem = -1;
+      return 0;
+    case WM_LBUTTONDBLCLK:  // back to 0 dB
+      SetStemValue(d, StripStemAt(h, GET_Y_LPARAM(l)), rb::kIsoUnity);
+      return 0;
+    case WM_RBUTTONDOWN: {  // kill toggle
+      int s = StripStemAt(h, GET_Y_LPARAM(l));
+      SetStemValue(d, s, g_value[d][s] == 0 ? rb::kIsoUnity : 0);
+      return 0;
+    }
+    case WM_MOUSEWHEEL: {
+      POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+      ScreenToClient(h, &p);
+      int s = StripStemAt(h, p.y);
+      int step = GET_WHEEL_DELTA_WPARAM(w) > 0 ? 8 : -8;
+      SetStemValue(d, s, std::clamp(g_value[d][s] + step, 0, rb::kIsoSteps));
+      return 0;
+    }
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_PAINT:
+      PaintStrip(h, d);
+      return 0;
+    case WM_TIMER:
+      UpdateStrips();
+      PollWaveRefresh();
+      return 0;
+  }
+  return DefWindowProcW(h, m, w, l);
+}
+
+void CreateStrips() {
+  ULONG_PTR token;
+  Gdiplus::GdiplusStartupInput in;
+  Gdiplus::GdiplusStartup(&token, &in, nullptr);
+  WNDCLASSW wc{};
+  wc.style = CS_DBLCLKS;
+  wc.lpfnWndProc = StripProc;
+  wc.hInstance = g_self;
+  wc.hCursor = LoadCursor(nullptr, IDC_HAND);
+  wc.lpszClassName = L"StemMixerStrip";
+  RegisterClassW(&wc);
+  for (int d = 0; d < kDecks; ++d) {
+    g_strip[d] = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, g_owner, nullptr, g_self,
+                                 nullptr);
+    SetWindowLongPtrW(g_strip[d], GWLP_USERDATA, d);
+  }
+  SetTimer(g_strip[0], 2, 50, nullptr);
+}
+
+// ---------------------------------------------------------------- MIDI: modifier + jog
+//
+// rekordbox (JUCE Win32MidiService) opens controllers with midiInOpen and a
+// callback. The import is redirected so every incoming short message passes
+// through HandleMidi first. While a learned modifier (e.g. a PAD FX pad) is
+// held, the deck's jog wheel changes that modifier's stem level and the jog
+// messages are swallowed, so rekordbox does not scratch.
+//
+// The modifier keeps its own rekordbox function (e.g. a stem mute toggle mapped
+// in rekordbox's MIDI settings) on a short press: its press is held back and
+// replayed on release, unless the jog was turned meanwhile - then the press and
+// the release are both swallowed.
+//
+// StemMixer.ini, [Midi]:
+//   Deck1.VOCAL=97 00         modifier: status byte + data1, hex (Note On ch 8, note 0)
+//   Deck1.Jog=B0 21 B0 22 90 36   every message the jog sends (turns and touch)
+//   JogSensitivity=0.4        stem steps (of 255) per jog tick; fractions allowed
+//   JogEncoding=64            64 = centre 0x40 (Pioneer), 2 = two's complement
+//   Device=DDJ-FLX4           only this controller (name substring); empty = all
+//   ModifierTap=1             1 = a press without jog movement reaches rekordbox
+//                             on release; 0 = modifiers never reach rekordbox
+
+struct MidiKey {
+  uint8_t status = 0, data1 = 0;  // note on/off -> 0x9n, CC -> 0xBn
+  bool operator==(const MidiKey& o) const { return status == o.status && data1 == o.data1; }
+};
+
+struct MidiCtx {
+  DWORD_PTR callback, instance;
+};
+
+struct HeldMod {
+  bool down = false, usedJog = false;
+  DWORD pressMsg = 0;
+  DWORD_PTR pressTime = 0;
+  HMIDIIN port = nullptr;
+  MidiCtx* ctx = nullptr;
+};
+
+struct DeckMidi {
+  bool hasMod[kStems] = {};
+  MidiKey mod[kStems];
+  std::vector<MidiKey> jog;
+};
+
+std::mutex g_midiMx;
+DeckMidi g_midi[kDecks];
+HeldMod g_held[kDecks][kStems];
+double g_jogSens = 0.1;  // stem steps per jog tick (fractions accumulate)
+double g_jogRemainder[kDecks][kStems];
+// jog statistics while a modifier is held, logged on release (for tuning JogSensitivity)
+int g_jogMsgs[kDecks][128], g_jogSum[kDecks][128];
+
+void LogJogStats(int d, int s) {
+  for (int c = 0; c < 128; ++c)
+    if (g_jogMsgs[d][c]) Log("deck %d%s: jog data1 %02X sent %d messages, total delta %d", d + 1, "", c, g_jogMsgs[d][c], g_jogSum[d][c]);
+  memset(g_jogMsgs[d], 0, sizeof(g_jogMsgs[d]));
+  memset(g_jogSum[d], 0, sizeof(g_jogSum[d]));
+  (void)s;
+}
+int g_jogEncoding = 64;
+bool g_modifierTap = true;
+wchar_t g_midiDevice[64] = L"DDJ-FLX4";  // MIDI input name (substring); empty = every controller
+
+// learn wizard: steps 0..kStems-1 = modifiers, kStems = jog
+int g_learnDeck = -1, g_learnStep = 0;
+DWORD g_learnJogUntil = 0;
+constexpr UINT WM_APP_LEARN = WM_APP + 2;
+constexpr DWORD kJogLearnMs = 1500;
+
+using MidiInOpenFn = MMRESULT(WINAPI*)(LPHMIDIIN, UINT, DWORD_PTR, DWORD_PTR, DWORD);
+MidiInOpenFn g_origMidiInOpen = nullptr;
+
+// Normalizes a short message; returns false for messages we never look at.
+bool MidiKeyOf(DWORD msg, MidiKey* key, bool* pressed, int* value) {
+  uint8_t st = msg & 0xff, d1 = (msg >> 8) & 0x7f, d2 = (msg >> 16) & 0x7f;
+  uint8_t type = st & 0xf0, ch = st & 0x0f;
+  if (type == 0x80 || type == 0x90) {
+    *key = {uint8_t(0x90 | ch), d1};
+    *pressed = type == 0x90 && d2 > 0;
+  } else if (type == 0xb0) {
+    *key = {uint8_t(0xb0 | ch), d1};
+    *pressed = d2 > 0;
+  } else {
+    return false;
+  }
+  *value = d2;
+  return true;
+}
+
+int JogDelta(int v) {
+  if (g_jogEncoding == 2) return v < 64 ? v : v - 128;
+  return v - 64;
+}
+
+std::wstring KeyText(const MidiKey& k) {
+  wchar_t b[8];
+  swprintf(b, 8, L"%02X %02X", k.status, k.data1);
+  return b;
+}
+
+void SaveDeckMidi(int d) {
+  wchar_t name[32];
+  for (int s = 0; s < kStems; ++s) {
+    swprintf(name, 32, L"Deck%d.%s", d + 1, kStemNames[s]);
+    WritePrivateProfileStringW(L"Midi", name, g_midi[d].hasMod[s] ? KeyText(g_midi[d].mod[s]).c_str() : nullptr, g_iniPath);
+  }
+  std::wstring jog;
+  for (const MidiKey& k : g_midi[d].jog) jog += (jog.empty() ? L"" : L" ") + KeyText(k);
+  swprintf(name, 32, L"Deck%d.Jog", d + 1);
+  WritePrivateProfileStringW(L"Midi", name, jog.empty() ? nullptr : jog.c_str(), g_iniPath);
+}
+
+std::vector<MidiKey> ParseKeys(const wchar_t* text) {
+  std::vector<MidiKey> out;
+  unsigned a, b;
+  int used;
+  while (swscanf(text, L" %x %x%n", &a, &b, &used) == 2) {
+    out.push_back({uint8_t(a), uint8_t(b)});
+    text += used;
+  }
+  return out;
+}
+
+void LoadMidiIni() {
+  wchar_t buf[256], name[32];
+  for (int d = 0; d < kDecks; ++d) {
+    for (int s = 0; s < kStems; ++s) {
+      swprintf(name, 32, L"Deck%d.%s", d + 1, kStemNames[s]);
+      GetPrivateProfileStringW(L"Midi", name, L"", buf, 256, g_iniPath);
+      auto keys = ParseKeys(buf);
+      g_midi[d].hasMod[s] = !keys.empty();
+      if (!keys.empty()) g_midi[d].mod[s] = keys[0];
+    }
+    swprintf(name, 32, L"Deck%d.Jog", d + 1);
+    GetPrivateProfileStringW(L"Midi", name, L"", buf, 256, g_iniPath);
+    g_midi[d].jog = ParseKeys(buf);
+  }
+  wchar_t sens[32];
+  GetPrivateProfileStringW(L"Midi", L"JogSensitivity", L"0.1", sens, 32, g_iniPath);
+  g_jogSens = std::clamp(_wtof(sens), 0.01, 50.0);
+  g_jogEncoding = GetPrivateProfileIntW(L"Midi", L"JogEncoding", 64, g_iniPath);
+  g_modifierTap = GetPrivateProfileIntW(L"Midi", L"ModifierTap", 1, g_iniPath) != 0;
+  GetPrivateProfileStringW(L"Midi", L"Device", L"DDJ-FLX4", g_midiDevice, 64, g_iniPath);
+}
+
+void StartLearn(int d) {
+  std::lock_guard<std::mutex> lk(g_midiMx);
+  g_learnDeck = d;
+  g_learnStep = 0;
+  g_learnJogUntil = 0;
+  g_midi[d] = DeckMidi{};
+  Log("MIDI learn started for deck %d", d + 1);
+  if (g_wnd) PostMessageW(g_wnd, WM_APP_LEARN, 0, 0);
+}
+
+// Called from the panel timer: finishes the jog step once the wheel stopped.
+void PollLearn() {
+  int done = -1;
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    if (g_learnDeck >= 0 && g_learnStep == kStems && g_learnJogUntil && GetTickCount() > g_learnJogUntil) {
+      done = g_learnDeck;
+      g_learnDeck = -1;
+    }
+  }
+  if (done >= 0) {
+    SaveDeckMidi(done);
+    Log("MIDI learn finished for deck %d (%zu jog messages)", done + 1, g_midi[done].jog.size());
+    if (g_wnd) PostMessageW(g_wnd, WM_APP_LEARN, 0, 0);
+  }
+}
+
+std::wstring LearnStatus() {
+  std::lock_guard<std::mutex> lk(g_midiMx);
+  wchar_t b[160];
+  if (g_learnDeck < 0) {
+    int n = 0;
+    for (const DeckMidi& m : g_midi) n += !m.jog.empty();
+    swprintf(b, 160, n ? L"MIDI: tap a learned pad = its rekordbox function; hold it + turn the jog = stem level." : L"MIDI: press LEARN under a deck to set up pad + jog control.");
+  } else if (g_learnStep < kStems) {
+    swprintf(b, 160, L"Deck %d: press the controller button for %s ...", g_learnDeck + 1, kStemNames[g_learnStep]);
+  } else {
+    swprintf(b, 160, L"Deck %d: now turn the jog wheel ...", g_learnDeck + 1);
+  }
+  return b;
+}
+
+void Forward(MidiCtx* ctx, HMIDIIN h, DWORD msg, DWORD_PTR time) {
+  reinterpret_cast<MIDICALLBACK*>(ctx->callback)(reinterpret_cast<HDRVR>(h), MIM_DATA, ctx->instance, msg, time);
+}
+
+// Returns true when the message must not reach rekordbox.
+bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
+  MidiKey key;
+  bool pressed;
+  int value;
+  if (!MidiKeyOf(msg, &key, &pressed, &value)) return false;
+
+  int adjDeck = -1, delta = 0;
+  bool held[kStems] = {};
+  HeldMod replay;
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    if (g_learnDeck >= 0) {  // learning: record and keep the message away from rekordbox
+      DeckMidi& m = g_midi[g_learnDeck];
+      if (g_learnStep < kStems) {
+        bool known = false;
+        for (int s = 0; s < g_learnStep; ++s) known |= m.mod[s] == key;
+        if (pressed && !known) {
+          m.mod[g_learnStep] = key;
+          m.hasMod[g_learnStep] = true;
+          ++g_learnStep;
+          if (g_wnd) PostMessageW(g_wnd, WM_APP_LEARN, 0, 0);
+        }
+      } else {
+        bool isMod = false;
+        for (int s = 0; s < kStems; ++s) isMod |= m.mod[s] == key;
+        if (!isMod) {
+          if (std::find(m.jog.begin(), m.jog.end(), key) == m.jog.end()) m.jog.push_back(key);
+          g_learnJogUntil = GetTickCount() + kJogLearnMs;
+        }
+      }
+      return true;
+    }
+    for (int d = 0; d < kDecks; ++d)
+      for (int s = 0; s < kStems; ++s) {
+        if (!g_midi[d].hasMod[s] || !(g_midi[d].mod[s] == key)) continue;
+        HeldMod& hm = g_held[d][s];
+        if (pressed) {  // hold the press back until we know it was a tap
+          if (!hm.down) hm = {true, false, msg, time, port, ctx};
+          return true;
+        }
+        if (!hm.down) return !g_modifierTap;
+        hm.down = false;
+        LogJogStats(d, s);
+        if (hm.usedJog || !g_modifierTap) return true;
+        replay = hm;  // tap: give rekordbox the press now, the release follows
+        goto out;
+      }
+    for (int d = 0; d < kDecks && adjDeck < 0; ++d) {
+      if (std::find(g_midi[d].jog.begin(), g_midi[d].jog.end(), key) == g_midi[d].jog.end()) continue;
+      bool any = false;
+      for (int s = 0; s < kStems; ++s) any |= held[s] = g_held[d][s].down;
+      if (!any) return false;  // no modifier: normal jog
+      for (int s = 0; s < kStems; ++s)
+        if (held[s]) g_held[d][s].usedJog = true;
+      adjDeck = d;
+      delta = (key.status & 0xf0) == 0xb0 ? JogDelta(value) : 0;  // touch notes are only swallowed
+      ++g_jogMsgs[d][key.data1];
+      g_jogSum[d][key.data1] += delta;
+    }
+  }
+out:
+  if (replay.ctx) {
+    Forward(replay.ctx, replay.port, replay.pressMsg, replay.pressTime);
+    return false;
+  }
+  if (adjDeck < 0) return false;
+  for (int s = 0; s < kStems; ++s)
+    if (held[s] && delta) {
+      double& rem = g_jogRemainder[adjDeck][s];
+      rem += delta * g_jogSens;
+      int step = int(rem);  // whole steps now, keep the fraction for the next tick
+      rem -= step;
+      if (step) SetStemValue(adjDeck, s, std::clamp(g_value[adjDeck][s] + step, 0, rb::kIsoSteps));
+    }
+  return true;
+}
+
+void CALLBACK MidiInProcHook(HMIDIIN h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2) {
+  auto ctx = reinterpret_cast<MidiCtx*>(inst);
+  if (msg == MIM_DATA && HandleMidi(ctx, h, DWORD(p1), p2)) return;
+  reinterpret_cast<MIDICALLBACK*>(ctx->callback)(reinterpret_cast<HDRVR>(h), msg, ctx->instance, p1, p2);
+}
+
+MMRESULT WINAPI HookMidiInOpen(LPHMIDIIN ph, UINT dev, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
+  MIDIINCAPSW caps{};
+  midiInGetDevCapsW(dev, &caps, sizeof(caps));
+  // only the configured controller goes through StemMixer; other ports stay untouched
+  bool ours = (flags & CALLBACK_TYPEMASK) == CALLBACK_FUNCTION && cb && (!g_midiDevice[0] || wcsstr(caps.szPname, g_midiDevice));
+  if (!ours) {
+    Log("MIDI input opened: #%u '%ls' (not handled)", dev, caps.szPname);
+    return g_origMidiInOpen(ph, dev, cb, inst, flags);
+  }
+  auto ctx = new MidiCtx{cb, inst};  // lives as long as the process; ports are reopened rarely
+  MMRESULT r = g_origMidiInOpen(ph, dev, reinterpret_cast<DWORD_PTR>(&MidiInProcHook), reinterpret_cast<DWORD_PTR>(ctx), flags);
+  Log("MIDI input opened: #%u '%ls' -> %u (pad + jog control active)", dev, caps.szPname, r);
+  return r;
+}
+
+bool InstallMidiHook() {
+  auto slot = reinterpret_cast<void**>(g_base + rb::kRvaIatMidiInOpen);
+  void* real = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"winmm.dll"), "midiInOpen"));
+  if (!real || *slot != real) return false;
+  DWORD old;
+  if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old)) return false;
+  g_origMidiInOpen = reinterpret_cast<MidiInOpenFn>(*slot);
+  *slot = reinterpret_cast<void*>(&HookMidiInOpen);
+  VirtualProtect(slot, sizeof(*slot), old, &old);
+  return true;
+}
+
+LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  switch (m) {
+    case WM_VSCROLL: {
+      HWND c = reinterpret_cast<HWND>(l);
+      for (int d = 0; d < kDecks; ++d)
+        for (int s = 0; s < kStems; ++s)
+          if (g_slider[d][s] == c) {
+            int pos = rb::kIsoSteps - int(SendMessageW(c, TBM_GETPOS, 0, 0));
+            if (pos != g_value[d][s]) {
+              g_value[d][s] = pos;
+              ApplyStem(d, s);
+            }
+            wchar_t buf[32];
+            FormatValue(pos, buf, 32);
+            SetWindowTextW(g_label[d][s], buf);
+          }
+      return 0;
+    }
+    case WM_COMMAND: {
+      int id = LOWORD(w);
+      if (id >= 1000 && id < 1000 + kDecks) {  // reset deck
+        int d = id - 1000;
+        for (int s = 0; s < kStems; ++s) {
+          g_value[d][s] = rb::kIsoUnity;
+          SyncControl(d, s);
+        }
+        ApplyDeck(d);
+      } else if (id >= 3000 && id < 3000 + kDecks) {  // MIDI learn for a deck
+        StartLearn(id - 3000);
+        for (int d = 0; d < kDecks; ++d) InvalidateRect(GetDlgItem(h, 3000 + d), nullptr, FALSE);
+      } else if (id >= 2000 && id < 2000 + kDecks * kStems) {  // stem name: toggle kill
+        int d = (id - 2000) / kStems, s = (id - 2000) % kStems;
+        g_value[d][s] = g_value[d][s] == 0 ? rb::kIsoUnity : 0;
+        SyncControl(d, s);
+        ApplyStem(d, s);
+      }
+      return 0;
+    }
+    case WM_APP_SYNC:
+      SyncControl(int(w), int(l));
+      return 0;
+    case WM_APP_LEARN:
+      SetWindowTextW(g_midiStatus, LearnStatus().c_str());
+      for (int d = 0; d < kDecks; ++d) InvalidateRect(GetDlgItem(h, 3000 + d), nullptr, FALSE);
+      return 0;
+    case WM_TIMER:
+      PollTrackChanges();
+      RefreshDeckCount();
+      PollLearn();
+      if (++g_timerTicks % 4 == 0) ReapplyLevels();  // about once a second
+      return 0;
+    case WM_HOTKEY:
+      ShowWindow(h, IsWindowVisible(h) ? SW_HIDE : SW_SHOWNOACTIVATE);
+      return 0;
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN: {
+      HDC dc = reinterpret_cast<HDC>(w);
+      SetBkColor(dc, kBg);
+      SetTextColor(dc, kText);
+      return reinterpret_cast<LRESULT>(g_bg);
+    }
+    case WM_DRAWITEM: {
+      auto di = reinterpret_cast<DRAWITEMSTRUCT*>(l);
+      int id = int(di->CtlID);
+      COLORREF col = RGB(70, 70, 76);
+      bool kill = false;
+      if (id >= 2000 && id < 2000 + kDecks * kStems) {
+        int d = (id - 2000) / kStems, s = (id - 2000) % kStems;
+        kill = g_value[d][s] == 0;
+        col = kill ? RGB(60, 60, 60) : kStemColor[s];
+      } else if (id >= 3000 && id < 3000 + kDecks && g_learnDeck == id - 3000) {
+        col = RGB(200, 120, 30);  // learning this deck
+      }
+      HBRUSH br = CreateSolidBrush(col);
+      FillRect(di->hDC, &di->rcItem, br);
+      DeleteObject(br);
+      SetBkMode(di->hDC, TRANSPARENT);
+      SetTextColor(di->hDC, kill ? RGB(140, 140, 140) : RGB(15, 15, 15));
+      if (id < 2000 || id >= 3000) SetTextColor(di->hDC, kText);
+      SelectObject(di->hDC, g_fontBold);
+      wchar_t t[32];
+      GetWindowTextW(di->hwndItem, t, 32);
+      DrawTextW(di->hDC, t, -1, &di->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      return TRUE;
+    }
+    case WM_EXITSIZEMOVE: {  // remember where the user put the panel
+      RECT r;
+      GetWindowRect(h, &r);
+      wchar_t v[16];
+      swprintf(v, 16, L"%ld", r.left);
+      WritePrivateProfileStringW(L"Window", L"X", v, g_iniPath);
+      swprintf(v, 16, L"%ld", r.top);
+      WritePrivateProfileStringW(L"Window", L"Y", v, g_iniPath);
+      return 0;
+    }
+    case WM_CLOSE:
+      ShowWindow(h, SW_HIDE);
+      return 0;
+  }
+  return DefWindowProcW(h, m, w, l);
+}
+
+HWND FindRekordboxMainWindow() {
+  struct Ctx { DWORD pid; HWND best; LONG area; } ctx{GetCurrentProcessId(), nullptr, 0};
+  EnumWindows(
+      [](HWND h, LPARAM p) -> BOOL {
+        auto c = reinterpret_cast<Ctx*>(p);
+        DWORD pid;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid != c->pid || !IsWindowVisible(h) || h == g_wnd) return TRUE;
+        RECT r;
+        GetWindowRect(h, &r);
+        LONG a = (r.right - r.left) * (r.bottom - r.top);
+        if (a > c->area) { c->area = a; c->best = h; }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&ctx));
+  return ctx.area > 800 * 500 ? ctx.best : nullptr;
+}
+
+DWORD WINAPI UiThread(void*) {
+  // Wait for the main rekordbox window (skips the splash screen by size).
+  HWND owner = nullptr;
+  while (!(owner = FindRekordboxMainWindow())) Sleep(500);
+  g_owner = owner;
+  Log("rekordbox main window %p", owner);
+  InstallWaveRefresh();
+  StartWatchFolders();
+
+  INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_BAR_CLASSES};
+  InitCommonControlsEx(&icc);
+  g_bg = CreateSolidBrush(kBg);
+  g_font = CreateFontW(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+  g_fontBold = CreateFontW(-12, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+  g_fontTiny = CreateFontW(-10, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+
+  WNDCLASSW wc{};
+  wc.lpfnWndProc = WndProc;
+  wc.hInstance = g_self;
+  wc.hbrBackground = g_bg;
+  wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  wc.lpszClassName = L"StemMixerPanel";
+  RegisterClassW(&wc);
+
+  const int deckW = kDeckW, ch = kPanelH;
+  RECT rc{0, 0, kMargin * 2 + kDecks * deckW + (kDecks - 1) * kDeckGap, ch};
+  const DWORD style = kPanelStyle;
+  AdjustWindowRectEx(&rc, style, FALSE, WS_EX_TOOLWINDOW);
+  RECT orc;
+  GetWindowRect(owner, &orc);
+  int x = orc.right - (rc.right - rc.left) - 40, y = orc.top + 120;
+  x = GetPrivateProfileIntW(L"Window", L"X", x, g_iniPath);
+  y = GetPrivateProfileIntW(L"Window", L"Y", y, g_iniPath);
+
+  g_wnd = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Stem Mixer  (Ctrl+Alt+S)", style, x, y,
+                          rc.right - rc.left, rc.bottom - rc.top, owner, nullptr, g_self, nullptr);
+
+  for (int d = 0; d < kDecks; ++d) {
+    int dx = kMargin + d * (deckW + kDeckGap);
+    wchar_t t[16];
+    swprintf(t, 16, L"DECK %d", d + 1);
+    g_deckTitle[d] = CreateWindowW(L"STATIC", t, WS_CHILD | WS_VISIBLE | SS_CENTER, dx, kMargin, deckW, 22, g_wnd, nullptr, g_self, nullptr);
+    SendMessageW(g_deckTitle[d], WM_SETFONT, reinterpret_cast<WPARAM>(g_fontBold), TRUE);
+    g_deckCtl[d].push_back(g_deckTitle[d]);
+    for (int s = 0; s < kStems; ++s) {
+      int sx = dx + s * kColW;
+      int y0 = kMargin + 22 + 6;
+      HWND b = CreateWindowW(L"BUTTON", kStemNames[s], WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, sx + 2, y0, kColW - 4, 22, g_wnd,
+                             reinterpret_cast<HMENU>(INT_PTR(2000 + d * kStems + s)), g_self, nullptr);
+      g_deckCtl[d].push_back(b);
+      HWND sl = CreateWindowW(TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_VERT | TBS_BOTH | TBS_NOTICKS, sx + (kColW - 30) / 2,
+                              y0 + 22 + 4, 30, kSliderH, g_wnd, nullptr, g_self, nullptr);
+      SendMessageW(sl, TBM_SETRANGE, FALSE, MAKELPARAM(0, rb::kIsoSteps));
+      SendMessageW(sl, TBM_SETPAGESIZE, 0, 16);
+      SendMessageW(sl, TBM_SETLINESIZE, 0, 4);
+      g_slider[d][s] = sl;
+      g_label[d][s] = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_CENTER, sx, y0 + 22 + 4 + kSliderH + 4, kColW, 18, g_wnd,
+                                    nullptr, g_self, nullptr);
+      SendMessageW(g_label[d][s], WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+      g_deckCtl[d].push_back(sl);
+      g_deckCtl[d].push_back(g_label[d][s]);
+      SyncControl(d, s);
+    }
+    int by = ch - kMargin - 18 - 8 - 24, half = deckW / 2;
+    HWND rst = CreateWindowW(L"BUTTON", L"RESET", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, dx + 2, by, half - 4, 24, g_wnd,
+                             reinterpret_cast<HMENU>(INT_PTR(1000 + d)), g_self, nullptr);
+    g_deckCtl[d].push_back(rst);
+    HWND learn = CreateWindowW(L"BUTTON", L"MIDI LEARN", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, dx + half + 2, by, deckW - half - 4, 24, g_wnd,
+                               reinterpret_cast<HMENU>(INT_PTR(3000 + d)), g_self, nullptr);
+    g_deckCtl[d].push_back(learn);
+  }
+
+  g_midiStatus = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS, kMargin, ch - kMargin - 18,
+                               kDecks * deckW + (kDecks - 1) * kDeckGap, 18, g_wnd, nullptr, g_self, nullptr);
+  SendMessageW(g_midiStatus, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+  SetWindowTextW(g_midiStatus, LearnStatus().c_str());
+
+  RegisterHotKey(g_wnd, kHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'S');
+  SetTimer(g_wnd, 1, 250, nullptr);
+  RefreshDeckCount();
+  CreateStrips();
+  // The floating panel is optional now that the faders live in the mixer.
+  if (GetPrivateProfileIntW(L"Window", L"ShowPanel", 0, g_iniPath)) ShowWindow(g_wnd, SW_SHOWNOACTIVATE);
+
+  MSG msg;
+  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  return 0;
+}
+
+bool IsRekordbox() {
+  wchar_t path[MAX_PATH];
+  GetModuleFileNameW(nullptr, path, MAX_PATH);
+  const wchar_t* name = wcsrchr(path, L'\\');
+  return name && _wcsicmp(name + 1, L"rekordbox.exe") == 0;
+}
+
+}  // namespace
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
+  if (reason != DLL_PROCESS_ATTACH) return TRUE;
+  g_self = inst;
+  DisableThreadLibraryCalls(inst);
+  if (!IsRekordbox()) return TRUE;
+
+  wchar_t dir[MAX_PATH];
+  GetModuleFileNameW(inst, dir, MAX_PATH);
+  *wcsrchr(dir, L'\\') = 0;
+  swprintf(g_iniPath, MAX_PATH, L"%s\\StemMixer.ini", dir);
+  wchar_t appdata[MAX_PATH];
+  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, appdata)))
+    swprintf(g_logPath, MAX_PATH, L"%s\\StemMixer.log", appdata);
+  else
+    swprintf(g_logPath, MAX_PATH, L"%s\\StemMixer.log", dir);
+
+  g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+  LoadIni();
+  Log("StemMixer loaded, image base %p, parts V=%d I=%d B=%d D=%d", reinterpret_cast<void*>(g_base), g_partId[0], g_partId[1],
+      g_partId[2], g_partId[3]);
+  if (InstallHooks()) {
+    Log("hooks installed");
+    CloseHandle(CreateThread(nullptr, 0, UiThread, nullptr, 0, nullptr));
+  }
+  return TRUE;
+}

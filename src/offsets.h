@@ -1,0 +1,152 @@
+// Offsets for rekordbox 7.2.14 (rekordbox.exe, x64). All values are RVAs
+// relative to the image base. Recovered by static analysis (see NOTES.md).
+#pragma once
+#include <cstdint>
+
+namespace rb {
+
+// Creates one deck player (DjPlayerUnit) and appends its player interface
+// to the owning audio graph's player array.  void* (__fastcall*)(void* graph, void* cfg)
+constexpr uint32_t kRvaCreateDeckPlayer = 0x2af0560;
+constexpr uint8_t kCreateDeckPlayerPrologue[] = {
+    0x48, 0x89, 0x5c, 0x24, 0x10,              // mov [rsp+10h], rbx
+    0x55, 0x56, 0x57,                          // push rbp / rsi / rdi
+    0x41, 0x56, 0x41, 0x57,                    // push r14 / r15
+    0x48, 0x81, 0xec, 0xd0, 0x00, 0x00, 0x00,  // sub rsp, 0D0h
+};
+
+// juce::Array<IPlayer*> inside the audio graph object: {T** data; int alloc; int used;}
+constexpr uint32_t kGraphPlayersData = 0x420;
+constexpr uint32_t kGraphPlayersCount = 0x42c;
+
+// The graph array holds DjPlayerStreamingEventSender decorators that forward
+// every IPlayer call to the wrapped player stored at +0x40.
+constexpr uint32_t kRvaStreamingSenderVtbl = 0x54a9318;
+constexpr uint32_t kSenderInner = 0x40;
+
+// Player interface (DjPlayerUnit + 0x158) vtable and the slots we use.
+constexpr uint32_t kRvaPlayerIfaceVtbl = 0x54aacb8;
+constexpr int kSlotSetPartMute = 82;  // void (IPlayer*, PART, bool)
+constexpr int kSlotSetPartIso = 83;   // void (IPlayer*, PART, double 0..1)
+constexpr uint32_t kRvaSetPartMute = 0x2d11230;
+constexpr uint32_t kRvaSetPartIso = 0x2d11210;
+constexpr uint8_t kSetPartIsoBytes[] = {0x48, 0x8b, 0x89, 0xf0, 0x00, 0x00, 0x00, 0x48, 0x85, 0xc9, 0x0f, 0x85};
+
+// IPlayer -> StretchablePlayerCore* at +0xf0; core -> multi-part audio source at +0x2c0
+constexpr uint32_t kIfaceCore = 0xf0;
+constexpr uint32_t kCoreSource = 0x2c0;
+
+// Global settings object (rekordbox3.settings). The pointer at this RVA holds an
+// object whose +8 is a juce::PropertySet; the set's StringPairArray keeps keys at
+// +0x08 (juce::String* data), +0x14 (int count) and values at +0x18.
+constexpr uint32_t kRvaSettingsInstance = 0x5d6fd88;
+constexpr uint32_t kSettingsPropertySet = 0x8;
+constexpr uint32_t kPropKeysData = 0x08, kPropKeysCount = 0x14, kPropValuesData = 0x18;
+// "DjLayout" bit flags: 0x2 = 2 decks, 0x4 = 4 decks, 0x10 horizontal,
+// 0x100 vertical, 0x1000 browse. It changes live when the layout is switched.
+constexpr char kDjLayoutKey[] = "DjLayout";
+constexpr char kEnable4StemsKey[] = "Enable4Stems";  // "0" = VOCAL/INST/DRUMS, "1" = + BASS
+
+}  // namespace rb
+
+// JUCE 7.0.9 juce::Component layout as compiled into rekordbox.
+namespace juce_layout {
+constexpr int kPeerFromHwnd = 8;      // GetWindowLongPtr(hwnd, 8) -> HWNDComponentPeer*
+constexpr uint32_t kPeerComponent = 0x8;
+constexpr uint32_t kName = 0x08;      // juce::String (char* to UTF-8 text)
+constexpr uint32_t kBounds = 0x38;    // Rectangle<int> relative to parent
+constexpr uint32_t kChildren = 0x58;  // Array<Component*>: data
+constexpr uint32_t kChildCount = 0x64;
+constexpr uint32_t kFlags = 0xd8;     // ComponentFlags; bit 1 = visible
+constexpr uint32_t kVisibleBit = 0x2;
+}  // namespace juce_layout
+
+namespace rb {
+// The per-channel STEM ISO knob block in the mixer, named "PartIsoControlComp<deck>".
+// Its parent is the channel's MixerControlComp (TRIM/HIGH/MID/LOW knobs + CUE button).
+constexpr char kPartIsoCompPrefix[] = "PartIsoControlComp";
+constexpr int kCueButtonH = 18;       // CUE button at the bottom of MixerControlComp
+constexpr int kKnobPitch = 33;        // TRIM/HIGH/MID/LOW rows are 33 px apart, knobs 24x24
+constexpr int kKnobSize = 24;
+
+// Making room for the stem knobs (2-deck horizontal layout, DjLayout 18):
+// PlayerPanelL::resized picks the gap between the two decks with
+// "mov ecx, 0x70" (112 px). It is widened by 2 * kStemColumnW, and a hook on
+// MixerControlPanel::resized hands the mixer its original 112 px, centred, so
+// a free column remains on each side of the mixer.
+constexpr uint32_t kRvaMixerGapImm = 0x17c5ead;  // B9 70 00 00 00
+constexpr int kMixerGap2Deck = 0x70;
+constexpr int kStemColumnW = 40;
+constexpr uint32_t kRvaMixerPanelVtbl = 0x376c478;  // MixerControlPanel
+constexpr int kSlotResized = 35;                    // juce::Component::resized
+constexpr uint32_t kRvaMixerPanelResized = 0x1732bf0;
+constexpr uint32_t kRvaIatMidiInOpen = 0x32c9d68;  // rekordbox.exe import slot of winmm!midiInOpen
+constexpr uint32_t kMixerBoxRect = 0x380;   // Rectangle<int> of the mixer box, relative to the panel
+constexpr uint32_t kMixerDeckRects = 0x2a0;  // Array<Rectangle<int>> deck areas: data, +0xc count
+
+// STEM ISO value v in [0,1] maps to gainTable[round(v*255)];
+// 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
+constexpr int kIsoSteps = 255;
+constexpr int kIsoUnity = 128;
+constexpr uint32_t kRvaIsoGainTable = 0x53e6b60;  // float[256]
+
+// ---- STEM waveform ("STEM Waveform Display" = Enable)
+// The scrolling (zoomed) waveform is computed from PCM by the WaveDataZoom
+// worker (0x243f340, r13 = its inner object). With a non-empty "hidden parts"
+// list it reads every visible stem part separately (part index = PART + 1,
+// stereo float frames of 16 bytes) and sums them before building the waveform;
+// with an empty list it reads the full mix instead.
+constexpr uint32_t kRvaZoomStemGate = 0x243f95b;  // cmp dword [rdi+0Ch],0 / je full_mix
+constexpr uint8_t kZoomStemGateBytes[] = {0x83, 0x7f, 0x0c, 0x00, 0x0f, 0x84, 0xaa, 0x01, 0x00, 0x00};
+constexpr uint32_t kRvaZoomFullMixPath = 0x243fb0f;
+constexpr uint32_t kRvaZoomPartRead = 0x243fa3d;  // call [rax+30h] (read part PCM) / cmp eax,ebp
+constexpr uint8_t kZoomPartReadBytes[] = {0xff, 0x50, 0x30, 0x3b, 0xc5};
+constexpr uint32_t kZoomInnerState = 0x6d8;  // inner -> deck player state (= IPlayer + 0xf8)
+constexpr uint32_t kIfaceState = 0xf8;
+// WidgetWaveView (one per zoomed waveform) and how to make it redraw.
+constexpr uint32_t kRvaWaveWidgetCompVtbl = 0x37f6a48;  // vtable of its juce::Component base
+constexpr uint32_t kWaveWidgetComp = 0x648;              // offset of that base in the object
+constexpr uint32_t kWidgetWaveData = 0x888;      // WaveData* (WaveDataZoom for zoomed views)
+constexpr uint32_t kRvaWaveDataZoomVtbl = 0x36e3508;
+constexpr uint32_t kWaveDataZoomInner = 0x38;
+constexpr uint32_t kWidgetFlags = 0x7e0;         // bit 0 = STEM waveform shown, 0x20 << PART = part visible
+constexpr uint32_t kWidgetLock = 0x8c0;          // juce::SpinLock
+constexpr uint32_t kWidgetUpdater = 0x748;       // object whose vtable slot 5 schedules the repaint
+constexpr uint32_t kWidgetTextureSlots = 0x9c8;  // std::map<int, Slot*>; a tile is uploaded when slot +0x50 differs
+constexpr uint32_t kTextureSlotWidth = 0x50;
+// Visible tile range, as the painter computes it: f([w+7f8], [w+810], [w+7fc], tileWidth = [w+844], int out[2], false)
+constexpr uint32_t kRvaVisibleTiles = 0x18dd590;
+constexpr uint32_t kWidgetTileWidth = 0x844;
+constexpr uint32_t kWidgetImage = 0x8b8, kWidgetImage2 = 0x8b0;  // rendered images (ref count at +0x240)
+// Image: tile map std::map<int, Tile*> at +0x2a0 guarded by a SpinLock at +0x29c,
+// tile render parameters at +0x254..+0x297 (see the tile job at 0x18f9100).
+constexpr uint32_t kImgRef = 0x240, kImgTileLock = 0x29c, kImgTiles = 0x2a0;
+constexpr uint32_t kRvaOperatorNew = 0x2684c18;
+constexpr uint32_t kTileSize = 0xd78, kTileRef = 0x8;
+constexpr uint32_t kRvaTileCtor = 0x244b620;    // (tile, true)
+constexpr uint32_t kRvaTileInit = 0x24419a0;    // (tile, data, source, int x4)
+constexpr uint32_t kRvaTileRender = 0x244b9a0;  // (tile, index, ...) < 0 = failed
+// Stem parts of the zoom worker: container at inner + 0x6e8; part count =
+// StemCount(StemMode()); PartsReady(container, PART + 1, start, count).
+constexpr uint32_t kZoomStemContainer = 0x6e8;
+constexpr uint32_t kZoomHiddenCount = 0x6cc;  // count of the hidden-parts list the cached waveform was computed with
+constexpr uint32_t kRvaStemMode = 0x2b0b580, kRvaStemCount = 0x2b0b500, kRvaStemPartReady = 0x2b87ad0;
+constexpr uint32_t kRvaSpinLockEnter = 0x28daaf0;
+constexpr char kStemWaveformKey[] = "StemWaveformDisplay";
+
+// ---- Import (File > Import > Import Folder, command handler at 0x16e7860)
+constexpr uint32_t kRvaImporter = 0x1255e50;     // returns the importer
+constexpr uint32_t kRvaImportPaths = 0x1dfa440;  // int (importer, const juce::StringArray&, 0, false, false)
+constexpr uint32_t kRvaAppSettings = 0x1c74f40;
+constexpr uint32_t kRvaLibraryProtected = 0x1c8f160;  // bool (settings): import is refused while on
+constexpr uint32_t kRvaStringFromWide = 0x0e91190;    // juce::String::String(const wchar_t*)
+constexpr uint32_t kRvaStringDtor = 0x28e7350;
+// Main database (master.db) queries, as the playlist helpers at 0x22331f0 run them:
+// int DbQuery(&db, const juce::String& sql, juce::var* rows) -> 0 = ok; rows[i]["Column"].
+constexpr uint32_t kRvaMainDb = 0x5a69980;
+constexpr uint32_t kRvaDbQuery = 0x1d18ee0;
+constexpr uint32_t kRvaVarInit = 0x28d5a80, kRvaVarDtor = 0x28d5a40, kRvaVarCount = 0x28d4770;
+constexpr uint32_t kRvaVarIndex = 0x28d4710, kRvaVarProperty = 0x28d4a40, kRvaVarToString = 0x28d53f0;
+constexpr uint32_t kRvaStringToInt = 0x28e0fa0;  // juce::String::getIntValue
+
+}  // namespace rb
