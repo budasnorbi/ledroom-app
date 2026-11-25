@@ -6,7 +6,8 @@ import os, sys, re, struct
 sys.path.insert(0, 'tools')
 from mem import *
 log = open(os.path.join(os.environ['LOCALAPPDATA'], 'StemMixer.log'), encoding='utf-8', errors='replace').read()
-g = int(re.findall(r'graph ([0-9A-F]+) registered', log)[0], 16)
+log = log[log.rfind('StemMixer loaded'):]  # the log appends across sessions: use the latest one
+g = int(re.findall(r'graph ([0-9A-F]+) registered', log)[0], 16)  # first graph = the decks
 data = q(g + 0x430)
 for i in range(d(g + 0x43c)):
     src = q(q(q(q(data + 8 * i) + 0x50) + 0x100) + 0x2c8)  # sender -> player -> core -> source
