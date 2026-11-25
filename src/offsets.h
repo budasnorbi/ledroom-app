@@ -7,7 +7,7 @@ namespace rb {
 
 // Creates one deck player (DjPlayerUnit) and appends its player interface
 // to the owning audio graph's player array.  void* (__fastcall*)(void* graph, void* cfg)
-constexpr uint32_t kRvaCreateDeckPlayer = 0x2af0560;
+constexpr uint32_t kRvaCreateDeckPlayer = 0x2cd6020;
 constexpr uint8_t kCreateDeckPlayerPrologue[] = {
     0x48, 0x89, 0x5c, 0x24, 0x10,              // mov [rsp+10h], rbx
     0x55, 0x56, 0x57,                          // push rbp / rsi / rdi
@@ -16,8 +16,11 @@ constexpr uint8_t kCreateDeckPlayerPrologue[] = {
 };
 
 // juce::Array<IPlayer*> inside the audio graph object: {T** data; int alloc; int used;}
-constexpr uint32_t kGraphPlayersData = 0x420;
-constexpr uint32_t kGraphPlayersCount = 0x42c;
+// 7.2.19: this array holds the IPlayer interfaces directly (the factory appends
+// DjPlayerUnit+0x158); graph+0x510 holds a new 0x378-byte per-deck controller
+// (iface stored at +0x218) that the DLL does not use.
+constexpr uint32_t kGraphPlayersData = 0x430;
+constexpr uint32_t kGraphPlayersCount = 0x43c;
 
 // The graph array holds DjPlayerStreamingEventSender decorators that forward
 // every IPlayer call to the wrapped player stored at +0x40.
