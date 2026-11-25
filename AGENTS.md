@@ -204,3 +204,53 @@ with the `Patch*`/`InlineHook` helpers.
   scripts above: REA/Ghidra for decompilation and cross-references, `rb.py`/`glob*.py`
   for the established xref workflow, `mem.py`/`jtree.py` to confirm against the
   live process. Never guess offsets: every RVA gets expected bytes in `offsets.h`.
+
+## Evidence rules for offsets (no guessing)
+
+A wrong offset still compiles, often passes a byte check, and only crashes or
+misbehaves inside a running rekordbox. These rules exist because each one was
+broken during the 7.2.19 port; follow them for every RVA, field offset, slot
+index and expected-byte array.
+
+1. **Evidence or `UNKNOWN`.** Every value you write or commit comes with the
+   tool output that proves it: the disassembly line(s) or byte pattern, with
+   their address. Quote it in the commit message (or the plan's step). If you
+   cannot produce that output, write `UNKNOWN` in the plan and stop on that
+   value; do not fill in a plausible number.
+2. **Nothing carries over unchecked.** "Unchanged from the previous version"
+   is a claim like any other and needs the same evidence. (7.2.19: two string
+   helpers were left at their 7.2.14 RVAs; one had become an unrelated
+   static-init stub.)
+3. **Two independent clues per value.** `check_offsets.py` only proves that
+   the bytes you pinned are at the RVA you pinned; if both came from the same
+   wrong place it still passes. Back each value with a second, independent
+   source: a known string or xref that leads to it, the caller count
+   (`call_refs`), the vtable owner via RTTI (`vt_owner`/`vtables_for`), or
+   the live process (`mem.py`/`jtree.py`). (7.2.19: the graph array was taken
+   to hold players; following the factory showed it holds
+   `DjPlayerStreamingEventSender`s with the player at `+0x50`.)
+4. **Look for shifts across the whole class.** When one field moved, assume
+   its neighbours moved too and check them (7.2.19: JUCE 8 moved every
+   `juce::Component`-derived field by `+0x10`; the waveform image class moved
+   by `-0x20`). Compare several accesses, not one.
+5. **One value per step.** Find one value, run `py tools/check_offsets.py`,
+   commit only when that value PASSes, then move to the next. Never batch a
+   dozen unverified constants into one commit.
+6. **Name the source of a call contract.** For a patch site or hook, write
+   down which instructions establish the registers/stack slots you rely on
+   (see the waveform stub contract above), not just the RVA.
+7. **Live check before calling it done.** A port is finished when the
+   static checker exits 0 *and* the log of a running rekordbox shows no
+   `unexpected`/`disabled`/`failed` lines and the features have been tried.
+   Say which features were not tried.
+
+Keep tool output small so earlier evidence stays in context: write big dumps
+(`rb.dis()` over large ranges, string dumps) to `work/` and grep them, and
+disassemble tight address ranges.
+
+## Git
+
+- Stage explicit paths only (`git add <file>`), never `git add -A`/`git add .`;
+  check `git diff --cached --stat` right before committing. Several agents and
+  the IDE may work in this checkout at the same time and stage files.
+- Do not push; the user pushes.
