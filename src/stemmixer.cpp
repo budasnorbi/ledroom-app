@@ -79,6 +79,7 @@ wchar_t g_iniPath[MAX_PATH];
 std::mutex g_mx;
 std::vector<void*> g_graphs;              // audio graphs that own deck players
 int g_value[kDecks][kStems];              // slider positions 0..255
+int g_killRestore[kDecks][kStems];        // level to restore when a killed stem is unkilled (0 = 0 dB)
 void* g_lastSource[64];                   // (graph, deck) -> last seen audio source, for track change detection
 
 HWND g_wnd = nullptr;
@@ -329,7 +330,7 @@ void ReapplyLevels() {
 ULONGLONG g_unmuteTime[kDecks][kStems];
 
 void ResetDeckLevels(int d) {
-  for (int s = 0; s < kStems; ++s) g_value[d][s] = rb::kIsoUnity;
+  for (int s = 0; s < kStems; ++s) g_value[d][s] = rb::kIsoUnity, g_killRestore[d][s] = 0;
   ApplyDeck(d);
   for (int s = 0; s < kStems; ++s)
     if (g_wnd) PostMessageW(g_wnd, WM_APP_SYNC, d, s);
@@ -1483,6 +1484,18 @@ void SetStemValue(int d, int s, int v) {
   InvalidateRect(g_strip[d], nullptr, FALSE);
 }
 
+// Kill/unkill (right-click on a knob, or a tap on the stem's MIDI modifier).
+// Unkilling restores the level the stem had before the kill, or 0 dB.
+void ToggleStemKill(int d, int s) {
+  if (g_value[d][s] != 0) {
+    g_killRestore[d][s] = g_value[d][s];
+    SetStemValue(d, s, 0);
+  } else {
+    SetStemValue(d, s, g_killRestore[d][s] ? g_killRestore[d][s] : rb::kIsoUnity);
+    g_killRestore[d][s] = 0;
+  }
+}
+
 int g_dragStem = -1, g_dragStartY = 0, g_dragStartValue = 0;
 
 void PaintStrip(HWND h, int d) {
@@ -1587,11 +1600,9 @@ LRESULT CALLBACK StripProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONDBLCLK:  // back to 0 dB
       SetStemValue(d, StripStemAt(h, GET_Y_LPARAM(l)), rb::kIsoUnity);
       return 0;
-    case WM_RBUTTONDOWN: {  // kill toggle
-      int s = StripStemAt(h, GET_Y_LPARAM(l));
-      SetStemValue(d, s, g_value[d][s] == 0 ? rb::kIsoUnity : 0);
+    case WM_RBUTTONDOWN:  // kill toggle
+      ToggleStemKill(d, StripStemAt(h, GET_Y_LPARAM(l)));
       return 0;
-    }
     case WM_MOUSEWHEEL: {
       POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
       ScreenToClient(h, &p);
@@ -1651,10 +1662,10 @@ void CreateStripWindows() {
 // held, the deck's jog wheel changes that modifier's stem level and the jog
 // messages are swallowed, so rekordbox does not scratch.
 //
-// The modifier keeps its own rekordbox function (e.g. a stem mute toggle mapped
-// in rekordbox's MIDI settings) on a short press: its press is held back and
-// replayed on release, unless the jog was turned meanwhile - then the press and
-// the release are both swallowed.
+// A short press (no jog movement in between) kills/unkills that stem by default
+// (ModifierTap=2). With ModifierTap=1 the modifier keeps its own rekordbox
+// function instead: its press is held back and replayed on release. If the jog
+// was turned meanwhile, the press and the release are both swallowed.
 //
 // StemMixer.ini, [Midi]:
 //   Deck1.VOCAL=97 00         modifier: status byte + data1, hex (Note On ch 8, note 0)
@@ -1662,8 +1673,9 @@ void CreateStripWindows() {
 //   JogSensitivity=0.4        stem steps (of 255) per jog tick; fractions allowed
 //   JogEncoding=64            64 = centre 0x40 (Pioneer), 2 = two's complement
 //   Device=DDJ-FLX4           only this controller (name substring); empty = all
-//   ModifierTap=1             1 = a press without jog movement reaches rekordbox
-//                             on release; 0 = modifiers never reach rekordbox
+//   ModifierTap=2             what a press without jog movement does:
+//                             2 = kill/unkill the stem, 1 = reaches rekordbox on
+//                             release, 0 = nothing (modifiers never reach rekordbox)
 
 struct MidiKey {
   uint8_t status = 0, data1 = 0;  // note on/off -> 0x9n, CC -> 0xBn
@@ -1704,7 +1716,7 @@ void LogJogStats(int d, int s) {
   (void)s;
 }
 int g_jogEncoding = 64;
-bool g_modifierTap = true;
+int g_modifierTap = 2;  // 0 = swallow, 1 = replay to rekordbox, 2 = kill toggle
 wchar_t g_midiDevice[64] = L"DDJ-FLX4";  // MIDI input name (substring); empty = every controller
 
 // learn wizard: steps 0..kStems-1 = modifiers, kStems = jog
@@ -1785,7 +1797,7 @@ void LoadMidiIni() {
   GetPrivateProfileStringW(L"Midi", L"JogSensitivity", L"0.1", sens, 32, g_iniPath);
   g_jogSens = std::clamp(_wtof(sens), 0.01, 50.0);
   g_jogEncoding = GetPrivateProfileIntW(L"Midi", L"JogEncoding", 64, g_iniPath);
-  g_modifierTap = GetPrivateProfileIntW(L"Midi", L"ModifierTap", 1, g_iniPath) != 0;
+  g_modifierTap = std::clamp(int(GetPrivateProfileIntW(L"Midi", L"ModifierTap", 2, g_iniPath)), 0, 2);
   GetPrivateProfileStringW(L"Midi", L"Device", L"DDJ-FLX4", g_midiDevice, 64, g_iniPath);
 }
 
@@ -1822,7 +1834,9 @@ std::wstring LearnStatus() {
   if (g_learnDeck < 0) {
     int n = 0;
     for (const DeckMidi& m : g_midi) n += !m.jog.empty();
-    swprintf(b, 160, n ? L"MIDI: tap a learned pad = its rekordbox function; hold it + turn the jog = stem level." : L"MIDI: press LEARN under a deck to set up pad + jog control.");
+    const wchar_t* tap = g_modifierTap == 2 ? L"stem on/off" : g_modifierTap == 1 ? L"its rekordbox function" : L"nothing";
+    if (n) swprintf(b, 160, L"MIDI: tap a learned pad = %ls; hold it + turn the jog = stem level.", tap);
+    else swprintf(b, 160, L"MIDI: press LEARN under a deck to set up pad + jog control.");
   } else if (g_learnStep < kStems) {
     swprintf(b, 160, L"Deck %d: press the controller button for %s ...", g_learnDeck + 1, kStemNames[g_learnStep]);
   } else {
@@ -1842,7 +1856,7 @@ bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
   int value;
   if (!MidiKeyOf(msg, &key, &pressed, &value)) return false;
 
-  int adjDeck = -1, delta = 0;
+  int adjDeck = -1, delta = 0, killDeck = -1, killStem = -1;
   bool held[kStems] = {};
   HeldMod replay;
   {
@@ -1876,10 +1890,14 @@ bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
           if (!hm.down) hm = {true, false, msg, time, port, ctx};
           return true;
         }
-        if (!hm.down) return !g_modifierTap;
+        if (!hm.down) return g_modifierTap != 1;
         hm.down = false;
         LogJogStats(d, s);
-        if (hm.usedJog || !g_modifierTap) return true;
+        if (hm.usedJog || g_modifierTap == 0) return true;
+        if (g_modifierTap == 2) {  // tap: kill toggle, rekordbox never sees the pad
+          killDeck = d, killStem = s;
+          goto out;
+        }
         replay = hm;  // tap: give rekordbox the press now, the release follows
         goto out;
       }
@@ -1897,6 +1915,11 @@ bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
     }
   }
 out:
+  if (killDeck >= 0) {
+    ToggleStemKill(killDeck, killStem);
+    Log("deck %d: %ls %ls by pad tap", killDeck + 1, kStemNames[killStem], g_value[killDeck][killStem] ? L"on" : L"killed");
+    return true;
+  }
   if (replay.ctx) {
     Forward(replay.ctx, replay.port, replay.pressMsg, replay.pressTime);
     return false;

@@ -19,13 +19,13 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   VOCAL / INST / DRUMS, plus BASS when 4-stem mode is on
   (Preferences > Extensions > STEMS).
   - Drag a knob up or down to change the level: fully left is silence, 12 o'clock is 0 dB, fully right is +6 dB.
-  - Double-click resets a knob to 0 dB, right-click kills/unkills the stem, the mouse wheel fine-tunes.
+  - Double-click resets a knob to 0 dB, right-click kills/unkills the stem (unkill restores the previous level), the mouse wheel fine-tunes.
 - The decks give up 40 px each to make room; the mixer itself is unchanged.
 - MIDI (controller): hold a modifier button and turn that deck's jog wheel to
   change a stem's level. The defaults are for the DDJ-FLX4: PAD FX1 mode,
-  pads 1-4 = VOCAL / INST / DRUMS / BASS. A short tap with no jog movement still
-  reaches rekordbox on release, so a stem toggle mapped to the pad in rekordbox's
-  MIDI settings keeps working. To use other buttons, open the panel
+  pads 1-4 = VOCAL / INST / DRUMS / BASS. A short tap with no jog movement
+  kills/unkills that stem, like a right-click on its knob (`ModifierTap=1` gives
+  the tap to rekordbox instead, e.g. for its own pad FX). To use other buttons, open the panel
   (Ctrl+Alt+S), press MIDI LEARN under the deck, press the four buttons in the
   order shown, then turn the jog. The `[Midi]` section of `StemMixer.ini`
   describes the options. Turning with the modifier held never scratches or bends,
