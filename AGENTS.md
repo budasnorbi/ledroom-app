@@ -139,6 +139,13 @@ code"/"disabled" line is gone from the log. Check the JUCE version string
   chain → mixer box rect at `kMixerBoxRect`). Strips only appear in `DjLayout == 0x12`
   (2-deck horizontal). Trackbars on the floating panel are inverted
   (`kIsoSteps - value`).
+- rekordbox 7.2.19 replaces its first big top-level window a few seconds after
+  start. `UiThread` subclasses whatever it finds first, so `FollowOwnerWindow`
+  (panel timer) re-finds the main window when `g_owner` dies, re-subclasses it
+  and re-creates the strips (owned popups only follow their owner's z-order if
+  created with it; `GWLP_HWNDPARENT` re-owning leaves them floating over other
+  apps). Anything posted to `g_owner` before the switch is lost; the watch
+  thread retries after its 2-minute timeout.
 - Track load detection: 3 unmutes of parts 0/1/2 within 50 ms (`HookSetMute`)
   resets a deck to unity; track *changes* without mute traffic are caught by
   comparing the per-deck audio-source pointer (`PollTrackChanges`).

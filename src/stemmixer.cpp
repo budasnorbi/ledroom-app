@@ -1121,6 +1121,34 @@ DWORD WINAPI WatchThread(void*) {
   }
 }
 
+// wParam 1 of the import message: only resolve the configured playlist and log
+// it, so a wrong [Import] Playlist shows up at startup rather than at the first import.
+int QueryInt(const std::wstring& sql, const char* column) {
+  void* str = nullptr;
+  if (!MakeJuceString(&str, sql.c_str())) return -1;
+  int v = QueryFirstInt(&str, column);
+  FreeJuceString(&str);
+  return v;
+}
+
+void LogImportPlaylist() {
+  if (g_importPlaylist.empty()) return;
+  int id = PlaylistIdByName(g_importPlaylist);
+  if (id >= 0) {
+    Log("watch folder: playlist '%ls' has ID %d", g_importPlaylist.c_str(), id);
+    return;
+  }
+  // Tell a missing playlist apart from one of another kind or a failing query.
+  std::wstring quoted;
+  for (wchar_t c : g_importPlaylist) quoted += c == L'\x27' ? std::wstring(L"''") : std::wstring(1, c);
+  int all = QueryInt(L"select count(ID) as n from djmdPlaylist where rb_local_deleted = 0", "n");
+  int named = QueryInt(L"select count(ID) as n from djmdPlaylist where rb_local_deleted = 0 and Name = '" + quoted + L"'", "n");
+  int attr = QueryInt(L"select Attribute from djmdPlaylist where rb_local_deleted = 0 and Name = '" + quoted + L"'", "Attribute");
+  int rawId = QueryInt(L"select ID from djmdPlaylist where rb_local_deleted = 0 and Name = '" + quoted + L"'", "ID");
+  Log("watch folder: playlist '%ls' not usable - %d playlists, %d with that name, Attribute %d, ID as int %d; new tracks go to the collection only",
+      g_importPlaylist.c_str(), all, named, attr, rawId);
+}
+
 void HandleImportMessage() {
   std::vector<std::wstring> paths;
   {
@@ -1163,7 +1191,8 @@ void StartWatchFolders() {
 
 LRESULT CALLBACK OwnerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == g_wmImport && g_wmImport) {
-    HandleImportMessage();
+    if (w == 1) LogImportPlaylist();
+    else HandleImportMessage();
     return 0;
   }
   if (m == g_wmWave && g_wmWave) {
@@ -1173,12 +1202,21 @@ LRESULT CALLBACK OwnerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   return CallWindowProcW(g_ownerProc, h, m, w, l);
 }
 
+// Subclasses g_owner with OwnerProc. g_ownerProc is set before the swap, so a
+// message that arrives in between still reaches rekordbox's own procedure.
+bool SubclassOwner() {
+  auto prev = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_owner, GWLP_WNDPROC));
+  g_ownerProc = prev;
+  if (prev && SetWindowLongPtrW(g_owner, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&OwnerProc))) return true;
+  g_ownerProc = nullptr;
+  return false;
+}
+
 void InstallWaveRefresh() {
   for (auto& row : g_waveShown)
     for (int& v : row) v = rb::kIsoUnity;
   g_wmWave = RegisterWindowMessageW(L"StemMixerWaveformRepaint");
-  g_ownerProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_owner, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&OwnerProc)));
-  if (!g_ownerProc) Log("main window subclass failed - waveform repaints may lag");
+  if (!SubclassOwner()) Log("main window subclass failed - waveform repaints may lag");
   g_waveEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   CloseHandle(CreateThread(nullptr, 0, WaveThread, nullptr, 0, nullptr));
 }
@@ -1575,6 +1613,8 @@ LRESULT CALLBACK StripProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   return DefWindowProcW(h, m, w, l);
 }
 
+void CreateStripWindows();
+
 void CreateStrips() {
   ULONG_PTR token;
   Gdiplus::GdiplusStartupInput in;
@@ -1586,8 +1626,17 @@ void CreateStrips() {
   wc.hCursor = LoadCursor(nullptr, IDC_HAND);
   wc.lpszClassName = L"StemMixerStrip";
   RegisterClassW(&wc);
+  CreateStripWindows();
+}
+
+// The strips are popups owned by g_owner so they stay just above rekordbox in
+// the z-order. Re-owning them later (GWLP_HWNDPARENT) does not re-link that, so
+// FollowOwnerWindow destroys and re-creates them for a new main window.
+void CreateStripWindows() {
+  g_dragStem = -1;
   for (int d = 0; d < kDecks; ++d) {
-    g_strip[d] = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, g_owner, nullptr, g_self,
+    if (g_strip[d]) DestroyWindow(g_strip[d]);
+    g_strip[d] = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"StemMixerStrip", L"", WS_POPUP, 0, 0, 10, 10, g_owner, nullptr, g_self,
                                  nullptr);
     SetWindowLongPtrW(g_strip[d], GWLP_USERDATA, d);
   }
@@ -1897,6 +1946,8 @@ bool InstallMidiHook() {
   return true;
 }
 
+void FollowOwnerWindow();
+
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
     case WM_VSCROLL: {
@@ -1943,6 +1994,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       for (int d = 0; d < kDecks; ++d) InvalidateRect(GetDlgItem(h, 3000 + d), nullptr, FALSE);
       return 0;
     case WM_TIMER:
+      FollowOwnerWindow();
+      if (g_timerTicks == 40 && g_wmImport && g_ownerProc) PostMessageW(g_owner, g_wmImport, 1, 0);  // ~10 s in: check [Import] Playlist
       PollTrackChanges();
       RefreshDeckCount();
       PollLearn();
@@ -2015,6 +2068,24 @@ HWND FindRekordboxMainWindow() {
       },
       reinterpret_cast<LPARAM>(&ctx));
   return ctx.area > 800 * 500 ? ctx.best : nullptr;
+}
+
+// rekordbox 7.2.19 replaces its first big window (the one UiThread finds) a few
+// seconds after start. The subclass dies with it, and so would the watch-folder
+// imports and waveform repaints posted to it. So when g_owner is gone or hidden,
+// find the main window again, subclass it, re-create the strips (owned popups
+// must be created with their owner to follow it in the z-order) and re-own the
+// panel.
+void FollowOwnerWindow() {
+  if (IsWindow(g_owner) && IsWindowVisible(g_owner)) return;
+  HWND owner = FindRekordboxMainWindow();
+  if (!owner || owner == g_owner) return;
+  HWND old = g_owner;
+  g_owner = owner;
+  bool ok = SubclassOwner();
+  if (g_wnd) SetWindowLongPtrW(g_wnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner));
+  if (g_strip[0]) CreateStripWindows();
+  Log("rekordbox main window changed %p -> %p%s", old, owner, ok ? "" : " (subclass failed)");
 }
 
 DWORD WINAPI UiThread(void*) {
