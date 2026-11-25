@@ -194,3 +194,13 @@ with the `Patch*`/`InlineHook` helpers.
   independently, never all-or-nothing.
 - Log to `Log()` (it appends, timestamped); it is the only observability during
   testing and what `tools/gains.py` parses.
+
+## Reverse engineering & plans
+
+- Implementation plans live in `.hermes/plans/`. When asked to implement, follow
+  the latest plan there and tick off completed steps.
+- For information from the rekordbox binary (offsets, functions, structures), use
+  the reverse-engineer-anything skill (REA with Ghidra) alongside the `tools/`
+  scripts above: REA/Ghidra for decompilation and cross-references, `rb.py`/`glob*.py`
+  for the established xref workflow, `mem.py`/`jtree.py` to confirm against the
+  live process. Never guess offsets: every RVA gets expected bytes in `offsets.h`.
