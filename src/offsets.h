@@ -105,17 +105,21 @@ constexpr uint32_t kRvaIsoGainTable = 0x53e6b60;  // float[256]
 
 // ---- STEM waveform ("STEM Waveform Display" = Enable)
 // The scrolling (zoomed) waveform is computed from PCM by the WaveDataZoom
-// worker (0x243f340, r13 = its inner object). With a non-empty "hidden parts"
+// worker (0x25ae2e0, r13 = its inner object). With a non-empty "hidden parts"
 // list it reads every visible stem part separately (part index = PART + 1,
 // stereo float frames of 16 bytes) and sums them before building the waveform;
-// with an empty list it reads the full mix instead.
-constexpr uint32_t kRvaZoomStemGate = 0x243f95b;  // cmp dword [rdi+0Ch],0 / je full_mix
+// with an empty list it reads the full mix instead. Stub contract at both sites
+// (verified for 7.2.19): edi = 1-based part index, ebp = start, ebx = count,
+// r13 = inner, 5th argument of the part read at [rsp+20h].
+constexpr uint32_t kRvaZoomStemGate = 0x25ae8fb;  // cmp dword [rdi+0Ch],0 / je full_mix
 constexpr uint8_t kZoomStemGateBytes[] = {0x83, 0x7f, 0x0c, 0x00, 0x0f, 0x84, 0xaa, 0x01, 0x00, 0x00};
-constexpr uint32_t kRvaZoomFullMixPath = 0x243fb0f;
-constexpr uint32_t kRvaZoomPartRead = 0x243fa3d;  // call [rax+30h] (read part PCM) / cmp eax,ebp
+constexpr uint32_t kRvaZoomFullMixPath = 0x25aeaaf;
+constexpr uint32_t kRvaZoomPartRead = 0x25ae9dd;  // call [rax+30h] (read part PCM) / cmp eax,ebp
 constexpr uint8_t kZoomPartReadBytes[] = {0xff, 0x50, 0x30, 0x3b, 0xc5};
-constexpr uint32_t kZoomInnerState = 0x6d8;  // inner -> deck player state (= IPlayer + 0xf8)
-constexpr uint32_t kIfaceState = 0xf8;
+constexpr uint32_t kZoomInnerState = 0x6d8;  // inner -> deck player state (= *(IPlayer + kIfaceState))
+// 7.2.14: 0xf8. The IPlayer sub-object grew by 0x10 (core 0xf0 -> 0x100); the
+// iface methods load [this+0x108] and never [this+0xf8]. Confirm live (STEM waveform).
+constexpr uint32_t kIfaceState = 0x108;
 // WidgetWaveView (one per zoomed waveform) and how to make it redraw.
 constexpr uint32_t kRvaWaveWidgetCompVtbl = 0x37f6a48;  // vtable of its juce::Component base
 constexpr uint32_t kWaveWidgetComp = 0x648;              // offset of that base in the object
@@ -143,7 +147,7 @@ constexpr uint32_t kRvaTileRender = 0x244b9a0;  // (tile, index, ...) < 0 = fail
 // StemCount(StemMode()); PartsReady(container, PART + 1, start, count).
 constexpr uint32_t kZoomStemContainer = 0x6e8;
 constexpr uint32_t kZoomHiddenCount = 0x6cc;  // count of the hidden-parts list the cached waveform was computed with
-constexpr uint32_t kRvaStemMode = 0x2b0b580, kRvaStemCount = 0x2b0b500, kRvaStemPartReady = 0x2b87ad0;
+constexpr uint32_t kRvaStemMode = 0x2cdce60, kRvaStemCount = 0x2cdcde0, kRvaStemPartReady = 0x2cec7a0;
 constexpr uint32_t kRvaSpinLockEnter = 0x28daaf0;
 constexpr char kStemWaveformKey[] = "StemWaveformDisplay";
 
