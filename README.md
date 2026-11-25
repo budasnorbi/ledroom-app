@@ -1,7 +1,7 @@
-# StemMixer for rekordbox 7.2.14
+# StemMixer for rekordbox 7.2.19
 
 Per-stem volume faders (VOCAL / INST / BASS / DRUMS) for each of the four decks
-in rekordbox 7.2.14 on Windows.
+in rekordbox 7.2.19 on Windows.
 
 rekordbox.exe is not modified (it is code-signed). StemMixer is a proxy
 `version.dll` placed next to the exe; rekordbox loads it at startup and every
@@ -51,32 +51,32 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   wait.
 - Log: `%LOCALAPPDATA%\StemMixer.log`.
 
-If the exe is not byte-identical to 7.2.14 at the hooked locations, StemMixer
+If the exe is not byte-identical to 7.2.19 at the hooked locations, StemMixer
 logs this and stays inactive, so a rekordbox update cannot crash because of it.
 Do not update rekordbox if you want to keep the knobs; the offsets would have to
 be found again for the new version.
 
 ## How it works (reverse-engineering notes)
 
-All addresses are RVAs in rekordbox.exe 7.2.14 (see `src/offsets.h`).
+All addresses are RVAs in rekordbox.exe 7.2.19 (see `src/offsets.h`; `py tools/check_offsets.py` verifies them statically).
 
 | What | Where |
 |---|---|
-| `StretchablePlayerCore::reqSetPartIsoValue(PART, double)` (the STEM ISO gain, thread-safe) | `0x2cf1f30` |
-| `IPlayer` (DjPlayerUnit + 0x158) vtable; slot 82 = setPartMute, 83 = setPartIsoValue, 84 = setPartFx | `0x54aacb8` |
-| Deck player factory; it appends players in deck order to `graph + 0x420` (juce::Array) | `0x2af0560` |
-| `DjPlayerStreamingEventSender` decorator in that array; it wraps the real player at `+0x40` | vtable `0x54a9318` |
-| ISO value to gain table: `gain = table[round(v*255)]`, 128 = 1.0, 255 ≈ 2.0 | `0x53e6b60` |
+| `StretchablePlayerCore::reqSetPartIsoValue(PART, double)` (the STEM ISO gain, thread-safe) | `0x301b860` |
+| `IPlayer` (DjPlayerUnit + 0x158) vtable; slot 82 = setPartMute (`0x2e2c260`), 83 = setPartIsoValue (`0x2e2c240`); both forward to the core at `+0x100` | `0x57e92d8` |
+| Deck player factory; it appends players in deck order to `graph + 0x430` (juce::Array) | `0x2cd6020` |
+| `DjPlayerStreamingEventSender` decorator in that array (made by `DjPlayerConfig` slot 1); it wraps the real player at `+0x50` | vtable `0x57e6f08` |
+| ISO value to gain table: `gain = table[round(v*255)]`, 128 = 1.0, 255 ≈ 2.0 | `0x5753020` |
 | `audiopart::PART` | INST = 0, VOCAL = 1, DRUMS = 2, BASS = 3 |
-| Settings store (rekordbox3.settings as a live juce::PropertySet); `DjLayout` bit 0x2/0x4 = 2/4 decks | `0x5d6fd88` |
-| `PlayerPanelL::resized`: gap between the decks in layout 18 (`mov ecx, 0x70`), widened to 192 | `0x17c5ead` |
-| `MixerControlPanel::resized` (vtable slot 35): the hook narrows the deck rects at `+0x2a0` so the mixer stays 112 px and centred; the mixer box is at `+0x380` | `0x1732bf0` |
-| Import slot of `winmm!midiInOpen`; redirected so the controller's MIDI passes through StemMixer first | `0x32c9d68` |
-| STEM waveform: WaveDataZoom worker sums the PCM of the audible stem parts; patched at the "hidden parts list empty" test and at the per-part PCM read so each part is scaled by its knob gain | `0x243f95b`, `0x243fa3d` |
-| Zoom waveform cache: recomputed only when the hidden-parts list changes (count at inner +0x6cc, set to -1 to invalidate); tiles re-rendered with `0x244b620` / `0x24419a0` / `0x244b9a0` and swapped into the image's tile map (+0x2a0, lock +0x29c); GPU texture slots (widget +0x9c8, slot +0x50) re-upload when invalidated | |
-| `WidgetWaveView` (Component base at +0x648): +0x888 WaveData, +0x7e0 flags (bit 0 = stem waveform), rebuild = `0x18f4fc0` | vtable `0x37f6a48` |
-| Import: `0x1dfa440(importer = 0x1255e50(), const juce::StringArray& paths, 0, false, false)`, as called by File > Import > Import Folder (`0x16e7860`); paths built with `juce::String(const wchar_t*)` `0x0e91190` | |
-| JUCE 7.0.9 `Component`: name +0x08, bounds +0x38, children +0x58/+0x64, flags +0xd8 (visible = bit 1) | |
+| Settings store (rekordbox3.settings: lazy facade, juce::PropertySet* at `+0x10`); `DjLayout` bit 0x2/0x4 = 2/4 decks | `0x611aa20` |
+| `PlayerPanelL::resized`: gap between the decks in layout 18 (`mov ecx, 0x70`, only while the mixer is shown), widened to 192 | `0x18ffdf2` |
+| `MixerControlPanel::resized` (vtable slot 39): the hook narrows the deck rects at `+0x2b0` so the mixer stays 112 px and centred; the mixer box is at `+0x390` | `0x186f280` |
+| Import slot of `winmm!midiInOpen`; redirected so the controller's MIDI passes through StemMixer first | `0x3514df8` |
+| STEM waveform: WaveDataZoom worker (`0x25ae2e0`) sums the PCM of the audible stem parts; patched at the "hidden parts list empty" test and at the per-part PCM read so each part is scaled by its knob gain | `0x25ae8fb`, `0x25ae9dd` |
+| Zoom waveform cache: recomputed only when the hidden-parts list changes (count at inner +0x6cc, set to -1 to invalidate); tiles re-rendered with `0x25ba4e0` / `0x25b0940` / `0x25ba860` and swapped into the image's tile map (+0x280, lock +0x27c); GPU texture slots (widget +0x9d8, slot +0x50) re-upload when invalidated | |
+| `WidgetWaveView` (Component base at +0x648): +0x898 WaveData, +0x7f0 flags (bit 0 = stem waveform), lock +0x8d0, repaint via the base at +0x758 (slot 5) | vtable `0x3a84ea0` |
+| Import: `0x1f34470(importer = 0x1380ab0(), const juce::StringArray& paths, 0, false, false)`, as called by File > Import > Import Folder (command handler `0x1824840`, after the library-protection check `0x1dd5460(0x1dbf8c0())`); paths built with `juce::String(const wchar_t*)` `0x2a6e3e0` | |
+| JUCE 8.0.8 `Component`: name +0x08, bounds +0x38, children +0x58/+0x64, flags +0xe8 (visible = bit 1); `resized` = vtable slot 39 | |
 
 The PART order was confirmed at runtime by clicking rekordbox's own stem mute
 buttons and logging the calls. The faders were checked with a loopback

@@ -1,5 +1,6 @@
-// Offsets for rekordbox 7.2.14 (rekordbox.exe, x64). All values are RVAs
-// relative to the image base. Recovered by static analysis (see NOTES.md).
+// Offsets for rekordbox 7.2.19 (rekordbox.exe, x64). All values are RVAs
+// relative to the image base. Recovered by static analysis (see README.md);
+// verify with: py tools/check_offsets.py
 #pragma once
 #include <cstdint>
 

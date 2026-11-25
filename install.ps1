@@ -1,4 +1,4 @@
-# Installs StemMixer (proxy version.dll) into a rekordbox 7.2.14 folder.
+# Installs StemMixer (proxy version.dll) into a rekordbox 7.2.19 folder.
 # Settings come from .env (see .env.example); -RekordboxDir overrides REKORDBOX_DIR.
 param([string]$RekordboxDir)
 $ErrorActionPreference = "Stop"

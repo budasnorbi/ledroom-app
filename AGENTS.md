@@ -1,6 +1,6 @@
 # AGENTS.md
 
-StemMixer: per-stem volume faders (VOCAL/INST/BASS/DRUMS) for rekordbox 7.2.14 on
+StemMixer: per-stem volume faders (VOCAL/INST/BASS/DRUMS) for rekordbox 7.2.19 on
 Windows x64. A proxy `version.dll` placed next to the (unmodified, code-signed)
 `rekordbox.exe`; it inline-hooks, vtable-hooks, IAT-hooks and byte-patches the
 running process. All addresses are RVAs for that exact exe version.
@@ -37,10 +37,9 @@ powershell .\uninstall.ps1 # removes them
 - `src/stemmixer.cpp` — the entire DLL, one translation unit, everything in an
   anonymous namespace, organized by `// ---- section ----` banners: memory
   access, hooks, STEM waveform, watch folders, UI, in-mixer stem knobs, MIDI.
-- `src/offsets.h` — `namespace rb` (rekordbox 7.2.14 RVAs + expected bytes) and
-  `namespace juce_layout` (JUCE 7.0.9 `juce::Component` field offsets). The only
-  place addresses belong. Note: its header comment references a `NOTES.md` that
-  does not exist; the RE notes are in `README.md`.
+- `src/offsets.h` — `namespace rb` (rekordbox 7.2.19 RVAs + expected bytes) and
+  `namespace juce_layout` (JUCE 8.0.8 `juce::Component` field offsets). The only
+  place addresses belong; the RE notes are in `README.md`.
 - `tools/` — analysis scripts (see below). `work/` — gitignored scratch
   (disassembly dumps, pkl caches, one-off probe scripts, draft `.cpp` excerpts
   that later went into `stemmixer.cpp`). `build/` — build output, gitignored.
@@ -100,13 +99,16 @@ exe untouched, so a rekordbox update degrades features instead of crashing:
   (RWX, within rel32 reach of the image). Don't replace `AllocNear` with plain
   `VirtualAlloc`. The waveform stubs hardcode the register/stack contract at
   their patch sites (r13 = zoom inner, ebp = start, ebx = count, rdi = 1-based
-  part index, rax = part vtable, 5th stack arg at `[rsp+70h]`); moving a patch
+  part index, rax = part vtable, 5th stack arg at the call site's `[rsp+20h]`,
+  read as `[rsp+70h]` inside the read stub); moving a patch
   RVA silently breaks that contract — re-derive it from the disassembly.
 
 Upgrading to a new rekordbox version = re-finding every RVA in `offsets.h` with
-the `tools/` scripts, updating the expected-byte arrays there and the vtable
-slot indices in `stemmixer.cpp`, until every "unexpected code"/"disabled" line
-is gone from the log.
+the `tools/` scripts and updating the expected-byte arrays and slot indices
+there, until `py tools/check_offsets.py` exits 0 and every "unexpected
+code"/"disabled" line is gone from the log. Check the JUCE version string
+(`JUCE v…` in the exe) too: 7.2.19 moved to JUCE 8.0.8, which shifted
+`juce::Component` fields and every widget offset behind them.
 
 ## Gotchas in stemmixer.cpp
 
@@ -122,8 +124,7 @@ is gone from the log.
   `operator new` in the exe is `__cdecl`.
 - Struct layouts assumed in the cpp (not in offsets.h): MSVC `std::map` node
   (left +0x00, parent +0x08, right +0x10, isnil +0x19, key +0x20, value +0x28),
-  `juce::SpinLock` = one LONG, tile/image refcounts, image render-parameter
-  fields, `WidgetWaveView` visible-tile fields (`+0x7f8/+0x7fc/+0x810`), vtable
+  `juce::SpinLock` = one LONG, tile/image refcounts, vtable
   slot indices (PCM read = slot 6, repaint = 5, deleting dtor = 0), and the
   `djmdPlaylist` SQL schema (`ID`, `Name`, `Seq`, `Attribute=0`,
   `rb_local_deleted=0`).
@@ -135,7 +136,7 @@ is gone from the log.
   children: the 2-deck gap is widened by patching an immediate,
   `HookMixerResized` hands the mixer its old 112 px centered, and strips are
   positioned by walking the live JUCE tree (`PartIsoControlComp<N>` → parent
-  chain → mixer box rect at `+0x380`). Strips only appear in `DjLayout == 0x12`
+  chain → mixer box rect at `kMixerBoxRect`). Strips only appear in `DjLayout == 0x12`
   (2-deck horizontal). Trackbars on the floating panel are inverted
   (`kIsoSteps - value`).
 - Track load detection: 3 unmutes of parts 0/1/2 within 50 ms (`HookSetMute`)
@@ -159,11 +160,13 @@ is gone from the log.
 
 | Script | What it does |
 |---|---|
-| `rb.py` | import-only library: pefile+numpy+capstone over `RB_EXE`; `xrefs()` (cached RIP-relative scan), `func_of()` (.pdata bounds), `vtables_for()` (RTTI → vtable), `vt_owner()`, `call_refs()`, `dis()`, `cstr()`, `u32/u64` |
+| `rb.py` | import-only library: pefile+numpy+capstone over `RB_EXE` (`dis()` prints capstone syntax: `[rcx + 0x420]`, direct call targets as VAs); `xrefs()` (cached RIP-relative scan), `func_of()` (.pdata bounds), `vtables_for()` (RTTI → vtable), `vt_owner()`, `call_refs()`, `dis()`, `cstr()`, `u32/u64` |
 | `glob.py` `glob2.py` `glob3.py` `glob4.py` | "who writes/uses this global RVA" variants, annotating nearby RTTI names and strings |
-| `mem.py` | ReadProcessMemory against the live rekordbox (`pid()`, `q/d/read`, `settings()`, `write_code()` for live patch experiments) |
-| `jtree.py` | dumps the live JUCE component tree (name/class/bounds) — **has a hardcoded image base**; update it after each rekordbox restart/update |
-| `gains.py` | prints live per-part gains; parses `graph <hex> registered` lines from the log, so changing that log format breaks it |
+| `mem.py` | ReadProcessMemory against the live rekordbox (`pid()`, `image_base()`, `q/d/read`, `settings(base, kRvaSettingsInstance)`, `write_code()` for live patch experiments) |
+| `jtree.py` | dumps the live JUCE component tree (name/class/bounds); hardcodes the JUCE Component offsets (flags `0xe8`), keep them in sync with `juce_layout` |
+| `gains.py` | prints live per-part gains (graph array → sender +0x50 → core +0x100 → source +0x2c8, hardcoded); parses `graph <hex> registered` lines from the log, so changing that log format breaks it |
+| `pat.py` | byte-pattern search with containing function and caller count |
+| `check_offsets.py` | static port gate: verifies every `offsets.h` constant against `RB_EXE` (pinned bytes, function starts, vtable owners, patched slots, IAT thunk, gain table); exit 0 = green |
 | `ui.py` `rclick.py` | synthetic mouse input (physical pixels, DPI-aware) + screenshots |
 | `rms.py` | loopback RMS in dBFS of the default speaker (needs `soundcard`) |
 | `strings.py` | ASCII+UTF-16 string dump of any binary to a file |
