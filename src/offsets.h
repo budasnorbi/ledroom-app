@@ -22,10 +22,12 @@ constexpr uint8_t kCreateDeckPlayerPrologue[] = {
 constexpr uint32_t kGraphPlayersData = 0x430;
 constexpr uint32_t kGraphPlayersCount = 0x43c;
 
-// The graph array holds DjPlayerStreamingEventSender decorators that forward
-// every IPlayer call to the wrapped player stored at +0x40.
-constexpr uint32_t kRvaStreamingSenderVtbl = 0x54a9318;
-constexpr uint32_t kSenderInner = 0x40;
+// DjPlayerStreamingEventSender primary vtable (COL offset 0, 101 slots). Its
+// forwarders read the wrapped player at +0x50 (iso slot: mov rcx,[rcx+50h];
+// jmp [rax+298h] = same IPlayer slot). Defensive only in 7.2.19: the graph
+// arrays no longer hold sender decorators.
+constexpr uint32_t kRvaStreamingSenderVtbl = 0x57e6f08;
+constexpr uint32_t kSenderInner = 0x50;
 
 // Player interface (DjPlayerUnit + 0x158) vtable and the slots we use.
 constexpr uint32_t kRvaPlayerIfaceVtbl = 0x57e92d8;
