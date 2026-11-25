@@ -16,9 +16,10 @@ def cstr(a, n=64):
     b = read(a, n) or b''
     return b.split(b'\0')[0].decode('latin1')
 
-def settings(base):
-    """juce::PropertySet behind rekordbox3.settings: StringPairArray at +8 (keys +8, values +0x18)."""
-    ps = q(q(base + 0x5d6fd88) + 8)
+def settings(base, rva):
+    """juce::PropertySet behind rekordbox3.settings: StringPairArray at +8 (keys +8, values +0x18).
+    rva = rb::kRvaSettingsInstance."""
+    ps = q(q(base + rva) + 8)
     kd, kn, vd = q(ps + 8), d(ps + 0x14), q(ps + 0x18)
     return {cstr(q(kd + 8*i)): cstr(q(vd + 8*i)) for i in range(kn)}
 
@@ -32,3 +33,10 @@ def write_code(addr, data):
     k.VirtualProtectEx(hp, ctypes.c_void_p(addr), len(data), old.value, ctypes.byref(old))
     k.FlushInstructionCache(hp, ctypes.c_void_p(addr), len(data))
     return ok
+
+def image_base():
+    """Load address of rekordbox.exe in the live process (its first module)."""
+    mods = (ctypes.c_void_p * 1)(); need = w.DWORD()
+    if not ctypes.windll.psapi.EnumProcessModulesEx(h, mods, ctypes.sizeof(mods), ctypes.byref(need), 3):
+        raise OSError('EnumProcessModulesEx failed')
+    return mods[0]
