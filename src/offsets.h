@@ -161,19 +161,20 @@ constexpr uint32_t kRvaStemMode = 0x2cdce60, kRvaStemCount = 0x2cdcde0, kRvaStem
 constexpr uint32_t kRvaSpinLockEnter = 0x2a61a40;
 constexpr char kStemWaveformKey[] = "StemWaveformDisplay";
 
-// ---- Import (File > Import > Import Folder, command handler at 0x16e7860)
-constexpr uint32_t kRvaImporter = 0x1255e50;     // returns the importer
-constexpr uint32_t kRvaImportPaths = 0x1dfa440;  // int (importer, const juce::StringArray&, 0, false, false)
+// ---- Import (File > Import > Import Folder, case in the command handler at 0x1824840:
+// AppSettings -> LibraryProtected -> FileChooser -> Importer -> ImportPaths)
+constexpr uint32_t kRvaImporter = 0x1380ab0;     // returns the importer
+constexpr uint32_t kRvaImportPaths = 0x1f34470;  // int (importer, const juce::StringArray&, 0, false, false)
 constexpr uint32_t kRvaAppSettings = 0x1dbf8c0;  // lazy app-settings singleton (not the rekordbox3.settings facade)
-constexpr uint32_t kRvaLibraryProtected = 0x1c8f160;  // bool (settings): import is refused while on
-constexpr uint32_t kRvaStringFromWide = 0x0e91190;    // juce::String::String(const wchar_t*)
-constexpr uint32_t kRvaStringDtor = 0x28e7350;
-// Main database (master.db) queries, as the playlist helpers at 0x22331f0 run them:
+constexpr uint32_t kRvaLibraryProtected = 0x1dd5460;  // bool (settings): import is refused while on
+constexpr uint32_t kRvaStringFromWide = 0x2a6e3e0;    // juce::String::String(const wchar_t*)
+constexpr uint32_t kRvaStringDtor = 0x2a6e690;
+// Main database (master.db) queries, as the playlist helpers at 0x2148800 run them:
 // int DbQuery(&db, const juce::String& sql, juce::var* rows) -> 0 = ok; rows[i]["Column"].
-constexpr uint32_t kRvaMainDb = 0x5a69980;
-constexpr uint32_t kRvaDbQuery = 0x1d18ee0;
-constexpr uint32_t kRvaVarInit = 0x28d5a80, kRvaVarDtor = 0x28d5a40, kRvaVarCount = 0x28d4770;
-constexpr uint32_t kRvaVarIndex = 0x28d4710, kRvaVarProperty = 0x28d4a40, kRvaVarToString = 0x28d53f0;
-constexpr uint32_t kRvaStringToInt = 0x28e0fa0;  // juce::String::getIntValue
+constexpr uint32_t kRvaMainDb = 0x5dee9b8;
+constexpr uint32_t kRvaDbQuery = 0x1e5b550;
+constexpr uint32_t kRvaVarInit = 0x2a5c950, kRvaVarDtor = 0x2a5c930, kRvaVarCount = 0x2a5b890;
+constexpr uint32_t kRvaVarIndex = 0x2a5b830, kRvaVarProperty = 0x2a5ba10, kRvaVarToString = 0x2a5c300;
+constexpr uint32_t kRvaStringToInt = 0x2a68120;  // juce::String::getIntValue
 
 }  // namespace rb
