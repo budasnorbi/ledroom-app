@@ -81,18 +81,22 @@ constexpr int kKnobSize = 24;
 
 // Making room for the stem knobs (2-deck horizontal layout, DjLayout 18):
 // PlayerPanelL::resized picks the gap between the two decks with
-// "mov ecx, 0x70" (112 px). It is widened by 2 * kStemColumnW, and a hook on
-// MixerControlPanel::resized hands the mixer its original 112 px, centred, so
-// a free column remains on each side of the mixer.
-constexpr uint32_t kRvaMixerGapImm = 0x17c5ead;  // B9 70 00 00 00
+// "mov ecx, 0x70" (112 px), in the layout-0x12 case behind "test bl, bl".
+// bl is a feature flag read through a settings singleton (global
+// 0x5FE0EA0, member +0x500); when it is false the gap is 3 px, the hook's
+// gap check below fails and the strips simply stay hidden. The immediate is
+// widened by 2 * kStemColumnW, and a hook on MixerControlPanel::resized
+// hands the mixer its original 112 px, centred, so a free column remains
+// on each side of the mixer.
+constexpr uint32_t kRvaMixerGapImm = 0x18ffdf2;  // B9 70 00 00 00
 constexpr int kMixerGap2Deck = 0x70;
 constexpr int kStemColumnW = 40;
-constexpr uint32_t kRvaMixerPanelVtbl = 0x376c478;  // MixerControlPanel
-constexpr int kSlotResized = 35;                    // juce::Component::resized
-constexpr uint32_t kRvaMixerPanelResized = 0x1732bf0;
+constexpr uint32_t kRvaMixerPanelVtbl = 0x39f0b58;  // MixerControlPanel
+constexpr int kSlotResized = 39;   // juce::Component::resized (was 35 in 7.2.14)
+constexpr uint32_t kRvaMixerPanelResized = 0x186f280;
 constexpr uint32_t kRvaIatMidiInOpen = 0x32c9d68;  // rekordbox.exe import slot of winmm!midiInOpen
-constexpr uint32_t kMixerBoxRect = 0x380;   // Rectangle<int> of the mixer box, relative to the panel
-constexpr uint32_t kMixerDeckRects = 0x2a0;  // Array<Rectangle<int>> deck areas: data, +0xc count
+constexpr uint32_t kMixerBoxRect = 0x390;   // Rectangle<int> of the mixer box, relative to the panel
+constexpr uint32_t kMixerDeckRects = 0x2b0;  // Array<Rectangle<int>> deck areas: data, +0xc count
 
 // STEM ISO value v in [0,1] maps to gainTable[round(v*255)];
 // 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
