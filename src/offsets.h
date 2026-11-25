@@ -16,16 +16,15 @@ constexpr uint8_t kCreateDeckPlayerPrologue[] = {
 };
 
 // juce::Array<IPlayer*> inside the audio graph object: {T** data; int alloc; int used;}
-// 7.2.19: this array holds the IPlayer interfaces directly (the factory appends
-// DjPlayerUnit+0x158); graph+0x510 holds a new 0x378-byte per-deck controller
-// (iface stored at +0x218) that the DLL does not use.
+// The factory wraps DjPlayerUnit+0x158 through DjPlayerConfig vtable slot 1
+// (0x2d9fcd0, always returns a new DjPlayerStreamingEventSender) and appends the
+// sender here. graph+0x510 holds a 0x378-byte per-deck controller the DLL ignores.
 constexpr uint32_t kGraphPlayersData = 0x430;
 constexpr uint32_t kGraphPlayersCount = 0x43c;
 
-// DjPlayerStreamingEventSender primary vtable (COL offset 0, 101 slots). Its
-// forwarders read the wrapped player at +0x50 (iso slot: mov rcx,[rcx+50h];
-// jmp [rax+298h] = same IPlayer slot). Defensive only in 7.2.19: the graph
-// arrays no longer hold sender decorators.
+// The graph array holds DjPlayerStreamingEventSender decorators (primary vtable,
+// COL offset 0, 101 slots) that forward every IPlayer call to the wrapped player
+// stored at +0x50 (iso slot: mov rcx,[rcx+50h]; jmp [rax+298h]).
 constexpr uint32_t kRvaStreamingSenderVtbl = 0x57e6f08;
 constexpr uint32_t kSenderInner = 0x50;
 
@@ -45,10 +44,10 @@ constexpr uint32_t kCoreSource = 0x2c8;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1e6cd40 and xchg's the pointer into this global.
-// The facade holds the real property object at +0x10 (7.2.14: +0x8); that object
-// keeps its keys juce::Array<juce::String> inline at +0x08 and values
-// juce::Array<juce::var> at +0x18, so keys data is at +0x08, int count at +0x14
-// and values data at +0x18 (unchanged).
+// The facade holds a juce::PropertySet* at +0x10 (7.2.14: +0x8); its
+// StringPairArray keeps keys (juce::StringArray) at +0x08 (data, count at +0x14)
+// and values (juce::StringArray, i.e. char* per entry) at +0x18; see
+// PropertySet::getIntValue at 0x2a89cf0.
 constexpr uint32_t kRvaSettingsInstance = 0x611aa20;
 constexpr uint32_t kSettingsPropertySet = 0x10;
 constexpr uint32_t kPropKeysData = 0x08, kPropKeysCount = 0x14, kPropValuesData = 0x18;
@@ -151,7 +150,7 @@ constexpr char kStemWaveformKey[] = "StemWaveformDisplay";
 // ---- Import (File > Import > Import Folder, command handler at 0x16e7860)
 constexpr uint32_t kRvaImporter = 0x1255e50;     // returns the importer
 constexpr uint32_t kRvaImportPaths = 0x1dfa440;  // int (importer, const juce::StringArray&, 0, false, false)
-constexpr uint32_t kRvaAppSettings = 0x1373c10;  // lazy-init accessor -> facade at kRvaSettingsInstance
+constexpr uint32_t kRvaAppSettings = 0x1dbf8c0;  // lazy app-settings singleton (not the rekordbox3.settings facade)
 constexpr uint32_t kRvaLibraryProtected = 0x1c8f160;  // bool (settings): import is refused while on
 constexpr uint32_t kRvaStringFromWide = 0x0e91190;    // juce::String::String(const wchar_t*)
 constexpr uint32_t kRvaStringDtor = 0x28e7350;
