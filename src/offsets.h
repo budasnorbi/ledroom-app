@@ -96,7 +96,7 @@ constexpr int kStemColumnW = 40;
 constexpr uint32_t kRvaMixerPanelVtbl = 0x39f0b58;  // MixerControlPanel
 constexpr int kSlotResized = 39;   // juce::Component::resized (was 35 in 7.2.14)
 constexpr uint32_t kRvaMixerPanelResized = 0x186f280;
-constexpr uint32_t kRvaIatMidiInOpen = 0x32c9d68;  // rekordbox.exe import slot of winmm!midiInOpen
+constexpr uint32_t kRvaIatMidiInOpen = 0x3514df8;  // rekordbox.exe import slot of winmm!midiInOpen
 constexpr uint32_t kMixerBoxRect = 0x390;   // Rectangle<int> of the mixer box, relative to the panel
 constexpr uint32_t kMixerDeckRects = 0x2b0;  // Array<Rectangle<int>> deck areas: data, +0xc count
 
@@ -104,7 +104,9 @@ constexpr uint32_t kMixerDeckRects = 0x2b0;  // Array<Rectangle<int>> deck areas
 // 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
 constexpr int kIsoSteps = 255;
 constexpr int kIsoUnity = 128;
-constexpr uint32_t kRvaIsoGainTable = 0x53e6b60;  // float[256]
+// The table the setter uses (iso core 0x301b860: vmulsd 255.0, round, lea, vmovss
+// [rax+r8*4]); an identical copy at 0x573d300 serves other code.
+constexpr uint32_t kRvaIsoGainTable = 0x5753020;  // float[256]
 
 // ---- STEM waveform ("STEM Waveform Display" = Enable)
 // The scrolling (zoomed) waveform is computed from PCM by the WaveDataZoom
