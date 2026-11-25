@@ -56,6 +56,55 @@ logs this and stays inactive, so a rekordbox update cannot crash because of it.
 Do not update rekordbox if you want to keep the knobs; the offsets would have to
 be found again for the new version.
 
+## macOS (mac/)
+
+The Windows build above is unchanged; `mac/` is a separate port for rekordbox 7
+on macOS (built against 7.2.19, Apple Silicon).
+
+- `mac/build.sh` builds `build/mac/libcld.0.dylib` (Xcode command line tools).
+- Close rekordbox, then run `mac/install.sh` (no sudo). It makes
+  `~/Applications/rekordbox StemMixer.app`: a copy of rekordbox whose
+  `libcld.0.dylib` is StemMixer (it re-exports the original, shipped as
+  `libcld.0.orig.dylib`), re-signed locally with rekordbox's own entitlements.
+  The original `rekordbox.app` is never changed: macOS checks a signed app's
+  seal on every launch and reports a modified one as damaged. Start the copy
+  to use StemMixer and the original to go without; they share the library and
+  settings, but only one can run at a time. Run install again after a rekordbox update.
+  `mac/uninstall.sh` deletes the copy.
+- Settings: `~/Library/Application Support/StemMixer/StemMixer.ini` (`[Parts]`, `[Window] ShowPanel`).
+  Log: `~/Library/Logs/StemMixer.log`.
+- Ctrl+Option+S toggles the floating panel: per deck VOCAL / INST / DRUMS / BASS
+  faders (same scale as on Windows), a stem name kills/unkills it, RESET goes back to 0 dB.
+  Loading a track resets the deck to 0 dB. The faders only take effect once
+  rekordbox has the track's stems (download/separate them first).
+- MIDI works as on Windows (hold a pad + turn the jog = stem level, MIDI LEARN
+  in the panel, `[Midi]` in the ini). With `ModifierTap=2` (the default in
+  StemMixer.ini) a short tap kills / unkills that stem instead of reaching
+  rekordbox; unlike Windows, unkill goes back to 0 dB.
+- Watch folders work as on Windows (`[Import]` in the ini; `mac/install.sh`
+  fills `WatchFolderN` / `Playlist` from `WATCH_FOLDER_N` / `IMPORT_PLAYLIST`
+  in `.env`; `~/` is allowed). The playlist is looked up in `master.db`
+  through rekordbox's own SQLCipher library, read-only. A file counts as
+  complete once its size and time stamp stayed the same for one interval.
+- Ctrl+Option+D writes rekordbox's component tree (class, name, bounds) to the
+  log: a diagnostic for mapping the macOS layout.
+- In-mixer stem knobs (2-deck layout) as on Windows: StemMixer widens the gap
+  between the decks from 112 to 192 px (two instructions in
+  `PlayerPanelL::resized`, patched at load time), keeps the mixer itself at
+  112 px through a hook on `MixerControlPanel::resized` (deck areas at `+0x2e0`,
+  mixer box at `+0x3c0`), and draws the knobs in views added to rekordbox's
+  window. Patching code needs the
+  `com.apple.security.cs.disable-executable-page-protection` entitlement, which
+  `mac/install.sh` adds to the copy; without it StemMixer skips the knobs.
+- Not ported: STEM waveform scaling (the waveform does not follow the knobs on macOS).
+
+The macOS binary keeps its symbol table, so StemMixer finds everything by name
+when it loads (`djengine::DjEngineIF::singletonHolder` → `+0xc8` audio graph →
+players at `+0x458`/`+0x464`; `IDjPlayerControl` slots 83/84 = setPartMuteState /
+setPartIsoValue; `ISOLATOR_GAIN_TABLE`) instead of using fixed addresses. It hooks only
+vtable entries (data), never code. If a name or check does not match after an update, it logs
+this and stays inactive.
+
 ## How it works (reverse-engineering notes)
 
 All addresses are RVAs in rekordbox.exe 7.2.19 (see `src/offsets.h`; `py tools/check_offsets.py` verifies them statically).
