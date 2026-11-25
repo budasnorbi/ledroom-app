@@ -6,7 +6,8 @@
 //
 // What it does:
 //  * inline-hooks the deck player factory to learn every audio graph that owns
-//    deck players (graph + 0x420 = juce::Array of player interfaces, deck order)
+//    deck players (graph + rb::kGraphPlayersData = juce::Array of player
+//    decorators wrapping the player interfaces, deck order)
 //  * vtable-hooks IPlayer::setPartIsoValue / setPartMute so changes made by
 //    rekordbox itself (STEM ISO knobs, MIDI) are mirrored into the sliders
 //  * shows a small always-on-top panel with 4 decks x 4 stem faders that call
@@ -603,7 +604,7 @@ bool InstallWaveformPatch() {
 
 // Re-renders the waveform tiles of decks whose levels changed. Each tile is
 // rendered into a new tile object the same way rekordbox's own tile job does it
-// (the image keeps the render parameters at +0x254..+0x297), then swapped into
+// (the image keeps the render parameters at rb::kImgRenderArg..kImgColor), then swapped into
 // the image's tile map under the map lock. Painting takes its own reference to
 // every tile, so the old tile stays valid until it is released.
 using VoidFn = void(__fastcall*)(void*);
@@ -663,11 +664,13 @@ char* RenderTile(char* img, int index) {
     if (!tile) return nullptr;
     tile = reinterpret_cast<TileCtorFn>(g_base + rb::kRvaTileCtor)(tile, true);
     InterlockedIncrement(reinterpret_cast<volatile LONG*>(tile + rb::kTileRef));
-    reinterpret_cast<TileInitFn>(g_base + rb::kRvaTileInit)(tile, *reinterpret_cast<void**>(img + 0x260), *reinterpret_cast<void**>(img + 0x268),
-                                                            at(0x270), at(0x274), at(0x278), at(0x27c));
+    reinterpret_cast<TileInitFn>(g_base + rb::kRvaTileInit)(tile, *reinterpret_cast<void**>(img + rb::kImgInitData),
+                                                            *reinterpret_cast<void**>(img + rb::kImgInitSource), at(rb::kImgInitArgs),
+                                                            at(rb::kImgInitArgs + 4), at(rb::kImgInitArgs + 8), at(rb::kImgInitArgs + 12));
     uint8_t color[12];
-    memcpy(color, img + 0x28c, sizeof(color));
-    int r = reinterpret_cast<TileRenderFn>(g_base + rb::kRvaTileRender)(tile, index, at(0x254), at(0x280), at(0x284), at(0x288), color);
+    memcpy(color, img + rb::kImgColor, sizeof(color));
+    int r = reinterpret_cast<TileRenderFn>(g_base + rb::kRvaTileRender)(tile, index, at(rb::kImgRenderArg), at(rb::kImgRenderArgs),
+                                                                        at(rb::kImgRenderArgs + 4), at(rb::kImgRenderArgs + 8), color);
     if (r < 0) {
       Release(tile, rb::kTileRef);
       return nullptr;
@@ -779,7 +782,8 @@ bool VisibleTiles(char* w, int* lo, int* hi) {
     auto at = [w](uint32_t off) { return *reinterpret_cast<int*>(w + off); };
     int range[2] = {0, -1};
     if (at(rb::kWidgetTileWidth) <= 0) return false;
-    reinterpret_cast<TileRangeFn>(g_base + rb::kRvaVisibleTiles)(at(0x7f8), at(0x810), at(0x7fc), at(rb::kWidgetTileWidth), range, false);
+    reinterpret_cast<TileRangeFn>(g_base + rb::kRvaVisibleTiles)(at(rb::kWidgetViewPos), at(rb::kWidgetViewLength), at(rb::kWidgetViewWidth),
+                                                                 at(rb::kWidgetTileWidth), range, false);
     *lo = range[0] - 2;
     *hi = range[1] + 2;
     return *hi >= *lo;
@@ -848,7 +852,7 @@ DWORD WINAPI WaveThread(void*) {
   }
 }
 
-// The painter keeps one texture slot per tile index (std::map at widget +0x9c8)
+// The painter keeps one texture slot per tile index (std::map at widget + rb::kWidgetTextureSlots)
 // and uploads a tile only when the slot's recorded size differs; -1 forces it.
 void InvalidateTextureSlots(char* node, int lo, int hi, int depth) {
   if (depth > 64 || node[0x19]) return;

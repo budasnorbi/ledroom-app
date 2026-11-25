@@ -120,35 +120,45 @@ constexpr uint32_t kZoomInnerState = 0x6d8;  // inner -> deck player state (= *(
 // 7.2.14: 0xf8. The IPlayer sub-object grew by 0x10 (core 0xf0 -> 0x100); the
 // iface methods load [this+0x108] and never [this+0xf8]. Confirm live (STEM waveform).
 constexpr uint32_t kIfaceState = 0x108;
-// WidgetWaveView (one per zoomed waveform) and how to make it redraw.
-constexpr uint32_t kRvaWaveWidgetCompVtbl = 0x37f6a48;  // vtable of its juce::Component base
+// WidgetWaveView (one per zoomed waveform) and how to make it redraw. Fields
+// behind its juce::Component base moved +0x10 with JUCE 8 (7.2.14 values in
+// parentheses where they differ).
+constexpr uint32_t kRvaWaveWidgetCompVtbl = 0x3a84ea0;  // vtable of its juce::Component base (COL offset 0x648)
 constexpr uint32_t kWaveWidgetComp = 0x648;              // offset of that base in the object
-constexpr uint32_t kWidgetWaveData = 0x888;      // WaveData* (WaveDataZoom for zoomed views)
-constexpr uint32_t kRvaWaveDataZoomVtbl = 0x36e3508;
+constexpr uint32_t kWidgetWaveData = 0x898;      // WaveData* (WaveDataZoom for zoomed views) (0x888)
+constexpr uint32_t kRvaWaveDataZoomVtbl = 0x395a058;
 constexpr uint32_t kWaveDataZoomInner = 0x38;
-constexpr uint32_t kWidgetFlags = 0x7e0;         // bit 0 = STEM waveform shown, 0x20 << PART = part visible
-constexpr uint32_t kWidgetLock = 0x8c0;          // juce::SpinLock
-constexpr uint32_t kWidgetUpdater = 0x748;       // object whose vtable slot 5 schedules the repaint
-constexpr uint32_t kWidgetTextureSlots = 0x9c8;  // std::map<int, Slot*>; a tile is uploaded when slot +0x50 differs
+constexpr uint32_t kWidgetFlags = 0x7f0;         // bit 0 = STEM waveform shown, 0x20 << PART = part visible (0x7e0)
+constexpr uint32_t kWidgetLock = 0x8d0;          // juce::SpinLock (0x8c0)
+constexpr uint32_t kWidgetUpdater = 0x758;       // base sub-object whose vtable slot 5 schedules the repaint (0x748)
+constexpr uint32_t kWidgetTextureSlots = 0x9d8;  // std::map<int, Slot*>; a tile is uploaded when slot +0x50 differs (0x9c8)
 constexpr uint32_t kTextureSlotWidth = 0x50;
-// Visible tile range, as the painter computes it: f([w+7f8], [w+810], [w+7fc], tileWidth = [w+844], int out[2], false)
-constexpr uint32_t kRvaVisibleTiles = 0x18dd590;
-constexpr uint32_t kWidgetTileWidth = 0x844;
-constexpr uint32_t kWidgetImage = 0x8b8, kWidgetImage2 = 0x8b0;  // rendered images (ref count at +0x240)
-// Image: tile map std::map<int, Tile*> at +0x2a0 guarded by a SpinLock at +0x29c,
-// tile render parameters at +0x254..+0x297 (see the tile job at 0x18f9100).
-constexpr uint32_t kImgRef = 0x240, kImgTileLock = 0x29c, kImgTiles = 0x2a0;
-constexpr uint32_t kRvaOperatorNew = 0x2684c18;
+// Visible tile range, as the painter computes it:
+// f([w+kWidgetViewPos], [w+kWidgetViewLength], [w+kWidgetViewWidth], tileWidth = [w+kWidgetTileWidth], int out[2], false)
+constexpr uint32_t kRvaVisibleTiles = 0x1a1b730;
+constexpr uint32_t kWidgetViewPos = 0x808, kWidgetViewLength = 0x820, kWidgetViewWidth = 0x80c;  // (0x7f8, 0x810, 0x7fc)
+constexpr uint32_t kWidgetTileWidth = 0x854;  // (0x844)
+constexpr uint32_t kWidgetImage = 0x8c8, kWidgetImage2 = 0x8c0;  // rendered images (0x8b8, 0x8b0)
+// Image: ref count at +0x220, tile map std::map<int, Tile*> at +0x280 guarded by
+// a SpinLock at +0x27c, tile render parameters at +0x234..+0x277 (all -0x20 vs
+// 7.2.14; see the tile job at 0x1a37430).
+constexpr uint32_t kImgRef = 0x220, kImgTileLock = 0x27c, kImgTiles = 0x280;
+constexpr uint32_t kImgInitData = 0x240, kImgInitSource = 0x248;  // TileInit pointer args
+constexpr uint32_t kImgInitArgs = 0x250;    // TileInit int args x4
+constexpr uint32_t kImgRenderArg = 0x234;   // TileRender first int arg
+constexpr uint32_t kImgRenderArgs = 0x260;  // TileRender int args x3
+constexpr uint32_t kImgColor = 0x26c;       // TileRender colour, 12 bytes passed by pointer
+constexpr uint32_t kRvaOperatorNew = 0x280dfc8;
 constexpr uint32_t kTileSize = 0xd78, kTileRef = 0x8;
-constexpr uint32_t kRvaTileCtor = 0x244b620;    // (tile, true)
-constexpr uint32_t kRvaTileInit = 0x24419a0;    // (tile, data, source, int x4)
-constexpr uint32_t kRvaTileRender = 0x244b9a0;  // (tile, index, ...) < 0 = failed
+constexpr uint32_t kRvaTileCtor = 0x25ba4e0;    // (tile, true)
+constexpr uint32_t kRvaTileInit = 0x25b0940;    // (tile, data, source, int x4)
+constexpr uint32_t kRvaTileRender = 0x25ba860;  // (tile, index, ...) < 0 = failed
 // Stem parts of the zoom worker: container at inner + 0x6e8; part count =
 // StemCount(StemMode()); PartsReady(container, PART + 1, start, count).
 constexpr uint32_t kZoomStemContainer = 0x6e8;
 constexpr uint32_t kZoomHiddenCount = 0x6cc;  // count of the hidden-parts list the cached waveform was computed with
 constexpr uint32_t kRvaStemMode = 0x2cdce60, kRvaStemCount = 0x2cdcde0, kRvaStemPartReady = 0x2cec7a0;
-constexpr uint32_t kRvaSpinLockEnter = 0x28daaf0;
+constexpr uint32_t kRvaSpinLockEnter = 0x2a61a40;
 constexpr char kStemWaveformKey[] = "StemWaveformDisplay";
 
 // ---- Import (File > Import > Import Folder, command handler at 0x16e7860)
