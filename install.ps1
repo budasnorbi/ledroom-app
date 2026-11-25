@@ -6,6 +6,7 @@ $ErrorActionPreference = "Stop"
 $envVars = Get-DotEnv
 if (-not $RekordboxDir) { $RekordboxDir = $envVars["REKORDBOX_DIR"] }
 if (-not $RekordboxDir) { throw "Set REKORDBOX_DIR in .env or pass -RekordboxDir." }
+if (-not (Test-Path "$RekordboxDir\rekordbox.exe")) { throw "No rekordbox.exe in '$RekordboxDir' - fix REKORDBOX_DIR in .env (rekordbox may have updated to a new folder)." }
 if (Get-Process rekordbox -ErrorAction SilentlyContinue) { throw "Close rekordbox first." }
 Copy-Item "$PSScriptRoot\build\version.dll" "$RekordboxDir\version.dll" -Force
 $ini = "$RekordboxDir\StemMixer.ini"

@@ -1,0 +1,185 @@
+# AGENTS.md
+
+StemMixer: per-stem volume faders (VOCAL/INST/BASS/DRUMS) for rekordbox 7.2.14 on
+Windows x64. A proxy `version.dll` placed next to the (unmodified, code-signed)
+`rekordbox.exe`; it inline-hooks, vtable-hooks, IAT-hooks and byte-patches the
+running process. All addresses are RVAs for that exact exe version.
+
+User-facing behavior and the reverse-engineered address table are documented in
+`README.md`; every RVA and expected-byte pattern lives in `src/offsets.h`. This
+file covers what those don't: build/install mechanics, implicit conventions in
+`src/stemmixer.cpp`, and the analysis tooling.
+
+## Commands
+
+```
+src\build.bat              # builds build\version.dll (MSVC 2022 x64, cl /O2 /MT /std:c++17 /W4)
+powershell .\install.ps1   # copies version.dll + StemMixer.ini into REKORDBOX_DIR; needs rekordbox closed
+powershell .\uninstall.ps1 # removes them
+```
+
+- Machine-specific paths come from `.env` (copy `.env.example`; it is gitignored):
+  `REKORDBOX_DIR`, `RB_EXE`, `VCVARS64`, `WATCH_FOLDER_1..9`, `IMPORT_PLAYLIST`.
+  `install.ps1` writes the watch folders into the *installed* ini via
+  `Set-IniValue` in `env.ps1`.
+- There is no test suite, linter or CI. Verification is manual against a live
+  rekordbox: check `%LOCALAPPDATA%\StemMixer.log`, drive the UI with
+  `tools/ui.py`/`tools/rclick.py`, measure audio with `tools/rms.py`
+  (loopback dBFS). `tools/gains.py` prints live per-deck, per-part gains.
+- Python tools need: `pefile numpy capstone pillow soundcard` (plus `pywin32`-free
+  ctypes). Run them **from the repo root**: they do `sys.path.insert(0, 'tools')`
+  and write the xref cache to the relative path `work/riprefs_<exesize>.pkl`.
+- Log and ini locations are fixed at runtime: ini = next to the DLL (i.e. next to
+  `rekordbox.exe`), log = `%LOCALAPPDATA%\StemMixer.log`.
+
+## Layout
+
+- `src/stemmixer.cpp` — the entire DLL, one translation unit, everything in an
+  anonymous namespace, organized by `// ---- section ----` banners: memory
+  access, hooks, STEM waveform, watch folders, UI, in-mixer stem knobs, MIDI.
+- `src/offsets.h` — `namespace rb` (rekordbox 7.2.14 RVAs + expected bytes) and
+  `namespace juce_layout` (JUCE 7.0.9 `juce::Component` field offsets). The only
+  place addresses belong. Note: its header comment references a `NOTES.md` that
+  does not exist; the RE notes are in `README.md`.
+- `tools/` — analysis scripts (see below). `work/` — gitignored scratch
+  (disassembly dumps, pkl caches, one-off probe scripts, draft `.cpp` excerpts
+  that later went into `stemmixer.cpp`). `build/` — build output, gitignored.
+
+## Architecture
+
+`DllMain` (last lines of `stemmixer.cpp`) is the whole startup: it is inert
+unless the host exe is `rekordbox.exe` (`IsRekordbox()`), loads the ini, then
+`InstallHooks()`; only if that succeeds it spawns `UiThread`, which waits for
+rekordbox's main window, installs the waveform refresh + watch folders, builds
+the floating panel and strip windows, and runs the message loop.
+
+Threads and who touches what:
+
+- **Loader thread** installs *all* patches before any other thread exists —
+  patching is not atomic, so this is the only safe place to patch. Never move
+  patching into `UiThread`.
+- **rekordbox threads** call the vtable/inline hooks (`HookSetIso`,
+  `HookSetMute`, `HookCreateDeckPlayer`); they only mirror state and
+  `PostMessage(WM_APP_SYNC)`, never touch HWNDs.
+- **`UiThread`** owns the panel (`StemMixerPanel`) and the in-mixer knob
+  overlays (`StemMixerStrip`); a 250 ms timer polls track changes, deck count,
+  MIDI learn, and `ReapplyLevels` (a deliberate ~1 s safety net against silent
+  rekordbox resets — don't remove it).
+- **rekordbox's message thread** runs `OwnerProc` (a `GWLP_WNDPROC` subclass of
+  the main window, never unsubclassed) handling the registered messages
+  `StemMixerWatchImport` and `StemMixerWaveformRepaint`. Anything touching the
+  SQLite DB (`QueryFirstInt`, playlist lookup) or calling the importer
+  (`CallImport`) **must** run there — that is why watch folders and waveform
+  repaints hop through posted messages instead of doing work inline.
+- **WaveThread** recomputes/scales stem waveform tiles off-thread, protected
+  only by SEH and rekordbox's own spinlocks; repaint requests go back to the
+  message thread.
+- **WatchThread** polls folders, then busy-waits (≤2 min) for the message
+  thread to finish the import.
+- **winmm MIDI thread** runs `MidiInProcHook` → `HandleMidi`; UI updates via
+  posted messages only.
+
+## Patching rules (follow these when adding a hook)
+
+Every patch site is byte-verified before writing; a mismatch logs and leaves the
+exe untouched, so a rekordbox update degrades features instead of crashing:
+
+- `InlineHook(target, prologue, len, hook, orig)` — requires the exact prologue
+  bytes from `offsets.h` and `len >= 14`. The trampoline copies the prologue
+  verbatim, so the chosen prologue must be position-independent (no RIP-relative
+  operands); that constrains which bytes `offsets.h` may pin.
+- `PatchVtableSlot(slot, hook, orig, expectRva)` — refuses unless the slot holds
+  exactly `g_base + expectRva`. Iso/mute hooks have graceful fallbacks
+  (direct-address calls, no mirroring) when this fails.
+- `PatchCode(addr, expect, data, len)` — memcmp-then-patch for direct byte
+  rewrites (the `mov ecx, 0x70` mixer-gap immediate, the two waveform stub
+  `call5` sites).
+- `InstallMidiHook` — IAT write at `kRvaIatMidiInOpen`, only after verifying the
+  slot equals the live `winmm!midiInOpen` pointer.
+- Hand-written stubs are emitted by `struct Asm` into `AllocNear()` memory
+  (RWX, within rel32 reach of the image). Don't replace `AllocNear` with plain
+  `VirtualAlloc`. The waveform stubs hardcode the register/stack contract at
+  their patch sites (r13 = zoom inner, ebp = start, ebx = count, rdi = 1-based
+  part index, rax = part vtable, 5th stack arg at `[rsp+70h]`); moving a patch
+  RVA silently breaks that contract — re-derive it from the disassembly.
+
+Upgrading to a new rekordbox version = re-finding every RVA in `offsets.h` with
+the `tools/` scripts, updating the expected-byte arrays there and the vtable
+slot indices in `stemmixer.cpp`, until every "unexpected code"/"disabled" line
+is gone from the log.
+
+## Gotchas in stemmixer.cpp
+
+- `t_ourCall` (thread_local) prevents feedback loops *and* self-deadlock:
+  `ApplyStem` holds `g_mx` while calling `CallSetIso` into rekordbox, and
+  `HookSetIso` returns early when the flag is set. Any new call path that can
+  re-enter a hooked method must extend this pattern.
+- SEH (`__try/__except`) wraps every read/call into rekordbox memory. MSVC
+  C2712 follows: **no C++ objects with destructors inside those `__try`
+  scopes** — hence the raw `alignas(16) uint8_t rows[16]` juce buffers and the
+  hand-built `juce::StringArray {data, allocated, used}` struct.
+- All rekordbox function pointers are declared `__fastcall` (MS x64 ABI);
+  `operator new` in the exe is `__cdecl`.
+- Struct layouts assumed in the cpp (not in offsets.h): MSVC `std::map` node
+  (left +0x00, parent +0x08, right +0x10, isnil +0x19, key +0x20, value +0x28),
+  `juce::SpinLock` = one LONG, tile/image refcounts, image render-parameter
+  fields, `WidgetWaveView` visible-tile fields (`+0x7f8/+0x7fc/+0x810`), vtable
+  slot indices (PCM read = slot 6, repaint = 5, deleting dtor = 0), and the
+  `djmdPlaylist` SQL schema (`ID`, `Name`, `Seq`, `Attribute=0`,
+  `rb_local_deleted=0`).
+- Waveform cache invalidation is a trick, not an API: write `-1` into the zoom
+  worker's hidden-parts count (`inner + kZoomHiddenCount`) so the cache key can
+  never match, and `-1` into texture-slot widths to force GPU re-upload. Parts
+  not separated yet fall back to the full-mix waveform.
+- In-mixer knobs are **borderless overlay windows** painted with GDI+, not JUCE
+  children: the 2-deck gap is widened by patching an immediate,
+  `HookMixerResized` hands the mixer its old 112 px centered, and strips are
+  positioned by walking the live JUCE tree (`PartIsoControlComp<N>` → parent
+  chain → mixer box rect at `+0x380`). Strips only appear in `DjLayout == 0x12`
+  (2-deck horizontal). Trackbars on the floating panel are inverted
+  (`kIsoSteps - value`).
+- Track load detection: 3 unmutes of parts 0/1/2 within 50 ms (`HookSetMute`)
+  resets a deck to unity; track *changes* without mute traffic are caught by
+  comparing the per-deck audio-source pointer (`PollTrackChanges`).
+- MIDI: a learned modifier's press is withheld until release; a tap with no jog
+  movement is replayed so rekordbox's own mapping still fires; jog messages are
+  swallowed only while the modifier is held. Learn mode swallows everything and
+  ends after 1500 ms of jog silence (polled by the panel timer — the panel
+  exists even when hidden). `SaveDeckMidi` rewrites `[Midi]` keys in the ini.
+- Gain model: values 0..255, unity 128, gain via the exe's 256-entry table
+  (`g_gainTable` is null until hooks install; `FormatValue` falls back).
+- Ini inventory: `[Parts]` stem→PART ids, `[Window] X/Y/ShowPanel`,
+  `[Midi] Device, Deck<N>.VOCAL/INST/BASS/DRUMS/Jog, JogSensitivity,
+  JogEncoding, ModifierTap`, `[Import] WatchFolder1..9, Playlist,
+  IntervalSeconds, LastImport` (last one written at runtime, FILETIME decimal).
+  Live settings (`DjLayout`, `Enable4Stems`, `StemWaveformDisplay`) are read
+  from rekordbox's own settings store, not the ini.
+
+## Analysis tools (tools/)
+
+| Script | What it does |
+|---|---|
+| `rb.py` | import-only library: pefile+numpy+capstone over `RB_EXE`; `xrefs()` (cached RIP-relative scan), `func_of()` (.pdata bounds), `vtables_for()` (RTTI → vtable), `vt_owner()`, `call_refs()`, `dis()`, `cstr()`, `u32/u64` |
+| `glob.py` `glob2.py` `glob3.py` `glob4.py` | "who writes/uses this global RVA" variants, annotating nearby RTTI names and strings |
+| `mem.py` | ReadProcessMemory against the live rekordbox (`pid()`, `q/d/read`, `settings()`, `write_code()` for live patch experiments) |
+| `jtree.py` | dumps the live JUCE component tree (name/class/bounds) — **has a hardcoded image base**; update it after each rekordbox restart/update |
+| `gains.py` | prints live per-part gains; parses `graph <hex> registered` lines from the log, so changing that log format breaks it |
+| `ui.py` `rclick.py` | synthetic mouse input (physical pixels, DPI-aware) + screenshots |
+| `rms.py` | loopback RMS in dBFS of the default speaker (needs `soundcard`) |
+| `strings.py` | ASCII+UTF-16 string dump of any binary to a file |
+
+Analysis workflow: find a string/xref with `rb.py` → identify the class with
+RTTI (`vtables_for`, `glob*.py`) → confirm against the live process with
+`mem.py`/`jtree.py` → pin the RVA + expected bytes in `offsets.h` → hook it
+with the `Patch*`/`InlineHook` helpers.
+
+## Conventions
+
+- Match the existing style: anonymous namespace, `g_` globals, `kConstant`
+  names, `// ---- section ----` banners, terse comments that explain *why* a
+  byte pattern or offset was chosen.
+- Every new internal assumption about rekordbox gets an expected-bytes check
+  before it is relied on, and a log line on mismatch; features fail
+  independently, never all-or-nothing.
+- Log to `Log()` (it appends, timestamped); it is the only observability during
+  testing and what `tools/gains.py` parses.
