@@ -9,8 +9,9 @@ u.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
 u.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 u.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
 u.IsWindowVisible.argtypes = [ctypes.c_void_p]
-BASE = 0x7FF79A9D0000
+BASE = mem.image_base()  # live load address of rekordbox.exe
 import rb  # static image for RTTI names
+FLAGS = 0xe8  # juce_layout::kFlags (JUCE 8.0.8; 0xd8 in JUCE 7)
 
 PID = pid()
 
@@ -35,7 +36,7 @@ def clsname(obj):
 def walk(c, depth, ox, oy, out, maxd):
     name = cstr(q(c + 8) or 0, 80) if q(c+8) else ''
     x, y, w, h = struct.unpack('<4i', read(c + 0x38, 16))
-    if not (d(c + 0xd8) or 0) & 2: return  # componentFlags.visibleFlag
+    if not (d(c + FLAGS) or 0) & 2: return  # componentFlags.visibleFlag
     out.append((depth, clsname(c), name, ox + x, oy + y, w, h, c))
     if depth >= maxd: return
     data, n = q(c + 0x58), d(c + 0x64)

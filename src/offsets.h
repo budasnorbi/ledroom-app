@@ -58,7 +58,10 @@ constexpr char kEnable4StemsKey[] = "Enable4Stems";  // "0" = VOCAL/INST/DRUMS, 
 
 }  // namespace rb
 
-// JUCE 7.0.9 juce::Component layout as compiled into rekordbox.
+// JUCE 8.0.8 juce::Component layout as compiled into rekordbox 7.2.19 ("JUCE v8.0.8").
+// Unchanged from 7.0.9 up to the child array (getBoundsInParent: bounds +0x38,
+// affine transform +0x50); everything after it moved +0x10 (flags 0xd8 -> 0xe8),
+// and the vtable grew by 4 slots (resized 35 -> 39).
 namespace juce_layout {
 constexpr int kPeerFromHwnd = 8;      // GetWindowLongPtr(hwnd, 8) -> HWNDComponentPeer*
 constexpr uint32_t kPeerComponent = 0x8;
@@ -66,7 +69,7 @@ constexpr uint32_t kName = 0x08;      // juce::String (char* to UTF-8 text)
 constexpr uint32_t kBounds = 0x38;    // Rectangle<int> relative to parent
 constexpr uint32_t kChildren = 0x58;  // Array<Component*>: data
 constexpr uint32_t kChildCount = 0x64;
-constexpr uint32_t kFlags = 0xd8;     // ComponentFlags; bit 1 = visible
+constexpr uint32_t kFlags = 0xe8;     // ComponentFlags; bit 1 = visible (815x "test byte [r+0E8h],2")
 constexpr uint32_t kVisibleBit = 0x2;
 }  // namespace juce_layout
 
