@@ -25,16 +25,18 @@ constexpr uint32_t kRvaStreamingSenderVtbl = 0x54a9318;
 constexpr uint32_t kSenderInner = 0x40;
 
 // Player interface (DjPlayerUnit + 0x158) vtable and the slots we use.
-constexpr uint32_t kRvaPlayerIfaceVtbl = 0x54aacb8;
+constexpr uint32_t kRvaPlayerIfaceVtbl = 0x57e92d8;
 constexpr int kSlotSetPartMute = 82;  // void (IPlayer*, PART, bool)
 constexpr int kSlotSetPartIso = 83;   // void (IPlayer*, PART, double 0..1)
-constexpr uint32_t kRvaSetPartMute = 0x2d11230;
-constexpr uint32_t kRvaSetPartIso = 0x2d11210;
-constexpr uint8_t kSetPartIsoBytes[] = {0x48, 0x8b, 0x89, 0xf0, 0x00, 0x00, 0x00, 0x48, 0x85, 0xc9, 0x0f, 0x85};
+constexpr uint32_t kRvaSetPartMute = 0x2e2c260;
+constexpr uint32_t kRvaSetPartIso = 0x2e2c240;
+constexpr uint8_t kSetPartIsoBytes[] = {0x48, 0x8b, 0x89, 0x00, 0x01, 0x00, 0x00, 0x48, 0x85, 0xc9, 0x0f, 0x85};
 
-// IPlayer -> StretchablePlayerCore* at +0xf0; core -> multi-part audio source at +0x2c0
-constexpr uint32_t kIfaceCore = 0xf0;
-constexpr uint32_t kCoreSource = 0x2c0;
+// IPlayer -> StretchablePlayerCore* at +0x100; core -> multi-part audio source
+// at +0x2c8 (both shifted by +0x8/+0x10 versus 7.2.14; the source keeps its
+// parts array at +0xe8 with the count at +0xf4 and the per-part gain float at +4).
+constexpr uint32_t kIfaceCore = 0x100;
+constexpr uint32_t kCoreSource = 0x2c8;
 
 // Global settings object (rekordbox3.settings). The pointer at this RVA holds an
 // object whose +8 is a juce::PropertySet; the set's StringPairArray keeps keys at

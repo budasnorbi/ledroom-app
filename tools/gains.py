@@ -6,6 +6,6 @@ log = open(os.path.join(os.environ['LOCALAPPDATA'], 'StemMixer.log')).read()
 g = int(re.findall(r'graph ([0-9A-F]+) registered', log)[0], 16)
 data = q(g + 0x420)
 for i in range(d(g + 0x42c)):
-    src = q(q(q(q(data + 8 * i) + 0x40) + 0xf0) + 0x2c0)
+    src = q(q(q(q(data + 8 * i) + 0x40) + 0x100) + 0x2c8)
     cnt, arr = d(src + 0xf4), q(src + 0xe8)
     print('deck', i + 1, 'src', hex(src), [round(struct.unpack('<f', read(q(arr + 8 * k) + 4, 4))[0], 3) for k in range(min(cnt or 0, 8))])
