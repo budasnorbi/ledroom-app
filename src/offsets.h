@@ -43,11 +43,14 @@ constexpr uint8_t kSetPartIsoBytes[] = {0x48, 0x8b, 0x89, 0x00, 0x01, 0x00, 0x00
 constexpr uint32_t kIfaceCore = 0x100;
 constexpr uint32_t kCoreSource = 0x2c8;
 
-// Global settings object (rekordbox3.settings). The pointer at this RVA holds an
-// object whose +8 is a juce::PropertySet; the set's StringPairArray keeps keys at
-// +0x08 (juce::String* data), +0x14 (int count) and values at +0x18.
-constexpr uint32_t kRvaSettingsInstance = 0x5d6fd88;
-constexpr uint32_t kSettingsPropertySet = 0x8;
+// Lazy-constructed settings facade (rekordbox3.settings): the accessor does
+// operator new (0x18) + ctor 0x1e6cd40 and xchg's the pointer into this global.
+// The facade holds the real property object at +0x10 (7.2.14: +0x8); that object
+// keeps its keys juce::Array<juce::String> inline at +0x08 and values
+// juce::Array<juce::var> at +0x18, so keys data is at +0x08, int count at +0x14
+// and values data at +0x18 (unchanged).
+constexpr uint32_t kRvaSettingsInstance = 0x611aa20;
+constexpr uint32_t kSettingsPropertySet = 0x10;
 constexpr uint32_t kPropKeysData = 0x08, kPropKeysCount = 0x14, kPropValuesData = 0x18;
 // "DjLayout" bit flags: 0x2 = 2 decks, 0x4 = 4 decks, 0x10 horizontal,
 // 0x100 vertical, 0x1000 browse. It changes live when the layout is switched.
@@ -144,7 +147,7 @@ constexpr char kStemWaveformKey[] = "StemWaveformDisplay";
 // ---- Import (File > Import > Import Folder, command handler at 0x16e7860)
 constexpr uint32_t kRvaImporter = 0x1255e50;     // returns the importer
 constexpr uint32_t kRvaImportPaths = 0x1dfa440;  // int (importer, const juce::StringArray&, 0, false, false)
-constexpr uint32_t kRvaAppSettings = 0x1c74f40;
+constexpr uint32_t kRvaAppSettings = 0x1373c10;  // lazy-init accessor -> facade at kRvaSettingsInstance
 constexpr uint32_t kRvaLibraryProtected = 0x1c8f160;  // bool (settings): import is refused while on
 constexpr uint32_t kRvaStringFromWide = 0x0e91190;    // juce::String::String(const wchar_t*)
 constexpr uint32_t kRvaStringDtor = 0x28e7350;

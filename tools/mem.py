@@ -17,9 +17,9 @@ def cstr(a, n=64):
     return b.split(b'\0')[0].decode('latin1')
 
 def settings(base, rva):
-    """juce::PropertySet behind rekordbox3.settings: StringPairArray at +8 (keys +8, values +0x18).
+    """rekordbox3.settings: facade -> property object at +0x10 (keys +8, count +0x14, values +0x18).
     rva = rb::kRvaSettingsInstance."""
-    ps = q(q(base + rva) + 8)
+    ps = q(q(base + rva) + 0x10)
     kd, kn, vd = q(ps + 8), d(ps + 0x14), q(ps + 0x18)
     return {cstr(q(kd + 8*i)): cstr(q(vd + 8*i)) for i in range(kn)}
 
