@@ -115,12 +115,12 @@ constexpr uint32_t kRvaIsoGainTable = 0x5753020;  // float[256]
 // list it reads every visible stem part separately (part index = PART + 1,
 // stereo float frames of 16 bytes) and sums them before building the waveform;
 // with an empty list it reads the full mix instead. Stub contract at both sites
-// (verified for 7.2.19): edi = 1-based part index, ebp = start, ebx = count,
+// (verified for 7.2.19 and 7.2.20): edi = 1-based part index, ebp = start, ebx = count,
 // r13 = inner, 5th argument of the part read at [rsp+20h].
 constexpr uint32_t kRvaZoomStemGate = 0x264c60b;  // cmp dword [rdi+0Ch],0 / je full_mix
 constexpr uint8_t kZoomStemGateBytes[] = {0x83, 0x7f, 0x0c, 0x00, 0x0f, 0x84, 0xaa, 0x01, 0x00, 0x00};
 constexpr uint32_t kRvaZoomFullMixPath = 0x264c7bf;
-constexpr uint32_t kRvaZoomPartRead = 0x25ae9dd;  // call [rax+30h] (read part PCM) / cmp eax,ebp
+constexpr uint32_t kRvaZoomPartRead = 0x264c6ed;  // call [rax+30h] (read part PCM) / cmp eax,ebp
 constexpr uint8_t kZoomPartReadBytes[] = {0xff, 0x50, 0x30, 0x3b, 0xc5};
 constexpr uint32_t kZoomInnerState = 0x6d8;  // inner -> deck player state (= *(IPlayer + kIfaceState))
 // 7.2.14: 0xf8. The IPlayer sub-object grew by 0x10 (core 0xf0 -> 0x100); the
