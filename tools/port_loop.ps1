@@ -25,8 +25,8 @@ param(
   # last line of every commit message the agent writes (it otherwise copies
   # whatever trailer the latest commits carry, e.g. another model's)
   [string]$Trailer = 'Assisted-by: Crush:qwen3.8-flash-next-unsloth-ud-q4_k_xl',
-  # pre-analysed Ghidra project (.gpr) of RB_EXE; REA reuses it read-only instead
-  # of a cold import, which does not finish within REA's startup deadline
+  # pre-analysed Ghidra project (.gpr) of RB_EXE, queried through tools/gdec.ps1
+  # (REA cannot reuse an existing project on Windows; a cold import takes ~25 min)
   [string]$GhidraProject = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -112,21 +112,18 @@ UNKNOWN), stop and end your reply with one line: TASK DONE <number>.
 
 if ($GhidraProject) {
   if (-not (Test-Path $GhidraProject)) { throw "Ghidra project not found: $GhidraProject" }
-  $env:REA_GHIDRA_PROJECT_PATH = (Resolve-Path $GhidraProject).Path   # inherited by crush and its rea calls
-  $env:REA_GHIDRA_PROGRAM_NAME = 'rekordbox.exe'
-  $env:REA_GHIDRA_STARTUP_TIMEOUT_MS = '900000'
-  $rbExe = (Select-String (Join-Path $root '.env') -Pattern '^RB_EXE=').Line.Split('=', 2)[1]
+  $env:GHIDRA_PROJECT = (Resolve-Path $GhidraProject).Path   # read by tools/gdec.ps1 in crush's shell
   $prompt += @"
 
 
-REA with Ghidra is ready on a pre-analysed project of $rbExe (read-only).
+Ghidra pseudocode of the current exe is available from a pre-analysed project
+(read-only, about 10 s per call):
+  powershell -ExecutionPolicy Bypass -File tools/gdec.ps1 0x<rva> [0x<rva> ...]
+  powershell -ExecutionPolicy Bypass -File tools/gdec.ps1 -Xrefs 0x<rva>
+It writes work/ghidra-out/<addr>.txt; grep that file instead of printing it.
 Use it for what sigport cannot give: field offsets, slot indices, call and
-register contracts, and to confirm a function's role in pseudocode:
-  rea decompile '$rbExe' 0x<VA> --provider ghidra --format md > work/rea/<name>.md
-  rea xrefs '$rbExe' 0x<VA> --provider ghidra --format md > work/rea/<name>.md
-Addresses are VAs (0x140000000 + RVA). Each call needs a minute or two to
-start; write the output to work/rea/ and grep it instead of printing it.
-Pseudocode is a clue, not proof: quote the instruction from rb.dis() as evidence.
+register contracts, and to confirm a function's role. Pseudocode is a clue,
+not proof: quote the instruction from rb.dis() as the evidence.
 "@
 }
 
