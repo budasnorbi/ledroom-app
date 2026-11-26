@@ -25,7 +25,10 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   change a stem's level. The defaults are for the DDJ-FLX4: PAD FX1 mode,
   pads 1-4 = VOCAL / INST / DRUMS / BASS. A short tap with no jog movement
   kills/unkills that stem, like a right-click on its knob (`ModifierTap=1` gives
-  the tap to rekordbox instead, e.g. for its own pad FX). To use other buttons, open the panel
+  the tap to rekordbox instead, e.g. for its own pad FX). The modifier pads light up
+  while their stem is audible and go dark when it is killed or turned fully down
+  (`PadLeds=0` turns that off; the DDJ-FLX4 pads are on/off only, no brightness steps).
+  To use other buttons, open the panel
   (Ctrl+Alt+S), press MIDI LEARN under the deck, press the four buttons in the
   order shown, then turn the jog. The `[Midi]` section of `StemMixer.ini`
   describes the options. Turning with the modifier held never scratches or bends,
