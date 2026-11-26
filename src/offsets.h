@@ -131,10 +131,10 @@ constexpr uint32_t kIfaceState = 0x108;
 // WidgetWaveView (one per zoomed waveform) and how to make it redraw. Fields
 // behind its juce::Component base moved +0x10 with JUCE 8 (7.2.14 values in
 // parentheses where they differ).
-constexpr uint32_t kRvaWaveWidgetCompVtbl = 0x3a84ea0;  // vtable of its juce::Component base (COL offset 0x648)
+constexpr uint32_t kRvaWaveWidgetCompVtbl = 0x3b39f08;  // vtable of its juce::Component base (COL offset 0x648)
 constexpr uint32_t kWaveWidgetComp = 0x648;              // offset of that base in the object
 constexpr uint32_t kWidgetWaveData = 0x898;      // WaveData* (WaveDataZoom for zoomed views) (0x888)
-constexpr uint32_t kRvaWaveDataZoomVtbl = 0x395a058;
+constexpr uint32_t kRvaWaveDataZoomVtbl = 0x3a122a0;
 constexpr uint32_t kWaveDataZoomInner = 0x38;
 constexpr uint32_t kWidgetFlags = 0x7f0;         // bit 0 = STEM waveform shown, 0x20 << PART = part visible (0x7e0)
 constexpr uint32_t kWidgetLock = 0x8d0;          // juce::SpinLock (0x8c0)
