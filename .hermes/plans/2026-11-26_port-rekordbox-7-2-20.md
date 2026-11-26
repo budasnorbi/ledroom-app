@@ -44,7 +44,7 @@ Each task names the checker lines it must turn green.
       slot indices 82/83, `kSetPartIsoBytes`, `kIfaceCore`, `kCoreSource` (RTTI `DjPlayerUnit`).
 - [x] 2. Deck factory + graph: `kRvaCreateDeckPlayer` (+ prologue bytes), `kGraphPlayers*`,
       `kRvaStreamingSenderVtbl`, `kSenderInner`.
-- [ ] 3. Settings: `kRvaSettingsInstance`, `kSettingsPropertySet`.
+- [x] 3. Settings: `kRvaSettingsInstance`, `kSettingsPropertySet`.
 - [ ] 4. Mixer layout: `kRvaMixerGapImm` (`mov ecx,0x70`), `kRvaMixerPanelVtbl`,
       `kSlotResized` (39 in JUCE 8.0.8; check the JUCE version string first),
       `kRvaMixerPanelResized`, `kMixerBoxRect`, `kMixerDeckRects`.
