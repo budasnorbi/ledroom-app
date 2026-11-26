@@ -98,7 +98,10 @@ def check_bytes(im, addr, hexbytes):
     return ('OK', got.hex(' ')) if got == want else ('BAD', 'exe has: %s' % got.hex(' '))
 
 
-CLAUSE_END = re.compile(r'[;()]|\s->|\s/\s|\.\s')
+# a claim also ends where the next "<addr>:" claim or a capitalised prose word
+# starts (messages are whitespace-collapsed, so one claim per line runs together;
+# mnemonics and registers are lower case)
+CLAUSE_END = re.compile(r'[;()]|\s->|\s/\s|\.\s|\s(?=(?:0x[0-9a-fA-F]{5,9}|14[0-9a-fA-F]{7}):)|\s(?=[A-Z][a-z])')
 
 
 def looks_like_operands(ops):
