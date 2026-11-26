@@ -179,14 +179,14 @@ constexpr uint32_t kRvaImporter = 0x1408500;     // returns the importer
 constexpr uint32_t kRvaImportPaths = 0x1fbf8f0;  // int (importer, const juce::StringArray&, 0, false, false)
 constexpr uint32_t kRvaAppSettings = 0x1e4a8b0;  // lazy app-settings singleton (not the rekordbox3.settings facade)
 constexpr uint32_t kRvaLibraryProtected = 0x1e60570;  // bool (settings): import is refused while on
-constexpr uint32_t kRvaStringFromWide = 0x2a6e3e0;    // juce::String::String(const wchar_t*)
-constexpr uint32_t kRvaStringDtor = 0x2a6e690;
+constexpr uint32_t kRvaStringFromWide = 0x2b3cec0;    // juce::String::String(const wchar_t*)
+constexpr uint32_t kRvaStringDtor = 0x2b3d170;
 // Main database (master.db) queries, as the playlist helpers at 0x2148800 run them:
 // int DbQuery(&db, const juce::String& sql, juce::var* rows) -> 0 = ok; rows[i]["Column"].
 constexpr uint32_t kRvaMainDb = 0x5ec1988;
 constexpr uint32_t kRvaDbQuery = 0x1ee6710;
 constexpr uint32_t kRvaVarInit = 0x2a5c950, kRvaVarDtor = 0x2a5c930, kRvaVarCount = 0x2a5b890;
 constexpr uint32_t kRvaVarIndex = 0x2a5b830, kRvaVarProperty = 0x2a5ba10, kRvaVarToString = 0x2a5c300;
-constexpr uint32_t kRvaStringToInt = 0x2a68120;  // juce::String::getIntValue
+constexpr uint32_t kRvaStringToInt = 0x2b36c00;  // juce::String::getIntValue
 
 }  // namespace rb
