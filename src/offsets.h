@@ -163,7 +163,7 @@ constexpr uint32_t kRvaTileRender = 0x25ba860;  // (tile, index, ...) < 0 = fail
 // StemCount(StemMode()); PartsReady(container, PART + 1, start, count).
 constexpr uint32_t kZoomStemContainer = 0x6e8;
 constexpr uint32_t kZoomHiddenCount = 0x6cc;  // count of the hidden-parts list the cached waveform was computed with
-constexpr uint32_t kRvaStemMode = 0x2dab680, kRvaStemCount = 0x2dab600, kRvaStemPartReady = 0x2cec7a0;
+constexpr uint32_t kRvaStemMode = 0x2dab680, kRvaStemCount = 0x2dab600, kRvaStemPartReady = 0x2dbafc0;
 constexpr uint32_t kRvaSpinLockEnter = 0x2a61a40;
 constexpr char kStemWaveformKey[] = "StemWaveformDisplay";
 
