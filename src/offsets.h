@@ -111,15 +111,15 @@ constexpr uint32_t kRvaIsoGainTable = 0x5753020;  // float[256]
 
 // ---- STEM waveform ("STEM Waveform Display" = Enable)
 // The scrolling (zoomed) waveform is computed from PCM by the WaveDataZoom
-// worker (0x25ae2e0, r13 = its inner object). With a non-empty "hidden parts"
+// worker (0x264bff0, r13 = its inner object). With a non-empty "hidden parts"
 // list it reads every visible stem part separately (part index = PART + 1,
 // stereo float frames of 16 bytes) and sums them before building the waveform;
 // with an empty list it reads the full mix instead. Stub contract at both sites
 // (verified for 7.2.19): edi = 1-based part index, ebp = start, ebx = count,
 // r13 = inner, 5th argument of the part read at [rsp+20h].
-constexpr uint32_t kRvaZoomStemGate = 0x25ae8fb;  // cmp dword [rdi+0Ch],0 / je full_mix
+constexpr uint32_t kRvaZoomStemGate = 0x264c60b;  // cmp dword [rdi+0Ch],0 / je full_mix
 constexpr uint8_t kZoomStemGateBytes[] = {0x83, 0x7f, 0x0c, 0x00, 0x0f, 0x84, 0xaa, 0x01, 0x00, 0x00};
-constexpr uint32_t kRvaZoomFullMixPath = 0x25aeaaf;
+constexpr uint32_t kRvaZoomFullMixPath = 0x264c7bf;
 constexpr uint32_t kRvaZoomPartRead = 0x25ae9dd;  // call [rax+30h] (read part PCM) / cmp eax,ebp
 constexpr uint8_t kZoomPartReadBytes[] = {0xff, 0x50, 0x30, 0x3b, 0xc5};
 constexpr uint32_t kZoomInnerState = 0x6d8;  // inner -> deck player state (= *(IPlayer + kIfaceState))
