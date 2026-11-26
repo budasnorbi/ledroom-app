@@ -18,7 +18,10 @@ param(
   [Parameter(Mandatory = $true)][string]$Plan,
   [int]$MaxRuns = 40,
   [int]$MaxIdle = 3,
-  [int]$RunTimeoutMinutes = 120
+  [int]$RunTimeoutMinutes = 120,
+  # verify the commits <VerifyFrom>..HEAD before the first run (e.g. the plan's
+  # baseline commit when restarting), so earlier failures get fixed first
+  [string]$VerifyFrom = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -98,7 +101,8 @@ try {
   $fails = Get-Failures
   Say "start: plan $Plan, checker failures $fails, HEAD $(git rev-parse --short HEAD)"
   $idle = 0
-  $feedback = ''
+  $feedback = if ($VerifyFrom) { Get-Verification "$VerifyFrom..HEAD" } else { '' }
+  if ($feedback) { Say "verification of $VerifyFrom..HEAD failed, first run fixes it:`n$feedback" }
   for ($run = 1; $run -le $MaxRuns; $run++) {
     if ($fails -eq 0 -and -not $feedback) { break }
     $before = git rev-parse HEAD
