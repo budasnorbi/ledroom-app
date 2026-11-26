@@ -54,7 +54,7 @@ Each task names the checker lines it must turn green.
 - [x] 6. Waveform widget/tile/image: `kRvaWaveWidgetCompVtbl`, `kRvaWaveDataZoomVtbl`,
       `kRvaVisibleTiles`, `kRvaOperatorNew`, `kRvaTileCtor/Init/Render`, `kRvaSpinLockEnter`,
       all `kWidget*` / `kImg*` / `kTexture*` field offsets.
-- [ ] 7. Import + database: `kRvaImporter`, `kRvaImportPaths`, `kRvaAppSettings`,
+- [x] 7. Import + database: `kRvaImporter`, `kRvaImportPaths`, `kRvaAppSettings`,
       `kRvaLibraryProtected`, `kRvaMainDb`, `kRvaDbQuery`, `kRvaString*`, `kRvaVar*`.
 - [ ] 8. MIDI + gain table: `kRvaIatMidiInOpen` (the checker prints the new import
       thunk), `kRvaIsoGainTable`.
