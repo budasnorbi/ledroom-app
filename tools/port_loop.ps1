@@ -121,7 +121,10 @@ that quotes "0x<rva>: <instruction>" lines from rb.dis(). Never rewrite history.
 "@
     }
     Say "run $run started (log $log)"
-    $p = Start-Process -FilePath $crush -ArgumentList @('run', '-y', '--quiet', $runPrompt) `
+    # Start-Process (PS 5) wraps the argument in quotes without escaping inner ones:
+    # a " in the prompt would split it into stray crush flags
+    $runPrompt = $runPrompt.Replace('"', "'")
+    $p = Start-Process -FilePath $crush -ArgumentList @('run', '-y', '--quiet', "`"$runPrompt`"") `
       -WorkingDirectory $root -NoNewWindow -PassThru `
       -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     if (-not $p.WaitForExit($RunTimeoutMinutes * 60 * 1000)) {
