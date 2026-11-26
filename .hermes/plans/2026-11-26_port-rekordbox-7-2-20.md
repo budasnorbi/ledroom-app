@@ -40,7 +40,7 @@ The live test is done later by the user; do not install anything.
 
 Each task names the checker lines it must turn green.
 
-- [ ] 1. IPlayer iso/mute: `kRvaPlayerIfaceVtbl`, `kRvaSetPartIso`, `kRvaSetPartMute`,
+- [x] 1. IPlayer iso/mute: `kRvaPlayerIfaceVtbl`, `kRvaSetPartIso`, `kRvaSetPartMute`,
       slot indices 82/83, `kSetPartIsoBytes`, `kIfaceCore`, `kCoreSource` (RTTI `DjPlayerUnit`).
 - [ ] 2. Deck factory + graph: `kRvaCreateDeckPlayer` (+ prologue bytes), `kGraphPlayers*`,
       `kRvaStreamingSenderVtbl`, `kSenderInner`.
