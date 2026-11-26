@@ -183,8 +183,8 @@ constexpr uint32_t kRvaStringFromWide = 0x2a6e3e0;    // juce::String::String(co
 constexpr uint32_t kRvaStringDtor = 0x2a6e690;
 // Main database (master.db) queries, as the playlist helpers at 0x2148800 run them:
 // int DbQuery(&db, const juce::String& sql, juce::var* rows) -> 0 = ok; rows[i]["Column"].
-constexpr uint32_t kRvaMainDb = 0x5dee9b8;
-constexpr uint32_t kRvaDbQuery = 0x1e5b550;
+constexpr uint32_t kRvaMainDb = 0x5ec1988;
+constexpr uint32_t kRvaDbQuery = 0x1ee6710;
 constexpr uint32_t kRvaVarInit = 0x2a5c950, kRvaVarDtor = 0x2a5c930, kRvaVarCount = 0x2a5b890;
 constexpr uint32_t kRvaVarIndex = 0x2a5b830, kRvaVarProperty = 0x2a5ba10, kRvaVarToString = 0x2a5c300;
 constexpr uint32_t kRvaStringToInt = 0x2a68120;  // juce::String::getIntValue
