@@ -130,7 +130,11 @@ constexpr uint32_t kZoomInnerState = 0x6d8;  // inner -> deck player state (= *(
 constexpr uint32_t kIfaceState = 0x108;
 // WidgetWaveView (one per zoomed waveform) and how to make it redraw. Fields
 // behind its juce::Component base moved +0x10 with JUCE 8 (7.2.14 values in
-// parentheses where they differ).
+// parentheses where they differ). Re-checked for 7.2.20 (still JUCE 8.0.8):
+// every offset below appears at a plausible use site in the widget's own
+// functions, e.g. the flags setter at 0x1a9f7f0 toggles bit 0 of [w + 0x7f0]
+// under the SpinLock at [w + 0x8d0] and tail-calls slot 5 of the updater
+// sub-object at w + 0x758 (jmp [rax + 28h]).
 constexpr uint32_t kRvaWaveWidgetCompVtbl = 0x3b39f08;  // vtable of its juce::Component base (COL offset 0x648)
 constexpr uint32_t kWaveWidgetComp = 0x648;              // offset of that base in the object
 constexpr uint32_t kWidgetWaveData = 0x898;      // WaveData* (WaveDataZoom for zoomed views) (0x888)
@@ -149,7 +153,7 @@ constexpr uint32_t kWidgetTileWidth = 0x854;  // (0x844)
 constexpr uint32_t kWidgetImage = 0x8c8, kWidgetImage2 = 0x8c0;  // rendered images (0x8b8, 0x8b0)
 // Image: ref count at +0x220, tile map std::map<int, Tile*> at +0x280 guarded by
 // a SpinLock at +0x27c, tile render parameters at +0x234..+0x277 (all -0x20 vs
-// 7.2.14; see the tile job at 0x1a37430).
+// 7.2.14; see the tile job at 0x1abedb0, re-confirmed for 7.2.20).
 constexpr uint32_t kImgRef = 0x220, kImgTileLock = 0x27c, kImgTiles = 0x280;
 constexpr uint32_t kImgInitData = 0x240, kImgInitSource = 0x248;  // TileInit pointer args
 constexpr uint32_t kImgInitArgs = 0x250;    // TileInit int args x4
