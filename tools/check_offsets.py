@@ -42,7 +42,7 @@ check(gate + 10 + struct.unpack_from('<i', img, gate + 6)[0] == rv['kRvaZoomFull
 # 2) every kRva* has the right shape
 MIDFUNC = {'kRvaZoomStemGate', 'kRvaZoomPartRead', 'kRvaZoomFullMixPath', 'kRvaMixerGapImm'}
 GLOBALS = {'kRvaSettingsInstance', 'kRvaMainDb'}
-OWN_SECTION = {'kRvaIatMidiInOpen', 'kRvaIsoGainTable'}  # checked in 4) and 5)
+OWN_SECTION = {'kRvaIatMidiInOpen', 'kRvaIatMidiOutOpen', 'kRvaIatMidiOutShortMsg', 'kRvaIsoGainTable'}  # checked in 4) and 5)
 # expected substring of the complete-object class in the vtable's COL
 OWNER = {'kRvaStreamingSenderVtbl': 'DjPlayerStreamingEventSender', 'kRvaPlayerIfaceVtbl': 'DjPlayerUnit',
          'kRvaMixerPanelVtbl': 'MixerControlPanel', 'kRvaWaveDataZoomVtbl': 'WaveDataZoom',
@@ -90,6 +90,10 @@ want = next((t.address - BASE for e in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', [])
              if e.dll.lower() == b'winmm.dll' for t in e.imports if t.name == b'midiInOpen'), None)
 check(want is not None and rv.get('kRvaIatMidiInOpen') == want,
       'kRvaIatMidiInOpen = %s == import thunk %s' % (h(rv.get('kRvaIatMidiInOpen')), h(want)))
+for const, fn in (('kRvaIatMidiOutOpen', b'midiOutOpen'), ('kRvaIatMidiOutShortMsg', b'midiOutShortMsg')):
+    want = next((t.address - BASE for e in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', [])
+                 if e.dll.lower() == b'winmm.dll' for t in e.imports if t.name == fn), None)
+    check(want is not None and rv.get(const) == want, '%s = %s == import thunk %s' % (const, h(rv.get(const)), h(want)))
 
 # 5) ISO gain table: float[256], t[0]=0, t[128]=1, t[255]~1.995, monotone
 gt = rv.get('kRvaIsoGainTable')

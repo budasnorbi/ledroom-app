@@ -1597,6 +1597,8 @@ void PaintStrip(HWND h, int d) {
   EndPaint(h, &ps);
 }
 
+void UpdatePadLeds();
+
 LRESULT CALLBACK StripProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   int d = int(GetWindowLongPtrW(h, GWLP_USERDATA));
   switch (m) {
@@ -1643,6 +1645,7 @@ LRESULT CALLBACK StripProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
       UpdateStrips();
       PollWaveRefresh();
+      UpdatePadLeds();
       return 0;
   }
   return DefWindowProcW(h, m, w, l);
@@ -1751,6 +1754,14 @@ constexpr DWORD kJogLearnMs = 1500;
 
 using MidiInOpenFn = MMRESULT(WINAPI*)(LPHMIDIIN, UINT, DWORD_PTR, DWORD_PTR, DWORD);
 MidiInOpenFn g_origMidiInOpen = nullptr;
+using MidiOutOpenFn = MMRESULT(WINAPI*)(LPHMIDIOUT, UINT, DWORD_PTR, DWORD_PTR, DWORD);
+using MidiOutShortMsgFn = MMRESULT(WINAPI*)(HMIDIOUT, DWORD);
+MidiOutOpenFn g_origMidiOutOpen = nullptr;
+MidiOutShortMsgFn g_origMidiOutShortMsg = nullptr;
+std::atomic<HMIDIOUT> g_midiOut{nullptr};  // rekordbox's output handle to the configured controller
+bool g_logMidiOut = false;                // [Midi] LogOut=1: log rekordbox's note messages to it
+bool g_padLeds = true;                    // [Midi] PadLeds=0: no pad LED feedback
+int g_ledSent[kDecks][kStems];            // pad LED value last sent, -1 = unknown (UI thread only)
 
 // Normalizes a short message; returns false for messages we never look at.
 bool MidiKeyOf(DWORD msg, MidiKey* key, bool* pressed, int* value) {
@@ -1822,6 +1833,10 @@ void LoadMidiIni() {
   g_jogSens = std::clamp(_wtof(sens), 0.01, 50.0);
   g_jogEncoding = GetPrivateProfileIntW(L"Midi", L"JogEncoding", 64, g_iniPath);
   g_modifierTap = std::clamp(int(GetPrivateProfileIntW(L"Midi", L"ModifierTap", 2, g_iniPath)), 0, 2);
+  g_logMidiOut = GetPrivateProfileIntW(L"Midi", L"LogOut", 0, g_iniPath) != 0;
+  g_padLeds = GetPrivateProfileIntW(L"Midi", L"PadLeds", 1, g_iniPath) != 0;
+  for (auto& row : g_ledSent)
+    for (int& v : row) v = -1;
   GetPrivateProfileStringW(L"Midi", L"Device", L"DDJ-FLX4", g_midiDevice, 64, g_iniPath);
 }
 
@@ -1981,15 +1996,92 @@ MMRESULT WINAPI HookMidiInOpen(LPHMIDIIN ph, UINT dev, DWORD_PTR cb, DWORD_PTR i
   return r;
 }
 
-bool InstallMidiHook() {
-  auto slot = reinterpret_cast<void**>(g_base + rb::kRvaIatMidiInOpen);
-  void* real = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"winmm.dll"), "midiInOpen"));
+// rekordbox opens the controller's output (pad LEDs etc.) separately from its input;
+// remember that handle so StemMixer can drive pad LEDs on the same port.
+MMRESULT WINAPI HookMidiOutOpen(LPHMIDIOUT ph, UINT dev, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
+  MMRESULT r = g_origMidiOutOpen(ph, dev, cb, inst, flags);
+  MIDIOUTCAPSW caps{};
+  midiOutGetDevCapsW(dev, &caps, sizeof(caps));
+  bool ours = r == MMSYSERR_NOERROR && ph && (!g_midiDevice[0] || wcsstr(caps.szPname, g_midiDevice));
+  if (ours) g_midiOut = *ph;
+  Log("MIDI output opened: #%u '%ls' -> %u%s", dev, caps.szPname, r, ours ? " (pad LEDs)" : " (not handled)");
+  return r;
+}
+
+// ---- pad LEDs: a stem modifier pad is lit while its stem is audible
+//
+// DDJ-FLX4 pad lights are on/off only: rekordbox itself sends just 7F (lit) and
+// 00 (off) on the pad's own note (DDJ-FLX4.midi.csv: PAD FX1 pad 1 in and out =
+// 9010 on deck channel 7, i.e. 97 10). StemMixer sends the same messages for the
+// learned modifier pads and drops rekordbox's own LED messages for them, so the
+// two do not overwrite each other.
+bool IsLedKey(uint8_t status, uint8_t data1) {
+  if (!g_padLeds) return false;
+  std::lock_guard<std::mutex> lk(g_midiMx);
+  for (int d = 0; d < kDecks; ++d)
+    for (int s = 0; s < kStems; ++s)
+      if (g_midi[d].hasMod[s] && (g_midi[d].mod[s].status & 0x0f) == (status & 0x0f) && g_midi[d].mod[s].data1 == data1 &&
+          (g_midi[d].mod[s].status & 0xf0) == 0x90)
+        return true;
+  return false;
+}
+
+MMRESULT WINAPI HookMidiOutShortMsg(HMIDIOUT h, DWORD msg) {
+  if (h == g_midiOut && (msg & 0xe0) == 0x80) {  // note on/off only: meters would flood the log
+    if (g_logMidiOut) Log("MIDI out: %02X %02X %02X", msg & 0xff, (msg >> 8) & 0xff, (msg >> 16) & 0xff);
+    if (IsLedKey(uint8_t(msg), uint8_t(msg >> 8))) return MMSYSERR_NOERROR;  // our pad LED: rekordbox's value is dropped
+  }
+  return g_origMidiOutShortMsg(h, msg);
+}
+
+// Called every 50 ms on the UI thread: sends changed pad LEDs, and all of them
+// once a second in case a pad-mode switch or rekordbox reset the controller's lights.
+void UpdatePadLeds() {
+  static unsigned tick;
+  HMIDIOUT out = g_midiOut;
+  if (!g_padLeds || !out || !g_origMidiOutShortMsg) return;
+  bool all = ++tick % 20 == 0;
+  MidiKey keys[kDecks][kStems];
+  bool has[kDecks][kStems];
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    for (int d = 0; d < kDecks; ++d)
+      for (int s = 0; s < kStems; ++s) keys[d][s] = g_midi[d].mod[s], has[d][s] = g_midi[d].hasMod[s];
+  }
+  for (int d = 0; d < kDecks; ++d)
+    for (int s = 0; s < kStems; ++s) {
+      if (!has[d][s] || (keys[d][s].status & 0xf0) != 0x90) continue;
+      bool exists = g_fourStems || s != 2;  // no BASS stem in 3-stem mode
+      int v = exists && g_value[d][s] > 0 ? 0x7f : 0;
+      if (!all && v == g_ledSent[d][s]) continue;
+      g_origMidiOutShortMsg(out, keys[d][s].status | (keys[d][s].data1 << 8) | (v << 16));
+      g_ledSent[d][s] = v;
+    }
+}
+
+// Redirects one rekordbox import slot, but only while it still holds the live winmm export.
+bool PatchIat(uint32_t rva, const char* name, void* hook, void** orig) {
+  auto slot = reinterpret_cast<void**>(g_base + rva);
+  void* real = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"winmm.dll"), name));
   if (!real || *slot != real) return false;
   DWORD old;
   if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old)) return false;
-  g_origMidiInOpen = reinterpret_cast<MidiInOpenFn>(*slot);
-  *slot = reinterpret_cast<void*>(&HookMidiInOpen);
+  *orig = *slot;
+  *slot = hook;
   VirtualProtect(slot, sizeof(*slot), old, &old);
+  return true;
+}
+
+bool InstallMidiHook() {
+  if (!PatchIat(rb::kRvaIatMidiInOpen, "midiInOpen", reinterpret_cast<void*>(&HookMidiInOpen),
+                reinterpret_cast<void**>(&g_origMidiInOpen)))
+    return false;
+  // output side (pad LEDs) is optional: input control works without it
+  bool open = PatchIat(rb::kRvaIatMidiOutOpen, "midiOutOpen", reinterpret_cast<void*>(&HookMidiOutOpen),
+                       reinterpret_cast<void**>(&g_origMidiOutOpen));
+  bool send = open && PatchIat(rb::kRvaIatMidiOutShortMsg, "midiOutShortMsg", reinterpret_cast<void*>(&HookMidiOutShortMsg),
+                               reinterpret_cast<void**>(&g_origMidiOutShortMsg));
+  if (!send) Log("midiOut hooks failed - pad LED feedback disabled");
   return true;
 }
 

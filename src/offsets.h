@@ -98,6 +98,10 @@ constexpr uint32_t kRvaMixerPanelVtbl = 0x3aa80f8;  // MixerControlPanel
 constexpr int kSlotResized = 39;   // juce::Component::resized (was 35 in 7.2.14)
 constexpr uint32_t kRvaMixerPanelResized = 0x18f65c0;
 constexpr uint32_t kRvaIatMidiInOpen = 0x35c8e10;  // rekordbox.exe import slot of winmm!midiInOpen
+// Import slots of winmm!midiOutOpen / midiOutShortMsg (pad LED feedback to the controller);
+// installed only after the slot is seen to hold the live winmm export, like midiInOpen.
+constexpr uint32_t kRvaIatMidiOutOpen = 0x35c8df8;
+constexpr uint32_t kRvaIatMidiOutShortMsg = 0x35c8da8;
 constexpr uint32_t kMixerBoxRect = 0x390;   // Rectangle<int> of the mixer box, relative to the panel
 constexpr uint32_t kMixerDeckRects = 0x2b0;  // Array<Rectangle<int>> deck areas: data, +0xc count
 
