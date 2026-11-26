@@ -156,17 +156,17 @@ constexpr uint32_t kImgInitArgs = 0x250;    // TileInit int args x4
 constexpr uint32_t kImgRenderArg = 0x234;   // TileRender first int arg
 constexpr uint32_t kImgRenderArgs = 0x260;  // TileRender int args x3
 constexpr uint32_t kImgColor = 0x26c;       // TileRender colour, 12 bytes passed by pointer
-constexpr uint32_t kRvaOperatorNew = 0x280dfc8;
+constexpr uint32_t kRvaOperatorNew = 0x28de858;
 constexpr uint32_t kTileSize = 0xd78, kTileRef = 0x8;
-constexpr uint32_t kRvaTileCtor = 0x25ba4e0;    // (tile, true)
-constexpr uint32_t kRvaTileInit = 0x25b0940;    // (tile, data, source, int x4)
-constexpr uint32_t kRvaTileRender = 0x25ba860;  // (tile, index, ...) < 0 = failed
+constexpr uint32_t kRvaTileCtor = 0x26581f0;    // (tile, true)
+constexpr uint32_t kRvaTileInit = 0x264e650;    // (tile, data, source, int x4)
+constexpr uint32_t kRvaTileRender = 0x2658570;  // (tile, index, ...) < 0 = failed
 // Stem parts of the zoom worker: container at inner + 0x6e8; part count =
 // StemCount(StemMode()); PartsReady(container, PART + 1, start, count).
 constexpr uint32_t kZoomStemContainer = 0x6e8;
 constexpr uint32_t kZoomHiddenCount = 0x6cc;  // count of the hidden-parts list the cached waveform was computed with
 constexpr uint32_t kRvaStemMode = 0x2dab680, kRvaStemCount = 0x2dab600, kRvaStemPartReady = 0x2dbafc0;
-constexpr uint32_t kRvaSpinLockEnter = 0x2a61a40;
+constexpr uint32_t kRvaSpinLockEnter = 0x2b30490;
 constexpr char kStemWaveformKey[] = "StemWaveformDisplay";
 
 // ---- Import (File > Import > Import Folder, case in the command handler at 0x1824840:
