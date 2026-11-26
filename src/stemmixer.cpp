@@ -1190,7 +1190,31 @@ void StartWatchFolders() {
   CloseHandle(CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr));
 }
 
+// Drags the strips along with the main window as it moves. The 50 ms strip timer
+// alone lags a window drag visibly (WM_TIMER is the lowest-priority message), so
+// the owner's own move shifts the strips by the same delta at once; the timer
+// still sets the exact JUCE-derived rect afterwards. Runs on rekordbox's message
+// thread, hence SWP_ASYNCWINDOWPOS: the move is queued to the strips' thread
+// instead of waiting on it.
+void ShiftStripsWithOwner(HWND owner) {
+  static HWND lastOwner;
+  static POINT last;
+  RECT r;
+  if (!GetWindowRect(owner, &r)) return;
+  bool fresh = owner != lastOwner;
+  int dx = r.left - last.x, dy = r.top - last.y;
+  lastOwner = owner;
+  last = {r.left, r.top};
+  if (fresh || (!dx && !dy) || IsIconic(owner)) return;
+  for (HWND s : g_strip) {
+    RECT sr;
+    if (!s || !IsWindowVisible(s) || !GetWindowRect(s, &sr)) continue;
+    SetWindowPos(s, nullptr, sr.left + dx, sr.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+  }
+}
+
 LRESULT CALLBACK OwnerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  if (m == WM_WINDOWPOSCHANGED && !(reinterpret_cast<WINDOWPOS*>(l)->flags & SWP_NOMOVE)) ShiftStripsWithOwner(h);
   if (m == g_wmImport && g_wmImport) {
     if (w == 1) LogImportPlaylist();
     else HandleImportMessage();
