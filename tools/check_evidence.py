@@ -115,12 +115,14 @@ def claims(msg):
     """Yield (pos, addr, kind, payload) from a commit message."""
     for m in re.finditer(ADDR + r':?\s*((?:[0-9A-Fa-f]{2}\s){2,}[0-9A-Fa-f]{2})(?![\w])', msg):
         yield m.start(), int(m.group(1), 16), 'bytes', m.group(2)
-    # "<addr>: mnemonic operands"
-    for m in re.finditer(ADDR + r':\s*([a-z][a-z0-9]{1,11})\b', msg):
-        if m.group(2) not in MNEMONICS: continue
+    # "<addr>: mnemonic operands" (capstone spells prefixed instructions
+    # "lock cmpxchg" / "rep movsb", but insn_name knows only the verb)
+    for m in re.finditer(ADDR + r':\s*(lock\s+|rep\s+)?([a-z][a-z0-9]{1,11})\b', msg):
+        if m.group(3) not in MNEMONICS: continue
         rest = msg[m.end():]
         e = CLAUSE_END.search(rest)
-        yield m.start(), int(m.group(1), 16), 'insn', (m.group(2), rest[:e.start() if e else len(rest)], rest)
+        mnem = (('lock ' if m.group(2).startswith('lock') else 'rep ') + m.group(3)) if m.group(2) else m.group(3)
+        yield m.start(), int(m.group(1), 16), 'insn', (mnem, rest[:e.start() if e else len(rest)], rest)
     # "mnemonic operands at <addr>"
     for m in re.finditer(r'\bat\s+' + ADDR, msg):
         head = msg[:m.start()]
