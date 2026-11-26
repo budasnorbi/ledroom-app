@@ -105,9 +105,9 @@ constexpr uint32_t kMixerDeckRects = 0x2b0;  // Array<Rectangle<int>> deck areas
 // 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
 constexpr int kIsoSteps = 255;
 constexpr int kIsoUnity = 128;
-// The table the setter uses (iso core 0x301b860: vmulsd 255.0, round, lea, vmovss
-// [rax+r8*4]); an identical copy at 0x573d300 serves other code.
-constexpr uint32_t kRvaIsoGainTable = 0x5753020;  // float[256]
+// The table the setter uses (iso core 0x30d6c90: vmulsd 255.0, round, lea, vmovss
+// [rax+r8*4]); an identical copy at 0x57ec590 serves other code.
+constexpr uint32_t kRvaIsoGainTable = 0x5818570;  // float[256]
 
 // ---- STEM waveform ("STEM Waveform Display" = Enable)
 // The scrolling (zoomed) waveform is computed from PCM by the WaveDataZoom
