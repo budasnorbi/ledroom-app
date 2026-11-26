@@ -99,7 +99,11 @@ End every commit message with exactly this trailer line and no other
 attribution (no Co-Authored-By lines, even if earlier commits have them):
 $Trailer
 Never push, never install anything, never start rekordbox, never change the
-evidence rules. When the task is finished (or every remaining value of it is
+evidence rules. Never edit the tools that verify you: tools/check_offsets.py,
+tools/check_evidence.py, tools/sigport.py, tools/exeimg.py, tools/port_loop.ps1.
+If one of them reports something you can show is wrong, write it in the plan
+under the task as CHECKER BUG with the exact output and the exe bytes, commit
+the plan, and go on; a human fixes the tool. When the task is finished (or every remaining value of it is
 UNKNOWN), stop and end your reply with one line: TASK DONE <number>.
 "@
 
