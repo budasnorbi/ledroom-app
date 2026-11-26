@@ -42,7 +42,7 @@ Each task names the checker lines it must turn green.
 
 - [x] 1. IPlayer iso/mute: `kRvaPlayerIfaceVtbl`, `kRvaSetPartIso`, `kRvaSetPartMute`,
       slot indices 82/83, `kSetPartIsoBytes`, `kIfaceCore`, `kCoreSource` (RTTI `DjPlayerUnit`).
-- [ ] 2. Deck factory + graph: `kRvaCreateDeckPlayer` (+ prologue bytes), `kGraphPlayers*`,
+- [x] 2. Deck factory + graph: `kRvaCreateDeckPlayer` (+ prologue bytes), `kGraphPlayers*`,
       `kRvaStreamingSenderVtbl`, `kSenderInner`.
 - [ ] 3. Settings: `kRvaSettingsInstance`, `kSettingsPropertySet`.
 - [ ] 4. Mixer layout: `kRvaMixerGapImm` (`mov ecx,0x70`), `kRvaMixerPanelVtbl`,
