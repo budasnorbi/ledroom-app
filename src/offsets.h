@@ -175,10 +175,10 @@ constexpr char kStemWaveformKey[] = "StemWaveformDisplay";
 
 // ---- Import (File > Import > Import Folder, case in the command handler at 0x1824840:
 // AppSettings -> LibraryProtected -> FileChooser -> Importer -> ImportPaths)
-constexpr uint32_t kRvaImporter = 0x1380ab0;     // returns the importer
-constexpr uint32_t kRvaImportPaths = 0x1f34470;  // int (importer, const juce::StringArray&, 0, false, false)
-constexpr uint32_t kRvaAppSettings = 0x1dbf8c0;  // lazy app-settings singleton (not the rekordbox3.settings facade)
-constexpr uint32_t kRvaLibraryProtected = 0x1dd5460;  // bool (settings): import is refused while on
+constexpr uint32_t kRvaImporter = 0x1408500;     // returns the importer
+constexpr uint32_t kRvaImportPaths = 0x1fbf8f0;  // int (importer, const juce::StringArray&, 0, false, false)
+constexpr uint32_t kRvaAppSettings = 0x1e4a8b0;  // lazy app-settings singleton (not the rekordbox3.settings facade)
+constexpr uint32_t kRvaLibraryProtected = 0x1e60570;  // bool (settings): import is refused while on
 constexpr uint32_t kRvaStringFromWide = 0x2a6e3e0;    // juce::String::String(const wchar_t*)
 constexpr uint32_t kRvaStringDtor = 0x2a6e690;
 // Main database (master.db) queries, as the playlist helpers at 0x2148800 run them:
