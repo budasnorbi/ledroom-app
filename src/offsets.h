@@ -30,11 +30,11 @@ constexpr uint32_t kRvaStreamingSenderVtbl = 0x57e6f08;
 constexpr uint32_t kSenderInner = 0x50;
 
 // Player interface (DjPlayerUnit + 0x158) vtable and the slots we use.
-constexpr uint32_t kRvaPlayerIfaceVtbl = 0x57e92d8;
+constexpr uint32_t kRvaPlayerIfaceVtbl = 0x58aef38;
 constexpr int kSlotSetPartMute = 82;  // void (IPlayer*, PART, bool)
 constexpr int kSlotSetPartIso = 83;   // void (IPlayer*, PART, double 0..1)
-constexpr uint32_t kRvaSetPartMute = 0x2e2c260;
-constexpr uint32_t kRvaSetPartIso = 0x2e2c240;
+constexpr uint32_t kRvaSetPartMute = 0x2eeda40;
+constexpr uint32_t kRvaSetPartIso = 0x2eeda20;
 constexpr uint8_t kSetPartIsoBytes[] = {0x48, 0x8b, 0x89, 0x00, 0x01, 0x00, 0x00, 0x48, 0x85, 0xc9, 0x0f, 0x85};
 
 // IPlayer -> StretchablePlayerCore* at +0x100; core -> multi-part audio source
