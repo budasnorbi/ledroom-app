@@ -178,6 +178,7 @@ code"/"disabled" line is gone from the log. Check the JUCE version string
 | `ui.py` `rclick.py` | synthetic mouse input (physical pixels, DPI-aware) + screenshots |
 | `rms.py` | loopback RMS in dBFS of the default speaker (needs `soundcard`) |
 | `strings.py` | ASCII+UTF-16 string dump of any binary to a file |
+| `port_loop.ps1` | unattended port: runs `crush run -y` once per plan task (fresh context each run) until `check_offsets.py` is green or progress stops; logs to `work/port-loop/`, blocks `git push` and system sleep while running |
 
 Analysis workflow: find a string/xref with `rb.py` → identify the class with
 RTTI (`vtables_for`, `glob*.py`) → confirm against the live process with
