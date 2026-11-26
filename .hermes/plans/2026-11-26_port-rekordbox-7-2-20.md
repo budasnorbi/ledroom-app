@@ -45,7 +45,7 @@ Each task names the checker lines it must turn green.
 - [x] 2. Deck factory + graph: `kRvaCreateDeckPlayer` (+ prologue bytes), `kGraphPlayers*`,
       `kRvaStreamingSenderVtbl`, `kSenderInner`.
 - [x] 3. Settings: `kRvaSettingsInstance`, `kSettingsPropertySet`.
-- [ ] 4. Mixer layout: `kRvaMixerGapImm` (`mov ecx,0x70`), `kRvaMixerPanelVtbl`,
+- [x] 4. Mixer layout: `kRvaMixerGapImm` (`mov ecx,0x70`), `kRvaMixerPanelVtbl`,
       `kSlotResized` (39 in JUCE 8.0.8; check the JUCE version string first),
       `kRvaMixerPanelResized`, `kMixerBoxRect`, `kMixerDeckRects`.
 - [ ] 5. Zoom waveform patch sites: `kRvaZoomStemGate`, `kRvaZoomFullMixPath`,
