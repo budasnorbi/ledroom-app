@@ -106,7 +106,12 @@ exe untouched, so a rekordbox update degrades features instead of crashing:
 Upgrading to a new rekordbox version = re-finding every RVA in `offsets.h` with
 the `tools/` scripts and updating the expected-byte arrays and slot indices
 there, until `py tools/check_offsets.py` exits 0 and every "unexpected
-code"/"disabled" line is gone from the log. Check the JUCE version string
+code"/"disabled" line is gone from the log. Start with `py tools/sigport.py`
+(set `OLD_RB_EXE`): it suggests most new RVAs from the previous exe, and every
+value you commit must not DIFFER from it unless you can show why; quote the
+evidence in commit messages so `py tools/check_evidence.py` can check it.
+Field offsets, slot indices and expected-byte arrays are not covered by
+sigport and still need their own evidence. Check the JUCE version string
 (`JUCE v…` in the exe) too: 7.2.19 moved to JUCE 8.0.8, which shifted
 `juce::Component` fields and every widget offset behind them.
 
@@ -175,10 +180,12 @@ code"/"disabled" line is gone from the log. Check the JUCE version string
 | `gains.py` | prints live per-part gains (graph array → sender +0x50 → core +0x100 → source +0x2c8, hardcoded); parses `graph <hex> registered` lines from the log, so changing that log format breaks it |
 | `pat.py` | byte-pattern search with containing function and caller count |
 | `check_offsets.py` | static port gate: verifies every `offsets.h` constant against `RB_EXE` (pinned bytes, function starts, vtable owners, patched slots, IAT thunk, gain table); exit 0 = green |
+| `sigport.py` | second clue for a port: re-finds every `kRva*` of the previous version (`OLD_RB_EXE`, old values from `src/offsets.h` at `OLD_OFFSETS_REF`, default `main`) in `RB_EXE` by masked byte signature (RIP displacements/branch targets wildcarded; data RVAs via their ported code refs; identical small functions placed by neighbours). AGREE/DIFFER/TODO/UNSURE per name; exit 1 on DIFFER |
+| `check_evidence.py` | checks commit-message evidence against the exe: `0x<rva>: <insn>`, `<insn> at 0x<rva>`, `0x<rva>: <hex bytes>`, `-> 0x<target>`; fails on a wrong quote or an `offsets.h` commit with nothing checkable (`evidence: <sha>` commits repair the latter). Default range `main..HEAD` |
 | `ui.py` `rclick.py` | synthetic mouse input (physical pixels, DPI-aware) + screenshots |
 | `rms.py` | loopback RMS in dBFS of the default speaker (needs `soundcard`) |
 | `strings.py` | ASCII+UTF-16 string dump of any binary to a file |
-| `port_loop.ps1` | unattended port: runs `crush run -y` once per plan task (fresh context each run) until `check_offsets.py` is green or progress stops; logs to `work/port-loop/`, blocks `git push` and system sleep while running |
+| `port_loop.ps1` | unattended port: runs `crush run -y` once per plan task (fresh context each run) until `check_offsets.py` is green or progress stops; each run's commits must pass `check_evidence.py` and `sigport.py` (no DIFFER) to count as progress, failures go into the next run's prompt; logs to `work/port-loop/`, blocks `git push` and system sleep while running |
 
 Analysis workflow: find a string/xref with `rb.py` → identify the class with
 RTTI (`vtables_for`, `glob*.py`) → confirm against the live process with

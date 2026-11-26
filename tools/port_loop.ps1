@@ -6,7 +6,11 @@
 #     -Plan .hermes\plans\2026-11-26_port-rekordbox-7-2-20.md
 #
 # Stops when: checker exits 0 and the build is clean (done), MaxRuns reached,
-# or MaxIdle runs in a row without a new commit and without fewer failures.
+# or MaxIdle runs in a row without verified progress. After every run the new
+# commits go through tools/check_evidence.py (quoted disassembly must match the
+# exe) and tools/sigport.py (no value may contradict the signature port from
+# OLD_RB_EXE); a failure is fed into the next run's prompt to fix first and
+# does not count as progress.
 # Logs: work\port-loop\<start time>\ (run-NN.log per run, summary.txt).
 # Safety: crush -y (no prompts, dangerous commands still blocked); a temporary
 # pre-push hook refuses every push while the loop runs.
@@ -34,6 +38,19 @@ function Get-Failures {
   if ($m.Success) { [int]$m.Groups[1].Value } else { 9999 }
 }
 
+# Independent verification of a run's commits (the checker alone only proves
+# "pinned bytes are at the pinned RVA"): quoted evidence must match the exe
+# (check_evidence.py) and no value may contradict the signature port from the
+# old exe (sigport.py DIFFER). Returns '' when clean, else the failure lines.
+function Get-Verification($range) {
+  $msg = @()
+  $ev = & py tools/check_evidence.py $range 2>&1
+  if ($LASTEXITCODE -ne 0) { $msg += ($ev | Where-Object { $_ -match '^(FAIL|  WRONG)' }) }
+  $sp = & py tools/sigport.py 2>&1
+  if ($LASTEXITCODE -ne 0) { $msg += ($sp | Where-Object { $_ -match '^DIFFER' }) }
+  ($msg -join "`n")
+}
+
 # keep the PC from sleeping while the loop runs (the display may still turn off)
 Add-Type -Namespace PortLoop -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
 $ES_CONTINUOUS = [uint32]'0x80000000'; $ES_SYSTEM_REQUIRED = [uint32]1
@@ -54,10 +71,20 @@ and the plan $Plan.
 
 Do exactly ONE task in this run: the first task in the plan that is not ticked
 (or the one that is partly done). For it:
+- start with py tools/sigport.py <names of the task's kRva values>: it ports
+  each value from the previous version's exe by masked byte signature. Its
+  result is a suggestion and a second clue, not proof: confirm it in the
+  disassembly yourself. If your value and sigport's differ, find out why
+  before committing (sigport.py DIFFER fails this run);
 - find each value with evidence from the tools (disassembly / bytes / RTTI /
   xrefs), never by guessing;
 - after each value: run py tools/check_offsets.py; when that value passes,
-  commit it (explicit paths only) with the evidence in the commit message;
+  commit it (explicit paths only) with the evidence in the commit message.
+  Quote at least one instruction or byte run per value in a checkable form,
+  "0x<rva>: <mnemonic> <operands>" or "0x<rva>: <hex bytes>", copied from
+  rb.dis() output (a vtable: the ctor's lea of it; a global: an instruction
+  using it, with "-> 0x<target>"). py tools/check_evidence.py HEAD~1..HEAD
+  compares every such quote with the exe; run it before going on;
 - when all checker lines of the task pass, tick the task in the plan and commit
   the plan;
 - if a value cannot be proven, write it under the task as UNKNOWN with what you
@@ -71,12 +98,26 @@ try {
   $fails = Get-Failures
   Say "start: plan $Plan, checker failures $fails, HEAD $(git rev-parse --short HEAD)"
   $idle = 0
+  $feedback = ''
   for ($run = 1; $run -le $MaxRuns; $run++) {
-    if ($fails -eq 0) { break }
+    if ($fails -eq 0 -and -not $feedback) { break }
     $before = git rev-parse HEAD
     $log = Join-Path $logDir ('run-{0:D2}.log' -f $run)
+    $runPrompt = $prompt
+    if ($feedback) {
+      $runPrompt += @"
+
+
+FIRST fix what the verification of the previous run found, before any new task:
+$feedback
+A WRONG quote or a DIFFER value means the value may be wrong: re-derive it, and
+if it was wrong commit the corrected value with new evidence. A commit "without
+checkable evidence" is repaired by a new commit titled "evidence: <its sha>"
+that quotes "0x<rva>: <instruction>" lines from rb.dis(). Never rewrite history.
+"@
+    }
     Say "run $run started (log $log)"
-    $p = Start-Process -FilePath $crush -ArgumentList @('run', '-y', '--quiet', $prompt) `
+    $p = Start-Process -FilePath $crush -ArgumentList @('run', '-y', '--quiet', $runPrompt) `
       -WorkingDirectory $root -NoNewWindow -PassThru `
       -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     if (-not $p.WaitForExit($RunTimeoutMinutes * 60 * 1000)) {
@@ -88,10 +129,16 @@ try {
     $newFails = Get-Failures
     $tail = (Get-Content $log -Tail 3 -ErrorAction SilentlyContinue) -join ' | '
     Say "run $run ended: $commits new commit(s), failures $fails -> $newFails; last output: $tail"
-    if ($commits -eq 0 -and $newFails -ge $fails) { $idle++ } else { $idle = 0 }
+    $feedback = if ($commits -gt 0) { Get-Verification "$before..$after" } else { $feedback }
+    if ($feedback) { Say "run $run failed verification:`n$feedback" }
+    # progress = new commits or fewer checker failures, and the run's commits verified
+    if (($commits -eq 0 -and $newFails -ge $fails) -or $feedback) { $idle++ } else { $idle = 0 }
     $fails = $newFails
-    if ($idle -ge $MaxIdle) { Say "stopping: $MaxIdle runs in a row without progress"; break }
+    if ($idle -ge $MaxIdle) { Say "stopping: $MaxIdle runs in a row without verified progress"; break }
   }
+  $sp = (& py tools/sigport.py 2>&1 | Select-Object -Last 1)
+  $ev = (& py tools/check_evidence.py 2>&1 | Select-Object -Last 1)
+  Say "final: $sp; $ev (main..HEAD)"
   if ($fails -eq 0) {
     $build = cmd /c src\build.bat 2>&1 | Out-String
     $warn = ([regex]::Matches($build, 'warning C\d+')).Count
