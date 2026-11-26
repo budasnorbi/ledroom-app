@@ -8,7 +8,7 @@ namespace rb {
 
 // Creates one deck player (DjPlayerUnit) and appends its player interface
 // to the owning audio graph's player array.  void* (__fastcall*)(void* graph, void* cfg)
-constexpr uint32_t kRvaCreateDeckPlayer = 0x2cd6020;
+constexpr uint32_t kRvaCreateDeckPlayer = 0x2da4840;
 constexpr uint8_t kCreateDeckPlayerPrologue[] = {
     0x48, 0x89, 0x5c, 0x24, 0x10,              // mov [rsp+10h], rbx
     0x55, 0x56, 0x57,                          // push rbp / rsi / rdi
@@ -26,7 +26,7 @@ constexpr uint32_t kGraphPlayersCount = 0x43c;
 // The graph array holds DjPlayerStreamingEventSender decorators (primary vtable,
 // COL offset 0, 101 slots) that forward every IPlayer call to the wrapped player
 // stored at +0x50 (iso slot: mov rcx,[rcx+50h]; jmp [rax+298h]).
-constexpr uint32_t kRvaStreamingSenderVtbl = 0x57e6f08;
+constexpr uint32_t kRvaStreamingSenderVtbl = 0x58ace58;
 constexpr uint32_t kSenderInner = 0x50;
 
 // Player interface (DjPlayerUnit + 0x158) vtable and the slots we use.
