@@ -143,7 +143,7 @@ constexpr uint32_t kWidgetTextureSlots = 0x9d8;  // std::map<int, Slot*>; a tile
 constexpr uint32_t kTextureSlotWidth = 0x50;
 // Visible tile range, as the painter computes it:
 // f([w+kWidgetViewPos], [w+kWidgetViewLength], [w+kWidgetViewWidth], tileWidth = [w+kWidgetTileWidth], int out[2], false)
-constexpr uint32_t kRvaVisibleTiles = 0x1a1b730;
+constexpr uint32_t kRvaVisibleTiles = 0x1aa30b0;
 constexpr uint32_t kWidgetViewPos = 0x808, kWidgetViewLength = 0x820, kWidgetViewWidth = 0x80c;  // (0x7f8, 0x810, 0x7fc)
 constexpr uint32_t kWidgetTileWidth = 0x854;  // (0x844)
 constexpr uint32_t kWidgetImage = 0x8c8, kWidgetImage2 = 0x8c0;  // rendered images (0x8b8, 0x8b0)
