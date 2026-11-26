@@ -124,7 +124,9 @@ constexpr uint32_t kRvaZoomPartRead = 0x264c6ed;  // call [rax+30h] (read part P
 constexpr uint8_t kZoomPartReadBytes[] = {0xff, 0x50, 0x30, 0x3b, 0xc5};
 constexpr uint32_t kZoomInnerState = 0x6d8;  // inner -> deck player state (= *(IPlayer + kIfaceState))
 // 7.2.14: 0xf8. The IPlayer sub-object grew by 0x10 (core 0xf0 -> 0x100); the
-// iface methods load [this+0x108] and never [this+0xf8]. Confirm live (STEM waveform).
+// iface methods load [this+0x108] and never [this+0xf8], re-checked for 7.2.20
+// (iface vtable slot 9 opens with a load of [rcx+108h] while rcx is still
+// this). Confirm live (STEM waveform).
 constexpr uint32_t kIfaceState = 0x108;
 // WidgetWaveView (one per zoomed waveform) and how to make it redraw. Fields
 // behind its juce::Component base moved +0x10 with JUCE 8 (7.2.14 values in
