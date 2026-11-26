@@ -21,7 +21,10 @@ param(
   [int]$RunTimeoutMinutes = 120,
   # verify the commits <VerifyFrom>..HEAD before the first run (e.g. the plan's
   # baseline commit when restarting), so earlier failures get fixed first
-  [string]$VerifyFrom = ''
+  [string]$VerifyFrom = '',
+  # last line of every commit message the agent writes (it otherwise copies
+  # whatever trailer the latest commits carry, e.g. another model's)
+  [string]$Trailer = 'Assisted-by: Crush:qwen3.8-flash-next-unsloth-ud-q4_k_xl'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -92,6 +95,9 @@ Do exactly ONE task in this run: the first task in the plan that is not ticked
   the plan;
 - if a value cannot be proven, write it under the task as UNKNOWN with what you
   tried, commit the plan, and go on with the next value.
+End every commit message with exactly this trailer line and no other
+attribution (no Co-Authored-By lines, even if earlier commits have them):
+$Trailer
 Never push, never install anything, never start rekordbox, never change the
 evidence rules. When the task is finished (or every remaining value of it is
 UNKNOWN), stop and end your reply with one line: TASK DONE <number>.
