@@ -48,7 +48,7 @@ Each task names the checker lines it must turn green.
 - [x] 4. Mixer layout: `kRvaMixerGapImm` (`mov ecx,0x70`), `kRvaMixerPanelVtbl`,
       `kSlotResized` (39 in JUCE 8.0.8; check the JUCE version string first),
       `kRvaMixerPanelResized`, `kMixerBoxRect`, `kMixerDeckRects`.
-- [ ] 5. Zoom waveform patch sites: `kRvaZoomStemGate`, `kRvaZoomFullMixPath`,
+- [x] 5. Zoom waveform patch sites: `kRvaZoomStemGate`, `kRvaZoomFullMixPath`,
       `kRvaZoomPartRead` (+ byte arrays) and the register/stack contract in AGENTS.md
       (rule 6); `kIfaceState`; stem helpers `kRvaStemMode`, `kRvaStemCount`, `kRvaStemPartReady`.
 - [ ] 6. Waveform widget/tile/image: `kRvaWaveWidgetCompVtbl`, `kRvaWaveDataZoomVtbl`,
