@@ -3,6 +3,11 @@
 # gain float at part+4 (7.2.14: array at +0xe8). 7.2.20 live test: the source
 # object is NOT replaced per track (same pointer across two loads that both
 # logged 'track loaded'), so do not use this pointer to detect track changes.
+# The printed list is that Part array in the exe's own order, which is ONE-BASED:
+# SetPartIso's target forwards PART+1 (lea edx, [rbp + 1] at 0x30d6ddb) and the
+# source indexes the array by it (cmp edx, [rcx + 0x104] at 0x30df813), so
+# position 0 is the entry no PART id selects (full mix) and position i holds
+# PART i-1. Never read position 0 as PART 0.
 import os, sys, re, struct
 sys.path.insert(0, 'tools')
 from mem import *
