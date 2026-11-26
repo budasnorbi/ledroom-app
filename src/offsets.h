@@ -91,7 +91,7 @@ constexpr int kKnobSize = 24;
 // widened by 2 * kStemColumnW, and a hook on MixerControlPanel::resized
 // hands the mixer its original 112 px, centred, so a free column remains
 // on each side of the mixer.
-constexpr uint32_t kRvaMixerGapImm = 0x18ffdf2;  // B9 70 00 00 00
+constexpr uint32_t kRvaMixerGapImm = 0x19873d2;  // B9 70 00 00 00
 constexpr int kMixerGap2Deck = 0x70;
 constexpr int kStemColumnW = 40;
 constexpr uint32_t kRvaMixerPanelVtbl = 0x3aa80f8;  // MixerControlPanel
