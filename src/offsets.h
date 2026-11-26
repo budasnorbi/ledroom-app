@@ -44,12 +44,12 @@ constexpr uint32_t kIfaceCore = 0x100;
 constexpr uint32_t kCoreSource = 0x2c8;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
-// operator new (0x18) + ctor 0x1e6cd40 and xchg's the pointer into this global.
+// operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
 // The facade holds a juce::PropertySet* at +0x10 (7.2.14: +0x8); its
 // StringPairArray keeps keys (juce::StringArray) at +0x08 (data, count at +0x14)
 // and values (juce::StringArray, i.e. char* per entry) at +0x18; see
 // PropertySet::getIntValue at 0x2a89cf0.
-constexpr uint32_t kRvaSettingsInstance = 0x611aa20;
+constexpr uint32_t kRvaSettingsInstance = 0x61ee8e0;
 constexpr uint32_t kSettingsPropertySet = 0x10;
 constexpr uint32_t kPropKeysData = 0x08, kPropKeysCount = 0x14, kPropValuesData = 0x18;
 // "DjLayout" bit flags: 0x2 = 2 decks, 0x4 = 4 decks, 0x10 horizontal,
