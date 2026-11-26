@@ -1520,6 +1520,19 @@ void ToggleStemKill(int d, int s) {
   }
 }
 
+// A tap on the stem's MIDI modifier follows its pad LED (lit at 0 dB or above):
+// lit -> kill, dark (turned down or killed) -> back to 0 dB, so the pad always
+// toggles between "full" and "off". The knob's right-click keeps ToggleStemKill.
+void PadTapStem(int d, int s) {
+  if (g_value[d][s] >= rb::kIsoUnity) {
+    g_killRestore[d][s] = g_value[d][s];
+    SetStemValue(d, s, 0);
+  } else {
+    SetStemValue(d, s, rb::kIsoUnity);
+    g_killRestore[d][s] = 0;
+  }
+}
+
 int g_dragStem = -1, g_dragStartY = 0, g_dragStartValue = 0;
 
 void PaintStrip(HWND h, int d) {
@@ -1955,7 +1968,7 @@ bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
   }
 out:
   if (killDeck >= 0) {
-    ToggleStemKill(killDeck, killStem);
+    PadTapStem(killDeck, killStem);
     Log("deck %d: %ls %ls by pad tap", killDeck + 1, kStemNames[killStem], g_value[killDeck][killStem] ? L"on" : L"killed");
     return true;
   }
@@ -2008,7 +2021,7 @@ MMRESULT WINAPI HookMidiOutOpen(LPHMIDIOUT ph, UINT dev, DWORD_PTR cb, DWORD_PTR
   return r;
 }
 
-// ---- pad LEDs: a stem modifier pad is lit while its stem is audible
+// ---- pad LEDs: a stem modifier pad is lit while its stem is at 0 dB or above
 //
 // DDJ-FLX4 pad lights are on/off only: rekordbox itself sends just 7F (lit) and
 // 00 (off) on the pad's own note (DDJ-FLX4.midi.csv: PAD FX1 pad 1 in and out =
@@ -2052,7 +2065,7 @@ void UpdatePadLeds() {
     for (int s = 0; s < kStems; ++s) {
       if (!has[d][s] || (keys[d][s].status & 0xf0) != 0x90) continue;
       bool exists = g_fourStems || s != 2;  // no BASS stem in 3-stem mode
-      int v = exists && g_value[d][s] > 0 ? 0x7f : 0;
+      int v = exists && g_value[d][s] >= rb::kIsoUnity ? 0x7f : 0;  // lit at 0 dB or above
       if (!all && v == g_ledSent[d][s]) continue;
       g_origMidiOutShortMsg(out, keys[d][s].status | (keys[d][s].data1 << 8) | (v << 16));
       g_ledSent[d][s] = v;
