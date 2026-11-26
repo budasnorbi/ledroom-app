@@ -24,7 +24,10 @@ param(
   [string]$VerifyFrom = '',
   # last line of every commit message the agent writes (it otherwise copies
   # whatever trailer the latest commits carry, e.g. another model's)
-  [string]$Trailer = 'Assisted-by: Crush:qwen3.8-flash-next-unsloth-ud-q4_k_xl'
+  [string]$Trailer = 'Assisted-by: Crush:qwen3.8-flash-next-unsloth-ud-q4_k_xl',
+  # pre-analysed Ghidra project (.gpr) of RB_EXE; REA reuses it read-only instead
+  # of a cold import, which does not finish within REA's startup deadline
+  [string]$GhidraProject = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -107,6 +110,26 @@ the plan, and go on; a human fixes the tool. When the task is finished (or every
 UNKNOWN), stop and end your reply with one line: TASK DONE <number>.
 "@
 
+if ($GhidraProject) {
+  if (-not (Test-Path $GhidraProject)) { throw "Ghidra project not found: $GhidraProject" }
+  $env:REA_GHIDRA_PROJECT_PATH = (Resolve-Path $GhidraProject).Path   # inherited by crush and its rea calls
+  $env:REA_GHIDRA_PROGRAM_NAME = 'rekordbox.exe'
+  $env:REA_GHIDRA_STARTUP_TIMEOUT_MS = '900000'
+  $rbExe = (Select-String (Join-Path $root '.env') -Pattern '^RB_EXE=').Line.Split('=', 2)[1]
+  $prompt += @"
+
+
+REA with Ghidra is ready on a pre-analysed project of $rbExe (read-only).
+Use it for what sigport cannot give: field offsets, slot indices, call and
+register contracts, and to confirm a function's role in pseudocode:
+  rea decompile '$rbExe' 0x<VA> --provider ghidra --format md > work/rea/<name>.md
+  rea xrefs '$rbExe' 0x<VA> --provider ghidra --format md > work/rea/<name>.md
+Addresses are VAs (0x140000000 + RVA). Each call needs a minute or two to
+start; write the output to work/rea/ and grep it instead of printing it.
+Pseudocode is a clue, not proof: quote the instruction from rb.dis() as evidence.
+"@
+}
+
 try {
   $fails = Get-Failures
   Say "start: plan $Plan, checker failures $fails, HEAD $(git rev-parse --short HEAD)"
@@ -157,7 +180,8 @@ that quotes "0x<rva>: <instruction>" lines from rb.dis(). Never rewrite history.
   $ev = (& py tools/check_evidence.py 2>&1 | Select-Object -Last 1)
   Say "final: $sp; $ev (main..HEAD)"
   if ($fails -eq 0) {
-    $build = cmd /c src\build.bat 2>&1 | Out-String
+    # redirect inside cmd: PowerShell 5 with ErrorAction Stop turns native stderr into a fatal error
+    $build = cmd /c "src\build.bat 2>&1" | Out-String
     $warn = ([regex]::Matches($build, 'warning C\d+')).Count
     $err = ([regex]::Matches($build, 'error C\d+|fatal error')).Count
     Say "checker green; build: $err error(s), $warn warning(s)"
