@@ -59,7 +59,7 @@ be found again for the new version.
 ## macOS (mac/)
 
 The Windows build above is unchanged; `mac/` is a separate port for rekordbox 7
-on macOS (built against 7.2.19, Apple Silicon).
+on macOS (built against 7.2.20, Apple Silicon; 7.2.19 also worked).
 
 - `mac/build.sh` builds `build/mac/libcld.0.dylib` (Xcode command line tools).
 - Close rekordbox, then run `mac/install.sh` (no sudo). It makes
