@@ -117,6 +117,12 @@ setPartIsoValue; `ISOLATOR_GAIN_TABLE`) instead of using fixed addresses. It hoo
 vtable entries (data), never code. If a name or check does not match after an update, it logs
 this and stays inactive.
 
+## rekordbox-reader (reader/)
+
+The older rekordbox-reader project lives in [reader/](reader/) with its full history: a Node
+package that reads deck values (time, faders, knobs, song ID) from a running rekordbox 6.6.x,
+plus Python hot cue tools. See [reader/readme.md](reader/readme.md).
+
 ## How it works (reverse-engineering notes)
 
 All addresses are RVAs in rekordbox.exe 7.2.19 (see `src/offsets.h`; `py tools/check_offsets.py` verifies them statically).
