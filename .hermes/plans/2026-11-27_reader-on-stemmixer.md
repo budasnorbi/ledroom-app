@@ -93,11 +93,22 @@ Evidence (2026-11-27):
   `yalc.lock` ignore line, exactly as it was under `reader/.gitignore` before.
 
 ### A2 Docs for the new layout
-- [ ] done
+- [x] done
 `AGENTS.md` Layout: replace the `reader/` bullet with `node/`, `hotcues/`,
 `ext-parser/`, `legacy/6.6/` (one line each). `README.md`: replace the
 "rekordbox-reader (reader/)" section with a "Node package (node/)" section saying
 it now needs StemMixer installed (filled in fully in D3). Commit.
+
+Evidence (2026-11-27):
+- `AGENTS.md` `reader/` bullet replaced by four bullets (`node/`, `hotcues/`,
+  `ext-parser/`, `legacy/6.6/`); README `## rekordbox-reader (reader/)` section
+  replaced by `## Node package (node/)` saying it needs StemMixer installed.
+- `git diff --stat`: `AGENTS.md | 17 ++++++++++-------`,
+  `README.md | 16 +++++++++++-----`.
+- Grep of `AGENTS.md`/`README.md` for `(reader/)|reader/readme|hotcue-tools|node-addon`:
+  only hit is the `legacy/6.6/` bullet's own file list (`node-addon-mac`,
+  `readme.md`), i.e. no stale `reader/` paths left.
+- No `src/` files touched, so no build/check_offsets run for this commit.
 
 ## Phase B: find the values (evidence; static first, LIVE confirms)
 
