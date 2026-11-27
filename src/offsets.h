@@ -61,6 +61,13 @@ constexpr uint32_t kPositionSamples = 0x130;
 // samples / 44100 for the 44.1 kHz test file).
 constexpr uint32_t kPositionSeconds = 0x138;
 
+// IPlayer -> rbxfrm::DjPlayerState* at +0x120 (transport state object).
+// Static: 0x2ef06d4: mov r8, qword ptr [rcx + 0x120] loads it and 0x2ef070e:
+// mov rax, qword ptr [r8 + 0x20] reads the AudioPlayerState source member at
+// +0x20. Live: *(IPlayer + 0x120) carries vtable RVA 0x58acc60, RTTI
+// .?AVDjPlayerState@rbxfrm@@ (rb.vt_owner), on every deck.
+constexpr uint32_t kIfacePlayerState = 0x120;
+
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
 // The facade holds a juce::PropertySet* at +0x10 (7.2.14: +0x8); its
