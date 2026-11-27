@@ -49,6 +49,11 @@ constexpr uint32_t kCoreSource = 0x2c8;
 // Live: *(IPlayer + 0x168) carries vtable RVA 0x58b4810, RTTI
 // .?AVDjSyncMasterBehavior@rbxfrm@@.
 constexpr uint32_t kIfacePositionObj = 0x168;
+// The behavior's per-tick update (vtable 0x58b4810 slot 4, 0x2f4e770) stores
+// the playhead: 0x2f4ec5c: mov qword ptr [rdi + 0x130], rax keeps the int64
+// sample position (live: 4601955 -> 4692271 over 2.012 s while playing,
+// frozen on pause).
+constexpr uint32_t kPositionSamples = 0x130;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
