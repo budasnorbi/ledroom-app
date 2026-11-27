@@ -25,7 +25,8 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   change a stem's level. The defaults are for the DDJ-FLX4: PAD FX1 mode,
   pads 1-4 = VOCAL / INST / DRUMS / BASS. A short tap with no jog movement still
   reaches rekordbox on release, so a stem toggle mapped to the pad in rekordbox's
-  MIDI settings keeps working. To use other buttons, open the panel
+  MIDI settings keeps working (`ModifierTap=1`; on Windows `ModifierTap=2` acts as 1,
+  and the pad LEDs are macOS only). To use other buttons, open the panel
   (Ctrl+Alt+S), press MIDI LEARN under the deck, press the four buttons in the
   order shown, then turn the jog. The `[Midi]` section of `StemMixer.ini`
   describes the options. Turning with the modifier held never scratches or bends,
@@ -79,12 +80,14 @@ on macOS (built against 7.2.20, Apple Silicon; 7.2.19 also worked).
   rekordbox has the track's stems (download/separate them first).
 - MIDI works as on Windows (hold a pad + turn the jog = stem level, MIDI LEARN
   in the panel, `[Midi]` in the ini). With `ModifierTap=2` (the default in
-  StemMixer.ini) a short tap follows the pad's light instead of reaching
-  rekordbox: a stem at 0 dB or above is killed, a turned-down or killed one goes
-  back to 0 dB. A stem name in the panel and the knob's right-click still kill /
-  unkill.
+  StemMixer.ini) a short tap does not reach rekordbox. Each stem is IN (pad lit)
+  or OUT (pad dark), and a tap flips it: IN -> killed, OUT -> 0 dB. Turning a
+  stem with pad + jog keeps its state until it reaches silence (OUT) or 0 dB (IN),
+  so a tap finishes the fade you started: fading out halfway -> tap kills, fading
+  in halfway -> tap brings it to 0 dB. A stem name in the panel and the knob's
+  right-click still kill / unkill.
 - Pad LEDs (DDJ-FLX4; on/off only): a learned modifier pad is lit while its stem
-  is at 0 dB or above and dark below (BASS stays dark in 3-stem mode).
+  is IN and dark while OUT (BASS stays dark in 3-stem mode).
   StemMixer redirects rekordbox's `MIDISend` / `MIDISendEventList` imports,
   drops rekordbox's own light messages for those pads and sends its own through
   rekordbox's port to the controller, again once a second because a pad-mode

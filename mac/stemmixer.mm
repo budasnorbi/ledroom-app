@@ -61,6 +61,17 @@ constexpr uint32_t kSenderInner = 0x40;       // DjPlayerStreamingEventSender ->
 const char* kStemNames[kStems] = {"VOCAL", "INST", "DRUMS", "BASS"};  // panel column order
 int g_partId[kStems] = {1, 0, 2, 3};  // audiopart::PART {INST=0, VOCAL=1, DRUMS=2, BASS=3}
 std::atomic<int> g_value[kDecks][kStems];
+// Each stem is IN (pad lit) or OUT (pad dark); a pad tap flips it. Levels in between keep the
+// state, so a tap finishes a jog fade: turning an IN stem down -> tap kills, turning an OUT
+// stem up -> tap brings it to 0 dB. Zero-initialised = every stem IN.
+std::atomic<bool> g_out[kDecks][kStems];
+
+// Silence makes a stem OUT, 0 dB or above makes it IN. Called on every level change.
+void TrackInOut(int deck, int stem) {
+  int v = g_value[deck][stem];
+  if (v == 0) g_out[deck][stem] = true;
+  else if (v >= kIsoUnity) g_out[deck][stem] = false;
+}
 
 __unsafe_unretained NSWindow* g_panelWindow = nil;  // our panel; skipped by the component tree dump
 // Set by StemMixerInit at load time.
@@ -197,6 +208,7 @@ int DeckOfIface(void* iface) {
 }
 
 void ApplyStem(int deck, int stem) {
+  TrackInOut(deck, stem);
   uintptr_t players[16], vt = 0, fn = 0;
   int n = Players(players, 16);
   if (deck >= n || !players[deck] || !SafeRead(players[deck], &vt) || !SafeRead(vt + kSlotSetPartIso * 8, &fn)) {
@@ -233,7 +245,10 @@ void HookSetIso(void* iface, int part, double value) {
   Log("rekordbox setPartIsoValue: deck %d part %d value %.3f", deck + 1, part, value);
   if (deck < 0 || deck >= kDecks) return;
   for (int s = 0; s < kStems; ++s)
-    if (g_partId[s] == part) g_value[deck][s] = int(std::lround(value * kIsoSteps));
+    if (g_partId[s] == part) {
+      g_value[deck][s] = int(std::lround(value * kIsoSteps));
+      TrackInOut(deck, s);
+    }
   PostSync(deck);
 }
 
@@ -527,8 +542,9 @@ std::string LearnStatus() {
   if (g_learnDeck < 0) {
     int n = 0;
     for (const DeckMidi& m : g_midi) n += !m.jog.empty();
-    snprintf(b, sizeof(b), "%s", n ? "MIDI: tap a learned pad = its rekordbox function; hold it + turn the jog = stem level."
-                                   : "MIDI: press LEARN under a deck to set up pad + jog control.");
+    snprintf(b, sizeof(b), "%s", !n                     ? "MIDI: press LEARN under a deck to set up pad + jog control."
+                                 : g_modifierTap == 2 ? "MIDI: tap a learned pad = stem on/off; hold it + turn the jog = stem level."
+                                                      : "MIDI: tap a learned pad = its rekordbox function; hold it + turn the jog = stem level.");
   } else if (g_learnStep < kStems) {
     snprintf(b, sizeof(b), "Deck %d: press the controller button for %s ...", g_learnDeck + 1, kStemNames[g_learnStep]);
   } else {
@@ -544,11 +560,10 @@ void ToggleStem(int d, int s) {
   SyncUi(d);
 }
 
-// A tap on the stem's MIDI modifier follows its pad LED (lit at 0 dB or above):
-// lit -> killed, dark (turned down or killed) -> back to 0 dB, so the pad always
-// toggles between "full" and "off". Main thread.
+// A tap on the stem's MIDI modifier flips IN / OUT (see g_out): IN (lit) -> killed,
+// OUT (dark) -> 0 dB. Main thread.
 void PadTapStem(int d, int s) {
-  g_value[d][s] = g_value[d][s] >= kIsoUnity ? 0 : kIsoUnity;
+  g_value[d][s] = g_out[d][s] ? kIsoUnity : 0;
   ApplyStem(d, s);
   SyncUi(d);
   Log("deck %d: %s %s by pad tap", d + 1, kStemNames[s], g_value[d][s] ? "on" : "killed");
@@ -935,7 +950,7 @@ void UpdatePadLeds() {
     for (int s = 0; s < kStems; ++s) {
       if (!has[d][s] || (keys[d][s].status & 0xf0) != 0x90) continue;
       bool exists = four || s != 3;  // kStemNames[3] = BASS: none in 3-stem mode
-      int v = exists && g_value[d][s] >= kIsoUnity ? 0x7f : 0;  // lit at 0 dB or above
+      int v = exists && !g_out[d][s] ? 0x7f : 0;  // lit while IN
       if (!all && v == sent[d][s]) continue;
       SendLed(port, dest, keys[d][s].status, keys[d][s].data1, uint8_t(v));
       sent[d][s] = v;
