@@ -2,7 +2,11 @@
 
 Run with:
 `powershell -ExecutionPolicy Bypass -File tools\port_loop.ps1 -Mode feature -Plan .hermes\plans\2026-11-27_reader-on-stemmixer.md -GhidraProject work\port720\ghidra\rb720.gpr`
-(LIVE tasks need an unlocked desktop and a track collection; keep the PC unlocked.)
+**Offline until the LIVE batch:** every task above the "LIVE batch" section works
+from the exe, Ghidra and the memory recordings in `work/rec/` (`tools/memcorr.py`,
+`tools/memdump.py`) and the mock publisher (`tools/deckstate_mock.py`). Do NOT
+start rekordbox for them. The LIVE batch at the end needs rekordbox (started by
+`tools/live.ps1`) and an unlocked, awake PC, but no person.
 
 Read `AGENTS.md` first (Evidence rules, Patching rules, Threads, Git are mandatory).
 Branch: `merge-reader`. Commit after every task, explicit paths only.
@@ -446,62 +450,65 @@ vt 0x7ff7bbb74810 -> rva 0x58b4810`, `deck 2 beh 0x16c3d5d43f0 ... -> rva
   reset it - and its playhead is a few seconds into the track. Both decks are
   stopped.
 
-### B5 Loaded file path  — LIVE
+### B5 Loaded file path (and content ID)  — OFFLINE
 - [ ] done
-Read the "Live process: READ ONLY" rule above first.
+No rekordbox: walk the chain in the recordings' memory copies with
+`tools/memdump.py` (same q/d/f/cstr calls as `mem.py`, on `final.bin`).
 
-Leads from run 1 (read-only scan, `work/b5_contain.txt`, `work/b5_heap.txt`;
-rekordbox has restarted since, so heap addresses there are stale, offsets are not):
-- `deck1.iface -> +0x120 -> +0x30` is an object of class `UiPlayer@djplay`; at
-  `+0x130` it holds a pointer whose text contains the loaded file name.
-- The same string is reached via `sender -> +0x5a0 -> +0x90` (+0x140, class
+Leads (from B5 run 1 and the recordings):
+- Chain: IPlayer -> `+0x120` DjPlayerState (`kIfacePlayerState`) -> `+0x30`
+  UiPlayer@djplay -> `+0x130` pointer to the path text (UTF-8, forward slashes).
+  Already confirmed offline (2026-11-28):
+  `py tools/memdump.py work/rec/20261127-230053 walk "deck1.state(iface+0x120)" 0x30 0x130`
+  -> `UiPlayer@djplay` -> text `D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3`
+  (Marianela was the last track loaded on deck 1 in that recording).
+- The same string is also reached via `sender -> +0x5a0 -> +0x90` (+0x140, class
   `DjPlayerAudioSourceInfo`). An RTTI name mentions
   `UiPlayer::loadSongFile(MovableItemBasicInfo const*, eLoadType, bool, int, int)`.
-- Note `+0x120` is `kIfacePlayerState` (DjPlayerState), so the chain is
-  IPlayer -> DjPlayerState -> +0x30 UiPlayer -> +0x130.
+- Content ID candidates (memory-recording plan, R1): `UiPlayer::PlayHistoryManager +0x2c`
+  and `djmonitor::DJStatusSender::DJPlayerAccess +0x58`; in `work/rec/20261127-230053`
+  deck 1's must read 242355937 (Marianela).
 
 Steps:
-1. LIVE, read only: re-walk that chain for deck 1 and deck 2 with `mem.py`,
-   print the string at `+0x130` (find out its type: juce::String = char* to UTF-8,
-   or std::wstring/UTF-16; write which). It must be the full path of the loaded
-   track, not only the file name.
-2. LIVE: load a different track onto deck 1 (L2 recipe of the live-test plan) and
-   read again: the text must change to the new file. Deck 2 must keep its path.
-   Two loads with matching paths = the behaviour clue.
-3. Static clue: `rb.vt_owner` of the object at +0x30 must be `UiPlayer@djplay`;
+1. Walk the path chain for deck 1 AND deck 2 in all three recordings
+   (`work/rec/20261127-224157`, `work/rec/20261127-230053`,
+   `work/rec/20261127-232537-replay`; three separate moments, two rekordbox
+   processes). Each must give a full path of an existing file under `D:/Songs`;
+   two different recordings with different deck 1 tracks = the behaviour clue.
+   Write the walk outputs under the task.
+2. Static clue: `rb.vt_owner` of the object at +0x30 must be `UiPlayer@djplay`;
    find a read or write of `[reg + 0x130]` in UiPlayer's methods (functions near
    its vtable, or `tools/gdec.ps1` of `loadSongFile`; locate it via the RTTI
    string with `rb.cstr`/`rb.xrefs`) and quote it as `0x<rva>: <insn>`.
-   Same for the `+0x30` load from DjPlayerState if you can; if not, the live
-   vt_owner output is that hop's second clue.
-4. Pin `kPlayerStateUiPlayer = 0x30` and `kUiPlayerPath = 0x130` in
+   Same for the `+0x30` load from DjPlayerState if you can.
+3. Pin `kPlayerStateUiPlayer = 0x30` and `kUiPlayerPath = 0x130` in
    `src/offsets.h` (one commit each, evidence in the message).
-If step 3 finds nothing after the vtable and Ghidra routes: write UNKNOWN for the
-static clue with what you tried, keep the two-load live evidence, tick the task.
+4. Content ID (optional, saves C3's DB lookup): find the chain from a deck root
+   to one of the candidates above in `roots.json` / with memdump, check it reads
+   242355937 for deck 1 in `20261127-230053` and the matching IDs in the other
+   recordings (look the path from step 1 up with pyrekordbox to get the expected
+   ID). If proven, pin it and write "C3: read the ID directly" under C3.
+If step 2 finds nothing after the vtable and Ghidra routes: write UNKNOWN for the
+static clue with what you tried, keep the recording evidence, tick the task.
 
-### B6 Mixer: channel fader, trim, EQ hi/mid/lo, CFX, crossfader  — LIVE
+### B6 Mixer: channel fader, trim, EQ hi/mid/lo, CFX, crossfader  — OFFLINE
 - [ ] done
-**Do this through `.hermes/plans/2026-11-27_memory-recording.md`** (one guided
-recording session by the user, then offline analysis, task R2 there). If R2 is
-not ticked yet, write WAITING-FOR-RECORDING under this task and go on with C1;
-tick B6 when R2 and R4 there are done. The routes below are the fallback only.
-Two routes, take the first that gives evidence:
-(a) the JUCE tree: `tools/jtree.py` finds the mixer knobs/faders by name
-(`MixerControlComp<N>` children, see `FindMixerSlots` in `src/stemmixer.cpp`); the
-value lives in the slider's `juce::Value` — find its offset from JUCE 8.0.8
-`juce::Slider` and confirm with `mem.py` while dragging the knob with `ui.py`.
-(b) the mixer model behind `kRvaMixerPanelVtbl` (MixerControlPanel): getters
-used by its `paint`/`resized`. Record which route, per control, under the task.
-Each control is one value: commit one at a time (rule 5).
+Done through task R2 of `.hermes/plans/2026-11-27_memory-recording.md` (offline,
+from the recordings). Tick B6 when R2 there is ticked, copying its result lines
+here. If R2 is not ticked yet, do R2 now (it is the same work), then tick both.
 
-## Phase C: StemMixer publishes (static build, then LIVE)
+## Phase C: StemMixer publishes (static build; the live check is in the LIVE batch)
 
-### C1 `src/deckstate.h` + mapping
+### C1 Mapping for `src/deckstate.h`
 - [ ] done
-Add the header from "Target design" (`static_assert(sizeof(DeckStateBlock) <= 4096)`),
-create the mapping in `UiThread` after `InstallHooks`, log
-`deck state: shared memory ready` or the `GetLastError()` on failure.
-`src\build.bat` must build with no warnings.
+`src/deckstate.h` already exists (written 2026-11-28 from "Target design": the
+layout, `kDsValid*` bits, `static_assert` sizes 80/344, checked with MSVC; do not
+change the layout without bumping `kDeckStateVersion` and updating
+`tools/deckstate_mock.py`). Include it in `src/stemmixer.cpp`, create the mapping
+(`CreateFileMappingW(INVALID_HANDLE_VALUE, …, PAGE_READWRITE, 0,
+kDeckStateMappingSize, kDeckStateMappingName)` + `MapViewOfFile`) in `UiThread`
+after `InstallHooks`, write magic/version, log `deck state: shared memory ready`
+or the `GetLastError()` on failure. `src\build.bat` must build with no warnings.
 
 ### C2 `DeckStateThread`
 - [ ] done
@@ -510,27 +517,32 @@ fields found in B2–B6 with `SafeRead`; set the `valid` bit only when the read
 succeeded and the offset's byte check at startup passed. Stems from the existing
 level array (`kIsoSteps` scale → 0..1). Seqlock as specified. Stop the thread at
 `DLL_PROCESS_DETACH` (flag + join with timeout, never TerminateThread).
+Offline check: build clean; walk every chain the thread uses through
+`tools/memdump.py` on the replay recording and write the values it would publish.
 
-### C3 contentId via the message thread
+### C3 contentId
 - [ ] done
-On path change post `StemMixerDeckContent` to `g_owner`; `OwnerProc` runs the
-`QueryFirstInt` lookup (escape `'` in the path) and stores the ID. Log
-`deck N: content id <id>`. Mind `FollowOwnerWindow`: a post lost during the
-window switch must be retried on the next 250 ms tick.
+If B5 step 4 pinned a direct content ID field: read it in `DeckStateThread`
+(no DB). Otherwise: on path change post `StemMixerDeckContent` to `g_owner`;
+`OwnerProc` runs the `QueryFirstInt` lookup (master.db `FolderPath` uses forward
+slashes; escape `'`) and stores the ID; log `deck N: content id <id>`; a post lost
+during the `FollowOwnerWindow` switch must be retried on the next 250 ms tick.
+Build clean.
 
-### C4 LIVE check of the publisher
+### C4 `tools/deckstate.py`
 - [ ] done
-`tools/live.ps1 cycle`, then a new `tools/deckstate.py` (reads the mapping via
-ctypes `OpenFileMappingW`, prints one line per deck). Evidence: position grows
-while playing, playing flips, contentId equals the ID `hotcues` / pyrekordbox gives
-for that file, fader/EQ values move when dragged. `gate` must stay clean.
+Reader for the mapping (ctypes `OpenFileMappingW` + seqlock copy; reuse the
+`DeckStateBlock` ctypes struct from `tools/deckstate_mock.py`), prints one line
+per deck (`--watch` repeats every 200 ms). Offline check: run
+`py tools/deckstate_mock.py 10` in one shell and `py tools/deckstate.py` in
+another: deck 1 position grows, content IDs 242355937 / 122197998.
 
-## Phase D: Node package on the shared memory
+## Phase D: Node package on the shared memory (offline, with the mock)
 
 ### D1 Addon reads the mapping
 - [ ] done
 `node/rekordbox-reader.cpp`: replace `LoadLibrary(reader.dll)`/`getData` with
-`OpenFileMappingW(FILE_MAP_READ, …, L"Local\\StemMixerDeckState")` + seqlock copy
+`OpenFileMappingW(FILE_MAP_READ, …, kDeckStateMappingName)` + seqlock copy
 (retry open every 1 s while it is missing → empty array to JS, as today). Include
 `../src/deckstate.h` via `binding.gyp` `include_dirs`. Keep the 2 ms poll and
 change detection. `git rm node/reader.dll`; `node/index.js` exports unchanged.
@@ -545,9 +557,47 @@ users must stay on 1.x). Map the 16 legacy indices from the new fields
 ### D3 Build + test script + docs
 - [ ] done
 `cd node && npm install && npm run configure && npm run build` must succeed;
-`node/test.js` prints changes for 10 s. LIVE: with rekordbox playing, the output
-shows the position growing. README "Node package (node/)" section: install
-StemMixer first, then the yalc steps from `legacy/6.6/readme.md`.
+with `py tools/deckstate_mock.py 20` running, `node node/test.js` prints changes
+for 10 s (deck 1 position growing, content ID 242355937). README "Node package
+(node/)" section: install StemMixer first, then the yalc steps from
+`legacy/6.6/readme.md`.
+
+## LIVE batch (last; needs rekordbox, not a person)
+
+LIVE batch: **disabled**
+(While this line says disabled, do not start any task of this section: end the
+run with `TASK DONE none (LIVE batch disabled)`. The user switches it to
+enabled when the PC can stay awake.)
+
+Run these only when every task above is ticked. One unattended session: rekordbox
+is started/stopped only with `tools/live.ps1`, controls are moved with the MIDI
+replay pipe (`[Midi] Replay=1` is set in the installed ini; send lines with
+`tools/memrec.py`'s `PipeMover` or `open(r'\\.\pipe\StemMixerMidi', 'w')`, messages
+from `py tools/memrec.py session --replay --list`), tracks are loaded with the L2
+recipe of `.hermes/plans/2026-11-26_live-test-7-2-20.md` (Track A / Track B above).
+The PC must stay awake and unlocked for ~30 min.
+
+### L1 Every pinned chain after a restart (was R4 of the memory-recording plan)
+- [ ] done
+`tools/live.ps1 deploy` (new DLL), `start`, `gate` (must be clean: no
+unexpected/disabled/failed). Load Track A on deck 1, Track B on deck 2. Walk
+every chain pinned in B2–B6 with `mem.py`; then replay each mixer control to
+MAX, MIN, MID (MIDI) and read the value after each: it must follow (1 / 0 / 0.5
+or the control's own scale seen in R2). A chain that does not resolve or does not
+follow is wrong: back to that task. Then delete `work/rec/*/final.bin` (copies of
+rekordbox's memory) and tick R4 in the memory-recording plan too.
+
+### L2 Publisher live
+- [ ] done
+`py tools/deckstate.py --watch` while: play/pause deck 1 by MIDI (`90 0B 7F`,
+`90 0B 00`): position grows only while playing, playing flips; content IDs equal
+242355937 / 122197998; fader/EQ/crossfader follow replayed MIDI. `gate` stays clean.
+
+### L3 Node package live
+- [ ] done
+`node node/test.js` against the real StemMixer (rekordbox running, deck 1
+playing by MIDI): position grows, values match `tools/deckstate.py`. Then stop
+deck 1 (MIDI) and `tools/live.ps1 stop`.
 
 ## Phase E: HUMAN (not for Crush; no boxes, the loop only counts "- [ ]")
 - mac: `mac/stemmixer.mm` publishing the same block (POSIX shm), separate plan.

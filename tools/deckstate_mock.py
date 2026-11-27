@@ -1,0 +1,98 @@
+# Fake StemMixer deck-state publisher: creates Local\StemMixerDeckState with the
+# layout of src/deckstate.h and fills it with moving values, so the Node addon
+# (node/) and tools/deckstate.py can be built and tested without rekordbox.
+#
+#   py tools/deckstate_mock.py [seconds]     publish for N seconds (default 60), Ctrl+C stops
+#   py tools/deckstate_mock.py --check       only verify the ctypes layout against src/deckstate.h
+#
+# Deck 1 plays (position grows 1 s/s, BPM 124, Marianela's content ID 242355937),
+# deck 2 is paused (Control, 122197998, BPM 130); the faders/EQ sweep slowly so a
+# reader sees changes. Must not run while rekordbox + StemMixer run (same name).
+import ctypes, ctypes.wintypes as w, math, os, re, sys, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class DeckState(ctypes.Structure):
+    _pack_ = 8
+    _fields_ = [('positionSec', ctypes.c_double), ('bpm', ctypes.c_double), ('pitchPercent', ctypes.c_double),
+                ('contentId', ctypes.c_uint32), ('playing', ctypes.c_uint32),
+                ('fader', ctypes.c_float), ('trim', ctypes.c_float), ('eqHi', ctypes.c_float),
+                ('eqMid', ctypes.c_float), ('eqLow', ctypes.c_float), ('cfx', ctypes.c_float),
+                ('stems', ctypes.c_float * 4), ('valid', ctypes.c_uint32)]
+
+
+class DeckStateBlock(ctypes.Structure):
+    _pack_ = 8
+    _fields_ = [('magic', ctypes.c_uint32), ('version', ctypes.c_uint32), ('seq', ctypes.c_long),
+                ('deckCount', ctypes.c_uint32), ('crossfader', ctypes.c_float), ('validGlobal', ctypes.c_uint32),
+                ('deck', DeckState * 4)]
+
+
+def header():
+    """Constants from src/deckstate.h, so this copy cannot drift silently."""
+    src = open(os.path.join(ROOT, 'src', 'deckstate.h'), encoding='utf-8').read()
+    size = int(re.search(r'sizeof\(DeckStateBlock\) == (\d+)', src).group(1))
+    deck = int(re.search(r'sizeof\(DeckState\) == (\d+)', src).group(1))
+    magic = int(re.search(r'kDeckStateMagic = (0x[0-9a-fA-F]+)', src).group(1), 16)
+    ver = int(re.search(r'kDeckStateVersion = (\d+)', src).group(1))
+    bits = {k: 1 << int(v) for k, v in re.findall(r'(kDsValid\w+) = 1u << (\d+)', src)}
+    return size, deck, magic, ver, bits
+
+
+def check():
+    size, deck, magic, ver, bits = header()
+    ok = ctypes.sizeof(DeckStateBlock) == size and ctypes.sizeof(DeckState) == deck
+    print('layout: ctypes %d/%d, deckstate.h %d/%d -> %s' % (ctypes.sizeof(DeckStateBlock), ctypes.sizeof(DeckState),
+                                                           size, deck, 'OK' if ok else 'MISMATCH'))
+    return ok, magic, ver, bits
+
+
+def main():
+    ok, magic, ver, bits = check()
+    if not ok:
+        return 1
+    if '--check' in sys.argv:
+        return 0
+    secs = float(next((a for a in sys.argv[1:] if not a.startswith('-')), 60))
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.CreateFileMappingW.restype = w.HANDLE
+    k32.CreateFileMappingW.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD, w.DWORD, w.DWORD, w.LPCWSTR]
+    k32.MapViewOfFile.restype = ctypes.c_void_p
+    k32.MapViewOfFile.argtypes = [w.HANDLE, w.DWORD, w.DWORD, w.DWORD, ctypes.c_size_t]
+    h = k32.CreateFileMappingW(w.HANDLE(-1), None, 0x04, 0, 4096, 'Local\\StemMixerDeckState')
+    if not h:
+        print('CreateFileMapping failed', ctypes.get_last_error())
+        return 1
+    if ctypes.get_last_error() == 183:
+        print('Local\\StemMixerDeckState already exists (rekordbox with StemMixer running?): not overwriting it')
+        return 1
+    view = k32.MapViewOfFile(h, 0x0002, 0, 0, 4096)
+    blk = DeckStateBlock.from_address(view)
+    blk.magic, blk.version, blk.deckCount = magic, ver, 2
+    deck_bits = sum(v for k, v in bits.items() if k != 'kDsValidCrossfader')
+    t0 = time.time()
+    print('publishing for %.0f s (Ctrl+C stops)' % secs, flush=True)
+    try:
+        while time.time() - t0 < secs:
+            t = time.time() - t0
+            blk.seq += 1  # odd: writing
+            for i, (cid, bpm, playing) in enumerate(((242355937, 124.0, 1), (122197998, 130.0, 0))):
+                d = blk.deck[i]
+                d.positionSec = (12.5 + t) if playing else 3.0
+                d.bpm, d.pitchPercent, d.contentId, d.playing = bpm, 0.0, cid, playing
+                s = 0.5 + 0.5 * math.sin(t / 3 + i)
+                d.fader, d.trim, d.eqHi, d.eqMid, d.eqLow, d.cfx = 1.0, 0.5, s, 0.5, 1 - s, 0.5
+                d.stems[:] = [128 / 255] * 4
+                d.valid = deck_bits
+            blk.crossfader = 0.5 + 0.5 * math.sin(t / 5)
+            blk.validGlobal = bits.get('kDsValidCrossfader', 1)
+            blk.seq += 1  # even: done
+            time.sleep(0.005)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

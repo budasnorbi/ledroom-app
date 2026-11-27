@@ -234,14 +234,10 @@ under R1 must equal 24799599 / 143029390 / 242355937. Write the lines.
 (Candidates only exist for fields that changed between the first two holds of a
 step; a field missing from a `cand_*.npz` is "not recorded", not "did not change".)
 
-### R4 Confirm after a restart (LIVE, short)
-- [ ] done
-`tools/live.ps1 cycle`, walk every pinned chain in the new process with
-`mem.py`: fader/knob values must equal their current physical positions (faders
-up = 1.0 or the max seen in R1, knobs centred = the centre value). A chain that
-does not resolve after the restart is wrong: back to R2 for that control.
-When every control passes: delete `work/rec/<stamp>/final.bin` (it is a copy of
-rekordbox's memory).
+### R4 Confirm after a restart (LIVE) - moved
+Moved to the LIVE batch of `.hermes/plans/2026-11-27_reader-on-stemmixer.md`
+(task L1), which runs all live checks in one unattended session. L1 ticks it
+there; no box here so offline runs of this plan can finish.
 
 ## Commands (reference)
 
