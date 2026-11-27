@@ -54,6 +54,12 @@ constexpr uint32_t kIfacePositionObj = 0x168;
 // sample position (live: 4601955 -> 4692271 over 2.012 s while playing,
 // frozen on pause).
 constexpr uint32_t kPositionSamples = 0x130;
+// Seconds follow in the same update: xmm1 = samples / sample rate, the
+// divisor being the audio source's rate (mov rax, [rdi + 0x70]; vcvtsi2sd
+// xmm0, [rax + 0x1f0]), then 0x2f4ec80: vmovsd qword ptr [rdi + 0x138], xmm1
+// (live: 104.352721 -> 106.400703 over 2.012 s, frozen on pause, exactly
+// samples / 44100 for the 44.1 kHz test file).
+constexpr uint32_t kPositionSeconds = 0x138;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
