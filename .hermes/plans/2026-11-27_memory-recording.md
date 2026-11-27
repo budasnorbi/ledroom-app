@@ -55,9 +55,12 @@ A candidate outside every root range gets a reverse pointer search in the last
 `full.bin` (8-byte values pointing into `[cand - 0x1000, cand]`), 2 levels.
 
 Output in `work/rec/<stamp>/` (gitignored, never committed or uploaded: it holds
-library data and possibly account tokens): `steps.jsonl` (step, control, target
-position, times), `cand_<control>.npz` (addresses + every quick read as raw
-bytes), `noise.npz`, `roots.json`, `session.log`. `full.bin` is deleted at the end.
+library data and possibly account tokens): `script.json` (the steps), `snaps.json`
+(control, hold, label, rep, time per quick read), `cand_<control>.npz` (qword
+addresses + every quick read as raw bytes), `noise.npy`, `roots.json`,
+`session.log`, and `final.bin`/`final.json` (one full snapshot at the end, for
+`memcorr.py --ptrscan`). `full.bin` is deleted at the end; delete `final.bin`
+yourself once R2 is done (task R4).
 
 Disk: ~4 GB peak on D: (138 GB free); RAM ~1 GB for the compare (31 GB installed).
 
@@ -123,7 +126,20 @@ Filters, in this order, each logged with how many candidates remain:
 ## Tasks
 
 ### R0 Build the recorder and analyser (Claude, not Crush)
-- [ ] done
+- [x] done
+Evidence (2026-11-27):
+- `py tools/memrec.py selftest` -> `SELFTEST PASS` (fake f32 fader and f64 knob in a
+  child Python process found at their exact addresses, random decoy rejected).
+- Forbidden-API grep over memrec.py/memcorr.py: no matches (read-only).
+- Dry run against rekordbox 7.2.20 (`work/rec/dry1`, nothing touched): full
+  snapshot 1944 MB / ~1580 regions in 3-7 s, compare 3-7 s, 3-9 k candidates per
+  control; root map 20.6 k deck objects + 30 k JUCE objects in ~75 s.
+  memcorr on it: **0 passes for all 16 fader/knob/tempo/play controls** (no false
+  positives when nothing moves). The track-load step (categorical, last, no later
+  steps to check quietness against) lets noise through: use it only as a
+  cross-check, never as proof.
+- Expected session length: ~17 min (107 holds at ~7 s, 36 full snapshots, roots,
+  final dump).
 `tools/memrec.py` (Part 1, Part 2 script built in, `--dry-run` that does every
 step without prompting, used to time it) and `tools/memcorr.py` (Part 3).
 Check: read-only API use only (`grep` for WriteProcessMemory/DebugActive/
@@ -156,3 +172,20 @@ the slider; step 17 must change the UiPlayer path text twice. Write the lines.
 `mem.py`: fader/knob values must equal their current physical positions (faders
 up = 1.0 or the max seen in R1, knobs centred = the centre value). A chain that
 does not resolve after the restart is wrong: back to R2 for that control.
+When every control passes: delete `work/rec/<stamp>/final.bin` (it is a copy of
+rekordbox's memory).
+
+## Commands (reference)
+
+```
+py tools/memrec.py selftest                         # no rekordbox needed; must print SELFTEST PASS
+py tools/memrec.py session --dry-run --out work/rec/dry   # timing only, no prompts, results meaningless
+py tools/memrec.py session                          # R1, with the user at the controller
+py tools/memcorr.py work/rec/<stamp>                # all controls, top 8 each, filter counts per type
+py tools/memcorr.py work/rec/<stamp> --control deck1.fader --top 20
+py tools/memcorr.py work/rec/<stamp> --ptrscan      # who points at candidates without a chain
+py tools/memcorr.py work/rec/<stamp> --loose        # if nothing inside 0..1 passes (dB values)
+```
+Read the per-type filter counts first: if "quiet-elsewhere" is 0 for every type,
+the field was probably not among the candidates (dense page or outside private
+RW memory) - write that under the task instead of picking a weaker candidate.
