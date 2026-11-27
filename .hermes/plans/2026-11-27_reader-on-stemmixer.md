@@ -11,6 +11,21 @@ Every new value gets evidence quoted in the commit as
 can check it. A value you cannot prove: write `UNKNOWN` + what you tried under the
 task, commit the plan, go on. Never guess an offset.
 
+## Live process: READ ONLY (hard rule, added after B5 run 1)
+
+rekordbox may be the user's live DJ set. Toward the running rekordbox you may only
+READ memory (`tools/mem.py`, `ReadProcessMemory`, `VirtualQueryEx`) and send the UI
+input the plan allows. NEVER:
+- attach a debugger (`DebugActiveProcess`, WinDbg/x64dbg/cdb), set hardware or
+  software breakpoints, `GetThreadContext`/`SetThreadContext`, `SuspendThread`;
+- write its memory (`WriteProcessMemory`, `mem.write_code`, `VirtualProtectEx`),
+  touch its PEB or anti-debug flags, inject threads or DLLs;
+- leave menus or dialogs open: press `esc` before ending the run.
+(B5 run 1 left hardware watchpoints in every rekordbox thread after a timed-out
+debugger script; a later write to the watched address would crash rekordbox.)
+"Who writes this field" is answered statically (`rb.xrefs`, `tools/gdec.ps1`,
+`rb.dis` of the candidate functions), never by watching the live process.
+
 ## Target design (do not change it without writing why under the task)
 
 - **Shared memory** `Local\StemMixerDeckState`, created by StemMixer
@@ -411,10 +426,36 @@ vt 0x7ff7bbb74810 -> rva 0x58b4810`, `deck 2 beh 0x16c3d5d43f0 ... -> rva
 
 ### B5 Loaded file path  — LIVE
 - [ ] done
-Load a known file; scan the IPlayer / core / source objects (≤0x1000 bytes each,
-one pointer level) with `mem.py` for a `juce::String` (UTF-8 char*) whose text
-ends with that file name. Pin the path of offsets. Second clue: the field is
-written by a function that `rb.xrefs`/Ghidra ties to track loading.
+Read the "Live process: READ ONLY" rule above first.
+
+Leads from run 1 (read-only scan, `work/b5_contain.txt`, `work/b5_heap.txt`;
+rekordbox has restarted since, so heap addresses there are stale, offsets are not):
+- `deck1.iface -> +0x120 -> +0x30` is an object of class `UiPlayer@djplay`; at
+  `+0x130` it holds a pointer whose text contains the loaded file name.
+- The same string is reached via `sender -> +0x5a0 -> +0x90` (+0x140, class
+  `DjPlayerAudioSourceInfo`). An RTTI name mentions
+  `UiPlayer::loadSongFile(MovableItemBasicInfo const*, eLoadType, bool, int, int)`.
+- Note `+0x120` is `kIfacePlayerState` (DjPlayerState), so the chain is
+  IPlayer -> DjPlayerState -> +0x30 UiPlayer -> +0x130.
+
+Steps:
+1. LIVE, read only: re-walk that chain for deck 1 and deck 2 with `mem.py`,
+   print the string at `+0x130` (find out its type: juce::String = char* to UTF-8,
+   or std::wstring/UTF-16; write which). It must be the full path of the loaded
+   track, not only the file name.
+2. LIVE: load a different track onto deck 1 (L2 recipe of the live-test plan) and
+   read again: the text must change to the new file. Deck 2 must keep its path.
+   Two loads with matching paths = the behaviour clue.
+3. Static clue: `rb.vt_owner` of the object at +0x30 must be `UiPlayer@djplay`;
+   find a read or write of `[reg + 0x130]` in UiPlayer's methods (functions near
+   its vtable, or `tools/gdec.ps1` of `loadSongFile`; locate it via the RTTI
+   string with `rb.cstr`/`rb.xrefs`) and quote it as `0x<rva>: <insn>`.
+   Same for the `+0x30` load from DjPlayerState if you can; if not, the live
+   vt_owner output is that hop's second clue.
+4. Pin `kPlayerStateUiPlayer = 0x30` and `kUiPlayerPath = 0x130` in
+   `src/offsets.h` (one commit each, evidence in the message).
+If step 3 finds nothing after the vtable and Ghidra routes: write UNKNOWN for the
+static clue with what you tried, keep the two-load live evidence, tick the task.
 
 ### B6 Mixer: channel fader, trim, EQ hi/mid/lo, CFX, crossfader  — LIVE
 - [ ] done

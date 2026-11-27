@@ -265,6 +265,13 @@ index and expected-byte array.
    static checker exits 0 *and* the log of a running rekordbox shows no
    `unexpected`/`disabled`/`failed` lines and the features have been tried.
    Say which features were not tried.
+8. **The live rekordbox is read-only for analysis.** Only read its memory
+   (`tools/mem.py`). No debugger attach, breakpoints (hardware or software),
+   `Get/SetThreadContext`, thread suspension, memory/PEB writes or injection:
+   a debugger script that timed out once left hardware watchpoints in every
+   rekordbox thread, which crash rekordbox when the watched field is written.
+   Answer "who writes this field" statically (`rb.xrefs`, `gdec.ps1`).
+   StemMixer's own hooks are the only code that changes the process.
 
 Keep tool output small so earlier evidence stays in context: write big dumps
 (`rb.dis()` over large ranges, string dumps) to `work/` and grep them, and

@@ -147,7 +147,9 @@ End every commit message with exactly this trailer line and no other
 attribution (no Co-Authored-By lines, even if earlier commits have them):
 $Trailer
 Never push, never install software, never kill rekordbox, never test the
-watch-folder import. Never edit the tools that verify you or drive the test:
+watch-folder import. The running rekordbox is READ ONLY: never attach a
+debugger, set breakpoints or thread contexts, suspend its threads or write its
+memory; only read it with tools/mem.py. Never edit the tools that verify you or drive the test:
 tools/check_offsets.py, tools/check_evidence.py, tools/sigport.py,
 tools/exeimg.py, tools/port_loop.ps1, tools/live.ps1, tools/rbwin.py. If one
 of them is wrong, write CHECKER BUG with the exact output under the task.
@@ -178,6 +180,11 @@ deviate, write why under the task.
   effect with text output (StemMixer.log, tools/mem.py, tools/gains.py,
   tools/jtree.py). Never kill rekordbox, never test the watch-folder import,
   never delete or edit tracks, playlists or preferences.
+- The running rekordbox is READ ONLY: only read its memory (tools/mem.py).
+  Never attach a debugger, never set breakpoints or thread contexts, never
+  suspend its threads, never write its memory or PEB, never inject anything.
+  Find who writes a field statically (rb.xrefs, tools/gdec.ps1, rb.dis).
+  Press esc before you end so no menu or dialog stays open.
 - Write the evidence (exact tool output lines) under the task, tick it (- [x])
   and commit the plan (explicit path).
 If something cannot be done, write BLOCKED with the exact output under the task,
