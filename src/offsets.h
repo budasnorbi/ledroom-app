@@ -60,6 +60,25 @@ constexpr uint32_t kPositionSamples = 0x130;
 // (live: 104.352721 -> 106.400703 over 2.012 s, frozen on pause, exactly
 // samples / 44100 for the 44.1 kHz test file).
 constexpr uint32_t kPositionSeconds = 0x138;
+// Same behavior: current playing BPM (double) at +0x120, the beat-grid BPM
+// scaled by (1 + tempo ratio + ephemeral nudge). The per-tick update builds
+// the factor first (0x2f4e86e: vmovsd xmm6, qword ptr [rip + 0x297a852] =
+// 1.0 at RVA 0x58c90c8):
+// 0x2f4e89e: vmovss xmm0, dword ptr [rdi + 0x1a8] / 0x2f4e8a6: vcvtss2sd
+// xmm0, xmm0, xmm0 / 0x2f4e8aa: vaddsd xmm6, xmm0, xmm6, then
+// 0x2f4e8d5: vmovss xmm0, dword ptr [rcx + 0xf0] (nudge addend) /
+// 0x2f4e8e1: vaddsd xmm7, xmm0, xmm6, and stores
+// 0x2f4e8f8: vmulsd xmm1, xmm0, xmm7 (xmm0 = grid BPM from the
+// call [rax + 0x60]) / 0x2f4e8fc: vmovsd qword ptr [rdi + 0x120], xmm1.
+// Recomputed after the loop-range check (0x2f4ea1b: vmulsd xmm1, xmm0, qword
+// ptr [rdi + 0x120] / 0x2f4ea58: vmovsd qword ptr [rdi + 0x120], xmm1) and
+// cleared with no track (0x2f4ebfe: mov qword ptr [rdi + 0x120], rbp, rbp=0).
+// Live: 0.0 on the empty decks 3/4; deck 1 142.989990 stopped at the cue,
+// 142.942228/143.027414 alternating while playing, against
+// 60 * d(beat position +0x148) / d(kPositionSeconds) = 142.964 over 3.80 s;
+// deck 2 after SYNC 143.027411 = 140.023337 * (1 + 0.021454), the master
+// (deck 1) value.
+constexpr uint32_t kBehaviorBpm = 0x120;
 
 // IPlayer -> rbxfrm::DjPlayerState* at +0x120 (transport state object).
 // Static: 0x2ef06d4: mov r8, qword ptr [rcx + 0x120] loads it and 0x2ef070e:
