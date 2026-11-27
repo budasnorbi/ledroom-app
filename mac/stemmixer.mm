@@ -416,6 +416,8 @@ int g_jogMsgs[kDecks][128], g_jogSum[kDecks][128];  // logged on release, for tu
 int g_jogEncoding = 64;
 int g_modifierTap = 1;  // tap: 0 = swallowed, 1 = reaches rekordbox, 2 = toggles the stem
 char g_midiDevice[64] = "DDJ-FLX4";  // MIDI input name (substring); empty = every controller
+bool g_logMidiOut = false;  // [Midi] LogOut=1: log rekordbox's note messages to the controller
+bool g_padLeds = true;      // [Midi] PadLeds=0: no pad LED feedback
 
 // learn wizard: steps 0..kStems-1 = modifiers, kStems = jog
 int g_learnDeck = -1, g_learnStep = 0;
@@ -485,6 +487,8 @@ void LoadMidiIni() {
   g_jogSens = std::clamp(IniGet("Midi", "JogSensitivity", &v) ? atof(v.c_str()) : 0.1, 0.01, 50.0);
   g_jogEncoding = IniInt("Midi", "JogEncoding", 64);
   g_modifierTap = IniInt("Midi", "ModifierTap", 1);
+  g_logMidiOut = IniInt("Midi", "LogOut", 0) != 0;
+  g_padLeds = IniInt("Midi", "PadLeds", 1) != 0;
   if (IniGet("Midi", "Device", &v)) strlcpy(g_midiDevice, v.c_str(), sizeof(g_midiDevice));
 }
 
@@ -533,11 +537,21 @@ std::string LearnStatus() {
   return b;
 }
 
-// Kills a stem, or brings a killed one back to 0 dB (panel stem name, MIDI tap). Main thread.
+// Kills a stem, or brings a killed one back to 0 dB (panel stem name, knob right-click). Main thread.
 void ToggleStem(int d, int s) {
   g_value[d][s] = g_value[d][s] == 0 ? kIsoUnity : 0;
   ApplyStem(d, s);
   SyncUi(d);
+}
+
+// A tap on the stem's MIDI modifier follows its pad LED (lit at 0 dB or above):
+// lit -> killed, dark (turned down or killed) -> back to 0 dB, so the pad always
+// toggles between "full" and "off". Main thread.
+void PadTapStem(int d, int s) {
+  g_value[d][s] = g_value[d][s] >= kIsoUnity ? 0 : kIsoUnity;
+  ApplyStem(d, s);
+  SyncUi(d);
+  Log("deck %d: %s %s by pad tap", d + 1, kStemNames[s], g_value[d][s] ? "on" : "killed");
 }
 
 void SetStemValue(int d, int s, int v) {
@@ -602,7 +616,7 @@ bool HandleMidi(uint32_t word, uint32_t* replay) {
         LogJogStats(d);
         if (hm.usedJog || g_modifierTap == 0) return true;
         if (g_modifierTap == 2) {
-          dispatch_async(dispatch_get_main_queue(), ^{ ToggleStem(d, s); });
+          dispatch_async(dispatch_get_main_queue(), ^{ PadTapStem(d, s); });
           return true;
         }
         *replay = hm.pressWord;  // tap: rekordbox gets the press now, then this release
@@ -745,10 +759,200 @@ bool PatchImport(const char* symbol, void* hook, void** orig) {
   return patched > 0;
 }
 
+// ---- pad LEDs: a stem modifier pad is lit while its stem is at 0 dB or above
+//
+// DDJ-FLX4 pad lights are on/off only: rekordbox itself sends just 7F (lit) and
+// 00 (off) on the pad's own note (DDJ-FLX4.midi.csv: PAD FX1 pad 1 in and out =
+// 9010 on deck channel 7, i.e. 97 10; XDJ-RX3.midi.csv likewise lists each pad's
+// output on its input note). rekordbox sends to the controller with MIDISend and
+// MIDISendEventList (both imported); their import entries are redirected so
+// StemMixer learns rekordbox's (port, destination) for the configured controller
+// and drops rekordbox's own LED messages for the learned modifier pads, so the two
+// do not overwrite each other. StemMixer sends its values through the same port.
+
+using SendFn = OSStatus (*)(MIDIPortRef, MIDIEndpointRef, const MIDIPacketList*);
+using SendEventListFn = OSStatus (*)(MIDIPortRef, MIDIEndpointRef, const MIDIEventList*);
+SendFn g_origSend = nullptr;
+SendEventListFn g_origSendEventList = nullptr;
+std::atomic<MIDIPortRef> g_ledPort{0};  // rekordbox's output port and destination for the controller
+std::atomic<MIDIEndpointRef> g_ledDest{0};
+std::atomic<bool> g_ledEventList{false};  // rekordbox talks to it with MIDISendEventList (else MIDISend)
+std::mutex g_destMx;
+std::map<MIDIEndpointRef, bool> g_destOurs;  // destination -> its name matches g_midiDevice
+
+// True (and remembers port + destination) when `dest` is the configured controller.
+bool OurDest(MIDIPortRef port, MIDIEndpointRef dest, bool eventList) {
+  bool ours;
+  {
+    std::lock_guard<std::mutex> lk(g_destMx);
+    auto it = g_destOurs.find(dest);
+    if (it != g_destOurs.end()) {
+      ours = it->second;
+    } else {
+      CFStringRef cf = nullptr;
+      char name[256] = "";
+      if ((MIDIObjectGetStringProperty(dest, kMIDIPropertyDisplayName, &cf) == noErr ||
+           MIDIObjectGetStringProperty(dest, kMIDIPropertyName, &cf) == noErr) && cf) {
+        CFStringGetCString(cf, name, sizeof(name), kCFStringEncodingUTF8);
+        CFRelease(cf);
+      }
+      ours = g_destOurs[dest] = !g_midiDevice[0] || strstr(name, g_midiDevice);
+      Log("MIDI output '%s' (%s)%s", name, eventList ? "MIDISendEventList" : "MIDISend", ours ? " (pad LEDs)" : " (not handled)");
+    }
+  }
+  if (ours) {
+    g_ledPort = port;
+    g_ledDest = dest;
+    g_ledEventList = eventList;
+  }
+  return ours;
+}
+
+bool IsLedKey(uint8_t status, uint8_t data1) {
+  if (!g_padLeds) return false;
+  std::lock_guard<std::mutex> lk(g_midiMx);
+  for (int d = 0; d < kDecks; ++d)
+    for (int s = 0; s < kStems; ++s)
+      if (g_midi[d].hasMod[s] && (g_midi[d].mod[s].status & 0xf0) == 0x90 &&
+          (g_midi[d].mod[s].status & 0x0f) == (status & 0x0f) && g_midi[d].mod[s].data1 == data1)
+        return true;
+  return false;
+}
+
+// One outgoing channel message to the controller: logs notes, returns true to drop it.
+bool DropOutgoing(uint8_t status, uint8_t data1, uint8_t data2) {
+  if ((status & 0xe0) != 0x80) return false;  // note on/off only: meters would flood the log
+  if (g_logMidiOut) Log("MIDI out: %02X %02X %02X", status, data1, data2);
+  return IsLedKey(status, data1);
+}
+
+// Bytes in a channel message by status high nibble; 0 = not a channel message.
+int ChannelMsgLen(uint8_t status) {
+  switch (status & 0xf0) {
+    case 0x80: case 0x90: case 0xa0: case 0xb0: case 0xe0: return 3;
+    case 0xc0: case 0xd0: return 2;
+  }
+  return 0;
+}
+
+OSStatus HookSend(MIDIPortRef port, MIDIEndpointRef dest, const MIDIPacketList* list) {
+  if (!list || !OurDest(port, dest, false)) return g_origSend(port, dest, list);
+  // rebuild the list without our pad LED notes; packets with anything but plain
+  // channel messages (sysex, running status) pass unchanged
+  size_t size = sizeof(MIDIPacketList);
+  const MIDIPacket* p = &list->packet[0];
+  for (UInt32 i = 0; i < list->numPackets; ++i, p = MIDIPacketNext(p)) size += sizeof(MIDIPacket) + p->length;
+  std::vector<uint8_t> buf(size);
+  auto out = reinterpret_cast<MIDIPacketList*>(buf.data());
+  MIDIPacket* cur = MIDIPacketListInit(out);
+  bool changed = false;
+  p = &list->packet[0];
+  for (UInt32 i = 0; i < list->numPackets && cur; ++i, p = MIDIPacketNext(p)) {
+    bool plain = true;
+    for (UInt16 k = 0; k < p->length && plain;) {
+      int n = ChannelMsgLen(p->data[k]);
+      plain = n && k + n <= p->length;
+      k += n ? n : 1;
+    }
+    if (!plain) {
+      cur = MIDIPacketListAdd(out, size, cur, p->timeStamp, p->length, p->data);
+      continue;
+    }
+    for (UInt16 k = 0; k < p->length && cur;) {
+      int n = ChannelMsgLen(p->data[k]);
+      if (DropOutgoing(p->data[k], p->data[k + 1], n == 3 ? p->data[k + 2] : 0))
+        changed = true;
+      else
+        cur = MIDIPacketListAdd(out, size, cur, p->timeStamp, n, &p->data[k]);
+      k += n;
+    }
+  }
+  if (!cur || !changed) return g_origSend(port, dest, list);  // !cur cannot happen; never lose messages
+  return out->numPackets ? g_origSend(port, dest, out) : noErr;
+}
+
+OSStatus HookSendEventList(MIDIPortRef port, MIDIEndpointRef dest, const MIDIEventList* list) {
+  if (!list || !OurDest(port, dest, true)) return g_origSendEventList(port, dest, list);
+  size_t size = sizeof(MIDIEventList);
+  const MIDIEventPacket* p = &list->packet[0];
+  for (UInt32 i = 0; i < list->numPackets; ++i, p = MIDIEventPacketNext(p))
+    size += sizeof(MIDIEventPacket) + p->wordCount * 4;
+  std::vector<uint8_t> buf(size);
+  auto out = reinterpret_cast<MIDIEventList*>(buf.data());
+  MIDIEventPacket* cur = MIDIEventListInit(out, list->protocol);
+  bool changed = false;
+  p = &list->packet[0];
+  for (UInt32 i = 0; i < list->numPackets && cur; ++i, p = MIDIEventPacketNext(p))
+    for (UInt32 w = 0; w < p->wordCount && cur;) {
+      uint32_t word = p->words[w];
+      int n = kUmpWords[word >> 28];
+      if (w + n > p->wordCount) break;
+      if ((word >> 28) == 2 && DropOutgoing((word >> 16) & 0xff, (word >> 8) & 0x7f, word & 0x7f))
+        changed = true;
+      else
+        cur = MIDIEventListAdd(out, size, cur, p->timeStamp, n, &p->words[w]);
+      w += n;
+    }
+  if (!cur || !changed) return g_origSendEventList(port, dest, list);
+  return out->numPackets ? g_origSendEventList(port, dest, out) : noErr;
+}
+
+// Sends one pad LED message through rekordbox's port, with the API rekordbox uses for it.
+void SendLed(MIDIPortRef port, MIDIEndpointRef dest, uint8_t status, uint8_t data1, uint8_t value) {
+  if (g_ledEventList && g_origSendEventList) {
+    MIDIEventList list;
+    uint32_t word = (0x2u << 28) | (uint32_t(status) << 16) | (uint32_t(data1) << 8) | value;  // MIDI 1.0 voice, group 0
+    MIDIEventPacket* cur = MIDIEventListInit(&list, kMIDIProtocol_1_0);
+    if (MIDIEventListAdd(&list, sizeof(list), cur, 0, 1, &word)) g_origSendEventList(port, dest, &list);
+  } else if (g_origSend) {
+    MIDIPacketList list;
+    const Byte msg[3] = {status, data1, value};
+    MIDIPacket* cur = MIDIPacketListInit(&list);
+    if (MIDIPacketListAdd(&list, sizeof(list), cur, 0, 3, msg)) g_origSend(port, dest, &list);
+  }
+}
+
+bool FourStems();
+
+// Called every 50 ms on the main thread: sends changed pad LEDs, and all of them
+// once a second in case a pad-mode switch or rekordbox reset the controller's lights.
+void UpdatePadLeds() {
+  static unsigned tick;
+  static int sent[kDecks][kStems] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}, {-1, -1, -1, -1}, {-1, -1, -1, -1}};
+  MIDIPortRef port = g_ledPort;
+  MIDIEndpointRef dest = g_ledDest;
+  if (!g_padLeds || !port || !dest) return;
+  bool all = ++tick % 20 == 0;
+  bool four = FourStems();
+  MidiKey keys[kDecks][kStems];
+  bool has[kDecks][kStems];
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    for (int d = 0; d < kDecks; ++d)
+      for (int s = 0; s < kStems; ++s) keys[d][s] = g_midi[d].mod[s], has[d][s] = g_midi[d].hasMod[s];
+  }
+  for (int d = 0; d < kDecks; ++d)
+    for (int s = 0; s < kStems; ++s) {
+      if (!has[d][s] || (keys[d][s].status & 0xf0) != 0x90) continue;
+      bool exists = four || s != 3;  // kStemNames[3] = BASS: none in 3-stem mode
+      int v = exists && g_value[d][s] >= kIsoUnity ? 0x7f : 0;  // lit at 0 dB or above
+      if (!all && v == sent[d][s]) continue;
+      SendLed(port, dest, keys[d][s].status, keys[d][s].data1, uint8_t(v));
+      sent[d][s] = v;
+    }
+}
+
 bool InstallMidiHook() {
-  return PatchImport("MIDIInputPortCreateWithProtocol", reinterpret_cast<void*>(&HookPortCreate),
-                     reinterpret_cast<void**>(&g_origPortCreate)) &&
-         PatchImport("MIDIPortConnectSource", reinterpret_cast<void*>(&HookConnect), reinterpret_cast<void**>(&g_origConnect));
+  if (!PatchImport("MIDIInputPortCreateWithProtocol", reinterpret_cast<void*>(&HookPortCreate),
+                   reinterpret_cast<void**>(&g_origPortCreate)) ||
+      !PatchImport("MIDIPortConnectSource", reinterpret_cast<void*>(&HookConnect), reinterpret_cast<void**>(&g_origConnect)))
+    return false;
+  // output side (pad LEDs) is optional: input control works without it
+  bool send = PatchImport("MIDISend", reinterpret_cast<void*>(&HookSend), reinterpret_cast<void**>(&g_origSend));
+  bool list = PatchImport("MIDISendEventList", reinterpret_cast<void*>(&HookSendEventList),
+                          reinterpret_cast<void**>(&g_origSendEventList));
+  Log("MIDI output hooks: MIDISend %s, MIDISendEventList %s", send ? "ok" : "not patched", list ? "ok" : "not patched");
+  return true;
 }
 
 
@@ -1682,6 +1886,7 @@ void CreatePanel() {
                                       SetShownDecks(LayoutDeckCount());
                                       if (++ticks % 4 == 0) ReapplyLevels();  // about once a second
                                     }];
+  [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer*) { UpdatePadLeds(); }];
   if (IniInt("Window", "ShowPanel", 0)) [g_panel orderFront:nil];
   Log("panel ready (Ctrl+Option+S)");
 }

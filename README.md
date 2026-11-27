@@ -78,9 +78,19 @@ on macOS (built against 7.2.19, Apple Silicon).
   Loading a track resets the deck to 0 dB. The faders only take effect once
   rekordbox has the track's stems (download/separate them first).
 - MIDI works as on Windows (hold a pad + turn the jog = stem level, MIDI LEARN
-  in the panel, `[Midi]` in the ini). With `ModifierTap=2` (macOS only, the
-  default in StemMixer.ini) a short tap kills / unkills that stem instead of
-  reaching rekordbox.
+  in the panel, `[Midi]` in the ini). With `ModifierTap=2` (the default in
+  StemMixer.ini) a short tap follows the pad's light instead of reaching
+  rekordbox: a stem at 0 dB or above is killed, a turned-down or killed one goes
+  back to 0 dB. A stem name in the panel and the knob's right-click still kill /
+  unkill.
+- Pad LEDs (DDJ-FLX4; on/off only): a learned modifier pad is lit while its stem
+  is at 0 dB or above and dark below (BASS stays dark in 3-stem mode).
+  StemMixer redirects rekordbox's `MIDISend` / `MIDISendEventList` imports,
+  drops rekordbox's own light messages for those pads and sends its own through
+  rekordbox's port to the controller, again once a second because a pad-mode
+  switch resets the lights. `[Midi] PadLeds=0` turns this off; `LogOut=1` logs
+  the note messages rekordbox sends to the controller (to find a controller's
+  LED notes).
 - Watch folders work as on Windows (`[Import]` in the ini; `mac/install.sh`
   fills `WatchFolderN` / `Playlist` from `WATCH_FOLDER_N` / `IMPORT_PLAYLIST`
   in `.env`; `~/` is allowed). The playlist is looked up in `master.db`
