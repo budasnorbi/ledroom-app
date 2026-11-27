@@ -208,9 +208,61 @@ Pin as `kIfacePosition…` (field offset path from IPlayer) in `offsets.h`.
   need `struct.unpack('<d', read(a,8))`.
 
 ### B3 Playing flag  — LIVE
-- [ ] done
+- [x] done
 Byte/bool getter from B1 that is 1 while playing and 0 after pause (toggle with
 `tools/rbkeys.py do play1`, read with `mem.py` each time, 3 toggles).
+
+- B1's two byte getters are NOT the playing flag: `[[rcx+0x1e8]+0x118]` (slot
+  99) and `[[rcx+0x1e8]+0x11a]` (slot 100) read 0 in both playing and paused
+  state; `*(IPlayer+0x1e8)` is `rbxfrm::DjPlayerMixPointLink` (live vtable rva
+  0x58af5a8), not transport state.
+- Byte-level differential scan playing-vs-paused over every object reachable
+  from IPlayer (`work/b3_scan.py`, diff `work/b3_diff1.txt`): 55 bytes differ,
+  6 are clean 0/1. Rejected: `DjPlayerUnitState+0x1e8` (176/224 garbage on
+  empty decks), `DjKeySyncSlaveBehaveDispatcher+0x218` (transient 0/1/2).
+  Fallback kept: `DjSyncMasterBehavior +0x160/+0x190/+0x1ac` (three bytes
+  flipping together). Chosen: `DjPlayerState + 0x10`.
+- Owner (two independent clues): live `*(IPlayer + 0x120)` carries vtable rva
+  0x58acc60 on every deck, `rb.vt_owner` ->
+  `(92982368, 0, '.?AVDjPlayerState@rbxfrm@@')`; independently
+  `rb.vtables_for('.?AVDjPlayerState@rbxfrm@@')` -> `(0x58acc60, COL 0)`.
+- Static (AudioPlayerState base of DjPlayerState: playing byte +0x10, loop
+  +0x12, position int +0x14, source ptr +0x20), from `rb.dis`:
+  `0x2ef06d4: mov r8, qword ptr [rcx + 0x120]` (IPlayer use site)
+  `0x2ef070e: mov rax, qword ptr [r8 + 0x20]` (reads the source member)
+  `0x1132732: cmp byte ptr [rcx + 0x10], 0` (gates the position/loop check)
+  `0x11327a6: cmp byte ptr [rcx + 0x10], 0` (base query)
+  `0x2ed091e: cmp byte ptr [rcx + 0x10], 0` (DjPlayerState vtable override)
+  `0x2dc56a1: mov byte ptr [rcx + 0x10], bl` (stop/reset, bl=0)
+  `0x2dc576c: mov byte ptr [rcx + 0x10], 0` (base ctor)
+  The store that sets +0x10 = 1 on play was not located: all 1183
+  `mov byte ptr [reg + 0x10], ...` in .text (`work/b3_stores.py`) were
+  filtered; none loads an object via `[reg + 0x120]` and stores 1 (the 7
+  near-miss functions are unrelated classes; Ghidra confirmed 0x2ecaa40 is a
+  bool setter on a +0x2d0 member and 0x10d2633 a hash-table class). The
+  reader does not need it.
+- LIVE, 5 toggles + Cue (`work/b3_toggles.py`, reads via `mem.py`; deck 1
+  hankos kattogos with 32-beat loop on; playhead secs = kPositionSeconds):
+  ```
+  start (stopped)   secs 104.263  o120+010=0
+  t1 space -> play  secs 105.458  o120+010=1
+  t2 space -> pause secs 105.506  o120+010=0  (secs frozen)
+  t3 space -> play  secs 106.652  o120+010=1
+  t4 space -> pause secs 106.743  o120+010=0  (secs frozen)
+  t5 space -> play  secs 107.890  o120+010=1
+  cue1 A, stopped   secs 104.263  o120+010=0
+  ```
+  The flag is 1 exactly while the playhead advances and 0 while frozen;
+  decks 2-4 (empty) read 0 throughout; deck left stopped at the cue point.
+- Deviation: toggled with `py work/live/press.py space` (real scan code;
+  play1 = space per `py tools/rbkeys.py list`) instead of `tools/rbkeys.py
+  do play1` - VK injection is ignored by this rekordbox (B2 finding). Cue
+  via `press.py a` (cue1); pressed once only, a second press would clear the
+  stored cue point (track data).
+- Pinned in `src/offsets.h` as `kIfacePlayerState=0x120`,
+  `kPlayerStatePlaying=0x10` (one value per commit: 1ba4f3e, a09575a).
+  `src\build.bat` clean; `py tools/check_offsets.py` -> `checks failed: 0`;
+  `py tools/check_evidence.py HEAD~2..HEAD` -> PASS (2 ok, 5 ok, 0 wrong).
 
 ### B4 BPM and pitch  — LIVE
 - [ ] done
