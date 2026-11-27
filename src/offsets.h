@@ -43,6 +43,13 @@ constexpr uint8_t kSetPartIsoBytes[] = {0x48, 0x8b, 0x89, 0x00, 0x01, 0x00, 0x00
 constexpr uint32_t kIfaceCore = 0x100;
 constexpr uint32_t kCoreSource = 0x2c8;
 
+// IPlayer -> rbxfrm::DjSyncMasterBehavior* (playhead position behavior) at
+// +0x168. IPlayer vtable slot 37 forwards into it (0x2ef05b4: mov rcx, qword
+// ptr [rcx + 0x168], then call 0x2f4f720 in the behavior's method cluster).
+// Live: *(IPlayer + 0x168) carries vtable RVA 0x58b4810, RTTI
+// .?AVDjSyncMasterBehavior@rbxfrm@@.
+constexpr uint32_t kIfacePositionObj = 0x168;
+
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
 // The facade holds a juce::PropertySet* at +0x10 (7.2.14: +0x8); its
