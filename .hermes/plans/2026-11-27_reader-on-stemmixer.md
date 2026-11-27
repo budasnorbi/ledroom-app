@@ -129,13 +129,40 @@ graph array `kGraphPlayersData/Count` → `DjPlayerStreamingEventSender` →
 audio source. `tools/gains.py` already walks this chain live: copy its walk.
 
 ### B1 Write `tools/iplayer_slots.py`
-- [ ] done
+- [x] done
 For each slot of the IPlayer vtable (0x58aef38) until the next RTTI/COL or a
 non-code pointer: print slot index, target RVA, `call_refs` count and its first 4
 instructions (`rb.dis`). Mark trivial getters (`movsd xmm0, [rcx+X]; ret`,
 `mov eax, [rcx+X]; ret`, `movzx eax, byte ptr [rcx+X]; ret`, or one indirection
 `mov rax,[rcx+Y]; movsd xmm0,[rax+X]; ret`). Output to
 `work/iplayer_slots.txt`, commit only the script. Run from repo root.
+
+Evidence (2026-11-27):
+- `py tools/iplayer_slots.py` (repo root) -> `work/iplayer_slots.txt`, stdout:
+  `IPlayer vtable 0x58aef38  exe ...work\rb7220\app\rekordbox.exe (63993b0 bytes)  owner .?AVDjPlayerUnit@rbxfrm@@`,
+  `slot 101: next COL (RTTI) -> 0x5a38ce0, vtable ends after 101 slots`,
+  `trivial getters (4):` (report lines below). Python check: slot indices 0..100
+  each present exactly once.
+- Walk agrees with `offsets.h`: slot 82 `rva 0x2eeda40` = `kRvaSetPartMute`,
+  slot 83 `rva 0x2eeda20` = `kRvaSetPartIso` (both `mov rcx, qword ptr [rcx + 0x100]`
+  = `kIfaceCore`), RTTI owner `.?AVDjPlayerUnit@rbxfrm@@` with COL offset 0x158
+  (same as `check_offsets.py`'s `kRvaPlayerIfaceVtbl` line), 101 slots = the count
+  the sender-vtable comment already records.
+- The four getters found (report lines):
+  `slot 93   rva 0x115a1d0  calls 0      GETTER ptr [rcx+0x190]`
+  `slot 94   rva 0x115a1e0  calls 0      GETTER ptr [rcx+0x1a8]`
+  `slot 99   rva 0x2eed360  calls 0      GETTER byte [[rcx+0x1e8]+0x118]`
+  `slot 100  rva 0x2eed340  calls 0      GETTER byte [[rcx+0x1e8]+0x11a]`
+- Deviation (marker patterns only, script as specced otherwise): none of the four
+  getter patterns listed above matches any slot - the vtable is 101 forwarding
+  functions, the closest shapes are `mov rax,[rcx+X]; ret` and
+  `mov rax,[rcx+Y]; movzx eax, byte ptr [rax+X]; ret`, so the script marks those
+  two as well (else the marker output is empty and B3 re-derives by hand).
+  Consequence for B2-B4: position/BPM are not direct double getters on IPlayer;
+  candidates are the forwarders into `[rcx+0x100]`/`+0x108`/`+0x148`/`+0x1e8`
+  (see `work/iplayer_slots.txt`).
+- `py tools/check_offsets.py` -> `checks failed: 0` (nothing in src/ changed);
+  `py tools/check_evidence.py HEAD~1..HEAD` -> `PASS 3f1211e ... (4 ok, 0 wrong)`.
 
 ### B2 Playhead position (seconds)  — LIVE
 - [ ] done
