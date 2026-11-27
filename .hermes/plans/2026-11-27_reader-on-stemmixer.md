@@ -265,10 +265,149 @@ Byte/bool getter from B1 that is 1 while playing and 0 after pause (toggle with
   `py tools/check_evidence.py HEAD~2..HEAD` -> PASS (2 ok, 5 ok, 0 wrong).
 
 ### B4 BPM and pitch  — LIVE
-- [ ] done
+- [x] done
 Current BPM (double or float) and tempo-slider %. Check: track BPM from the
 browser/`hotcues` DB (×100 in djmdContent.BPM), nudge pitch with the keyboard
 action from `tools/rbkeys.py` and see both change.
+
+Both values are fields of `rbxfrm::DjSyncMasterBehavior`, the object at
+`IPlayer + 0x168` (`kIfacePositionObj`, whose slot 4 update was pinned in B2).
+Second clue: `rb.vt_owner(0x58b4810)` ->
+`(93014032, 0, '.?AVDjSyncMasterBehavior@rbxfrm@@')` (93014032 = 0x58b4810)
+and `rb.vtables_for('.?AVDjSyncMasterBehavior@rbxfrm@@')` ->
+`[(93014032, 0), (93014464, 56), (93014144, 72)]`; live, the `+0x168` objects
+of both loaded decks carry that vtable (`mem.py`: `deck 1 beh 0x16c3d5d4030
+vt 0x7ff7bbb74810 -> rva 0x58b4810`, `deck 2 beh 0x16c3d5d43f0 ... -> rva
+0x58b4810`).
+
+- `beh + 0x120`, double: current **playing** BPM, the beat-grid BPM times
+  (1 + tempo ratio + jog nudge) -> `DeckState.bpm`. The per-tick update builds
+  the factor from 1.0 (the constant at RVA 0x58c90c8) and multiplies the grid
+  BPM returned by `call [rax + 0x60]`:
+  ```
+  0x2f4e86e: vmovsd xmm6, qword ptr [rip + 0x297a852]
+  0x2f4e89e: vmovss xmm0, dword ptr [rdi + 0x1a8]
+  0x2f4e8a6: vcvtss2sd xmm0, xmm0, xmm0
+  0x2f4e8aa: vaddsd xmm6, xmm0, xmm6
+  0x2f4e8d5: vmovss xmm0, dword ptr [rcx + 0xf0]
+  0x2f4e8e1: vaddsd xmm7, xmm0, xmm6
+  0x2f4e8f5: call qword ptr [rax + 0x60]
+  0x2f4e8f8: vmulsd xmm1, xmm0, xmm7
+  0x2f4e8fc: vmovsd qword ptr [rdi + 0x120], xmm1
+  ```
+  It is recomputed after the loop-range check and zeroed when the deck has no
+  position object (the je below jumps to the store of rbp = 0):
+  ```
+  0x2f4ea1b: vmulsd xmm1, xmm0, qword ptr [rdi + 0x120]
+  0x2f4ea58: vmovsd qword ptr [rdi + 0x120], xmm1
+  0x2f4e860: je 0x2f4ebfc
+  0x2f4ebfc: xor ebp, ebp
+  0x2f4ebfe: mov qword ptr [rdi + 0x120], rbp
+  ```
+- `beh + 0x1a8`, float: the **tempo slider** as a ratio, slider percent / 100
+  (rekordbox's range is +/-8 %, so +/-0.08) -> `DeckState.pitchPercent` = this
+  x 100. Copied out of the tempo control behind `beh + 0xc0` every tick:
+  ```
+  0x2f4e806: mov rdx, qword ptr [rdi + 0xc0]
+  0x2f4e80d: mov rax, qword ptr [rdx]
+  0x2f4e810: mov ecx, dword ptr [rax + 0xec]
+  0x2f4e816: mov dword ptr [rdi + 0x1a8], ecx
+  ```
+  The jog/platter nudge is *not* in this field: it is a float at
+  `*(*(beh + 0xc0)) + 0xf0`, read straight into the BPM factor
+  (`0x2f4e8d5: vmovss xmm0, dword ptr [rcx + 0xf0]`), so +0x1a8 is the slider
+  position alone, which is what the design's "tempo slider, %" asks for. The
+  float at +0x1a0 (`0x2f4e8bf: vmulss xmm1, xmm0, dword ptr [rax]` /
+  `0x2f4e8c3: vmovss dword ptr [rdi + 0x1a0], xmm1`) is (1 + ratio) times the
+  per-beat tempo the update measures - the lock target, not the slider.
+- LIVE (verbatim, `py work/b4_scan.py read <deck> <obj> <off>`; deck 1 hankos
+  kattogos analyzed 142.989990, deck 2 analyzed 140.023337, both stopped;
+  decks 3/4 empty):
+  ```
+  deck 1 +0x120 bpm     o168+0x120  D 143.027414  F -0.000000  I -1837775041  B 63
+  deck 1 +0x1a8 ratio   o168+0x1a8  D 0.000000  F -0.000000  I -2147483648  B 0
+  deck 1 +0x10 playing  o120+0x10  D 0.000000  F -0.000000  I -1308622848  B 0
+  deck 2 +0x120 bpm     o168+0x120  D 143.027411  F -0.000000  I -1917575101  B 67
+  deck 2 +0x1a8 ratio   o168+0x1a8  D 0.000000  F 0.021454  I 1018151040  B 128
+  deck 2 +0x10 playing  o120+0x10  D 0.000000  F 0.000000  I 0  B 0
+  deck 3 +0x120 bpm     o168+0x120  D 0.000000  F 0.000000  I 0  B 0
+  deck 3 +0x1a8 ratio   o168+0x1a8  D 0.000000  F 0.000000  I 0  B 0
+  deck 4 +0x120 bpm     o168+0x120  D 0.000000  F 0.000000  I 0  B 0
+  deck 4 +0x1a8 ratio   o168+0x1a8  D 0.000000  F 0.000000  I 0  B 0
+  ```
+  The BPM is per-deck and 0 with no track (the `xor ebp, ebp` store above);
+  the ratio is 0 on every deck whose slider is at unity, including deck 2
+  before it was synced.
+- The BPM field is the *played* tempo, the position fields are track-domain.
+  Deck 2 playing while locked to deck 1 (verbatim,
+  `py work/live/press.py n` then `py work/b4_rate.py 2 3 5`):
+  ```
+  deck 2 beh 0x16c3d5d43f0 samples 15
+    t=   0.000 sec=    4.1626 beat=   9.7133 bpm=142.930434 bpff=142.98999 ratio=+0.021357
+    t=   0.201 sec=    4.3369 beat=  10.1192 bpm=143.013824 bpff=142.98999 ratio=+0.021357
+    ...
+    t=   2.808 sec=    6.9951 beat=  16.3240 bpm=142.930434 bpff=142.98999 ratio=+0.021357
+  dsec=2.8326 dbeat=6.6107 over 2.808 s -> 60*dbeat/dsec = 140.029876
+  mean bpm field = 142.991587
+  ```
+  `60 * d(beat +0x148) / d(seconds +0x138)` = 140.0299 is the *analyzed*
+  140.023337, while the field at +0x120 reads ~143.0 = 140.02 x 1.0214, which
+  is exactly what the static formula says. Deck 1 at rest earlier in the same
+  session (ratio 0): `+0x120` 142.942228/143.027414 alternating while playing,
+  `dsec=3.7973 dbeat=9.0480 over 3.810 s -> 60*dbeat/dsec = 142.964090`,
+  `mean bpm field = 142.980561`, i.e. the field equals the measured rate to
+  within the +-0.04 the fine-lock wobble gives.
+- The slider field moves when the tempo changes, proven with the UI. Deck 1
+  cued and playing (`press.py a`, `press.py space`, `o120+0x10` byte0 = 1),
+  deck 2 loaded by dragging a browser row onto its `VirtualDeckPanel` (log:
+  `18:53:24.665 deck 2: track loaded, stem levels reset`), then
+  `py tools/ui.py click 2504 313` = deck 2's `CustomTextButton 'SYNC'
+  2482,302 44x22`:
+  ```
+  before: deck 2 +0x120 140.023337   +0x1a8 -0.000000
+  after:  deck 2 +0x120 143.027411   +0x1a8 +0.021454   +0x1a0 142.918411
+  invariant: 140.023337 * (1 + 0.021454) = 143.027398 vs field 143.027411
+             (float32 ratio), and 143.027411 == the master deck's 143.027414
+  ```
+  While deck 2 played locked to the master, +0x1a8 oscillated
+  +0.020846/+0.021454/+0.022050 as rekordbox fine-locked and +0x120 followed
+  it; at rest it sits on the slider value. Both decks left stopped.
+- Deviation: the DB check is impossible on this version - 7.2.20's library is
+  encrypted, so `djmdContent.BPM` cannot be read (`py work/b4_dbfind.py`,
+  first 8 bytes of every candidate; none is `SQLite format 3`):
+  ```
+  master.db                                                  14143488 7782f1a3f1529ba0
+  master.backup.20261127.db                                  12881920 8c1d374962de0afa
+  ```
+  Replaced by the tempo measured from the beat grid
+  (`60 * d(beat)/d(seconds)` = 142.964 / 140.030 against the fields'
+  142.98 / 143.01) plus the zero-on-empty-deck clue.
+- Deviation: no tempo/pitch action is bound in the active preset
+  (`py tools/rbkeys.py list` of `rekordbox_0000000000000.mappings`: play1
+  space, cue1 A, play2 N, cue2 H, load1 1, load2 2, loop32_1 ctrl+1, loop16_1
+  ctrl+2, autoloop1 shift+F, reloop1 G, back16_1 ctrl+A, fwd16_1 ctrl+D,
+  zoomin =, zoomout -, zoomreset shift+=, search alt+F, searchlist ctrl+F),
+  and binding one would edit preferences, which is forbidden. The tempo was
+  moved with the SYNC button instead - a pure transport action that really
+  changes it.
+- Deviation: `DeckTempoSlider@djplay` is `0x0 vis=0` for both decks in this
+  layout and no visible tempo `Slider` exists anywhere in the tree
+  (`work/b4_jtree2.txt`), so `ui.py drag` on the fader was not possible either;
+  switching `DjLayout` would edit preferences.
+- Deviation: keys sent with `py work/live/press.py <key>` (real PS/2 scan
+  codes) because VK injection is ignored by this rekordbox (B2 finding); the
+  UI was driven blind from `jtree` coordinates, screenshots being unreadable
+  here. `lblEditBpm` and `TempoRange` were never clicked (track data /
+  preference).
+- Pinned in `src/offsets.h` as `kBehaviorBpm=0x120`,
+  `kBehaviorTempoRatio=0x1a8` (one value per commit: 793755d, 8ccb7b2).
+  `src\build.bat` clean; `py tools/check_offsets.py` -> `checks failed: 0`;
+  `py tools/check_evidence.py HEAD~1..HEAD` -> PASS (14 ok, then 10 ok,
+  0 wrong).
+- Leftover runtime state (not track data, not written to disk): deck 2 keeps
+  the +2.1454 % tempo offset SYNC applied - this layout exposes no control to
+  reset it - and its playhead is a few seconds into the track. Both decks are
+  stopped.
 
 ### B5 Loaded file path  — LIVE
 - [ ] done
