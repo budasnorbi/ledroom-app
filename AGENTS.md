@@ -43,13 +43,16 @@ powershell .\uninstall.ps1 # removes them
 - `tools/` — analysis scripts (see below). `work/` — gitignored scratch
   (disassembly dumps, pkl caches, one-off probe scripts, draft `.cpp` excerpts
   that later went into `stemmixer.cpp`). `build/` — build output, gitignored.
-- `reader/` — the older rekordbox-reader project, merged with its history
-  (`git subtree`): an external memory reader for rekordbox 6.6.x (Cheat Engine
-  pointer chains, not RVAs; not covered by `offsets.h`/`check_offsets.py`) with
-  Node addons for Windows/macOS, `ext-parser/`, and `hotcue-tools/` (Python,
-  pyrekordbox: hot cue snapshot/restore, phrase and AI cue analysis). It builds
-  on its own and has its own `.gitignore`; library data (backups, models,
-  predictions, genres) stays out of git.
+- `node/` — the rekordbox-reader Node package (`trackChanges`, `getSongByID`);
+  still reads 6.6.x pointer chains via its bundled `reader.dll`, to be rewritten
+  onto StemMixer's shared memory by `.hermes/plans/2026-11-27_reader-on-stemmixer.md`.
+- `hotcues/` — Python tools (pyrekordbox): hot cue snapshot/restore, phrase and
+  AI cue analysis. Their library data (backups, models, predictions, genres)
+  stays out of git via the root `.gitignore`.
+- `ext-parser/` — small ESM Node parser for rekordbox phrase/extension data.
+- `legacy/6.6/` — the old rekordbox 6.6.x reader (`reader-dll`, `reader-dylib`,
+  `node-addon-mac`, `readme.md`), kept for reference, not built; its Cheat Engine
+  pointer chains are 6.6.x-only, not covered by `offsets.h`/`check_offsets.py`.
 
 ## Architecture
 

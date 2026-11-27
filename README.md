@@ -117,11 +117,17 @@ setPartIsoValue; `ISOLATOR_GAIN_TABLE`) instead of using fixed addresses. It hoo
 vtable entries (data), never code. If a name or check does not match after an update, it logs
 this and stays inactive.
 
-## rekordbox-reader (reader/)
+## Node package (node/)
 
-The older rekordbox-reader project lives in [reader/](reader/) with its full history: a Node
-package that reads deck values (time, faders, knobs, song ID) from a running rekordbox 6.6.x,
-plus Python hot cue tools. See [reader/readme.md](reader/readme.md).
+[node/](node/) is the rekordbox-reader Node package: it reports deck values
+(play position, BPM, faders, knobs, song ID) of a running rekordbox through
+`trackChanges` and looks up tracks through `getSongByID`. It now requires
+StemMixer to be installed (`install.ps1`) in addition to rekordbox itself; the
+6.6.x-era `reader.dll` reading it still ships with is being replaced by
+StemMixer's shared-memory deck state (see
+`.hermes/plans/2026-11-27_reader-on-stemmixer.md`). The old 6.6.x reader
+sources are kept in [legacy/6.6/](legacy/6.6/), its original readme in
+[legacy/6.6/readme.md](legacy/6.6/readme.md).
 
 ## How it works (reverse-engineering notes)
 
