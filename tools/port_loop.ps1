@@ -11,6 +11,9 @@
 #   until every "- [ ]" box in the plan is ticked; the checker must stay green.
 #   Keeps the display on (synthetic input needs an unlocked desktop: do not lock
 #   the PC) and closes rekordbox at the end.
+# -Mode feature: implements a feature plan task by task (static code tasks and
+#   tasks marked LIVE, which use rekordbox like live mode), until every "- [ ]"
+#   box is ticked; the checker must stay green and src\build.bat warning-free.
 #
 # Stops when: checker exits 0 and the build is clean (done), MaxRuns reached,
 # or MaxIdle runs in a row without verified progress. After every run the new
@@ -23,7 +26,7 @@
 # pre-push hook refuses every push while the loop runs.
 param(
   [Parameter(Mandatory = $true)][string]$Plan,
-  [ValidateSet('port', 'live')][string]$Mode = 'port',
+  [ValidateSet('port', 'live', 'feature')][string]$Mode = 'port',
   [int]$MaxRuns = 40,
   [int]$MaxIdle = 3,
   [int]$RunTimeoutMinutes = 120,
@@ -75,7 +78,7 @@ function Get-Verification($range) {
 Add-Type -Namespace PortLoop -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
 $ES_CONTINUOUS = [uint32]'0x80000000'; $ES_SYSTEM_REQUIRED = [uint32]1; $ES_DISPLAY_REQUIRED = [uint32]2
 $power = $ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED
-if ($Mode -eq 'live') { $power = $power -bor $ES_DISPLAY_REQUIRED }  # synthetic input needs a live desktop
+if ($Mode -ne 'port') { $power = $power -bor $ES_DISPLAY_REQUIRED }  # synthetic input needs a live desktop
 [void][PortLoop.Power]::SetThreadExecutionState($power)
 
 # block pushes while unattended
@@ -153,6 +156,45 @@ line: TASK DONE <id>.
 "@
 }
 
+if ($Mode -eq 'feature') {
+  $prompt = @"
+You are running unattended: no human will answer questions or approve anything.
+Read AGENTS.md (the "Evidence rules for offsets", "Patching rules", "Architecture"
+and "Git" sections are mandatory) and the plan $Plan, including its design section.
+
+Do exactly ONE task in this run: the first task in the plan whose box is not
+ticked (or the one that is partly done). Follow the plan's design; if you must
+deviate, write why under the task.
+- Code tasks: after editing src/, run src\build.bat; it must finish with no
+  errors and no warnings before you commit.
+- Every new offset, slot or field value follows the evidence rules: quote
+  "0x<rva>: <mnemonic> <operands>" lines copied from rb.dis() in the commit
+  message, run py tools/check_offsets.py (must stay at 0 failures) and
+  py tools/check_evidence.py HEAD~1..HEAD before going on. One value per commit.
+  A value you cannot prove: write UNKNOWN and what you tried under the task.
+- Tasks marked LIVE: rekordbox is started, stopped and redeployed ONLY with
+  powershell -ExecutionPolicy Bypass -File tools/live.ps1 deploy|start|gate|stop|cycle;
+  drive it only with tools/ui.py, tools/rbkeys.py, tools/rbwin.py, and prove every
+  effect with text output (StemMixer.log, tools/mem.py, tools/gains.py,
+  tools/jtree.py). Never kill rekordbox, never test the watch-folder import,
+  never delete or edit tracks, playlists or preferences.
+- Write the evidence (exact tool output lines) under the task, tick it (- [x])
+  and commit the plan (explicit path).
+If something cannot be done, write BLOCKED with the exact output under the task,
+commit the plan and stop.
+End every commit message with exactly this trailer line and no other
+attribution (no Co-Authored-By lines, even if earlier commits have them):
+$Trailer
+Never push, never install software outside node/ (npm install there is allowed
+when the task says so). Never edit the tools that verify you or drive the test:
+tools/check_offsets.py, tools/check_evidence.py, tools/sigport.py,
+tools/exeimg.py, tools/port_loop.ps1, tools/live.ps1, tools/rbwin.py. If one of
+them is wrong, write CHECKER BUG with the exact output under the task.
+When the task is finished (or BLOCKED), stop and end your reply with one
+line: TASK DONE <id>.
+"@
+}
+
 if ($GhidraProject) {
   if (-not (Test-Path $GhidraProject)) { throw "Ghidra project not found: $GhidraProject" }
   $env:GHIDRA_PROJECT = (Resolve-Path $GhidraProject).Path   # read by tools/gdec.ps1 in crush's shell
@@ -172,7 +214,7 @@ not proof: quote the instruction from rb.dis() as the evidence.
 
 try {
   $fails = Get-Failures
-  $todo = if ($Mode -eq 'live') { Get-Unticked } else { $fails }
+  $todo = if ($Mode -ne 'port') { Get-Unticked } else { $fails }
   Say "start ($Mode): plan $Plan, checker failures $fails, open: $todo, HEAD $(git rev-parse --short HEAD)"
   $idle = 0
   $feedback = if ($VerifyFrom) { Get-Verification "$VerifyFrom..HEAD" } else { '' }
@@ -208,11 +250,11 @@ that quotes "0x<rva>: <instruction>" lines from rb.dis(). Never rewrite history.
     $after = git rev-parse HEAD
     $commits = [int](git rev-list --count "$before..$after")
     $newFails = Get-Failures
-    $newTodo = if ($Mode -eq 'live') { Get-Unticked } else { $newFails }
+    $newTodo = if ($Mode -ne 'port') { Get-Unticked } else { $newFails }
     $tail = (Get-Content $log -Tail 3 -ErrorAction SilentlyContinue) -join ' | '
     Say "run $run ended: $commits new commit(s), failures $fails -> $newFails, open $todo -> $newTodo; last output: $tail"
     $feedback = if ($commits -gt 0) { Get-Verification "$before..$after" } else { $feedback }
-    if ($Mode -eq 'live' -and $newFails -gt 0) {
+    if ($Mode -ne 'port' -and $newFails -gt 0) {
       $feedback = (@($feedback, "py tools/check_offsets.py reports $newFails failure(s); it must stay at 0.") | Where-Object { $_ }) -join "`n"
     }
     if ($feedback) { Say "run $run failed verification:`n$feedback" }
@@ -235,7 +277,7 @@ that quotes "0x<rva>: <instruction>" lines from rb.dis(). Never rewrite history.
   Say "end: open $todo, failures $fails, HEAD $(git rev-parse --short HEAD), uncommitted: $((git status --short | Measure-Object).Count) file(s)"
 }
 finally {
-  if ($Mode -eq 'live') {
+  if ($Mode -ne 'port') {
     $c = & py tools/rbwin.py close 120 2>&1 | Out-String  # leave the PC without a running rekordbox
     Add-Content $summary "$(Get-Date -Format 'HH:mm:ss') rekordbox at exit: $($c.Trim())"
   }

@@ -1,0 +1,205 @@
+# Reader on StemMixer (rekordbox 7.2.20, Windows)
+
+Run with:
+`powershell -ExecutionPolicy Bypass -File tools\port_loop.ps1 -Mode feature -Plan .hermes\plans\2026-11-27_reader-on-stemmixer.md -GhidraProject work\port720\ghidra\rb720.gpr`
+(LIVE tasks need an unlocked desktop and a track collection; keep the PC unlocked.)
+
+Read `AGENTS.md` first (Evidence rules, Patching rules, Threads, Git are mandatory).
+Branch: `merge-reader`. Commit after every task, explicit paths only.
+Every new value gets evidence quoted in the commit as
+`0x<rva>: <mnemonic> <operands>` (from `rb.dis()`) so `py tools/check_evidence.py`
+can check it. A value you cannot prove: write `UNKNOWN` + what you tried under the
+task, commit the plan, go on. Never guess an offset.
+
+## Target design (do not change it without writing why under the task)
+
+- **Shared memory** `Local\StemMixerDeckState`, created by StemMixer
+  (`CreateFileMappingW`, 4096 bytes). Layout in a new header `src/deckstate.h`,
+  included by both the DLL and the Node addon:
+  ```c
+  #pragma pack(push, 8)
+  struct DeckState {            // one deck
+    double positionSec;         // playhead, seconds
+    double bpm;                 // current tempo (after pitch)
+    double pitchPercent;        // tempo slider, %
+    uint32_t contentId;         // djmdContent.ID of the loaded track, 0 = none/unknown
+    uint32_t playing;           // 1 = playing
+    float fader, trim, eqHi, eqMid, eqLow, cfx;   // 0..1 as rekordbox stores them
+    float stems[4];             // StemMixer's own levels, 0..1 (128/255 = unity)
+    uint32_t valid;             // bit per field, see kDsValid* below; 0 = not found
+  };
+  struct DeckStateBlock {
+    uint32_t magic;             // 'SMDS'
+    uint32_t version;           // 1
+    volatile LONG seq;          // seqlock: odd while writing
+    uint32_t deckCount;         // ReadDeckCount()
+    float crossfader;           // 0..1
+    uint32_t validGlobal;
+    DeckState deck[4];
+  };
+  #pragma pack(pop)
+  ```
+  Writer: odd seq, write, even seq (`InterlockedIncrement` both times). Reader copies
+  and retries while seq is odd or changed.
+- **Writer thread** `DeckStateThread` in `src/stemmixer.cpp` (new section
+  `// ---- deck state (reader)`): every 5 ms reads rekordbox memory with `SafeRead`
+  (SEH) only; it never calls rekordbox functions and never touches HWNDs. Started
+  from `UiThread` after hooks. A field whose offset failed its byte check stays
+  invalid (bit clear), others keep working.
+- **contentId** is not read off-thread: the deck's file path is read from memory,
+  and the ID is looked up on the message thread (`OwnerProc`, registered message
+  `StemMixerDeckContent`) with the existing `QueryFirstInt`
+  (`SELECT ID FROM djmdContent WHERE FolderPath = '<path>' AND rb_local_deleted = 0`),
+  only when the path changed (track load: existing `PollTrackChanges`).
+- **Node package** (`node/`): `trackChanges(cb)` keeps its old contract (array of 16,
+  `ChangeIndexes`, empty array when rekordbox/StemMixer is not running) plus a new
+  `trackState(cb)` that passes the full `DeckStateBlock` as an object. Reads the
+  mapping with `OpenFileMappingW`; no `reader.dll`, no `ReadProcessMemory`.
+  `getSongByID` unchanged.
+
+## Phase A: layout (static, no rekordbox needed)
+
+### A1 Flatten the repo
+- [ ] done
+`git mv` (one commit, nothing else in it):
+- `reader/node-addon-win` → `node`
+- `reader/hotcue-tools` → `hotcues`
+- `reader/ext-parser` → `ext-parser`
+- `reader/reader-dll`, `reader/reader-dylib`, `reader/node-addon-mac` → `legacy/6.6/`
+  (kept for reference, not built; their pointer chains are for 6.6.x only)
+- `reader/readme.md` → `legacy/6.6/readme.md`
+- merge `reader/.gitignore` lines into the root `.gitignore` with the new paths
+  (`node/build`, `node/.yalc`, `hotcues/.venv-ai/`, …), then `git rm reader/.gitignore`.
+- `reader/.vscode` → delete (`git rm -r`).
+Check: `reader/` no longer exists; `git status` shows only renames; `git ls-files |
+grep -E "\.pkl$|backups/|predictions/|genres/"` prints nothing.
+
+### A2 Docs for the new layout
+- [ ] done
+`AGENTS.md` Layout: replace the `reader/` bullet with `node/`, `hotcues/`,
+`ext-parser/`, `legacy/6.6/` (one line each). `README.md`: replace the
+"rekordbox-reader (reader/)" section with a "Node package (node/)" section saying
+it now needs StemMixer installed (filled in fully in D3). Commit.
+
+## Phase B: find the values (evidence; static first, LIVE confirms)
+
+General method for every value (write the outputs under the task):
+1. Static: find the getter/field with `tools/rb.py` (`dis`, `xrefs`, `vtables_for`,
+   `vt_owner`, `call_refs`) and `tools/gdec.ps1 0x<rva>`.
+2. Second clue: RTTI owner or caller count, AND a LIVE read with `tools/mem.py`
+   that changes the way the value should (playhead grows ~1.0 s per s while playing,
+   fader moves when dragged with `tools/ui.py drag`).
+3. Put the offset in `src/offsets.h` (`namespace rb`, with a comment naming the
+   instruction it comes from). Field offsets are not checked by `check_offsets.py`,
+   so the commit message evidence is the only check: quote the instruction.
+
+Start points you already have (all in `src/offsets.h`, all verified):
+graph array `kGraphPlayersData/Count` → `DjPlayerStreamingEventSender` →
+`+kSenderInner` (0x50) = IPlayer (DjPlayerUnit+0x158, vtable `kRvaPlayerIfaceVtbl`
+0x58aef38) → `+kIfaceCore` (0x100) StretchablePlayerCore → `+kCoreSource` (0x2c8)
+audio source. `tools/gains.py` already walks this chain live: copy its walk.
+
+### B1 Write `tools/iplayer_slots.py`
+- [ ] done
+For each slot of the IPlayer vtable (0x58aef38) until the next RTTI/COL or a
+non-code pointer: print slot index, target RVA, `call_refs` count and its first 4
+instructions (`rb.dis`). Mark trivial getters (`movsd xmm0, [rcx+X]; ret`,
+`mov eax, [rcx+X]; ret`, `movzx eax, byte ptr [rcx+X]; ret`, or one indirection
+`mov rax,[rcx+Y]; movsd xmm0,[rax+X]; ret`). Output to
+`work/iplayer_slots.txt`, commit only the script. Run from repo root.
+
+### B2 Playhead position (seconds)  — LIVE
+- [ ] done
+Candidates: double getters from B1. Live: load + play deck 1 (recipe of
+`.hermes/plans/2026-11-26_live-test-7-2-20.md` L2), read each candidate with
+`mem.py` twice 2 s apart: the right one grows by ~2.0 (in seconds, or 2*sampleRate
+in samples: then record the divisor and where the sample rate is). Pause: it stops.
+Pin as `kIfacePosition…` (field offset path from IPlayer) in `offsets.h`.
+
+### B3 Playing flag  — LIVE
+- [ ] done
+Byte/bool getter from B1 that is 1 while playing and 0 after pause (toggle with
+`tools/rbkeys.py do play1`, read with `mem.py` each time, 3 toggles).
+
+### B4 BPM and pitch  — LIVE
+- [ ] done
+Current BPM (double or float) and tempo-slider %. Check: track BPM from the
+browser/`hotcues` DB (×100 in djmdContent.BPM), nudge pitch with the keyboard
+action from `tools/rbkeys.py` and see both change.
+
+### B5 Loaded file path  — LIVE
+- [ ] done
+Load a known file; scan the IPlayer / core / source objects (≤0x1000 bytes each,
+one pointer level) with `mem.py` for a `juce::String` (UTF-8 char*) whose text
+ends with that file name. Pin the path of offsets. Second clue: the field is
+written by a function that `rb.xrefs`/Ghidra ties to track loading.
+
+### B6 Mixer: channel fader, trim, EQ hi/mid/lo, CFX, crossfader  — LIVE
+- [ ] done
+Two routes, take the first that gives evidence:
+(a) the JUCE tree: `tools/jtree.py` finds the mixer knobs/faders by name
+(`MixerControlComp<N>` children, see `FindMixerSlots` in `src/stemmixer.cpp`); the
+value lives in the slider's `juce::Value` — find its offset from JUCE 8.0.8
+`juce::Slider` and confirm with `mem.py` while dragging the knob with `ui.py`.
+(b) the mixer model behind `kRvaMixerPanelVtbl` (MixerControlPanel): getters
+used by its `paint`/`resized`. Record which route, per control, under the task.
+Each control is one value: commit one at a time (rule 5).
+
+## Phase C: StemMixer publishes (static build, then LIVE)
+
+### C1 `src/deckstate.h` + mapping
+- [ ] done
+Add the header from "Target design" (`static_assert(sizeof(DeckStateBlock) <= 4096)`),
+create the mapping in `UiThread` after `InstallHooks`, log
+`deck state: shared memory ready` or the `GetLastError()` on failure.
+`src\build.bat` must build with no warnings.
+
+### C2 `DeckStateThread`
+- [ ] done
+5 ms loop; for each deck (use the same graph walk as `PollTrackChanges`) fill the
+fields found in B2–B6 with `SafeRead`; set the `valid` bit only when the read
+succeeded and the offset's byte check at startup passed. Stems from the existing
+level array (`kIsoSteps` scale → 0..1). Seqlock as specified. Stop the thread at
+`DLL_PROCESS_DETACH` (flag + join with timeout, never TerminateThread).
+
+### C3 contentId via the message thread
+- [ ] done
+On path change post `StemMixerDeckContent` to `g_owner`; `OwnerProc` runs the
+`QueryFirstInt` lookup (escape `'` in the path) and stores the ID. Log
+`deck N: content id <id>`. Mind `FollowOwnerWindow`: a post lost during the
+window switch must be retried on the next 250 ms tick.
+
+### C4 LIVE check of the publisher
+- [ ] done
+`tools/live.ps1 cycle`, then a new `tools/deckstate.py` (reads the mapping via
+ctypes `OpenFileMappingW`, prints one line per deck). Evidence: position grows
+while playing, playing flips, contentId equals the ID `hotcues` / pyrekordbox gives
+for that file, fader/EQ values move when dragged. `gate` must stay clean.
+
+## Phase D: Node package on the shared memory
+
+### D1 Addon reads the mapping
+- [ ] done
+`node/rekordbox-reader.cpp`: replace `LoadLibrary(reader.dll)`/`getData` with
+`OpenFileMappingW(FILE_MAP_READ, …, L"Local\\StemMixerDeckState")` + seqlock copy
+(retry open every 1 s while it is missing → empty array to JS, as today). Include
+`../src/deckstate.h` via `binding.gyp` `include_dirs`. Keep the 2 ms poll and
+change detection. `git rm node/reader.dll`; `node/index.js` exports unchanged.
+
+### D2 `trackState(cb)` + types
+- [ ] done
+New export passing `{ deckCount, crossfader, decks: [{positionSec, bpm, …, valid}] }`;
+add the types to `node/index.d.ts`; bump `node/package.json` to 2.0.0 (old 6.6.x
+users must stay on 1.x). Map the 16 legacy indices from the new fields
+(fader, position, bpm, playing, contentId, eqLow/Mid/Hi for decks 1–2).
+
+### D3 Build + test script + docs
+- [ ] done
+`cd node && npm install && npm run configure && npm run build` must succeed;
+`node/test.js` prints changes for 10 s. LIVE: with rekordbox playing, the output
+shows the position growing. README "Node package (node/)" section: install
+StemMixer first, then the yalc steps from `legacy/6.6/readme.md`.
+
+## Phase E: HUMAN (not for Crush; no boxes, the loop only counts "- [ ]")
+- mac: `mac/stemmixer.mm` publishing the same block (POSIX shm), separate plan.
+- user: merge `merge-reader`, decide on archiving github rekordbox-reader.
