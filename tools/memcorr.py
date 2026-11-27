@@ -43,12 +43,15 @@ def chain_of(roots, starts, addr):
     if not roots:
         return None
     i = int(np.searchsorted(starts, addr, 'right'))
+    # the object starting closest below addr is the most likely owner (fields sit
+    # inside their object); a shorter path only breaks ties between equal starts
     best = None
     for e in roots[max(0, i - 64):i]:
         if e['addr'] <= addr < e['addr'] + e['size']:
-            cand = (e['path'].count('->'), '%s +%#x%s' % (e['path'], addr - e['addr'], ' [%s]' % e['cls'] if e.get('cls') else ''))
+            cand = (addr - e['addr'], e['path'].count('->'),
+                    '%s +%#x%s' % (e['path'], addr - e['addr'], ' [%s]' % e['cls'] if e.get('cls') else ''))
             best = min(best, cand) if best else cand
-    return best[1] if best else None
+    return best[2] if best else None
 
 
 def analyse(rec, loose=False, only=None, quiet=True):

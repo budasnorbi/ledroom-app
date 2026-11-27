@@ -185,10 +185,24 @@ Recorded 2026-11-27 with rekordbox 7.2.20 running (same process for both folders
   `juce::Slider::Pimpl +0xe0` (f64 1 / 0 / 0.5 - the on-screen knob's value);
   deck1/2.tempo at `DeckTempoSlider +0x24c` (f32, -1 / +1 / 0) and `+0x254`
   (reversed). These are hints from the root map, owner still to be checked.
-  The faders and EQ give no class+offset overlap yet, most likely because the
-  root map attributes the address to a different neighbouring object in each run:
-  resolve each candidate's real owner (closest object start below it in
-  `roots.json`) in both folders, then compare.
+  Update after memcorr now names the NEAREST object below the address (commit
+  "memcorr: owner = nearest object below"), same class + offset in both runs:
+  - EQ, both decks: `EqControlComp +0x270` HI, `+0x278` MID, `+0x280` LOW
+    (f64 1 / 0 / 0.5, the on-screen knob values; f32 views at +4 are the high
+    halves of these doubles, ignore them).
+  - trim: `MixerControlComp +0x260` (f64; deck 2 in both, deck 1 in the replay).
+  - crossfader: `CrossFaderComp +0x2d8` (f64 1 / 0 / 0.5) and the audio side
+    `GainSmoother +0x14/+0x18` (f32 gain curve).
+  - CFX: `RbxCfxControlBehavior@effectGui +0xd8` (deck 1) / `+0xdc` (deck 2), f32.
+  - tempo: `DeckTempoSlider +0x24c` (f32 -1 / +1 / 0) and `+0x254` (reversed).
+  - channel fader (replay only, the manual run's MID holds differ): UI
+    `ChannelFaderComp +0x238` (f64 1 / 0 / 0.5), `SmartFader +0x58` (f64), and the
+    audio side `ChannelFader +0x8f0` (f32 0..1023).
+  The UI component values (…Comp) are the easiest to read but need the JUCE tree
+  path per deck (`tools/jtree.py`: the components under `MIXERCONTROLPANEL`);
+  the audio-side objects need their chain from the deck graph. Pick per control
+  and give the reason. Still check each owner with `rb.vt_owner` and a static
+  access (`[reg + 0x270]` etc. in the class's methods) before pinning.
 
 Caution for reading memcorr's "chain" column: it names the root object whose
 0x1000-byte window contains the address, i.e. a HINT. The object that really
