@@ -79,6 +79,22 @@ constexpr uint32_t kPositionSeconds = 0x138;
 // deck 2 after SYNC 143.027411 = 140.023337 * (1 + 0.021454), the master
 // (deck 1) value.
 constexpr uint32_t kBehaviorBpm = 0x120;
+// Same behavior: the tempo-slider position as a ratio (float) at +0x1a8,
+// slider percent / 100 (rekordbox's range is +/-8 %, so +/-0.08). The
+// per-tick update copies it out of the tempo control behind the object at
+// +0xc0: 0x2f4e806: mov rdx, qword ptr [rdi + 0xc0] / 0x2f4e80d: mov rax,
+// qword ptr [rdx] / 0x2f4e810: mov ecx, dword ptr [rax + 0xec] /
+// 0x2f4e816: mov dword ptr [rdi + 0x1a8], ecx. It is what the BPM at +0x120
+// is scaled by (1 + ratio above), and the same factor times the per-beat
+// tempo the update measures (call [rax + 0x30]) is kept as a float at
+// +0x1a0 (0x2f4e8bf: vmulss xmm1, xmm0, dword ptr [rax] / 0x2f4e8c3:
+// vmovss dword ptr [rdi + 0x1a0], xmm1). The jog/platter nudge is *not*
+// here: it is a float at *(*(beh + 0xc0)) + 0xf0, read straight into the
+// BPM factor (0x2f4e8d5: vmovss xmm0, dword ptr [rcx + 0xf0]).
+// Live: -0.000000 on both loaded decks at rest; deck 2 +0.021454 after its
+// SYNC button (= +2.1454 %), oscillating +0.020846/+0.021454/+0.022050
+// while it fine-locks to the master deck.
+constexpr uint32_t kBehaviorTempoRatio = 0x1a8;
 
 // IPlayer -> rbxfrm::DjPlayerState* at +0x120 (transport state object).
 // Static: 0x2ef06d4: mov r8, qword ptr [rcx + 0x120] loads it and 0x2ef070e:
