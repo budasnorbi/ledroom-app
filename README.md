@@ -101,6 +101,9 @@ on macOS (built against 7.2.19, Apple Silicon).
   `com.apple.security.cs.disable-executable-page-protection` entitlement, which
   `mac/install.sh` adds to the copy; without it StemMixer skips the knobs.
 - Not ported: STEM waveform scaling (the waveform does not follow the knobs on macOS).
+- Not ported yet: pad LEDs (`PadLeds`) and the Windows pad tap rule (lit pad kills,
+  dark pad jumps back to 0 dB); the handoff for a Mac session is
+  `.hermes/plans/2026-11-27_mac-pad-leds-and-tap.md`.
 
 The macOS binary keeps its symbol table, so StemMixer finds everything by name
 when it loads (`djengine::DjEngineIF::singletonHolder` → `+0xc8` audio graph →
