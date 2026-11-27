@@ -62,7 +62,7 @@ task, commit the plan, go on. Never guess an offset.
 ## Phase A: layout (static, no rekordbox needed)
 
 ### A1 Flatten the repo
-- [ ] done
+- [x] done
 `git mv` (one commit, nothing else in it):
 - `reader/node-addon-win` → `node`
 - `reader/hotcue-tools` → `hotcues`
@@ -75,6 +75,22 @@ task, commit the plan, go on. Never guess an offset.
 - `reader/.vscode` → delete (`git rm -r`).
 Check: `reader/` no longer exists; `git status` shows only renames; `git ls-files |
 grep -E "\.pkl$|backups/|predictions/|genres/"` prints nothing.
+
+Evidence (2026-11-27):
+- `git status --porcelain` after the moves: 54 `R` lines
+  (`reader/ext-parser/* -> ext-parser/*`, `reader/hotcue-tools/* -> hotcues/*`,
+  `reader/node-addon-win/* -> node/*`, `reader/reader-dll/*`, `reader/reader-dylib/*`,
+  `reader/node-addon-mac/*`, `reader/readme.md -> legacy/6.6/readme.md`) plus
+  `D  reader/.gitignore`, `D  reader/.vscode/settings.json` and `M  .gitignore`.
+  No other entries except the pre-existing untracked `.crushrc` and `.vscode/`.
+- `ls reader` → `GetFileAttributesEx D:\Code\rekordbox-reverse-engineering\reader:
+  The system cannot find the file specified.` (dir gone, no ignored leftovers:
+  `git status --porcelain --ignored reader` printed nothing before the move).
+- `git ls-files | grep -E "\.pkl$|backups/|predictions/|genres/"` → no matches.
+- `src\build.bat` unchanged and still clean (exit 0, `stemmixer.cpp` +
+  `Creating library ..\build\version.lib`, no warnings) - no `src/` files touched.
+- Note: `legacy/6.6/node-addon-mac/yalc.lock` is tracked but matched by the merged
+  `yalc.lock` ignore line, exactly as it was under `reader/.gitignore` before.
 
 ### A2 Docs for the new layout
 - [ ] done
