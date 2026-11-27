@@ -67,6 +67,15 @@ constexpr uint32_t kPositionSeconds = 0x138;
 // +0x20. Live: *(IPlayer + 0x120) carries vtable RVA 0x58acc60, RTTI
 // .?AVDjPlayerState@rbxfrm@@ (rb.vt_owner), on every deck.
 constexpr uint32_t kIfacePlayerState = 0x120;
+// AudioPlayerState base: byte playing flag at +0x10 (siblings loop +0x12,
+// position int +0x14, source ptr +0x20). Readers: 0x1132732: cmp byte ptr
+// [rcx + 0x10], 0 gates the position/loop check, 0x11327a6: cmp byte ptr
+// [rcx + 0x10], 0 and the DjPlayerState override 0x2ed091e: cmp byte ptr
+// [rcx + 0x10], 0. Cleared on stop/reset (0x2dc56a1: mov byte ptr
+// [rcx + 0x10], bl with bl=0) and in the base ctor (0x2dc576c: mov byte ptr
+// [rcx + 0x10], 0). Live: 1 while deck 1 plays, 0 paused/stopped, 0 on
+// empty decks (5 play/pause toggles + Cue).
+constexpr uint32_t kPlayerStatePlaying = 0x10;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
