@@ -102,6 +102,7 @@ constexpr uint32_t kRvaIatMidiInOpen = 0x35c8e10;  // rekordbox.exe import slot 
 // installed only after the slot is seen to hold the live winmm export, like midiInOpen.
 constexpr uint32_t kRvaIatMidiOutOpen = 0x35c8df8;
 constexpr uint32_t kRvaIatMidiOutShortMsg = 0x35c8da8;
+constexpr uint32_t kRvaIatMidiOutClose = 0x35c8d90;  // forget the handle when rekordbox closes it
 constexpr uint32_t kMixerBoxRect = 0x390;   // Rectangle<int> of the mixer box, relative to the panel
 constexpr uint32_t kMixerDeckRects = 0x2b0;  // Array<Rectangle<int>> deck areas: data, +0xc count
 

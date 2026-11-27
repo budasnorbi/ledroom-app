@@ -110,8 +110,16 @@ thread_local bool t_ourCall = false;
 constexpr UINT WM_APP_SYNC = WM_APP + 1;
 constexpr int kHotkeyId = 0x5157;
 
+// The file stays open: opening and closing it per line cost milliseconds each, and
+// with [Midi] LogOut=1 Log runs ~250x/s on rekordbox's MIDI output thread, which made
+// the controller feel frozen at times. The mutex keeps lines from different threads whole.
+std::mutex g_logMx;
+FILE* g_logFile = nullptr;
+
 void Log(const char* fmt, ...) {
-  FILE* f = _wfopen(g_logPath, L"a");
+  std::lock_guard<std::mutex> lk(g_logMx);
+  if (!g_logFile) g_logFile = _wfopen(g_logPath, L"a");
+  FILE* f = g_logFile;
   if (!f) return;
   SYSTEMTIME st;
   GetLocalTime(&st);
@@ -121,7 +129,7 @@ void Log(const char* fmt, ...) {
   vfprintf(f, fmt, ap);
   va_end(ap);
   fputc('\n', f);
-  fclose(f);
+  fflush(f);  // readers (tools/gains.py, live.ps1 gate) see every line at once
 }
 
 // ---------------------------------------------------------------- memory access
@@ -1731,7 +1739,14 @@ struct HeldMod {
   DWORD_PTR pressTime = 0;
   HMIDIIN port = nullptr;
   MidiCtx* ctx = nullptr;
+  int jogTicks = 0;  // |jog movement| while held; usedJog only once it passes kTapJogTolerance
 };
+
+// A press counts as a tap unless the jog really turned while the pad was held.
+// Pressing a pad makes the DDJ-FLX4 jog send a stray tick now and then, and resting
+// a finger on the jog top sends touch notes (delta 0); both used to swallow the tap
+// ("sometimes the pad has to be pressed harder", user report on 7.2.20).
+constexpr int kTapJogTolerance = 3;
 
 struct DeckMidi {
   bool hasMod[kStems] = {};
@@ -1770,6 +1785,13 @@ using MidiOutOpenFn = MMRESULT(WINAPI*)(LPHMIDIOUT, UINT, DWORD_PTR, DWORD_PTR, 
 using MidiOutShortMsgFn = MMRESULT(WINAPI*)(HMIDIOUT, DWORD);
 MidiOutOpenFn g_origMidiOutOpen = nullptr;
 MidiOutShortMsgFn g_origMidiOutShortMsg = nullptr;
+using MidiOutCloseFn = MMRESULT(WINAPI*)(HMIDIOUT);
+MidiOutCloseFn g_origMidiOutClose = nullptr;
+std::atomic<bool> g_ledResend{false};  // output (re)opened: send every pad LED again
+// Held while StemMixer sends pad LEDs and while rekordbox closes the output, so a
+// close can never land between reading g_midiOut and sending on it. Both paths take
+// it before calling into winmm (same order everywhere: g_ledMx, then winmm).
+std::mutex g_ledMx;
 std::atomic<HMIDIOUT> g_midiOut{nullptr};  // rekordbox's output handle to the configured controller
 bool g_logMidiOut = false;                // [Midi] LogOut=1: log rekordbox's note messages to it
 bool g_padLeds = true;                    // [Midi] PadLeds=0: no pad LED feedback
@@ -1957,10 +1979,14 @@ bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
       bool any = false;
       for (int s = 0; s < kStems; ++s) any |= held[s] = g_held[d][s].down;
       if (!any) return false;  // no modifier: normal jog
-      for (int s = 0; s < kStems; ++s)
-        if (held[s]) g_held[d][s].usedJog = true;
       adjDeck = d;
       delta = (key.status & 0xf0) == 0xb0 ? JogDelta(value) : 0;  // touch notes are only swallowed
+      for (int s = 0; s < kStems; ++s)
+        if (held[s]) {
+          HeldMod& hm = g_held[d][s];
+          hm.jogTicks += std::abs(delta);
+          if (hm.jogTicks >= kTapJogTolerance) hm.usedJog = true;
+        }
       ++g_jogMsgs[d][key.data1];
       g_jogSum[d][key.data1] += delta;
     }
@@ -2015,9 +2041,22 @@ MMRESULT WINAPI HookMidiOutOpen(LPHMIDIOUT ph, UINT dev, DWORD_PTR cb, DWORD_PTR
   MIDIOUTCAPSW caps{};
   midiOutGetDevCapsW(dev, &caps, sizeof(caps));
   bool ours = r == MMSYSERR_NOERROR && ph && (!g_midiDevice[0] || wcsstr(caps.szPname, g_midiDevice));
-  if (ours) g_midiOut = *ph;
+  if (ours) g_midiOut = *ph, g_ledResend = true;
   Log("MIDI output opened: #%u '%ls' -> %u%s", dev, caps.szPname, r, ours ? " (pad LEDs)" : " (not handled)");
   return r;
+}
+
+// Forget rekordbox's handle before it becomes invalid (controller unplugged, MIDI
+// settings changed), so UpdatePadLeds never sends to a closed or reused handle.
+MMRESULT WINAPI HookMidiOutClose(HMIDIOUT h) {
+  HMIDIOUT expected = h;
+  bool ours;
+  {
+    std::lock_guard<std::mutex> lk(g_ledMx);  // waits for an LED update in flight on h
+    ours = g_midiOut.compare_exchange_strong(expected, nullptr);
+  }
+  if (ours) Log("MIDI output closed (pad LEDs off until it reopens)");
+  return g_origMidiOutClose(h);
 }
 
 // ---- pad LEDs: a stem modifier pad is lit while its stem is IN (see g_out)
@@ -2050,9 +2089,11 @@ MMRESULT WINAPI HookMidiOutShortMsg(HMIDIOUT h, DWORD msg) {
 // once a second in case a pad-mode switch or rekordbox reset the controller's lights.
 void UpdatePadLeds() {
   static unsigned tick;
+  if (!g_padLeds || !g_origMidiOutShortMsg) return;
+  std::lock_guard<std::mutex> sendLk(g_ledMx);  // rekordbox cannot close the output meanwhile
   HMIDIOUT out = g_midiOut;
-  if (!g_padLeds || !out || !g_origMidiOutShortMsg) return;
-  bool all = ++tick % 20 == 0;
+  if (!out) return;
+  bool all = ++tick % 20 == 0 || g_ledResend.exchange(false);
   MidiKey keys[kDecks][kStems];
   bool has[kDecks][kStems];
   {
@@ -2060,12 +2101,24 @@ void UpdatePadLeds() {
     for (int d = 0; d < kDecks; ++d)
       for (int s = 0; s < kStems; ++s) keys[d][s] = g_midi[d].mod[s], has[d][s] = g_midi[d].hasMod[s];
   }
+  // Re-learned keys: darken the pads StemMixer no longer drives first, then light the
+  // current ones, so two stems swapping pads cannot darken each other's new pad.
+  static MidiKey prev[kDecks][kStems];  // key each LED was last driven on
+  for (int d = 0; d < kDecks; ++d)
+    for (int s = 0; s < kStems; ++s) {
+      MidiKey k = has[d][s] ? keys[d][s] : MidiKey{};
+      if (k == prev[d][s]) continue;
+      if ((prev[d][s].status & 0xf0) == 0x90) g_origMidiOutShortMsg(out, prev[d][s].status | (prev[d][s].data1 << 8));
+      prev[d][s] = k;
+      g_ledSent[d][s] = -1;
+    }
   for (int d = 0; d < kDecks; ++d)
     for (int s = 0; s < kStems; ++s) {
       if (!has[d][s] || (keys[d][s].status & 0xf0) != 0x90) continue;
       bool exists = g_fourStems || s != 2;  // no BASS stem in 3-stem mode
       int v = exists && !g_out[d][s] ? 0x7f : 0;  // lit while IN
       if (!all && v == g_ledSent[d][s]) continue;
+      if (g_logMidiOut && v != g_ledSent[d][s]) Log("LED out: deck %d %ls %02X %02X %02X", d + 1, kStemNames[s], keys[d][s].status, keys[d][s].data1, v);
       g_origMidiOutShortMsg(out, keys[d][s].status | (keys[d][s].data1 << 8) | (v << 16));
       g_ledSent[d][s] = v;
     }
@@ -2093,7 +2146,11 @@ bool InstallMidiHook() {
                        reinterpret_cast<void**>(&g_origMidiOutOpen));
   bool send = open && PatchIat(rb::kRvaIatMidiOutShortMsg, "midiOutShortMsg", reinterpret_cast<void*>(&HookMidiOutShortMsg),
                                reinterpret_cast<void**>(&g_origMidiOutShortMsg));
+  // without the close hook a re-plugged controller could get LEDs on a stale handle
+  bool close = send && PatchIat(rb::kRvaIatMidiOutClose, "midiOutClose", reinterpret_cast<void*>(&HookMidiOutClose),
+                                reinterpret_cast<void**>(&g_origMidiOutClose));
   if (!send) Log("midiOut hooks failed - pad LED feedback disabled");
+  else if (!close) Log("midiOutClose hook failed - pad LEDs may go to a stale handle after a re-plug");
   return true;
 }
 
