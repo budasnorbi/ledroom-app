@@ -165,6 +165,30 @@ Recorded 2026-11-27 with rekordbox 7.2.20 running (same process for both folders
   `djmonitor::DJStatusSender::DJPlayerAccess`, Pro DJ Link status: likely the
   cleanest source). If one of these is proven, C3 of the reader plan can read the
   content ID directly instead of the DB lookup by path (write that there).
+- `work/rec/20261127-232537-replay`: **unattended MIDI replay** of every FLX4
+  control (`memrec.py session --replay`, 42 controls, 396 messages, 0 dropped,
+  rekordbox restarted before it, so heap addresses differ from the two folders
+  above). Positions are exact MIDI values (MIN 0x0000, MID 0x2000, MAX 0x3FFF;
+  `--replay --list` prints every step's messages). Prefer this folder for R2:
+  memcorr passes per control: deck1/deck2.fader 26 each, trim 18/18, hi 29/29,
+  mid 31/31, low 25/25, tempo 22/22, crossfader 72, cfx 21/23,
+  headphones.mix 8, headphones.volume 10, master.level 4, fx1/fx2.level 36/36.
+  `deck1.play` 0 pass and `deck1/2.master` 0 pass here (likely no playable track
+  on deck 1 during the replay): use the manual folder for play.
+  **The channel faders ARE among the candidates** (26 passes each in the replay,
+  4 and 2 in the manual folder): do not write them off as "not recorded".
+- Independent confirmation (same class + same offset passing in BOTH the manual
+  and the replay recording, two rekordbox processes): crossfader at
+  `GainSmoother +0x14/+0x18` and `AutoGainAdjuster +0xd34/+0xd38` (f32; replay
+  holds MAX=0, MIN=1, MID=0.8928: the crossfader's gain curve, reversed);
+  deck1.trim at `AutoGainAdjuster +0xcc0` region; deck1.cfx at
+  `juce::Slider::Pimpl +0xe0` (f64 1 / 0 / 0.5 - the on-screen knob's value);
+  deck1/2.tempo at `DeckTempoSlider +0x24c` (f32, -1 / +1 / 0) and `+0x254`
+  (reversed). These are hints from the root map, owner still to be checked.
+  The faders and EQ give no class+offset overlap yet, most likely because the
+  root map attributes the address to a different neighbouring object in each run:
+  resolve each candidate's real owner (closest object start below it in
+  `roots.json`) in both folders, then compare.
 
 Caution for reading memcorr's "chain" column: it names the root object whose
 0x1000-byte window contains the address, i.e. a HINT. The object that really
