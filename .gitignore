@@ -8,3 +8,17 @@ reader-dylib/DerivedData
 reader-dylib/reader-dylib.xcodeproj/
 node-addon-mac/build
 ext-parser/parses
+node-addon-win/.yalc
+yalc.lock
+# hot cue tools: local AI environment and analysis cache
+hotcue-tools/.venv-ai/
+hotcue-tools/ai-cache/
+hotcue-tools/.venv-sf/
+hotcue-tools/__pycache__/
+# local library data and generated outputs, not source
+backups/
+hotcue-tools/models/
+hotcue-tools/predictions/
+hotcue-tools/genres/
+# cloned upstream repo (SongFormer), has its own git
+hotcue-tools/third_party/

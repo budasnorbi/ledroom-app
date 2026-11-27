@@ -7,9 +7,4 @@
 #define READER_API __declspec(dllimport)
 #endif
 
-struct Changes
-{
-	std::vector<unsigned char> data = {};
-};
-
-extern "C" READER_API Changes *getData();
+extern "C" READER_API std::vector<unsigned char> *getData();

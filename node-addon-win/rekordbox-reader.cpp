@@ -1,16 +1,16 @@
+#define NOMINMAX
 #include <uv.h>
 #include <node.h>
 #include <filesystem>
+#include <iostream>
 #include <variant>
+#include <iostream>
+#include <chrono>
+#include <thread>
 
 using namespace v8;
 
-struct ChangesStruct
-{
-    std::vector<unsigned char> data;
-};
-
-typedef ChangesStruct *(*DLLFunction1)();
+typedef std::vector<unsigned char> *(*DLLFunction1)();
 
 std::string GetCurrentDirectory()
 {
@@ -21,53 +21,54 @@ std::string GetCurrentDirectory()
     return std::string(buffer).substr(0, pos);
 }
 
+#include <mutex>
+
+// Bytes of one reading: per deck fader (float), time (double), tempo (float),
+// playing (bool), song id (u32), low/mid/high knobs (double).
+static const size_t DECK_BYTES = 4 + 8 + 4 + 1 + 4 + 8 * 3;
+static const size_t DATA_BYTES = 2 * DECK_BYTES;
+// Pause between readings: ~500 readings/s, without keeping a CPU core busy.
+static const auto READ_INTERVAL = std::chrono::milliseconds(2);
+
 struct Work
 {
     uv_work_t request;
     Persistent<Function> callback;
     uv_async_t async;
-    std::vector<std::variant<double, uint32_t>> *data;
+    std::mutex lock;                 // data is written by the reader thread, read on the JS thread
+    std::vector<unsigned char> data; // latest reading; empty = rekordbox not running
 };
 
-#define DOUBLE_SIZE ((int)sizeof(double))
-
-const int LITTLE_ENDIAN = 1234;
-const int BIG_ENDIAN = 4321;
-
-double ToDouble(std::vector<unsigned char>::const_iterator begin, std::vector<unsigned char>::const_iterator end, int byteOrder = LITTLE_ENDIAN)
+// reader.dll next to this addon (Electron app) or in the package root (build/Release/../..).
+static std::wstring FindReaderDll()
 {
-    double retVal = 0;
-    unsigned char *p = (unsigned char *)&retVal;
-
-    if (byteOrder == BIG_ENDIAN)
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&FindReaderDll), &self);
+    wchar_t buffer[MAX_PATH];
+    GetModuleFileNameW(self, buffer, MAX_PATH);
+    // The module path may be in \\?\ form, where Windows doesn't resolve "..": normalize it here.
+    const std::filesystem::path dir = std::filesystem::path(buffer).parent_path();
+    for (const auto &candidate : {dir / L"reader.dll", (dir / L".." / L".." / L"reader.dll").lexically_normal()})
     {
-        for (int32_t i = 0; i < DOUBLE_SIZE; i++)
-        {
-            p[i] = *(end - (i + 1));
-        }
+        if (std::filesystem::exists(candidate))
+            return candidate.wstring();
     }
-
-    if (byteOrder == LITTLE_ENDIAN)
-    {
-        for (int32_t i = 0; i < DOUBLE_SIZE; i++)
-        {
-            p[i] = *(begin + i);
-        }
-    }
-
-    return retVal;
+    return (dir / L"reader.dll").wstring();
 }
 
-uint32_t ToUint32(std::vector<unsigned char>::const_iterator begin, std::vector<unsigned char>::const_iterator end)
+template <typename T>
+T extract(const std::vector<unsigned char> &buffer, uint8_t &offset)
 {
-    std::vector<unsigned char> v(begin, end);
-    std::reverse(v.begin(), v.end());
-    uint32_t result = 0;
-    result |= v[0] << 24;
-    result |= v[1] << 16;
-    result |= v[2] << 8;
-    result |= v[3];
-    return result;
+    if (offset + sizeof(T) > buffer.size())
+    {
+        throw std::out_of_range("Offset out of range for extraction");
+    }
+
+    T value;
+    std::memcpy(&value, buffer.data() + offset, sizeof(T));
+    offset += sizeof(T); // Increment the offset
+    return value;
 }
 
 void AsyncCb(uv_async_t *handle)
@@ -75,125 +76,96 @@ void AsyncCb(uv_async_t *handle)
     Isolate *isolate = Isolate::GetCurrent();
     HandleScope scope(isolate);
     Work *work = static_cast<Work *>(handle->data);
+    std::vector<unsigned char> data;
+    {
+        std::lock_guard<std::mutex> guard(work->lock);
+        data = work->data;
+    }
 
     Local<Function> callback = Local<Function>::New(isolate, work->callback);
-    Local<Array> arr = Array::New(isolate);
-
-    // Add each element of the vector to the array
-    for (size_t i = 0; i < work->data->size(); i++)
+    // An empty array tells the caller that rekordbox is not running.
+    if (data.size() < DATA_BYTES)
     {
-        if (std::holds_alternative<double>((*work->data)[i]))
-        {
-            double val = std::get<double>((*work->data)[i]);
-            arr->Set(isolate->GetCurrentContext(), i, Number::New(isolate, val));
-        }
-        else if (std::holds_alternative<uint32_t>((*work->data)[i]))
-        {
-            uint32_t val = std::get<uint32_t>((*work->data)[i]);
-            arr->Set(isolate->GetCurrentContext(), i, Integer::NewFromUnsigned(isolate, val));
-        }
+        Local<Value> argv[1] = {Array::New(isolate, 0)};
+        callback->Call(isolate->GetCurrentContext(), isolate->GetCurrentContext()->Global(), 1, argv);
+        return;
+    }
+    Local<Array> arr = Array::New(isolate, 16);
+
+    uint8_t offset = 0;
+    uint8_t index = 0;
+    for (uint8_t i = 0; i < 2; i++)
+    {
+        // CHANNEL FADER
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<float>(data, offset)));
+        // Time
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<double>(data, offset)));
+        // Tempo
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<float>(data, offset)));
+        // ISPLAYING
+        arr->Set(isolate->GetCurrentContext(), index++, Boolean::New(isolate, extract<bool>(data, offset)));
+        // SONGID
+        arr->Set(isolate->GetCurrentContext(), index++, Integer::New(isolate, extract<uint32_t>(data, offset)));
+        // LOW KNOB
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<double>(data, offset)));
+        // MID KNOB
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<double>(data, offset)));
+        // HIGH KNOB
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<double>(data, offset)));
     }
 
     Local<Value> argv[1] = {arr};
     callback->Call(isolate->GetCurrentContext(), isolate->GetCurrentContext()->Global(), 1, argv);
-    delete work->data;
 }
 
-void WorkAsync(uv_work_t *req)
+// Reader thread: reads rekordbox through reader.dll and wakes the JS thread on changes.
+// Runs on its own thread (not the libuv pool, which file system and DNS work share).
+static void ReadLoop(Work *work)
 {
-    std::string filePath = "node_modules/rekordbox-reader/reader.dll";
-    std::filesystem::path absolutePath = std::filesystem::absolute(filePath);
+    const std::wstring dllPath = FindReaderDll();
+    HMODULE dllHandle = LoadLibraryW(dllPath.c_str());
+    if (!dllHandle)
+    {
+        fwprintf(stderr, L"rekordbox-reader: cannot load %ls\n", dllPath.c_str());
+        return;
+    }
+    DLLFunction1 getData = (DLLFunction1)GetProcAddress(dllHandle, "getData");
+    if (!getData)
+    {
+        fprintf(stderr, "rekordbox-reader: getData not found in reader.dll\n");
+        FreeLibrary(dllHandle);
+        return;
+    }
 
-    std::wstring wstrAbsolutePath = absolutePath.wstring();
-
-    int requiredSize = WideCharToMultiByte(CP_UTF8, 0, wstrAbsolutePath.c_str(), -1, nullptr, 0, nullptr, nullptr);
-    std::string strAbsolutePath(requiredSize, 0);
-    WideCharToMultiByte(CP_UTF8, 0, wstrAbsolutePath.c_str(), -1, strAbsolutePath.data(), requiredSize, nullptr, nullptr);
-
-    Work *work = static_cast<Work *>(req->data);
-
-    ChangesStruct *_mystruct = new ChangesStruct();
-
+    std::vector<unsigned char> last;
+    bool first = true;
     while (true)
     {
-        HMODULE dllHandle = LoadLibrary(strAbsolutePath.c_str());
-        if (dllHandle == NULL)
+        const std::vector<unsigned char> current = *getData();
+        if (first || current != last)
         {
-            // Handle error
-            printf("%s", "dll error");
-            return;
-        }
-
-        DLLFunction1 getData = (DLLFunction1)GetProcAddress(dllHandle, "getData");
-
-        if (getData == NULL)
-        {
-            // Handle error
-            printf("%s", "getData error");
-            FreeLibrary(dllHandle);
-        }
-
-        ChangesStruct *mystruct = getData();
-
-        if (_mystruct->data != mystruct->data)
-        {
-            _mystruct->data = mystruct->data;
-            std::vector<std::variant<double, uint32_t>> *data = new std::vector<std::variant<double, uint32_t>>();
-
-            data->push_back(ToDouble(_mystruct->data.begin(), _mystruct->data.begin() + 8));
-            data->push_back(ToDouble(_mystruct->data.begin() + 8, _mystruct->data.begin() + 16));
-            data->push_back(ToDouble(_mystruct->data.begin() + 16, _mystruct->data.begin() + 24));
-            data->push_back(ToDouble(_mystruct->data.begin() + 24, _mystruct->data.begin() + 32));
-            data->push_back(ToDouble(_mystruct->data.begin() + 32, _mystruct->data.begin() + 40));
-            data->push_back(ToUint32(_mystruct->data.begin() + 40, _mystruct->data.begin() + 44));
-            data->push_back(ToDouble(_mystruct->data.begin() + 44, _mystruct->data.begin() + 52));
-            data->push_back(ToDouble(_mystruct->data.begin() + 52, _mystruct->data.begin() + 60));
-
-            data->push_back(ToDouble(_mystruct->data.begin() + 60, _mystruct->data.begin() + 68));
-            data->push_back(ToDouble(_mystruct->data.begin() + 68, _mystruct->data.begin() + 76));
-            data->push_back(ToDouble(_mystruct->data.begin() + 76, _mystruct->data.begin() + 84));
-            data->push_back(ToDouble(_mystruct->data.begin() + 84, _mystruct->data.begin() + 92));
-            data->push_back(ToDouble(_mystruct->data.begin() + 92, _mystruct->data.begin() + 100));
-            data->push_back(ToUint32(_mystruct->data.begin() + 100, _mystruct->data.begin() + 104));
-            data->push_back(ToDouble(_mystruct->data.begin() + 104, _mystruct->data.begin() + 112));
-            data->push_back(ToDouble(_mystruct->data.begin() + 112, _mystruct->data.begin() + 120));
-            data->push_back(ToDouble(_mystruct->data.begin() + 120, _mystruct->data.begin() + 128));
-            work->data = data;
+            first = false;
+            last = current;
+            {
+                std::lock_guard<std::mutex> guard(work->lock);
+                work->data = current;
+            }
             uv_async_send(&work->async);
         }
-        else
-        {
-            delete mystruct;
-        }
-
-        FreeLibrary(dllHandle);
+        std::this_thread::sleep_for(READ_INTERVAL);
     }
-}
-
-void WorkAsyncComplete(uv_work_t *req, int status)
-{
-    Work *work = static_cast<Work *>(req->data);
-    uv_close(reinterpret_cast<uv_handle_t *>(&work->async), NULL);
-    delete work;
 }
 
 void trackChanges(const FunctionCallbackInfo<Value> &args)
 {
     Isolate *isolate = args.GetIsolate();
-
-    // Parse the arguments: callback function and loop condition.
     Local<Function> callback = Local<Function>::Cast(args[0]);
-    bool condition = args[1]->BooleanValue(isolate);
 
-    // Create a Work object to pass to the worker thread.
     Work *work = new Work();
-    work->request.data = work;
     work->callback.Reset(isolate, callback);
-    uv_async_init(uv_default_loop(), &work->async, AsyncCb);
+    uv_async_init(node::GetCurrentEventLoop(isolate), &work->async, AsyncCb);
     work->async.data = work;
-
-    // Start the worker thread and pass it the Work object.
-    uv_queue_work(uv_default_loop(), &work->request, WorkAsync, WorkAsyncComplete);
+    std::thread(ReadLoop, work).detach();
 }
 
 void Init(Local<Object> exports, Local<Object> module)

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <algorithm>
 
 DWORD GetProcId(const wchar_t *procName)
 {
@@ -63,94 +64,101 @@ uintptr_t FindDMAAddy(HANDLE hProc, uintptr_t ptr, std::vector<unsigned int> off
 	return addr;
 }
 
-class Packet
+// One value to read: its size and the pointer chain to it (static offset from the
+// rekordbox.exe base, then the offsets to follow). Offsets are for rekordbox 6.6.8.
+struct Chain
 {
-public:
 	unsigned int size;
-	uintptr_t addr;
-
-	Packet(unsigned int _size, uintptr_t _addr)
-	{
-		addr = _addr;
-		size = _size;
-	}
+	uintptr_t baseOffset;
+	std::vector<unsigned int> offsets;
 };
 
-// DLL internal state variables:
-static DWORD procId = GetProcId(L"rekordbox.exe");
-static uintptr_t base = GetModuleBaseAddress(procId, L"rekordbox.exe");
-static HANDLE hProcess = OpenProcess(PROCESS_VM_READ, NULL, procId);
-static std::vector<Packet> packets = {
-	// 0 D1 CHANNEL FADER
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x3FC5458, {})),
-	// 1 D1 CFX KNOB
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03F929E8, {0x28, 0x50, 0x128, 0x100, 0x0, 0xE0, 0xB0})),
-	// 2 D1 LOW FILTER KNOB
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03ED4EA8, {})),
-	// 3 D1 MID FILTER KNOB
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03ED4EA0, {})),
-	// 4 D1 HIGH FILTER KNOB
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03ED4E98, {})),
-	// 5 D1 SONG ID
-	Packet(sizeof(4), FindDMAAddy(hProcess, base + 0x03F929E8, {0x60, 0x88, 0x20, 0x2A0, 0x38})),
-	// 7 D1 CURRENT TIME
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03F964C8, {0x40, 0x110, 0x288, 0xA8, 0x40, 0x150, 0x138})),
-	// 8 D1 TEMPO
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03F929E8, {0x28, 0x10, 0x68, 0x3E0, 0xF8, 0x0, 0x120})),
+static const std::vector<Chain> chains = {
+		// DECK 1
+		{sizeof(float), 0x03F7BCD8, {0xF0, 0x408, 0x0, 0x238, 0x0, 0x410, 0x30, 0xC}}, // CHANNEL FADER
+		{sizeof(double), 0x03FCB738, {0x0, 0x1F8, 0x128, 0x108, 0x138}},              // TIME
+		{4, 0x03FBF5E0, {0x160, 0x130, 0x18, 0x18C}},                                  // TEMPO
+		{sizeof(unsigned char), 0x03FCB738, {0x0, 0x230, 0x188}},                      // IS PLAYING
+		{4, 0x03FACE70, {0x8, 0x98, 0x0, 0x120}},                                      // SONG ID
+		{sizeof(double), 0x03FBF5E0, {0xD0, 0x40, 0x20, 0x260}},                       // LOW KNOB
+		{sizeof(double), 0x03FBF5E0, {0xD0, 0x40, 0x20, 0x258}},                       // MID KNOB
+		{sizeof(double), 0x03FBF5E0, {0xD0, 0x40, 0x20, 0x250}},                       // HIGH KNOB
 
-	// 9 D2 CHANNEL FADER
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x3FC5460, {})),
-	// 10 D2 CFX KNOB
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03F929E8, {0x28, 0x50, 0x128, 0x40, 0x10, 0xE0, 0xB0})),
-	// 11 D2 LOW FILTER KNOB
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03ED4EC0, {})),
-	// 12 D2 MID FILTER KNOB
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03ED4EB8, {})),
-	// 13 D2 HIGH FILTER KNOB
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03ED4EB0, {})),
-	// 14 D2 SONG ID
-	Packet(sizeof(4), FindDMAAddy(hProcess, base + 0x03F929E8, {0x70, 0x10, 0x18, 0x200, 0x198, 0x8, 0x3B8})),
-	// 16 D2 CURRENT TIME
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03F929E8, {
-																		0x28,
-																		0x10,
-																		0x68,
-																		0x3E0,
-																		0xF8,
-																		0x8,
-																		0x138,
-																	})),
-	// 17 D2 TEMPO
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03F929E8, {0x28, 0x10, 0x68, 0x3E0, 0xF8, 0x8, 0x120})),
-
-	// 18 CROSSFADER
-	Packet(sizeof(double), FindDMAAddy(hProcess, base + 0x03FA3638, {
-																		0x18,
-																		0x18,
-																		0x18,
-																		0x8,
-																		0x38,
-																		0x20,
-																		0x178,
-																	})),
+		// DECK 2
+		{sizeof(float), 0x03FC0220, {0x8, 0x180, 0x28, 0x150, 0x8, 0x410, 0x30, 0x10}}, // CHANNEL FADER
+		{sizeof(double), 0x03FCB738, {0x8, 0x230, 0x138}},                               // TIME
+		{4, 0x03FC04F0, {0x0, 0x58, 0x8, 0x58, 0x24}},                                   // TEMPO
+		{sizeof(unsigned char), 0x03FCB738, {0x8, 0x218, 0x50, 0x108, 0x188}},           // IS PLAYING
+		{4, 0x03F626C8, {0x58, 0x50, 0xB0}},                                             // SONG ID
+		{sizeof(double), 0x03FBF5E0, {0xD8, 0x40, 0x20, 0x260}},                         // LOW KNOB
+		{sizeof(double), 0x03FBF5E0, {0xD8, 0x40, 0x20, 0x258}},                         // MID KNOB
+		{sizeof(double), 0x03FBF5E0, {0xD8, 0x40, 0x20, 0x250}},                         // HIGH KNOB
 };
-Packet *packet;
 
-Changes *getData()
+// How often the pointer chains are followed again (ms): rekordbox moves some of
+// its objects when tracks are loaded, which leaves resolved addresses stale.
+static const ULONGLONG RESOLVE_INTERVAL_MS = 250;
+// How often to look for the rekordbox process while it isn't running (ms).
+static const ULONGLONG ATTACH_RETRY_MS = 1000;
+
+static HANDLE hProcess = nullptr;
+static uintptr_t base = 0;
+static std::vector<uintptr_t> addresses;
+static ULONGLONG resolvedAt = 0;
+static ULONGLONG attachTriedAt = 0;
+// Returned to the caller; static so the pointer stays valid after getData returns.
+static std::vector<unsigned char> data;
+
+// Open rekordbox (again) if it isn't open: it may start after this DLL or restart.
+static bool attach()
 {
-	Changes *changes = new Changes();
-
-	for (size_t i = 0; i < packets.size(); i++)
+	if (hProcess)
 	{
-		packet = &packets[i];
+		DWORD code = 0;
+		if (GetExitCodeProcess(hProcess, &code) && code == STILL_ACTIVE)
+			return true;
+		CloseHandle(hProcess);
+		hProcess = nullptr;
+	}
+	const ULONGLONG now = GetTickCount64();
+	if (now - attachTriedAt < ATTACH_RETRY_MS)
+		return false;
+	attachTriedAt = now;
 
-		std::vector<unsigned char> readedData;
-		readedData.resize(packet->size);
+	const DWORD procId = GetProcId(L"rekordbox.exe");
+	if (!procId)
+		return false;
+	base = GetModuleBaseAddress(procId, L"rekordbox.exe");
+	hProcess = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, procId);
+	resolvedAt = 0;
+	return hProcess != nullptr;
+}
 
-		ReadProcessMemory(hProcess, (unsigned char *)packet->addr, readedData.data(), readedData.size(), nullptr);
-		changes->data.insert(changes->data.end(), readedData.begin(), readedData.end());
-		readedData.clear();
+/**
+ * Current deck values, concatenated in `chains` order. Empty while rekordbox is
+ * not running. A value that can't be read (e.g. no track loaded) reads as zeros.
+ */
+std::vector<unsigned char> *getData()
+{
+	data.clear();
+	if (!attach())
+		return &data;
+
+	const ULONGLONG now = GetTickCount64();
+	if (resolvedAt == 0 || now - resolvedAt >= RESOLVE_INTERVAL_MS)
+	{
+		addresses.clear();
+		for (const Chain &chain : chains)
+			addresses.push_back(FindDMAAddy(hProcess, base + chain.baseOffset, chain.offsets));
+		resolvedAt = now;
 	}
 
-	return changes;
+	for (size_t i = 0; i < chains.size(); i++)
+	{
+		const size_t at = data.size();
+		data.resize(at + chains[i].size, 0);
+		if (!ReadProcessMemory(hProcess, (LPCVOID)addresses[i], data.data() + at, chains[i].size, nullptr))
+			std::fill(data.begin() + at, data.end(), 0);
+	}
+	return &data;
 }

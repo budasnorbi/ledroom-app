@@ -1,45 +1,41 @@
 export enum ChangeIndexes {
   d1ChannelFader = 0,
-  d1CfxKnob = 1,
-  d1LowFilter = 2,
-  d1MidFilter = 3,
-  d1HighFilter = 4,
-  d1SongId = 5,
-  d1CurrentTime = 6,
-  d1Tempo = 7,
+  d1Time = 1,
+  d1Tempo = 2,
+  d1IsPlaying = 3,
+  d1SongId = 4,
+  d1LowKnob = 5,
+  d1MidKnob = 6,
+  d1HighKnob = 7,
 
   d2ChannelFader = 8,
-  d2CfxKnob = 9,
-  d2LowFilter = 10,
-  d2MidFilter = 11,
-  d2HighFilter = 12,
-  d2SongId = 13,
-  d2CurrentTime = 14,
-  d2Tempo = 15,
-
-  crossfader = 16,
+  d2Time = 9,
+  d2Tempo = 10,
+  d2IsPlaying = 11,
+  d2SongId = 12,
+  d2LowKnob = 13,
+  d2MidKnob = 14,
+  d2HighKnob = 15,
 }
 
 export type Changes = [
   d1ChannelFader: number,
-  d1CfxKnob: number,
-  d1LowFilter: number,
-  d1MidFilter: number,
-  d1HighFilter: number,
-  d1SongId: number,
-  d1CurrentTime: number,
+  d1Time: number,
   d1Tempo: number,
+  d1IsPlaying: number,
+  d1SongId: number,
+  d1LowKnob: number,
+  d1MidKnob: number,
+  d1HighKnob: number,
 
   d2ChannelFader: number,
-  d2CfxKnob: number,
-  d2LowFilter: number,
-  d2MidFilter: number,
-  d2HighFilter: number,
-  d2SongId: number,
-  d2CurrentTime: number,
+  d2Time: number,
   d2Tempo: number,
-
-  crossfader: number
+  d2IsPlaying: number,
+  d2SongId: number,
+  d2LowKnob: number,
+  d2MidKnob: number,
+  d2HighKnob: number
 ];
 
 export interface djmdContent {
@@ -125,5 +121,8 @@ export interface djmdContent {
 
 declare module "rekordbox-reader" {
   export function trackChanges(callback: (changes: Changes) => void): void;
-  export function getSongByID(songId: number | string): Promise<djmdContent>;
+  export function getSongByID(
+    songId: number | string,
+    masterDBPath?: string
+  ): Promise<djmdContent>;
 }
