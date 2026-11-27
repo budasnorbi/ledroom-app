@@ -165,12 +165,47 @@ Evidence (2026-11-27):
   `py tools/check_evidence.py HEAD~1..HEAD` -> `PASS 3f1211e ... (4 ok, 0 wrong)`.
 
 ### B2 Playhead position (seconds)  — LIVE
-- [ ] done
+- [x] done
 Candidates: double getters from B1. Live: load + play deck 1 (recipe of
 `.hermes/plans/2026-11-26_live-test-7-2-20.md` L2), read each candidate with
 `mem.py` twice 2 s apart: the right one grows by ~2.0 (in seconds, or 2*sampleRate
 in samples: then record the divisor and where the sample rate is). Pause: it stops.
 Pin as `kIfacePosition…` (field offset path from IPlayer) in `offsets.h`.
+- Evidence (2026-11-27; deck 1 = `hankós kattogós [N8rjlGnw9r4].m4a`, 32-beat loop on):
+- Deviation: B1 produced no scalar getters (101 forwarders), so the candidate
+  set was extended one hop deeper - every object pointer reachable from IPlayer
+  (`iface+0x100..0x1FF`) plus iface/core/src/state themselves. Position found
+  at `IPlayer + 0x168` -> `rbxfrm::DjSyncMasterBehavior`.
+- Differential scan (`work/b2_scan2.py`, walk graph -> `kGraphPlayersData` ->
+  sender -> `kSenderInner` as in `tools/gains.py`), interval 2.012 s:
+  `INT-SMP     iface+168    +0x130  4601955 -> 4692271  d=90316 (44895/s)`
+  `DOUBLE-SEC iface+168    +0x138  104.352721 -> 106.400703  d=2.0480 (1.02/s)`
+  `DOUBLE-SEC iface+168    +0x148  248.214286 -> 253.093079  d=4.8788 (2.43/s)` (beat pos, unused)
+  `DOUBLE-SEC iface+168    +0x150  248.000000 -> 253.000000  d=5.0000 (2.49/s)` (beat pos, unused)
+- Pause/resume: paused reads `paused: samples 4977178 secs 112.861179` twice
+  (frozen); after `tapped space`: `playing: samples 4997622 secs 113.324762`,
+  then loop wrap `4493883 / 101.902109`, then `4582318 / 103.907438` = +2.005 s
+  over 2 s.
+- Deck really played: `py tools/rms.py 3 "Speakers (Realtek(R) Audio)"` ->
+  `-29.3 dBFS` / `-15.7 dBFS` playing, `-99.3` paused (the Windows default
+  speaker is the HDMI monitor, so the device name must be given explicitly).
+- Owner: `obj 0x16c3d5d4030 vtbl rva 0x58b4810` ->
+  `(93014032, 0, '.?AVDjSyncMasterBehavior@rbxfrm@@')` via `rb.vt_owner`.
+- Static proof (`rb.dis`, vtable slot 4 = 0x2f4e770 is the per-tick update):
+  `0x2ef05b4: mov rcx, qword ptr [rcx + 0x168]` (IPlayer slot 37 forwarder into the behavior)
+  `0x2f4ec5c: mov qword ptr [rdi + 0x130], rax` (int64 sample position)
+  `0x2f4ec7c: vdivsd xmm1, xmm1, xmm0` (divisor = sample rate at `[rdi+0x70]+0x1f0`)
+  `0x2f4ec80: vmovsd qword ptr [rdi + 0x138], xmm1` (seconds = samples / rate)
+- Pinned in `src/offsets.h` as `kIfacePositionObj=0x168`, `kPositionSamples=0x130`,
+  `kPositionSeconds=0x138` (one value per commit: e63c7c5, e51de59, 978ed88).
+  `src\build.bat` clean; `py tools/check_offsets.py` -> `checks failed: 0`;
+  `py tools/check_evidence.py HEAD~3..HEAD` -> `PASS` (4 ok, 0 wrong).
+- Test-side findings for later LIVE tasks: VK injection (`tools/ui.py key`,
+  `rbkeys press`) is ignored by this rekordbox - real scan codes work
+  (`work/live/press.py space|ctrl1`); `ui.py focus` and `rbkeys do` (without
+  `--here`) call SW_RESTORE and un-maximize the main window
+  (`work/live/frontmax.py` keeps it maximized); `mem.d()` is a DWORD - doubles
+  need `struct.unpack('<d', read(a,8))`.
 
 ### B3 Playing flag  — LIVE
 - [ ] done
