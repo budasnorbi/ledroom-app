@@ -175,7 +175,7 @@ sigport and still need their own evidence. Check the JUCE version string
   (`g_gainTable` is null until hooks install; `FormatValue` falls back).
 - Ini inventory: `[Parts]` stem→PART ids, `[Window] X/Y/ShowPanel`,
   `[Midi] Device, Deck<N>.VOCAL/INST/BASS/DRUMS/Jog, JogSensitivity,
-  JogEncoding, ModifierTap, PadLeds, LogOut`, `[Import] WatchFolder1..9, Playlist,
+  JogEncoding, ModifierTap, PadLeds, LogOut, LogIn, Replay` (Replay=1: `MidiReplayThread` serves `\.pipeStemMixerMidi`, lines of hex MIDI forwarded straight to rekordbox under `g_midiFwdMx`; `tools/memrec.py session --replay`), `[Import] WatchFolder1..9, Playlist,
   IntervalSeconds, LastImport` (last one written at runtime, FILETIME decimal).
   Live settings (`DjLayout`, `Enable4Stems`, `StemWaveformDisplay`) are read
   from rekordbox's own settings store, not the ini.

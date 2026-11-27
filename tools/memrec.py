@@ -7,6 +7,8 @@
 #   py tools/memrec.py session --dry-run  every step without prompts, short holds (timing only)
 #   py tools/memrec.py selftest           finds two fake controls in a child Python process
 #   py tools/memrec.py session --only deck1.track   redo some controls (new folder)
+#   py tools/memrec.py session --replay   no user: StemMixer plays every FLX4 control ([Midi] Replay=1)
+#   py tools/memrec.py session --replay --list      show the steps and their MIDI messages
 #   options: --out work/rec/<name>   --pid N (default: rekordbox.exe)
 #
 # Snapshots: a "dump" writes all committed private read/write memory to full.bin;
@@ -174,6 +176,146 @@ def session_script():
                                              ('TRACK A', None, 'quick', 'load Track A (marianela) back onto deck 1')],
               gate='enter', quiet_exempt=True)]
     return s
+
+
+# ---------------------------------------------------------------- replay script (no user: MIDI through StemMixer)
+#
+# Built from rekordbox's own MidiMappings/DDJ-FLX4.midi.csv: every 14-bit knob /
+# fader / slider (MSB on CC n, LSB on CC n+0x20, Pioneer order MSB then LSB),
+# toggle buttons (pressed 4 times: back to where they started), momentary buttons
+# (held / released) and up/down steppers (up, down, up, down). Left out on
+# purpose, because they change the library or the loaded track or make sound:
+# performance pads (hot cues are created/deleted by pressing them), memory cue
+# Memory/Delete, Cue, loops, Load, Browse, jog rotation, TAP, tempo range,
+# master mono/limiter settings.
+
+HIRES = {  # csv function -> (our control name, per-deck?)
+    'ChannelFader': ('fader', True), 'Gain': ('trim', True), 'EQHigh': ('hi', True), 'EQMid': ('mid', True),
+    'EQLow': ('low', True), 'TempoSlider': ('tempo', True), 'CrossFader': ('crossfader', False),
+    'CFXParameterCH1': ('deck1.cfx', False), 'CFXParameterCH2': ('deck2.cfx', False),
+    'HeadphonesMix': ('headphones.mix', False), 'HeadphonesVolume': ('headphones.volume', False),
+    'MasterLevel': ('master.level', False), 'FX1-1': ('fx1.level', False), 'FX2-1': ('fx2.level', False)}
+TOGGLES = {'Sync': ('sync', True), 'Sync+LongPress': ('master', True), 'HeadphoneCue': ('headphonecue', True),
+           'SmartCFX': ('smartcfx', False), 'SmartFader': ('smartfader', False), 'MasterCue': ('mastercue', False),
+           'FX1-1On': ('fx1.on', False), 'FX2-1On': ('fx2.on', False)}
+MOMENTARY = {'Shift': ('shift', True), 'JogTouch': ('jogtouch', True)}
+STEPPERS = {('FX1-1Select.Up', 'FX1-1Select.Down'): 'fx1.select', ('FX2-1Select.Up', 'FX2-1Select.Down'): 'fx2.select',
+            ('FX1-1BeatUp', 'FX1-1BeatDown'): 'fx1.beat', ('FX2-1BeatUp', 'FX2-1BeatDown'): 'fx2.beat'}
+PAD_MODES = ['PadFx1', 'HotCueMode', 'BeatJumpMode', 'SamplerMode', 'PadFx1']  # ends in PAD FX1 (StemMixer's pads)
+
+
+def flx4_csv():
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from dotenv_lite import env
+    p = os.path.join(env('REKORDBOX_DIR', ''), 'MidiMappings', 'DDJ-FLX4.midi.csv')
+    if not os.path.exists(p):
+        sys.exit('mapping not found: %s (REKORDBOX_DIR in .env)' % p)
+    return p
+
+
+def csv_inputs(path):
+    """function -> list of (status, data1) per deck (index 0 = deck 1, or the global one)."""
+    out = {}
+    for line in open(path, encoding='utf-8', errors='replace'):
+        f = line.rstrip('\n').split(',')
+        if len(f) < 6 or f[0].startswith(('@', '#')) or not f[1] or len(f[3]) != 4:
+            continue
+        st, d1 = int(f[3][:2], 16), int(f[3][2:], 16)
+        decks = [x for x in f[4:6] if x != '']
+        out[f[1]] = [(st + int(x), d1) for x in decks] if decks else [(st, d1)]
+    return out
+
+
+def m(*b):
+    return ' '.join('%02X' % x for x in b)
+
+
+def hires_msgs(st, cc, v):
+    v = max(0, min(0x3fff, int(round(v * 0x3fff)) if v != 0.5 else 0x2000))
+    return [m(st, cc, v >> 7), m(st, cc + 0x20, v & 0x7f)]
+
+
+def press(st, n):
+    return [m(st, n, 0x7f), m(st, n, 0)]
+
+
+def replay_script(csv):
+    io = csv_inputs(csv)
+    s = [ctl('noise', 'noise', [('IDLE', None, 'dump', 'hands off'), ('IDLE', None, 'compare', 'hands off'),
+                                ('IDLE', None, 'compare', 'hands off')])]
+    seq = [('MAX', 1.0, 'dump'), ('MIN', 0.0, 'compare'), ('MID', 0.5, 'quick'),
+           ('MAX', 1.0, 'quick'), ('MIN', 0.0, 'quick'), ('MID', 0.5, 'quick')]
+    for fn, (name, per_deck) in HIRES.items():
+        for di, (st, cc) in enumerate(io.get(fn, [])):
+            nm = 'deck%d.%s' % (di + 1, name) if per_deck else name
+            end = 1.0 if name in ('fader',) else 0.5          # faders end up, everything else centred
+            holds = [(l, p, op, '') for l, p, op in seq]
+            holds[-1] = ('MAX' if end == 1.0 else 'MID', end, 'quick', '')
+            c = ctl(nm, 'continuous', holds)
+            for h in c['holds']:
+                h['midi'] = hires_msgs(st, cc, h['pos'])
+            s.append(c)
+    two = [('A', None, 'dump'), ('B', None, 'compare'), ('A', None, 'quick'), ('B', None, 'quick'), ('A', None, 'quick')]
+    for fn, (name, per_deck) in TOGGLES.items():
+        for di, (st, n) in enumerate(io.get(fn, [])):
+            c = ctl('deck%d.%s' % (di + 1, name) if per_deck else name, 'categorical',
+                    [(l, p, op, '') for l, p, op in two], quiet_exempt=True)
+            for hi, h in enumerate(c['holds']):
+                h['midi'] = press(st, n) if hi else []
+            s.append(c)
+    play = io['PlayPause'][0]  # deck 1 only: playhead / playing flag cross-check
+    c = ctl('deck1.play', 'binary', [('PAUSED', 0.0, 'dump', ''), ('PLAYING', 1.0, 'compare', ''), ('PAUSED', 0.0, 'quick', ''),
+                                     ('PLAYING', 1.0, 'quick', ''), ('PAUSED', 0.0, 'quick', '')], quiet_exempt=True)
+    for hi, h in enumerate(c['holds']):
+        h['midi'] = press(*play) if hi else []
+    s.append(c)
+    for fn, (name, per_deck) in MOMENTARY.items():
+        for di, (st, n) in enumerate(io.get(fn, [])):
+            c = ctl('deck%d.%s' % (di + 1, name) if per_deck else name, 'binary',
+                    [('UP', 0.0, 'dump', ''), ('DOWN', 1.0, 'compare', ''), ('UP', 0.0, 'quick', ''),
+                     ('DOWN', 1.0, 'quick', ''), ('UP', 0.0, 'quick', '')], quiet_exempt=True)
+            for hi, h in enumerate(c['holds']):
+                h['midi'] = [] if hi == 0 else [m(st, n, 0x7f if h['label'] == 'DOWN' else 0)]
+            s.append(c)
+    for (up, down), name in STEPPERS.items():
+        if up not in io or down not in io:
+            continue
+        u, d = io[up][0], io[down][0]
+        c = ctl(name, 'categorical', [(l, p, op, '') for l, p, op in two], quiet_exempt=True)
+        for hi, h in enumerate(c['holds']):
+            h['midi'] = [] if hi == 0 else press(*(u if h['label'] == 'B' else d))
+        s.append(c)
+    for di in range(2):
+        modes = [io[x][di] for x in PAD_MODES if x in io and len(io[x]) > di]
+        if len(modes) != len(PAD_MODES):
+            continue
+        c = ctl('deck%d.padmode' % (di + 1), 'categorical',
+                [(PAD_MODES[i], None, 'dump' if i == 0 else 'compare' if i == 1 else 'quick', '') for i in range(len(modes))],
+                quiet_exempt=True)
+        for hi, h in enumerate(c['holds']):
+            h['midi'] = press(*modes[hi])
+        s.append(c)
+    return s
+
+
+class PipeMover:
+    """Sends each hold's MIDI through StemMixer's replay pipe ([Midi] Replay=1)."""
+    def __init__(self):
+        try:
+            self.f = open(r'\\.\pipe\StemMixerMidi', 'w', buffering=1)
+        except OSError as e:
+            sys.exit('cannot open \\\\.\\pipe\\StemMixerMidi (%s): is [Midi] Replay=1 set in the installed '
+                     'StemMixer.ini and rekordbox restarted?' % e)
+
+    def __call__(self, c, hi, h):
+        for msg in h.get('midi', []):
+            self.f.write(msg + '\n')
+            time.sleep(0.03)  # a hand never sends faster; rekordbox handles each message
+        print('   %s -> %s  %s' % (c['name'], h['label'], ' | '.join(h.get('midi', [])) or '(no MIDI)'), flush=True)
+        return 'ok'
+
+    def close(self):
+        self.f.close()
 
 
 # ---------------------------------------------------------------- roots (pointer chains, rekordbox only)
@@ -460,16 +602,31 @@ def interactive_mover(c, hi, h):
 def session(args):
     pid = args.pid or rekordbox_pid()
     proc = Proc(pid)
-    out = args.out or os.path.join('work', 'rec', time.strftime('%Y%m%d-%H%M%S') + ('-dry' if args.dry_run else ''))
-    script = session_script()
+    out = args.out or os.path.join('work', 'rec', time.strftime('%Y%m%d-%H%M%S') +
+                                   ('-dry' if args.dry_run else '-replay' if args.replay else ''))
+    script = replay_script(flx4_csv()) if args.replay else session_script()
+    if args.list:
+        for c in script:
+            print('%-20s %-11s %s' % (c['name'], c['kind'], ' '.join(h['label'] for h in c['holds'])))
+            for h in c['holds']:
+                if h.get('midi'):
+                    print('    %-8s %s' % (h['label'], ' | '.join(h['midi'])))
+        print('%d controls, %d holds' % (len(script), sum(len(c['holds']) for c in script)))
+        return 0
     if args.only:  # redo some controls into a new folder; the noise step always runs first
         names = set(args.only.split(','))
         unknown = names - {c['name'] for c in script}
         if unknown:
             sys.exit('unknown control(s): %s' % ', '.join(sorted(unknown)))
         script = [c for c in script if c['kind'] == 'noise' or c['name'] in names]
+    mover = None
     if args.dry_run:
         rec = Recorder(proc, out, script, lambda c, hi, h: 'ok', hold_s=0.3, settle_s=0.1)
+    elif args.replay:
+        print('Replay recording to %s: StemMixer plays every control through the pipe; do not touch the '
+              'controller or rekordbox until it says done (~20 min). Both decks stopped, master volume low.' % out)
+        mover = PipeMover()
+        rec = Recorder(proc, out, script, mover, hold_s=1.5, settle_s=0.7)
     else:
         print(__doc__ if False else 'Recording to %s. Move only the named control, on the beep; hold it until the next one.' % out)
         print('Before starting: Track A on deck 1, Track B on deck 2, both stopped, master volume low.')
@@ -477,6 +634,8 @@ def session(args):
         rec = Recorder(proc, out, script, interactive_mover)
     t0 = time.time()
     rec.run(script)
+    if mover:
+        mover.close()
     rec.say('== roots')
     roots = root_map(proc)
     json.dump(roots, open(os.path.join(out, 'roots.json'), 'w'))
@@ -551,6 +710,8 @@ if __name__ == '__main__':
     ap.add_argument('--out')
     ap.add_argument('--pid', type=int)
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--replay', action='store_true', help='no user: play every FLX4 control via StemMixer ([Midi] Replay=1)')
+    ap.add_argument('--list', action='store_true', help='print the session steps (and MIDI) and exit')
     ap.add_argument('--only', help='comma-separated controls to record again (new folder), e.g. deck1.track')
     a = ap.parse_args()
     sys.exit(selftest(a) if a.cmd == 'selftest' else session(a))

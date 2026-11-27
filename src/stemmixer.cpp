@@ -1794,6 +1794,16 @@ std::atomic<bool> g_ledResend{false};  // output (re)opened: send every pad LED 
 std::mutex g_ledMx;
 std::atomic<HMIDIOUT> g_midiOut{nullptr};  // rekordbox's output handle to the configured controller
 bool g_logMidiOut = false;                // [Midi] LogOut=1: log rekordbox's note messages to it
+bool g_logMidiIn = false;                 // [Midi] LogIn=1: log every message the controller sends
+bool g_midiReplay = false;                // [Midi] Replay=1: \\.\pipe\StemMixerMidi feeds rekordbox
+// The controller's input port and rekordbox's callback for it, for the replay pipe.
+// Calls into rekordbox's MIDI callback are serialized with g_midiFwdMx: JUCE's
+// winmm input collector keeps unlocked per-port state (message concatenator).
+std::atomic<MidiCtx*> g_replayCtx{nullptr};
+std::atomic<HMIDIIN> g_replayPort{nullptr};
+std::atomic<DWORD> g_lastMidiStamp{0};    // last real timestamp (ms since midiInStart) ...
+std::atomic<ULONGLONG> g_lastMidiTick{0}; // ... and when it arrived, to stamp replayed messages
+std::mutex g_midiFwdMx;
 bool g_padLeds = true;                    // [Midi] PadLeds=0: no pad LED feedback
 int g_ledSent[kDecks][kStems];            // pad LED value last sent, -1 = unknown (UI thread only)
 
@@ -1868,6 +1878,8 @@ void LoadMidiIni() {
   g_jogEncoding = GetPrivateProfileIntW(L"Midi", L"JogEncoding", 64, g_iniPath);
   g_modifierTap = std::clamp(int(GetPrivateProfileIntW(L"Midi", L"ModifierTap", 2, g_iniPath)), 0, 2);
   g_logMidiOut = GetPrivateProfileIntW(L"Midi", L"LogOut", 0, g_iniPath) != 0;
+  g_logMidiIn = GetPrivateProfileIntW(L"Midi", L"LogIn", 0, g_iniPath) != 0;
+  g_midiReplay = GetPrivateProfileIntW(L"Midi", L"Replay", 0, g_iniPath) != 0;
   g_padLeds = GetPrivateProfileIntW(L"Midi", L"PadLeds", 1, g_iniPath) != 0;
   for (auto& row : g_ledSent)
     for (int& v : row) v = -1;
@@ -2015,8 +2027,64 @@ out:
 
 void CALLBACK MidiInProcHook(HMIDIIN h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2) {
   auto ctx = reinterpret_cast<MidiCtx*>(inst);
+  if (msg == MIM_DATA) {
+    g_lastMidiStamp = DWORD(p2), g_lastMidiTick = GetTickCount64();
+    if (g_logMidiIn) Log("MIDI in: %02X %02X %02X", unsigned(p1 & 0xff), unsigned((p1 >> 8) & 0xff), unsigned((p1 >> 16) & 0xff));
+  }
+  std::lock_guard<std::mutex> lk(g_midiFwdMx);  // HandleMidi's own Forward calls run inside this too
   if (msg == MIM_DATA && HandleMidi(ctx, h, DWORD(p1), p2)) return;
   reinterpret_cast<MIDICALLBACK*>(ctx->callback)(reinterpret_cast<HDRVR>(h), msg, ctx->instance, p1, p2);
+}
+
+// ---- MIDI replay: [Midi] Replay=1 lets a local process (tools/memrec.py --replay)
+// play controller messages into rekordbox as if the controller had sent them. They
+// go straight to rekordbox's callback, past HandleMidi (plain controller input,
+// no stem modifiers). One message per line, hex bytes: "B0 13 7F". The pipe is
+// local only (PIPE_REJECT_REMOTE_CLIENTS) and writable only by the same user
+// (default pipe DACL). Nothing is replayed until rekordbox has opened the controller.
+DWORD WINAPI MidiReplayThread(void*) {
+  Log("MIDI replay: pipe \\\\.\\pipe\\StemMixerMidi ready");
+  for (;;) {
+    HANDLE pipe = CreateNamedPipeW(L"\\\\.\\pipe\\StemMixerMidi", PIPE_ACCESS_INBOUND,
+                                   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0,
+                                   4096, 0, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE) {
+      Log("MIDI replay: CreateNamedPipe failed (%lu), replay disabled", GetLastError());
+      return 0;
+    }
+    if (ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED) {
+      std::string line;
+      char buf[512];
+      DWORD got = 0, sent = 0, dropped = 0;
+      while (ReadFile(pipe, buf, sizeof(buf), &got, nullptr) && got) {
+        for (DWORD i = 0; i < got; ++i) {
+          if (buf[i] != '\n') {
+            if (line.size() < 64) line += buf[i];
+            continue;
+          }
+          unsigned b[3] = {};
+          int n = sscanf_s(line.c_str(), "%x %x %x", &b[0], &b[1], &b[2]);
+          line.clear();
+          MidiCtx* ctx = g_replayCtx;
+          HMIDIIN port = g_replayPort;
+          if (n < 2 || b[0] < 0x80 || b[0] > 0xef || b[1] > 0x7f || b[2] > 0x7f || !ctx || !port) {
+            ++dropped;
+            continue;
+          }
+          DWORD msg = b[0] | (b[1] << 8) | (b[2] << 16);
+          DWORD stamp = g_lastMidiStamp + DWORD(GetTickCount64() - g_lastMidiTick);
+          if (g_logMidiIn) Log("MIDI replay: %02X %02X %02X", b[0], b[1], b[2]);
+          std::lock_guard<std::mutex> lk(g_midiFwdMx);
+          Forward(ctx, port, msg, stamp);
+          ++sent;
+        }
+      }
+      Log("MIDI replay: client done, %lu message(s) sent, %lu dropped%s", sent, dropped,
+          g_replayCtx ? "" : " (controller input not open)");
+    }
+    DisconnectNamedPipe(pipe);
+    CloseHandle(pipe);
+  }
 }
 
 MMRESULT WINAPI HookMidiInOpen(LPHMIDIIN ph, UINT dev, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
@@ -2030,6 +2098,7 @@ MMRESULT WINAPI HookMidiInOpen(LPHMIDIIN ph, UINT dev, DWORD_PTR cb, DWORD_PTR i
   }
   auto ctx = new MidiCtx{cb, inst};  // lives as long as the process; ports are reopened rarely
   MMRESULT r = g_origMidiInOpen(ph, dev, reinterpret_cast<DWORD_PTR>(&MidiInProcHook), reinterpret_cast<DWORD_PTR>(ctx), flags);
+  if (r == MMSYSERR_NOERROR && ph) g_replayCtx = ctx, g_replayPort = *ph;
   Log("MIDI input opened: #%u '%ls' -> %u (pad + jog control active)", dev, caps.szPname, r);
   return r;
 }
@@ -2304,6 +2373,7 @@ DWORD WINAPI UiThread(void*) {
   Log("rekordbox main window %p", owner);
   InstallWaveRefresh();
   StartWatchFolders();
+  if (g_midiReplay) CloseHandle(CreateThread(nullptr, 0, MidiReplayThread, nullptr, 0, nullptr));
 
   INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_BAR_CLASSES};
   InitCommonControlsEx(&icc);
