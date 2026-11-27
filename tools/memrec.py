@@ -6,6 +6,7 @@
 #   py tools/memrec.py session            the guided session with the user (rekordbox running)
 #   py tools/memrec.py session --dry-run  every step without prompts, short holds (timing only)
 #   py tools/memrec.py selftest           finds two fake controls in a child Python process
+#   py tools/memrec.py session --only deck1.track   redo some controls (new folder)
 #   options: --out work/rec/<name>   --pid N (default: rekordbox.exe)
 #
 # Snapshots: a "dump" writes all committed private read/write memory to full.bin;
@@ -461,6 +462,12 @@ def session(args):
     proc = Proc(pid)
     out = args.out or os.path.join('work', 'rec', time.strftime('%Y%m%d-%H%M%S') + ('-dry' if args.dry_run else ''))
     script = session_script()
+    if args.only:  # redo some controls into a new folder; the noise step always runs first
+        names = set(args.only.split(','))
+        unknown = names - {c['name'] for c in script}
+        if unknown:
+            sys.exit('unknown control(s): %s' % ', '.join(sorted(unknown)))
+        script = [c for c in script if c['kind'] == 'noise' or c['name'] in names]
     if args.dry_run:
         rec = Recorder(proc, out, script, lambda c, hi, h: 'ok', hold_s=0.3, settle_s=0.1)
     else:
@@ -544,5 +551,6 @@ if __name__ == '__main__':
     ap.add_argument('--out')
     ap.add_argument('--pid', type=int)
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--only', help='comma-separated controls to record again (new folder), e.g. deck1.track')
     a = ap.parse_args()
     sys.exit(selftest(a) if a.cmd == 'selftest' else session(a))

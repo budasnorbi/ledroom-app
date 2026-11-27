@@ -14,6 +14,7 @@
 # first for on/off controls), then reachable from a root object, then address.
 import argparse, json, os, sys
 import numpy as np
+np.seterr(all="ignore")  # garbage bit patterns decode to NaN/inf; the filters drop them
 
 LANES = [('f32', 0), ('f32', 4), ('f64', 0), ('i32', 0), ('i32', 4)] + [('u8', k) for k in range(8)]
 
