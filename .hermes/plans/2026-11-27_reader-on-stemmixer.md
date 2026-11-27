@@ -11,6 +11,28 @@ Every new value gets evidence quoted in the commit as
 can check it. A value you cannot prove: write `UNKNOWN` + what you tried under the
 task, commit the plan, go on. Never guess an offset.
 
+## Test tracks (use these in every LIVE task)
+
+Both are in the collection (read from master.db with pyrekordbox, `py` has it):
+
+| | Track A (main) | Track B (for "load another track") |
+|---|---|---|
+| File | `D:\Songs\songs\Warmup\Marianela (Que Pasa) (Intro Clean)-5A-124.mp3` | `D:\Songs\songs\Warmup\Afrojack, Lucas & Steve - Control (Extended Mix).flac` |
+| djmdContent.ID | 242355937 | 122197998 |
+| Title in rekordbox | `Marianela (Que Pasa) [Intro Main]` | `Control (Extended Mix)` |
+| BPM (DB value / 100) | 124.00 | 130.00 |
+| Search box text | `marianela` | `control extended` |
+
+- Load = search box text, then drag the row onto the deck (L2 recipe of
+  `.hermes/plans/2026-11-26_live-test-7-2-20.md`). Track A on deck 1, track B on
+  deck 2 unless a task says otherwise.
+- Expected values: B4 BPM at 0 % pitch = 124.00 / 130.00; B5 path text = the
+  file above; C3/C4 contentId = the ID above.
+- master.db stores `FolderPath` with forward slashes
+  (`D:/Songs/songs/Warmup/...`): C3's lookup must match that form, so convert
+  backslashes from the in-memory path if it has them.
+- Do not edit, re-analyse or delete these tracks; do not change their cues.
+
 ## Live process: READ ONLY (hard rule, added after B5 run 1)
 
 rekordbox may be the user's live DJ set. Toward the running rekordbox you may only
