@@ -481,6 +481,10 @@ static clue with what you tried, keep the two-load live evidence, tick the task.
 
 ### B6 Mixer: channel fader, trim, EQ hi/mid/lo, CFX, crossfader  — LIVE
 - [ ] done
+**Do this through `.hermes/plans/2026-11-27_memory-recording.md`** (one guided
+recording session by the user, then offline analysis, task R2 there). If R2 is
+not ticked yet, write WAITING-FOR-RECORDING under this task and go on with C1;
+tick B6 when R2 and R4 there are done. The routes below are the fallback only.
 Two routes, take the first that gives evidence:
 (a) the JUCE tree: `tools/jtree.py` finds the mixer knobs/faders by name
 (`MixerControlComp<N>` children, see `FindMixerSlots` in `src/stemmixer.cpp`); the
