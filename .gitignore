@@ -8,3 +8,33 @@ build/
 work/
 *.pkl
 __pycache__/
+
+# node packages (node/, ext-parser/) and their local links
+node_modules/
+yalc.lock
+node/build/
+node/.yalc/
+ext-parser/parses/
+
+# legacy 6.6.x reader: build output only, the sources are kept for reference
+legacy/6.6/reader-dll/x64/
+legacy/6.6/reader-dll/reader/x64/
+legacy/6.6/reader-dll/.vs/
+legacy/6.6/reader-dylib/DerivedData/
+legacy/6.6/reader-dylib/reader-dylib.xcodeproj/
+legacy/6.6/node-addon-mac/build/
+legacy/6.6/node-addon-mac/.yalc/
+
+# hot cue tools (hotcues/): local AI environment and analysis cache
+hotcues/.venv-ai/
+hotcues/.venv-sf/
+hotcues/ai-cache/
+hotcues/models/
+hotcues/predictions/
+hotcues/genres/
+hotcues/third_party/
+
+# local library data and generated outputs, not source
+backups/
+
+.DS_STORE
