@@ -155,7 +155,8 @@ sigport and still need their own evidence. Check the JUCE version string
   resets a deck to unity; track *changes* without mute traffic are caught by
   comparing the per-deck audio-source pointer (`PollTrackChanges`).
 - MIDI: a learned modifier's press is withheld until release; a tap with no jog
-  movement kills/unkills the stem (`ModifierTap=2`, default) or is replayed to
+  movement flips the stem IN / OUT (`ModifierTap=2`, default; `g_out`, kept up to
+  date by `TrackInOut` on every level change, also drives the pad LEDs) or is replayed to
   rekordbox (`ModifierTap=1`) so its own mapping still fires; jog messages are
   swallowed only while the modifier is held. Learn mode swallows everything and
   ends after 1500 ms of jog silence (polled by the panel timer — the panel

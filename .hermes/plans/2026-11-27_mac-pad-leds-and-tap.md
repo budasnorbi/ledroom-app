@@ -1,3 +1,7 @@
+> **Done / superseded (2026-11-27).** The Mac build has pad LEDs and a new tap rule
+> (IN / OUT, see README), and the Mac behaviour is now the reference: Windows was
+> changed to match it in branch `7.2.20`. The tasks below are kept for history.
+
 # macOS: bring over what branch 7.2.20-windows added (pad LEDs, pad tap rule)
 
 For a session on the Mac (`mac/stemmixer.mm`, rekordbox 7.2.19 on Apple Silicon,

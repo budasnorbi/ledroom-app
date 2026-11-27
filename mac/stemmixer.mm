@@ -774,7 +774,7 @@ bool PatchImport(const char* symbol, void* hook, void** orig) {
   return patched > 0;
 }
 
-// ---- pad LEDs: a stem modifier pad is lit while its stem is at 0 dB or above
+// ---- pad LEDs: a stem modifier pad is lit while its stem is IN (see g_out)
 //
 // DDJ-FLX4 pad lights are on/off only: rekordbox itself sends just 7F (lit) and
 // 00 (off) on the pad's own note (DDJ-FLX4.midi.csv: PAD FX1 pad 1 in and out =

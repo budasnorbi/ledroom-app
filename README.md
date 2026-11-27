@@ -19,17 +19,17 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   VOCAL / INST / DRUMS, plus BASS when 4-stem mode is on
   (Preferences > Extensions > STEMS).
   - Drag a knob up or down to change the level: fully left is silence, 12 o'clock is 0 dB, fully right is +6 dB.
-  - Double-click resets a knob to 0 dB, right-click kills/unkills the stem (unkill restores the previous level), the mouse wheel fine-tunes.
+  - Double-click resets a knob to 0 dB, right-click kills the stem or brings a killed one back to 0 dB, the mouse wheel fine-tunes.
 - The decks give up 40 px each to make room; the mixer itself is unchanged.
 - MIDI (controller): hold a modifier button and turn that deck's jog wheel to
   change a stem's level. The defaults are for the DDJ-FLX4: PAD FX1 mode,
-  pads 1-4 = VOCAL / INST / DRUMS / BASS. The modifier pads light up while their
-  stem is at 0 dB or above and go dark when it is turned down or killed (`PadLeds=0`
-  turns that off; the DDJ-FLX4 pads are on/off only, no brightness steps). A short
-  tap with no jog movement follows the light: a lit pad kills the stem, a dark pad
-  brings it back to 0 dB (`ModifierTap=1` gives the tap to rekordbox instead, e.g.
-  for its own pad FX). A right-click on a knob still kills/unkills it, back to its previous level.
-  (The macOS build uses the IN / OUT tap rule instead, see the macOS section.)
+  pads 1-4 = VOCAL / INST / DRUMS / BASS. Each stem is IN (pad lit) or OUT (pad
+  dark), and a short tap with no jog movement flips it: IN -> killed, OUT -> 0 dB.
+  Turning a stem with pad + jog keeps its state until it reaches silence (OUT) or
+  0 dB (IN), so a tap finishes the fade you started: fading out halfway -> tap
+  kills, fading in halfway -> tap brings it to 0 dB. `ModifierTap=1` gives the tap
+  to rekordbox instead (e.g. its own pad FX); `PadLeds=0` turns the lights off (the
+  DDJ-FLX4 pads are on/off only, no brightness steps).
   To use other buttons, open the panel
   (Ctrl+Alt+S), press MIDI LEARN under the deck, press the four buttons in the
   order shown, then turn the jog. The `[Midi]` section of `StemMixer.ini`
@@ -83,13 +83,8 @@ on macOS (built against 7.2.20, Apple Silicon; 7.2.19 also worked).
   Loading a track resets the deck to 0 dB. The faders only take effect once
   rekordbox has the track's stems (download/separate them first).
 - MIDI works as on Windows (hold a pad + turn the jog = stem level, MIDI LEARN
-  in the panel, `[Midi]` in the ini). With `ModifierTap=2` (the default in
-  StemMixer.ini) a short tap does not reach rekordbox. Each stem is IN (pad lit)
-  or OUT (pad dark), and a tap flips it: IN -> killed, OUT -> 0 dB. Turning a
-  stem with pad + jog keeps its state until it reaches silence (OUT) or 0 dB (IN),
-  so a tap finishes the fade you started: fading out halfway -> tap kills, fading
-  in halfway -> tap brings it to 0 dB. A stem name in the panel and the knob's
-  right-click still kill / unkill.
+  in the panel, `[Midi]` in the ini), including the IN / OUT pad tap rule. A stem
+  name in the panel and the knob's right-click kill a stem or bring it back to 0 dB.
 - Pad LEDs (DDJ-FLX4; on/off only): a learned modifier pad is lit while its stem
   is IN and dark while OUT (BASS stays dark in 3-stem mode).
   StemMixer redirects rekordbox's `MIDISend` / `MIDISendEventList` imports,

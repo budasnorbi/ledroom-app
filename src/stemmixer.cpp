@@ -79,7 +79,17 @@ wchar_t g_iniPath[MAX_PATH];
 std::mutex g_mx;
 std::vector<void*> g_graphs;              // audio graphs that own deck players
 int g_value[kDecks][kStems];              // slider positions 0..255
-int g_killRestore[kDecks][kStems];        // level to restore when a killed stem is unkilled (0 = 0 dB)
+// Each stem is IN (pad lit) or OUT (pad dark); a pad tap flips it. Levels in between keep the
+// state, so a tap finishes a jog fade: turning an IN stem down -> tap kills, turning an OUT
+// stem up -> tap brings it to 0 dB. Zero-initialised = every stem IN. Same rule as macOS.
+std::atomic<bool> g_out[kDecks][kStems];
+
+// Silence makes a stem OUT, 0 dB or above makes it IN. Called on every level change.
+void TrackInOut(int deck, int stem) {
+  int v = g_value[deck][stem];
+  if (v == 0) g_out[deck][stem] = true;
+  else if (v >= rb::kIsoUnity) g_out[deck][stem] = false;
+}
 void* g_lastSource[64];                   // (graph, deck) -> last seen audio source, for track change detection
 
 HWND g_wnd = nullptr;
@@ -239,6 +249,7 @@ int DeckOfIface(void* iface) {
 }
 
 void ApplyStem(int deck, int stem) {
+  TrackInOut(deck, stem);
   double v = g_value[deck][stem] / double(rb::kIsoSteps);
   std::lock_guard<std::mutex> lk(g_mx);
   for (void* g : g_graphs) {
@@ -312,6 +323,7 @@ void __fastcall HookSetIso(void* iface, int part, double value) {
   for (int s = 0; s < kStems; ++s) {
     if (g_partId[s] != part) continue;
     g_value[deck][s] = int(std::lround(value * rb::kIsoSteps));
+    TrackInOut(deck, s);
     if (g_wnd) PostMessageW(g_wnd, WM_APP_SYNC, deck, s);
   }
 }
@@ -330,7 +342,7 @@ void ReapplyLevels() {
 ULONGLONG g_unmuteTime[kDecks][kStems];
 
 void ResetDeckLevels(int d) {
-  for (int s = 0; s < kStems; ++s) g_value[d][s] = rb::kIsoUnity, g_killRestore[d][s] = 0;
+  for (int s = 0; s < kStems; ++s) g_value[d][s] = rb::kIsoUnity;
   ApplyDeck(d);
   for (int s = 0; s < kStems; ++s)
     if (g_wnd) PostMessageW(g_wnd, WM_APP_SYNC, d, s);
@@ -1508,29 +1520,16 @@ void SetStemValue(int d, int s, int v) {
   InvalidateRect(g_strip[d], nullptr, FALSE);
 }
 
-// Kill/unkill (right-click on a knob, or a tap on the stem's MIDI modifier).
-// Unkilling restores the level the stem had before the kill, or 0 dB.
+// Kills a stem, or brings a killed one back to 0 dB (knob right-click), as on macOS.
 void ToggleStemKill(int d, int s) {
-  if (g_value[d][s] != 0) {
-    g_killRestore[d][s] = g_value[d][s];
-    SetStemValue(d, s, 0);
-  } else {
-    SetStemValue(d, s, g_killRestore[d][s] ? g_killRestore[d][s] : rb::kIsoUnity);
-    g_killRestore[d][s] = 0;
-  }
+  SetStemValue(d, s, g_value[d][s] == 0 ? rb::kIsoUnity : 0);
 }
 
-// A tap on the stem's MIDI modifier follows its pad LED (lit at 0 dB or above):
-// lit -> kill, dark (turned down or killed) -> back to 0 dB, so the pad always
-// toggles between "full" and "off". The knob's right-click keeps ToggleStemKill.
+// A tap on the stem's MIDI modifier flips IN / OUT (see g_out): IN (lit) -> killed,
+// OUT (dark) -> 0 dB. The new level always differs (IN is above 0, OUT below 0 dB),
+// so SetStemValue -> ApplyStem -> TrackInOut flips the state.
 void PadTapStem(int d, int s) {
-  if (g_value[d][s] >= rb::kIsoUnity) {
-    g_killRestore[d][s] = g_value[d][s];
-    SetStemValue(d, s, 0);
-  } else {
-    SetStemValue(d, s, rb::kIsoUnity);
-    g_killRestore[d][s] = 0;
-  }
+  SetStemValue(d, s, g_out[d][s] ? rb::kIsoUnity : 0);
 }
 
 int g_dragStem = -1, g_dragStartY = 0, g_dragStartValue = 0;
@@ -2021,7 +2020,7 @@ MMRESULT WINAPI HookMidiOutOpen(LPHMIDIOUT ph, UINT dev, DWORD_PTR cb, DWORD_PTR
   return r;
 }
 
-// ---- pad LEDs: a stem modifier pad is lit while its stem is at 0 dB or above
+// ---- pad LEDs: a stem modifier pad is lit while its stem is IN (see g_out)
 //
 // DDJ-FLX4 pad lights are on/off only: rekordbox itself sends just 7F (lit) and
 // 00 (off) on the pad's own note (DDJ-FLX4.midi.csv: PAD FX1 pad 1 in and out =
@@ -2065,7 +2064,7 @@ void UpdatePadLeds() {
     for (int s = 0; s < kStems; ++s) {
       if (!has[d][s] || (keys[d][s].status & 0xf0) != 0x90) continue;
       bool exists = g_fourStems || s != 2;  // no BASS stem in 3-stem mode
-      int v = exists && g_value[d][s] >= rb::kIsoUnity ? 0x7f : 0;  // lit at 0 dB or above
+      int v = exists && !g_out[d][s] ? 0x7f : 0;  // lit while IN
       if (!all && v == g_ledSent[d][s]) continue;
       g_origMidiOutShortMsg(out, keys[d][s].status | (keys[d][s].data1 << 8) | (v << 16));
       g_ledSent[d][s] = v;
