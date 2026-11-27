@@ -29,6 +29,7 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   tap with no jog movement follows the light: a lit pad kills the stem, a dark pad
   brings it back to 0 dB (`ModifierTap=1` gives the tap to rekordbox instead, e.g.
   for its own pad FX). A right-click on a knob still kills/unkills it, back to its previous level.
+  (The macOS build uses the IN / OUT tap rule instead, see the macOS section.)
   To use other buttons, open the panel
   (Ctrl+Alt+S), press MIDI LEARN under the deck, press the four buttons in the
   order shown, then turn the jog. The `[Midi]` section of `StemMixer.ini`
@@ -63,7 +64,7 @@ be found again for the new version.
 ## macOS (mac/)
 
 The Windows build above is unchanged; `mac/` is a separate port for rekordbox 7
-on macOS (built against 7.2.19, Apple Silicon).
+on macOS (built against 7.2.20, Apple Silicon; 7.2.19 also worked).
 
 - `mac/build.sh` builds `build/mac/libcld.0.dylib` (Xcode command line tools).
 - Close rekordbox, then run `mac/install.sh` (no sudo). It makes
@@ -83,8 +84,20 @@ on macOS (built against 7.2.19, Apple Silicon).
   rekordbox has the track's stems (download/separate them first).
 - MIDI works as on Windows (hold a pad + turn the jog = stem level, MIDI LEARN
   in the panel, `[Midi]` in the ini). With `ModifierTap=2` (the default in
-  StemMixer.ini) a short tap kills / unkills that stem instead of reaching
-  rekordbox; unlike Windows, unkill goes back to 0 dB.
+  StemMixer.ini) a short tap does not reach rekordbox. Each stem is IN (pad lit)
+  or OUT (pad dark), and a tap flips it: IN -> killed, OUT -> 0 dB. Turning a
+  stem with pad + jog keeps its state until it reaches silence (OUT) or 0 dB (IN),
+  so a tap finishes the fade you started: fading out halfway -> tap kills, fading
+  in halfway -> tap brings it to 0 dB. A stem name in the panel and the knob's
+  right-click still kill / unkill.
+- Pad LEDs (DDJ-FLX4; on/off only): a learned modifier pad is lit while its stem
+  is IN and dark while OUT (BASS stays dark in 3-stem mode).
+  StemMixer redirects rekordbox's `MIDISend` / `MIDISendEventList` imports,
+  drops rekordbox's own light messages for those pads and sends its own through
+  rekordbox's port to the controller, again once a second because a pad-mode
+  switch resets the lights. `[Midi] PadLeds=0` turns this off; `LogOut=1` logs
+  the note messages rekordbox sends to the controller (to find a controller's
+  LED notes).
 - Watch folders work as on Windows (`[Import]` in the ini; `mac/install.sh`
   fills `WatchFolderN` / `Playlist` from `WATCH_FOLDER_N` / `IMPORT_PLAYLIST`
   in `.env`; `~/` is allowed). The playlist is looked up in `master.db`
@@ -101,9 +114,6 @@ on macOS (built against 7.2.19, Apple Silicon).
   `com.apple.security.cs.disable-executable-page-protection` entitlement, which
   `mac/install.sh` adds to the copy; without it StemMixer skips the knobs.
 - Not ported: STEM waveform scaling (the waveform does not follow the knobs on macOS).
-- Not ported yet: pad LEDs (`PadLeds`) and the Windows pad tap rule (lit pad kills,
-  dark pad jumps back to 0 dB); the handoff for a Mac session is
-  `.hermes/plans/2026-11-27_mac-pad-leds-and-tap.md`.
 
 The macOS binary keeps its symbol table, so StemMixer finds everything by name
 when it loads (`djengine::DjEngineIF::singletonHolder` → `+0xc8` audio graph →
