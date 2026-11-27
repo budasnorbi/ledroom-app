@@ -148,13 +148,39 @@ rekordbox finishes; a fake test (`--selftest`: a child Python process owning a
 float that the test changes N times) is found by memcorr with the right count.
 
 ### R1 The session (user)
-- [ ] done
-Part 2. Note the recording folder under this task.
+- [x] done
+Recorded 2026-11-27 with rekordbox 7.2.20 running (same process for both folders):
+- `work/rec/20261127-224157`: all 17 controls (1039 s). Use it for everything
+  except `deck1.track`. First memcorr pass (`memcorr.txt` in that folder):
+  deck1.fader 4 pass, deck2.fader 2, crossfader 76, deck1.trim 3, deck1.hi 29,
+  mid 31, low 25, cfx 21, deck2.trim 16, deck2.hi 29, mid 31, low 25, cfx 22.
+- `work/rec/20261127-230053`: `deck1.track` redone (`--only deck1.track`), because
+  the first run's load step was wrong. The user loaded THREE different tracks, not
+  A-B-A: the holds are track IDs 24799599 -> 143029390 -> 242355937 (Marianela last).
+  So memcorr's same-label rule rejects the real fields for this step; search the
+  raw `cand_deck1.track.npz` by value instead. That search (u32 lanes) already
+  shows the content ID following the loaded track at, among others:
+  `deck1.uiplayer(state+0x30)->+0x1d8 +0x2c` (class `UiPlayer::PlayHistoryManager`)
+  and `deck1.iface->+0x1d0->+0x218->+0x268 +0x58` (class
+  `djmonitor::DJStatusSender::DJPlayerAccess`, Pro DJ Link status: likely the
+  cleanest source). If one of these is proven, C3 of the reader plan can read the
+  content ID directly instead of the DB lookup by path (write that there).
+
+Caution for reading memcorr's "chain" column: it names the root object whose
+0x1000-byte window contains the address, i.e. a HINT. The object that really
+owns the field may be a different one inside that window (e.g. the EQ values
+listed "+0x510 into a juce DrawableButton 'btnDelete'" are surely not the
+button's). Before pinning, find the real owner: walk the hinted chain with the
+recording's `roots.json`, take the object whose start is closest below the
+address and check its class (`cls`, or `rb.vt_owner` on its vtable RVA).
 
 ### R2 Mixer values from the recording (Crush, offline)
 - [ ] done
 For each control (deck 1/2 fader, trim, HI, MID, LOW, CFX, crossfader): run
-memcorr, take the top candidate that has a chain. Second clue (evidence rules):
+memcorr (`work/rec/20261127-224157`), look at the top candidates (`--top 20`):
+prefer values in 0..1 or 0..255 that follow the positions exactly, whose owner
+object is a deck or mixer class, and whose deck 1 and deck 2 versions sit at the
+same offset in the same class. Second clue (evidence rules):
 the chain's objects via `rb.vt_owner` + a static read/write of the final offset
 quoted as `0x<rva>: <insn>` (rb.xrefs / gdec.ps1). Deck 1 and deck 2 must give
 the same offsets in their own objects (if not, write why). Pin in
@@ -164,7 +190,11 @@ the same offsets in their own objects (if not, write why). Pin in
 - [ ] done
 Step 16 must show `kPlayerStatePlaying` flipping 4 times and the playhead
 growing only while playing; steps 14/15 must move `kBehaviorTempoRatio` with
-the slider; step 17 must change the UiPlayer path text twice. Write the lines.
+the slider; the track step (`work/rec/20261127-230053`, three different tracks)
+must change the UiPlayer path text at each load and the content ID fields listed
+under R1 must equal 24799599 / 143029390 / 242355937. Write the lines.
+(Candidates only exist for fields that changed between the first two holds of a
+step; a field missing from a `cand_*.npz` is "not recorded", not "did not change".)
 
 ### R4 Confirm after a restart (LIVE, short)
 - [ ] done
