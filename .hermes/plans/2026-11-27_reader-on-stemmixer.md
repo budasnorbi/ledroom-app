@@ -50,7 +50,9 @@ task, commit the plan, go on. Never guess an offset.
   and the ID is looked up on the message thread (`OwnerProc`, registered message
   `StemMixerDeckContent`) with the existing `QueryFirstInt`
   (`SELECT ID FROM djmdContent WHERE FolderPath = '<path>' AND rb_local_deleted = 0`),
-  only when the path changed (track load: existing `PollTrackChanges`).
+  only when the path text changed (compare it in `DeckStateThread`; do NOT rely on
+  `PollTrackChanges`: on 7.2.20 the audio source object is reused per deck, so its
+  pointer does not change on a track load).
 - **Node package** (`node/`): `trackChanges(cb)` keeps its old contract (array of 16,
   `ChangeIndexes`, empty array when rekordbox/StemMixer is not running) plus a new
   `trackState(cb)` that passes the full `DeckStateBlock` as an object. Reads the
