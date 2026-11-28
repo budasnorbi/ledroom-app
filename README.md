@@ -121,14 +121,42 @@ this and stays inactive.
 
 [node/](node/) is the rekordbox-reader Node package: it reports deck values
 (play position, BPM, faders, knobs, song ID) of a running rekordbox through
-`trackChanges` and looks up tracks through `getSongByID`. It requires
-StemMixer to be installed (`install.ps1`) in addition to rekordbox itself and
-reads the deck state StemMixer publishes in the `Local\StemMixerDeckState`
-shared memory (`src/deckstate.h`, see
+`trackChanges` (the legacy 16-value array for decks 1–2) and `trackState` (the
+full published block: `deckCount`, `crossfader`, four decks with stems, trim,
+EQ) and looks up tracks through `getSongByID`. It requires StemMixer to be
+installed first (`install.ps1`, rekordbox closed) in addition to rekordbox
+itself, and reads the deck state StemMixer publishes in the
+`Local\StemMixerDeckState` shared memory (`src/deckstate.h`, see
 `.hermes/plans/2026-11-27_reader-on-stemmixer.md`); the 6.6.x-era
 `reader.dll` is gone. The old 6.6.x reader sources are kept in
 [legacy/6.6/](legacy/6.6/), its original readme in
 [legacy/6.6/readme.md](legacy/6.6/readme.md).
+
+Build it and check it against a fake publisher:
+
+```
+cd node
+npm install
+npm run configure
+npm run build
+py tools/deckstate_mock.py 20    # fake publisher (not needed with rekordbox running)
+node node/test.js                # from the repo root: prints the deck values for 10 s
+```
+
+Use it from another project with [yalc](https://github.com/wclr/yalc), as the
+6.6.x readme described:
+
+```
+yalc publish              # in node/, publishes rekordbox-reader locally
+yalc add rekordbox-reader # in your project
+```
+
+```js
+const { trackChanges, trackState, getSongByID } = require("rekordbox-reader");
+
+trackChanges((changes) => console.log(changes)); // 16 values, or [] while no publisher
+trackState((state) => console.log(state));       // full block, or null while no publisher
+```
 
 ## How it works (reverse-engineering notes)
 
