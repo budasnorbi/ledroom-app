@@ -44,6 +44,12 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 if (-not (Test-Path $Plan)) { throw "plan not found: $Plan" }
+# one loop per checkout: two loops (2026-11-28: one started while the previous
+# one's run was still going) fight over the working tree and halve the model
+# server's speed
+$others = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' or Name='pwsh.exe'" |
+  Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'port_loop\.ps1' })
+if ($others) { throw "another port_loop.ps1 is running (pid $($others.ProcessId -join ', ')): stop it with tools\loop_stop.ps1" }
 $crush = Join-Path $env:ProgramFiles 'nodejs\node_modules\@charmland\crush\bin\crush.exe'
 if (-not (Test-Path $crush)) { $crush = (Get-Command crush.exe -ErrorAction Stop).Source }
 
@@ -84,6 +90,8 @@ if ($Mode -ne 'port') { $power = $power -bor $ES_DISPLAY_REQUIRED }  # synthetic
 # block pushes while unattended
 $hook = Join-Path $root '.git\hooks\pre-push'
 $ownHook = $false
+# a hook left behind by a loop that was killed (its finally never ran) is ours
+if ((Test-Path $hook) -and ((Get-Content $hook -Raw) -match 'push blocked: tools/port_loop\.ps1')) { Remove-Item $hook -Force }
 if (-not (Test-Path $hook)) {
   Set-Content $hook "#!/bin/sh`necho 'push blocked: tools/port_loop.ps1 is running' >&2`nexit 1`n" -NoNewline
   $ownHook = $true
@@ -161,12 +169,18 @@ line: TASK DONE <id>.
 if ($Mode -eq 'feature') {
   $prompt = @"
 You are running unattended: no human will answer questions or approve anything.
-Read AGENTS.md (the "Evidence rules for offsets", "Patching rules", "Architecture"
-and "Git" sections are mandatory) and the plan $Plan, including its design section.
+AGENTS.md is already in your context (the "Evidence rules for offsets", "Patching
+rules", "Architecture" and "Git" sections are mandatory).
 
-Do exactly ONE task in this run: the first task in the plan whose box is not
-ticked (or the one that is partly done). Follow the plan's design; if you must
-deviate, write why under the task.
+Do exactly ONE task in this run: the first task in the plan $Plan whose box is not
+ticked (or the one that is partly done). Read narrowly, the model server is slow:
+- find it with: grep -n "^#\|- \[ \]" $Plan  (headings and open boxes, with line numbers);
+- read only the plan's rules/design sections (top of the file) and YOUR task's
+  section (view with offset/limit). Do not read the whole plan, other plans, or
+  long evidence files unless your task names them;
+- if the task names a ready-made script, run it instead of writing your own;
+- run your first command that does the task's work within your first 10 tool calls.
+Follow the plan's design; if you must deviate, write why under the task.
 - Code tasks: after editing src/, run src\build.bat; it must finish with no
   errors and no warnings before you commit.
 - Every new offset, slot or field value follows the evidence rules: quote
@@ -250,9 +264,17 @@ that quotes "0x<rva>: <instruction>" lines from rb.dis(). Never rewrite history.
     $p = Start-Process -FilePath $crush -ArgumentList @('run', '-y', '--quiet', "`"$runPrompt`"") `
       -WorkingDirectory $root -NoNewWindow -PassThru `
       -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-    if (-not $p.WaitForExit($RunTimeoutMinutes * 60 * 1000)) {
-      Stop-Process -Id $p.Id -Force
-      Say "run $run killed after $RunTimeoutMinutes min"
+    # wait in 5-minute slices and leave a heartbeat: a summary.txt whose last
+    # line is older than ~6 min means the loop itself died (killed from outside)
+    $runStart = Get-Date
+    while (-not $p.WaitForExit(300000)) {
+      $mins = [int]((Get-Date) - $runStart).TotalMinutes
+      if ($mins -ge $RunTimeoutMinutes) {
+        Stop-Process -Id $p.Id -Force
+        Say "run $run killed after $RunTimeoutMinutes min"
+        break
+      }
+      Say "run $run still running ($mins min; watch it: py tools/crushwatch.py)"
     }
     $after = git rev-parse HEAD
     $commits = [int](git rev-list --count "$before..$after")

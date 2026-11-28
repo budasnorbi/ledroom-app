@@ -197,7 +197,11 @@ sigport and still need their own evidence. Check the JUCE version string
 | `check_evidence.py` | checks commit-message evidence against the exe: `0x<rva>: <insn>`, `<insn> at 0x<rva>`, `0x<rva>: <hex bytes>`, `-> 0x<target>`; fails on a wrong quote or an `offsets.h` commit with nothing checkable (`evidence: <sha>` commits repair the latter). Default range `main..HEAD` |
 | `ui.py` `rclick.py` | synthetic input (physical pixels, DPI-aware): click, rclick, dblclick, drag, wheel, key, focus; screenshots |
 | `live.ps1` | fixed live-test steps against `REKORDBOX_DIR`: `deploy` (close, build with no warnings, install, hash check), `start` (archive the log, launch through `explorer.exe`, wait for StemMixer's startup lines), `gate` (required startup lines, no disabled/failed/unexpected), `stop` (WM_CLOSE, never kills), `cycle`; results in `work/live/` |
-| `rbwin.py` | rekordbox process/main-window helper: `status`, `wait`, `close`, `rect` |
+| `rbwin.py` | rekordbox process/main-window helper: `status`, `wait`, `close`, `rect`, `dialogs`/`dismiss` (rekordbox's `#32770` error boxes; never counted as the main window), `agents` (orphaned rekordboxAgent helpers) |
+| `live_check.py` | live check of StemMixer's deck-state publisher, driven only through the MIDI replay pipe: loads tracks (browse + Load), content IDs vs master.db, play/pause, BPM, every mixer value at MAX/MIN/MID, tempo; `--prepare` / `--stop` for other live tasks; result in `work/live/check-*.txt` |
+| `memrec.py` `memcorr.py` `memdump.py` | guided or MIDI-replayed memory recording, candidate analysis, offline pointer walks in a recording's `final.bin` (plan `2026-11-27_memory-recording.md`) |
+| `deckstate.py` `deckstate_mock.py` | read / fake the `Local\StemMixerDeckState` block (`src/deckstate.h`) |
+| `loop_start.ps1` `loop_status.ps1` `loop_stop.ps1` `crushwatch.py` | supervise the unattended loop, see "Supervising the loop" below |
 | `rms.py` | loopback RMS in dBFS of the default speaker (needs `soundcard`) |
 | `strings.py` | ASCII+UTF-16 string dump of any binary to a file |
 | `port_loop.ps1` | unattended port: runs `crush run -y` once per plan task (fresh context each run) until `check_offsets.py` is green or progress stops; each run's commits must pass `check_evidence.py` and `sigport.py` (no DIFFER) to count as progress, failures go into the next run's prompt; logs to `work/port-loop/`, blocks `git push` and system sleep while running |
@@ -206,6 +210,37 @@ Analysis workflow: find a string/xref with `rb.py` → identify the class with
 RTTI (`vtables_for`, `glob*.py`) → confirm against the live process with
 `mem.py`/`jtree.py` → pin the RVA + expected bytes in `offsets.h` → hook it
 with the `Patch*`/`InlineHook` helpers.
+
+## Supervising the loop (Hermes or a person)
+
+The executor is Crush (`port_loop.ps1`, one plan task per run, fresh context).
+A supervising agent (Hermes) or a person only starts, watches and stops it:
+
+- **Start** only with `powershell -ExecutionPolicy Bypass -File tools\loop_start.ps1 -Plan <plan>`
+  (detached through explorer.exe, returns at once). Never run `port_loop.ps1`
+  in a foreground terminal tool: when that tool times out or its shell ends, the
+  loop dies mid-run without its cleanup (2026-11-28: two loops died this way and
+  left the pre-push hook blocking `git push`). `port_loop.ps1` refuses to start
+  while another loop runs (two loops = two Crush runs fighting over the tree and
+  the model server).
+- **Watch**: `tools\loop_status.ps1` (loop/crush running, heartbeat age, last
+  summary lines, next open task, last commits, last Crush steps) and
+  `py tools\crushwatch.py` (live: every step of the running Crush session from
+  `.crush/crush.db` - reasoning, tool call, result size, seconds per step). The
+  loop writes a heartbeat to `summary.txt` every 5 min; older than ~7 min while
+  "running" = stuck or dead.
+- **Stop**: `tools\loop_stop.ps1` (crush, then the loop, then removes a leftover
+  pre-push hook). It never closes rekordbox: `tools\live.ps1 stop` does.
+- Do not edit a plan while its loop runs. Enable a plan's LIVE batch only when the
+  PC can stay awake and unlocked for the batch.
+- Keep plans short: when tasks are ticked, move their evidence verbatim into
+  `.hermes/plans/evidence/<plan>.md` and leave heading + box + a pointer. The
+  executor reads its task, not the whole file (a 1140-line plan cost a whole run
+  of reading on 2026-11-28). Give live tasks a ready-made script
+  (`tools/live_check.py`) instead of a recipe the model has to script itself.
+- Signs to intervene: `crushwatch.py` shows only `view`/`ls`/`grep` calls for
+  10+ steps (reading, not doing), the same command failing repeatedly, any
+  debugger/memory-write attempt, or `loop_status.ps1` warnings.
 
 ## Conventions
 

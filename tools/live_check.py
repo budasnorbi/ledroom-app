@@ -67,6 +67,8 @@ def load_buttons(csv):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--prepare', action='store_true', help='only load tracks on deck 1/2 (if empty) and start deck 1 playing')
+    ap.add_argument('--stop', action='store_true', help='only pause deck 1 if it plays')
     a = ap.parse_args()
     _, _, magic, ver, bits = header()
     B = bits
@@ -128,6 +130,16 @@ def main():
             t0 = time.time()
             while time.time() - t0 < 20 and not deck(i).valid & B['kDsValidContentId']:
                 time.sleep(0.25)
+    if a.stop or a.prepare:
+        if a.prepare and not deck(0).playing:
+            send(play, 1.0)
+        if a.stop and deck(0).playing:
+            send(play, 1.0)
+        for i in range(2):
+            d = deck(i)
+            out('deck %d: content id %s, playing %d, position %.2f s' % (i + 1, d.contentId or '-', d.playing, d.positionSec))
+        pipe.close()
+        return 0
     ids = {i: deck(i).contentId for i in range(2) if deck(i).valid & B['kDsValidContentId']}
     rows = content_rows(set(ids.values())) if ids else {}
     for i in range(2):

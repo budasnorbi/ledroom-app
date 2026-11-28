@@ -49,17 +49,47 @@ function Deploy {
 function Start-Rb {
   & py tools/rbwin.py status *> $null
   if ($LASTEXITCODE -eq 0) { Result $false 'rekordbox is already running; run stop first' }
+  # rekordboxAgent helpers left behind by a rekordbox that is gone: give them a
+  # minute to exit, then end them (they are helpers, not rekordbox itself; a
+  # start next to them is what showed 'Unexpected application error', 2026-11-28)
+  $end = (Get-Date).AddSeconds(60)
+  do { & py tools/rbwin.py agents *> $null; $orphans = $LASTEXITCODE -ne 0; if ($orphans) { Start-Sleep 5 } } while ($orphans -and (Get-Date) -lt $end)
+  if ($orphans) {
+    $ids = @(Get-Process rekordboxAgent -ErrorAction SilentlyContinue).Id
+    Stop-Process -Id $ids -Force -ErrorAction SilentlyContinue
+    Add-Content (Join-Path $out 'result.txt') "ended orphaned rekordboxAgent pids $($ids -join ', ')"
+    Start-Sleep 3
+  }
   if (Test-Path $log) { Move-Item $log (Join-Path $out 'previous-StemMixer.log') }
   Start-Process explorer.exe -ArgumentList "`"$(Join-Path $rbDir 'rekordbox.exe')`""
-  $w = & py tools/rbwin.py wait 240 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) { Result $false "no main window within 240 s: $($w.Trim())" }
-  # StemMixer's UI thread logs the deck count once the main window is up; rekordbox
-  # then replaces its first big window, so give it time to settle afterwards
-  $end = (Get-Date).AddSeconds(120)
-  while ((Get-Date) -lt $end -and -not ((Test-Path $log) -and (Select-String $log -Pattern 'layout has \d+ decks' -Quiet))) { Start-Sleep 3 }
-  Start-Sleep 20
+  # Done = StemMixer's UI thread logged the deck count (it only gets there once it
+  # found the real main window). Fail early on a rekordbox error dialog: that
+  # window is also titled 'rekordbox' and used to pass for the main window.
+  $end = (Get-Date).AddSeconds(240)
+  $up = $false
+  while ((Get-Date) -lt $end) {
+    if ((Test-Path $log) -and (Select-String $log -Pattern 'layout has \d+ decks' -Quiet)) { $up = $true; break }
+    $d = & py tools/rbwin.py dialogs 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+      & py tools/ui.py shot (Join-Path $out 'dialog.png') *> $null
+      & py tools/rbwin.py dismiss *> $null
+      if (Test-Path $log) { Copy-Item $log (Join-Path $out 'StemMixer.log') }
+      Result $false "rekordbox showed a dialog during startup ($($d.Trim())); pressed OK, see $out\dialog.png. Run start again."
+    }
+    Start-Sleep 3
+  }
   if (-not (Test-Path $log)) { Result $false 'no StemMixer.log: the DLL did not load' }
+  if (-not $up) { Copy-Item $log (Join-Path $out 'StemMixer.log'); Result $false "StemMixer never saw the main window within 240 s (no 'layout has N decks' line; see $out\StemMixer.log)" }
+  # rekordbox replaces its first big window a few seconds later; let it settle, and
+  # with [Midi] Replay=1 wait for the replay pipe (tools/live_check.py needs it)
+  Start-Sleep 20
+  $ini = Join-Path $rbDir 'StemMixer.ini'
+  if ((Test-Path $ini) -and (Select-String $ini -Pattern '^\s*Replay\s*=\s*1' -Quiet)) {
+    $end = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $end -and -not (Select-String $log -Pattern 'MIDI replay: pipe' -Quiet)) { Start-Sleep 2 }
+  }
   Copy-Item $log (Join-Path $out 'StemMixer.log')
+  $w = & py tools/rbwin.py status 2>&1 | Out-String
   Result $true "rekordbox running, $($w.Trim())"
 }
 

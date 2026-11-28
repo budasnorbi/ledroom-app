@@ -50,14 +50,16 @@ static bool CopyBlock(const volatile DeckStateBlock *blk, DeckStateBlock *out)
 
 // Everything except the seqlock counter: the writer bumps seq on every publish,
 // so change detection must compare the payload around it (deckstate.h: seq sits
-// between version and deckCount).
+// between version and deckCount). The first version compared [0, deckCount),
+// which includes seq, so every publish (each 5 ms) looked like a change.
 static bool PayloadEqual(const DeckStateBlock &a, const DeckStateBlock &b)
 {
-    constexpr size_t kHead = offsetof(DeckStateBlock, deckCount);
-    return memcmp(&a, &b, kHead) == 0 &&
-           memcmp(reinterpret_cast<const char *>(&a) + kHead,
-                  reinterpret_cast<const char *>(&b) + kHead,
-                  sizeof(DeckStateBlock) - kHead) == 0;
+    constexpr size_t kSeq = offsetof(DeckStateBlock, seq);
+    constexpr size_t kAfter = offsetof(DeckStateBlock, deckCount);
+    return memcmp(&a, &b, kSeq) == 0 &&
+           memcmp(reinterpret_cast<const char *>(&a) + kAfter,
+                  reinterpret_cast<const char *>(&b) + kAfter,
+                  sizeof(DeckStateBlock) - kAfter) == 0;
 }
 
 static void SetField(Isolate *isolate, Local<Context> ctx, Local<Object> obj, const char *key, Local<Value> value)
