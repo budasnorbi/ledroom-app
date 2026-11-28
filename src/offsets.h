@@ -175,6 +175,19 @@ constexpr uint32_t kRvaIatMidiOutClose = 0x35c8d90;  // forget the handle when r
 constexpr uint32_t kMixerBoxRect = 0x390;   // Rectangle<int> of the mixer box, relative to the panel
 constexpr uint32_t kMixerDeckRects = 0x2b0;  // Array<Rectangle<int>> deck areas: data, +0xc count
 
+// Mixer widget value fields (memory recording, plan 2026-11-27 R2). Each mixer
+// widget keeps its on-screen value as a double in [0,1] (MIN 0, MID 0.5, MAX 1).
+// Owner proven twice over: the recording's roots.json holds an object whose
+// recorded vtable is the class's RTTI vtable at exactly (address - offset), in
+// both recorded processes, and the class's own constructor initialises the field.
+// EqControlComp: one per deck under MIXERCONTROLPANEL; the three EQ knobs are
+// three adjacent doubles, all centred by its constructor (0x18eb300):
+//   0x18eb341: mov rsi, rcx                     (rsi = this)
+//   0x18ebc96: movabs rax, 0x3fe0000000000000   (double 0.5)
+//   0x18ebca0: mov qword ptr [rsi + 0x270], rax (HI)
+constexpr uint32_t kRvaEqControlCompVtbl = 0x3aa6fb0;  // rb.vt_owner: .?AVEqControlComp@@
+constexpr uint32_t kEqHiValue = 0x270;  // double 0..1, ctor default 0.5
+
 // STEM ISO value v in [0,1] maps to gainTable[round(v*255)];
 // 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
 constexpr int kIsoSteps = 255;
