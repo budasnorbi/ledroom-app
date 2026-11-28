@@ -625,7 +625,7 @@ offset 0x0) and `py tools/check_evidence.py HEAD~1..HEAD` passed.
 ## Phase C: StemMixer publishes (static build; the live check is in the LIVE batch)
 
 ### C1 Mapping for `src/deckstate.h`
-- [ ] done
+- [x] done
 `src/deckstate.h` already exists (written 2026-11-28 from "Target design": the
 layout, `kDsValid*` bits, `static_assert` sizes 80/344, checked with MSVC; do not
 change the layout without bumping `kDeckStateVersion` and updating
@@ -634,6 +634,28 @@ change the layout without bumping `kDeckStateVersion` and updating
 kDeckStateMappingSize, kDeckStateMappingName)` + `MapViewOfFile`) in `UiThread`
 after `InstallHooks`, write magic/version, log `deck state: shared memory ready`
 or the `GetLastError()` on failure. `src\build.bat` must build with no warnings.
+
+Done 2026-11-28 (commit d2708b2). `#include "deckstate.h"` after `offsets.h`;
+new section `// ---- deck state (reader)` (globals `g_deckStateMapping`,
+`g_deckState`, `CreateDeckStateMapping()` with `CreateFileMappingW`
+(PAGE_READWRITE, `kDeckStateMappingSize`, `kDeckStateMappingName`) +
+`MapViewOfFile`, zeroing the block and writing magic/version, each failure path
+logging `GetLastError()` and leaving the feature off without disabling the
+rest); called as the first statement of `UiThread`, which `DllMain` only spawns
+after `InstallHooks()` returns true.
+
+Evidence (2026-11-28):
+- `cmd /c src\build.bat` -> `stemmixer.cpp` / `Creating library ..\build\version.lib
+  and object ..\build\version.exp`, exit 0, no warnings.
+- `py tools/check_offsets.py` -> `checks failed: 0` (no offsets touched).
+- `py tools/check_evidence.py HEAD~1..HEAD` ->
+  `PASS d2708b2  DeckState: create the Local\StemMixerDeckState mapping at startup  (0 ok, 0 wrong)` /
+  `evidence: 0 commit(s) failed` (no new RVA/field value in this commit).
+- Layout contract holds against the mock reader, which checks its own ctypes
+  copy: `py tools/deckstate_mock.py` ->
+  `layout: ctypes 344/80, deckstate.h 344/80 -> OK`.
+- Not live-checked (creating the mapping needs the DLL loaded in rekordbox):
+  the `deck state: shared memory ready` log line is L2's first check.
 
 ### C2 `DeckStateThread`
 - [ ] done
