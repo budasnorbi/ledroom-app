@@ -576,10 +576,51 @@ PlayHistoryManager chain was pinned (shorter, reuses the UiPlayer hop);
 DJPlayerAccess+0x58 stays unpinned as the backup.
 
 ### B6 Mixer: channel fader, trim, EQ hi/mid/lo, CFX, crossfader  — OFFLINE
-- [ ] done
+- [x] done
 Done through task R2 of `.hermes/plans/2026-11-27_memory-recording.md` (offline,
 from the recordings). Tick B6 when R2 there is ticked, copying its result lines
 here. If R2 is not ticked yet, do R2 now (it is the same work), then tick both.
+
+Done 2026-11-28: R2 is ticked there (plan commit 3c0bb68, offset commits
+0f4a627..628de1f). Its result lines, copied verbatim - pinned in
+`src/offsets.h`:
+
+| control | owner class (vtable RVA) | field | type |
+|---|---|---|---|
+| deck 1/2 HI | EqControlComp (`kRvaEqControlCompVtbl = 0x3aa6fb0`) | `+0x270` | double 0..1, ctor 0.5 |
+| deck 1/2 MID | EqControlComp | `+0x278` | double 0..1, ctor 0.5 |
+| deck 1/2 LOW | EqControlComp | `+0x280` | double 0..1, ctor 0.5 |
+| deck 1/2 TRIM | MixerControlComp (`kRvaMixerControlCompVtbl = 0x3aa7240`) | `+0x260` | double 0..1, ctor 0.5 |
+| deck 1 CFX | RbxCfxControlBehavior (`kRvaCfxControlBehaviorVtbl = 0x3a231d8`) | `+0xd8` | float 0..1, ctor 0.5 |
+| deck 2 CFX | same object | `+0xdc` | float 0..1, ctor 0.5 |
+| crossfader | CrossFaderComp (`kRvaCrossFaderCompVtbl = 0x3aa7ab0`) | `+0x2d8` | double 0..1, ctor 0.5 |
+| deck 1/2 fader | ChannelFaderComp (`kRvaChannelFaderCompVtbl = 0x3aa7638`) | `+0x238` | double 0..1, ctor 0.0 |
+
+Second clue (R2, verbatim): `rb.vt_owner` on each vtable RVA ->
+`0x3aa6fb0 (61501360, 0, '.?AVEqControlComp@@')`,
+`0x3aa7240 (61502016, 0, '.?AVMixerControlComp@@')`,
+`0x3aa7638 (61503032, 0, '.?AVChannelFaderComp@@')`,
+`0x3aa7ab0 (61504176, 0, '.?AVCrossFaderComp@@')`,
+`0x3a231d8 (60961240, 0, '.?AVRbxCfxControlBehavior@effectGui@@')`; the static
+write is each class's own ctor (full `rb.dis` blocks under R2 and in
+`work/r2final.txt`, e.g. `0x18ebca0: mov qword ptr [rsi + 0x270], rax` for HI,
+`0x18ecf90: mov qword ptr [rdi + 0x260], rax` for TRIM,
+`0x17332a9: mov dword ptr [rsi + 0xd8], 0x3f000000` for CFX deck 1,
+`0x18f08d2: mov qword ptr [r12 + 0x2d8], rax` for the crossfader,
+`0x18ef590: mov qword ptr [rdi + 0x238], r14` for the fader). Full memcorr
+top-hit lines for both recordings are verbatim under R2.
+
+Deviations carried from R2: CFX is ONE `RbxCfxControlBehavior` object serving
+both decks (adjacent floats `+0xd8`/`+0xdc`); CrossFaderComp and
+RbxCfxControlBehavior are singletons; the channel fader is pinned from the
+replay recording only (the manual run's MID holds drift past the
+constant-within-hold filter); deck 1 TRIM passes only in the replay recording.
+
+Commit/checker record (R2): `0f4a627` HI, `7b9914b` MID, `c871a90` LOW,
+`9f9abc7` TRIM, `8b47d6a` CFX (both decks), `9d87f71` crossfader, `628de1f`
+fader; after each `src\build.bat` was clean, `py tools/check_offsets.py`
+printed `checks failed: 0` (the five new `kRva*Vtbl` anchors PASS with COL
+offset 0x0) and `py tools/check_evidence.py HEAD~1..HEAD` passed.
 
 ## Phase C: StemMixer publishes (static build; the live check is in the LIVE batch)
 
