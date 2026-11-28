@@ -133,6 +133,14 @@ constexpr uint32_t kPlayerStateUiPlayer = 0x30;
 // D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3;
 // unloaded decks point at the exe's static empty string (RVA 0x5ed4a08).
 constexpr uint32_t kUiPlayerPath = 0x130;
+// The kPlayerStateUiPlayer sub-object holds its PlayHistoryManager
+// (djplay::UiPlayer::PlayHistoryManager) at +0x1d8 (complete UiPlayer +0x5c8). UiPlayer code constructs and stores it:
+// 0x25ebade: mov rdi, rcx (this), 0x25ebbc1: call 0x263fd80 (PH ctor, stores
+// vtable 0x3e9e350, RTTI .?AVPlayHistoryManager@UiPlayer@djplay@@) and
+// 0x25ebc0b: mov qword ptr [rdi + 0x5c8], rax. Recording:
+// *(UiPlayer-sub + 0x1d8) carries that vtable on the loaded deck
+// (memdump + rb.vt_owner).
+constexpr uint32_t kUiPlayerPlayHistory = 0x1d8;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
