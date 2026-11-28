@@ -50,7 +50,10 @@ async function getSongByID(
   });
 }
 
+const addon = require("./build/Release/rekordbox-reader");
+
 module.exports = {
-  trackChanges: require("./build/Release/rekordbox-reader"),
+  trackChanges: addon.trackChanges,
+  trackState: addon.trackState,
   getSongByID,
 };

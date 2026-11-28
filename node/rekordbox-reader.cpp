@@ -24,6 +24,7 @@ struct Work
     std::mutex lock;                 // data is written by the reader thread, read on the JS thread
     std::vector<unsigned char> data; // latest DeckStateBlock; empty = rekordbox not running
     Persistent<Function> callback;
+    bool fullState;                  // true: pass the whole block as an object (trackState)
 };
 
 // Seqlock copy (deckstate.h): copy and retry while seq is odd or changed.
@@ -59,6 +60,80 @@ static bool PayloadEqual(const DeckStateBlock &a, const DeckStateBlock &b)
                   sizeof(DeckStateBlock) - kHead) == 0;
 }
 
+static void SetField(Isolate *isolate, Local<Context> ctx, Local<Object> obj, const char *key, Local<Value> value)
+{
+    obj->Set(ctx, String::NewFromUtf8(isolate, key).ToLocalChecked(), value);
+}
+
+// The legacy 16-value array (ChangeIndexes in index.d.ts): fader, position,
+// bpm, playing, contentId, eqLow/Mid/Hi for decks 1-2. The uint32 fields are
+// cast to double explicitly: every value fits a double exactly (all are
+// below 2^53), and this keeps JS seeing plain numbers either way.
+static Local<Value> BuildChanges(Isolate *isolate, Local<Context> ctx, const DeckStateBlock &blk)
+{
+    Local<Array> arr = Array::New(isolate, 16);
+
+    uint32_t index = 0;
+    for (uint32_t d = 0; d < 2; d++)
+    {
+        const DeckState &ds = blk.deck[d];
+        // CHANNEL FADER
+        arr->Set(ctx, index++, Number::New(isolate, ds.fader));
+        // Time
+        arr->Set(ctx, index++, Number::New(isolate, ds.positionSec));
+        // Tempo
+        arr->Set(ctx, index++, Number::New(isolate, ds.bpm));
+        // ISPLAYING
+        arr->Set(ctx, index++, Boolean::New(isolate, ds.playing != 0));
+        // SONGID
+        arr->Set(ctx, index++, Number::New(isolate, static_cast<double>(ds.contentId)));
+        // LOW KNOB
+        arr->Set(ctx, index++, Number::New(isolate, ds.eqLow));
+        // MID KNOB
+        arr->Set(ctx, index++, Number::New(isolate, ds.eqMid));
+        // HIGH KNOB
+        arr->Set(ctx, index++, Number::New(isolate, ds.eqHi));
+    }
+    return arr;
+}
+
+// The full block as an object (trackState). Fields stay raw exactly as the
+// block holds them; a field only means anything while its kDsValid* bit in
+// valid (or kDsValidCrossfader in validGlobal) is set.
+static Local<Value> BuildState(Isolate *isolate, Local<Context> ctx, const DeckStateBlock &blk)
+{
+    Local<Object> state = Object::New(isolate);
+    SetField(isolate, ctx, state, "deckCount", Number::New(isolate, static_cast<double>(blk.deckCount)));
+    SetField(isolate, ctx, state, "crossfader", Number::New(isolate, blk.crossfader));
+    SetField(isolate, ctx, state, "validGlobal", Number::New(isolate, static_cast<double>(blk.validGlobal)));
+
+    Local<Array> decks = Array::New(isolate, kDeckStateDecks);
+    for (uint32_t d = 0; d < kDeckStateDecks; d++)
+    {
+        const DeckState &ds = blk.deck[d];
+        Local<Object> deck = Object::New(isolate);
+        SetField(isolate, ctx, deck, "positionSec", Number::New(isolate, ds.positionSec));
+        SetField(isolate, ctx, deck, "bpm", Number::New(isolate, ds.bpm));
+        SetField(isolate, ctx, deck, "pitchPercent", Number::New(isolate, ds.pitchPercent));
+        SetField(isolate, ctx, deck, "contentId", Number::New(isolate, static_cast<double>(ds.contentId)));
+        SetField(isolate, ctx, deck, "playing", Boolean::New(isolate, ds.playing != 0));
+        SetField(isolate, ctx, deck, "fader", Number::New(isolate, ds.fader));
+        SetField(isolate, ctx, deck, "trim", Number::New(isolate, ds.trim));
+        SetField(isolate, ctx, deck, "eqHi", Number::New(isolate, ds.eqHi));
+        SetField(isolate, ctx, deck, "eqMid", Number::New(isolate, ds.eqMid));
+        SetField(isolate, ctx, deck, "eqLow", Number::New(isolate, ds.eqLow));
+        SetField(isolate, ctx, deck, "cfx", Number::New(isolate, ds.cfx));
+        Local<Array> stems = Array::New(isolate, 4);
+        for (int s = 0; s < 4; s++)
+            stems->Set(ctx, s, Number::New(isolate, ds.stems[s]));
+        SetField(isolate, ctx, deck, "stems", stems);
+        SetField(isolate, ctx, deck, "valid", Number::New(isolate, static_cast<double>(ds.valid)));
+        decks->Set(ctx, d, deck);
+    }
+    SetField(isolate, ctx, state, "decks", decks);
+    return state;
+}
+
 void AsyncCb(uv_async_t *handle)
 {
     Isolate *isolate = Isolate::GetCurrent();
@@ -71,42 +146,22 @@ void AsyncCb(uv_async_t *handle)
     }
 
     Local<Function> callback = Local<Function>::New(isolate, work->callback);
-    // An empty array tells the caller that rekordbox is not running.
+    Local<Context> ctx = isolate->GetCurrentContext();
+    // No publisher: trackChanges gets an empty array, trackState null.
     if (data.size() < sizeof(DeckStateBlock))
     {
-        Local<Value> argv[1] = {Array::New(isolate, 0)};
-        callback->Call(isolate->GetCurrentContext(), isolate->GetCurrentContext()->Global(), 1, argv);
+        Local<Value> argv[1] = {work->fullState
+                                    ? Local<Value>(Null(isolate))
+                                    : Local<Value>(Array::New(isolate, 0))};
+        callback->Call(ctx, ctx->Global(), 1, argv);
         return;
     }
     DeckStateBlock blk;
     memcpy(&blk, data.data(), sizeof(blk));
 
-    Local<Array> arr = Array::New(isolate, 16);
-
-    uint32_t index = 0;
-    for (uint32_t d = 0; d < 2; d++)
-    {
-        const DeckState &ds = blk.deck[d];
-        // CHANNEL FADER
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.fader));
-        // Time
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.positionSec));
-        // Tempo
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.bpm));
-        // ISPLAYING
-        arr->Set(isolate->GetCurrentContext(), index++, Boolean::New(isolate, ds.playing != 0));
-        // SONGID
-        arr->Set(isolate->GetCurrentContext(), index++, Integer::New(isolate, ds.contentId));
-        // LOW KNOB
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.eqLow));
-        // MID KNOB
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.eqMid));
-        // HIGH KNOB
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.eqHi));
-    }
-
-    Local<Value> argv[1] = {arr};
-    callback->Call(isolate->GetCurrentContext(), isolate->GetCurrentContext()->Global(), 1, argv);
+    Local<Value> argv[1] = {work->fullState ? BuildState(isolate, ctx, blk)
+                                            : BuildChanges(isolate, ctx, blk)};
+    callback->Call(ctx, ctx->Global(), 1, argv);
 }
 
 // Reader thread: copies the DeckStateBlock StemMixer publishes in
@@ -168,21 +223,33 @@ static void ReadLoop(Work *work)
     }
 }
 
-void trackChanges(const FunctionCallbackInfo<Value> &args)
+static void StartPolling(const FunctionCallbackInfo<Value> &args, bool fullState)
 {
     Isolate *isolate = args.GetIsolate();
     Local<Function> callback = Local<Function>::Cast(args[0]);
 
     Work *work = new Work();
+    work->fullState = fullState;
     work->callback.Reset(isolate, callback);
     uv_async_init(node::GetCurrentEventLoop(isolate), &work->async, AsyncCb);
     work->async.data = work;
     std::thread(ReadLoop, work).detach();
 }
 
+void trackChanges(const FunctionCallbackInfo<Value> &args)
+{
+    StartPolling(args, false);
+}
+
+void trackState(const FunctionCallbackInfo<Value> &args)
+{
+    StartPolling(args, true);
+}
+
 void Init(Local<Object> exports, Local<Object> module)
 {
-    NODE_SET_METHOD(module, "exports", trackChanges);
+    NODE_SET_METHOD(exports, "trackChanges", trackChanges);
+    NODE_SET_METHOD(exports, "trackState", trackState);
 }
 
 NODE_MODULE(addon, Init)

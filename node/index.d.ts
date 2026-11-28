@@ -18,6 +18,52 @@ export enum ChangeIndexes {
   d2HighKnob = 15,
 }
 
+// Bits of DeckStateInfo.valid: a field only means something while its bit is set.
+export enum DeckStateValid {
+  position = 1 << 0,
+  bpm = 1 << 1,
+  pitch = 1 << 2,
+  contentId = 1 << 3,
+  playing = 1 << 4,
+  fader = 1 << 5,
+  trim = 1 << 6,
+  eqHi = 1 << 7,
+  eqMid = 1 << 8,
+  eqLow = 1 << 9,
+  cfx = 1 << 10,
+  stems = 1 << 11,
+}
+
+// Bits of TrackState.validGlobal.
+export enum DeckStateGlobalValid {
+  crossfader = 1 << 0,
+}
+
+// One deck, fields as StemMixer publishes them (src/deckstate.h DeckState).
+export interface DeckStateInfo {
+  positionSec: number; // playhead, seconds
+  bpm: number; // current tempo (after pitch)
+  pitchPercent: number; // tempo slider, percent
+  contentId: number; // djmdContent.ID of the loaded track, 0 = none/unknown
+  playing: boolean;
+  fader: number; // 0..1
+  trim: number; // 0..1
+  eqHi: number; // 0..1
+  eqMid: number; // 0..1
+  eqLow: number; // 0..1
+  cfx: number; // 0..1
+  stems: [vocal: number, inst: number, bass: number, drums: number]; // 0..1, 128/255 = unity
+  valid: number; // DeckStateValid bits
+}
+
+// The full deck-state block (src/deckstate.h DeckStateBlock).
+export interface TrackState {
+  deckCount: number; // decks in the current layout (2 or 4)
+  crossfader: number; // 0..1, meaningful while validGlobal & DeckStateGlobalValid.crossfader
+  validGlobal: number; // DeckStateGlobalValid bits
+  decks: DeckStateInfo[]; // always 4 entries, also for decks beyond deckCount
+}
+
 export type Changes = [
   d1ChannelFader: number,
   d1Time: number,
@@ -121,6 +167,9 @@ export interface djmdContent {
 
 declare module "rekordbox-reader" {
   export function trackChanges(callback: (changes: Changes) => void): void;
+  export function trackState(
+    callback: (state: TrackState | null) => void
+  ): void;
   export function getSongByID(
     songId: number | string,
     masterDBPath?: string
