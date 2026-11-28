@@ -419,7 +419,11 @@ void __fastcall HookMixerResized(void* self) {
   bool adjusted = false;
   if (SafeRead(p + rb::kMixerDeckRects, &rects) && SafeRead(p + rb::kMixerDeckRects + 0xc, &n) && rects && n == 2) {
     int gap = rects[4] - (rects[0] + rects[2]);  // Rectangle<int> {x, y, w, h} x 2
-    if (gap == rb::kMixerGap2Deck + 2 * rb::kStemColumnW) {
+    // The two deck areas share the panel width, so an odd width rounds their
+    // sizes and leaves the gap 191 or 193 instead of 192 (live 7.2.20: panel
+    // 2013 wide -> areas 911 + gap 191 + 911), so accept +-1.
+    const int want = rb::kMixerGap2Deck + 2 * rb::kStemColumnW;
+    if (gap >= want - 1 && gap <= want + 1) {
       memcpy(saved, rects, sizeof(saved));
       rects[2] += rb::kStemColumnW;  // left deck area reaches into the gap
       rects[4] -= rb::kStemColumnW;  // right deck area too
