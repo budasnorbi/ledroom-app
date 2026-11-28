@@ -1100,7 +1100,7 @@ Evidence (2026-11-28):
 
 ## LIVE batch (last; needs rekordbox, not a person)
 
-LIVE batch: **disabled**
+LIVE batch: **enabled**
 (While this line says disabled, do not start any task of this section: end the
 run with `TASK DONE none (LIVE batch disabled)`. The user switches it to
 enabled when the PC can stay awake.)
