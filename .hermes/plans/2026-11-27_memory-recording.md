@@ -213,7 +213,7 @@ recording's `roots.json`, take the object whose start is closest below the
 address and check its class (`cls`, or `rb.vt_owner` on its vtable RVA).
 
 ### R2 Mixer values from the recording (Crush, offline)
-- [ ] done
+- [x] done
 For each control (deck 1/2 fader, trim, HI, MID, LOW, CFX, crossfader): run
 memcorr (`work/rec/20261127-224157`), look at the top candidates (`--top 20`):
 prefer values in 0..1 or 0..255 that follow the positions exactly, whose owner
@@ -223,6 +223,175 @@ the chain's objects via `rb.vt_owner` + a static read/write of the final offset
 quoted as `0x<rva>: <insn>` (rb.xrefs / gdec.ps1). Deck 1 and deck 2 must give
 the same offsets in their own objects (if not, write why). Pin in
 `src/offsets.h`, one control per commit. No rekordbox needed.
+
+Evidence (run of 2026-11-28; replay recording `work/rec/20261127-232537-replay`
+preferred, manual recording `work/rec/20261127-224157` as second process):
+
+Pinned in `src/offsets.h`:
+
+| control | owner class (vtable RVA) | field | type |
+|---|---|---|---|
+| deck 1/2 HI | EqControlComp (`kRvaEqControlCompVtbl = 0x3aa6fb0`) | `+0x270` | double 0..1, ctor 0.5 |
+| deck 1/2 MID | EqControlComp | `+0x278` | double 0..1, ctor 0.5 |
+| deck 1/2 LOW | EqControlComp | `+0x280` | double 0..1, ctor 0.5 |
+| deck 1/2 TRIM | MixerControlComp (`kRvaMixerControlCompVtbl = 0x3aa7240`) | `+0x260` | double 0..1, ctor 0.5 |
+| deck 1 CFX | RbxCfxControlBehavior (`kRvaCfxControlBehaviorVtbl = 0x3a231d8`) | `+0xd8` | float 0..1, ctor 0.5 |
+| deck 2 CFX | same object | `+0xdc` | float 0..1, ctor 0.5 |
+| crossfader | CrossFaderComp (`kRvaCrossFaderCompVtbl = 0x3aa7ab0`) | `+0x2d8` | double 0..1, ctor 0.5 |
+| deck 1/2 fader | ChannelFaderComp (`kRvaChannelFaderCompVtbl = 0x3aa7638`) | `+0x238` | double 0..1, ctor 0.0 |
+
+memcorr top hits (verbatim; `py tools/memcorr.py <folder> --control <c>
+--top 20`, full output kept in `work/r2final.txt`):
+
+```
+##### replay
+deck1.hi     0x24d90fb8f10 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/?/? +0x270 [.?AVEqControlComp@@]
+deck2.hi     0x24d90fb7230 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/?/? +0x270 [.?AVEqControlComp@@]
+deck1.mid    0x24d90fb8f18 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/?/? +0x278 [.?AVEqControlComp@@]
+deck2.mid    0x24d90fb7238 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/?/? +0x278 [.?AVEqControlComp@@]
+deck1.low    0x24d90fb8f20 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/?/? +0x280 [.?AVEqControlComp@@]
+deck2.low    0x24d90fb7240 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/?/? +0x280 [.?AVEqControlComp@@]
+deck1.trim   0x24df1166f70 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/? +0x260 [.?AVMixerControlComp@@]
+deck2.trim   0x24df116f670 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck1.iface->+0x4b0->+0xe80->+0x340 +0x260 [.?AVMixerControlComp@@]
+crossfader   0x24dc6e08d28 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/? +0x2d8 [.?AVCrossFaderComp@@]
+deck1.cfx    0x24da3422db8 f32 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck2.sender->+0xed0->+0x460 +0xd8 [.?AVRbxCfxControlBehavior@effectGui@@]
+deck2.cfx    0x24da3422dbc f32 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck2.sender->+0xed0->+0x460 +0xdc [.?AVRbxCfxControlBehavior@effectGui@@]
+deck1.fader  0x24d903a60d8 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 1.0] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/? +0x238 [.?AVChannelFaderComp@@]
+deck2.fader  0x24d903a67f8 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 1.0] changes=5
+             chain=juce:/rekordbox/?/MainComponent/?/?/MIXERCONTROLPANEL/? +0x238 [.?AVChannelFaderComp@@]
+##### manual
+deck1.hi     0x1d7378349e0 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck1.iface->+0xec8->+0x800->+0xfc8 +0x270 [.?AVEqControlComp@@]
+deck2.hi     0x1d737835c40 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck1.iface->+0xec8->+0x800->+0xc08 +0x270 [.?AVEqControlComp@@]
+deck1.mid    0x1d7378349e8 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck1.iface->+0xec8->+0x800->+0xfc8 +0x278 [.?AVEqControlComp@@]
+deck2.mid    0x1d737835c48 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck1.iface->+0xec8->+0x800->+0xc08 +0x278 [.?AVEqControlComp@@]
+deck1.low    0x1d7378349f0 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck1.iface->+0xec8->+0x800->+0xfc8 +0x280 [.?AVEqControlComp@@]
+deck2.low    0x1d737835c50 f64 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck1.iface->+0xec8->+0x800->+0xc08 +0x280 [.?AVEqControlComp@@]
+deck2.trim   0x1d775389c70 f64 holds=[1.0, 0.0, 0.4975, 1.0, 0.0, 0.4945] changes=5
+             chain=deck1.iface->+0xec8->+0x800->+0xea8 +0x260 [.?AVMixerControlComp@@]
+crossfader   0x1d760cf0468 f64 holds=[1.0, 0.0, 0.4873, 1.0, 0.0, 0.4788] changes=5
+             chain=deck1.iface->+0xec8->+0xa60->+0xc8 +0x2d8 [.?AVCrossFaderComp@@]
+deck1.cfx    0x1d73b979858 f32 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck1.iface->+0x150->+0x720->+0x138 +0xd8 [.?AVRbxCfxControlBehavior@effectGui@@]
+deck2.cfx    0x1d73b97985c f32 holds=[1.0, 0.0, 0.5, 1.0, 0.0, 0.5] changes=5
+             chain=deck1.iface->+0x150->+0x720->+0x138 +0xdc [.?AVRbxCfxControlBehavior@effectGui@@]
+```
+
+Owner objects, found per the R1 caution by walking `roots.json`: the object
+whose start is closest below each candidate address, whose recorded `vt` equals
+the class vtable; `addr - off` equals the object base in BOTH processes
+(instance counts in the replay recording: 4 EqControlComp, 4 MixerControlComp,
+6 ChannelFaderComp, 1 CrossFaderComp, 1 RbxCfxControlBehavior):
+
+```
+replay: Eq d1 0x24d90fb8ca0 vt 0x3aa6fb0 ; Eq d2 0x24d90fb6fc0 vt 0x3aa6fb0 ;
+        ChanF d1 0x24d903a5ea0 vt 0x3aa7638 ; ChanF d2 0x24d903a65c0 vt 0x3aa7638 ;
+        MixerC trim d1 0x24df1166d10 vt 0x3aa7240 ; trim d2 0x24df116f410 vt 0x3aa7240 ;
+        Xfad 0x24dc6e08a50 vt 0x3aa7ab0 (only instance) ; Cfx 0x24da3422ce0 vt 0x3a231d8 (only instance)
+manual: Eq d1 0x1d737834770 vt 0x3aa6fb0 ; Eq d2 0x1d7378359d0 vt 0x3aa6fb0 ;
+        trim d2 0x1d775389a10 vt 0x3aa7240 ; Xfad 0x1d760cf0190 vt 0x3aa7ab0 ;
+        Cfx 0x1d73b979780 vt 0x3a231d8
+```
+
+Second clue, `rb.vt_owner` on each vtable RVA:
+
+```
+0x3aa6fb0 (61501360, 0, '.?AVEqControlComp@@')
+0x3aa7240 (61502016, 0, '.?AVMixerControlComp@@')
+0x3aa7638 (61503032, 0, '.?AVChannelFaderComp@@')
+0x3aa7ab0 (61504176, 0, '.?AVCrossFaderComp@@')
+0x3a231d8 (60961240, 0, '.?AVRbxCfxControlBehavior@effectGui@@')
+```
+
+Static write of each field: the class's own constructor stores the vtable and
+initialises it (rb.dis output is VA; the quoted RVAs are VA - 0x140000000, the
+same lines quoted in the commits):
+
+```
+EqControlComp ctor (0x18eb300):
+0x18eb341: mov rsi, rcx                     (rsi = this)
+0x18ebc96: movabs rax, 0x3fe0000000000000   (double 0.5)
+0x18ebca0: mov qword ptr [rsi + 0x270], rax (HI)
+0x18ebca7: mov qword ptr [rsi + 0x278], rax (MID)
+0x18ebcae: mov qword ptr [rsi + 0x280], rax (LOW)
+MixerControlComp ctor (0x18ece20):
+0x18ece56: mov rdi, rcx                     (rdi = this)
+0x18ecf86: movabs rax, 0x3fe0000000000000   (double 0.5)
+0x18ecf90: mov qword ptr [rdi + 0x260], rax (TRIM; the +0x268 twin never moves)
+RbxCfxControlBehavior ctor (0x1733020):
+0x1733035: mov rsi, rcx                     (rsi = this)
+0x173304c: lea rax, [rip + 0x22f0185] -> 0x3a231d8
+0x1733053: mov qword ptr [rsi], rax
+0x17332a9: mov dword ptr [rsi + 0xd8], 0x3f000000  (float 0.5, deck 1)
+0x17332b3: mov dword ptr [rsi + 0xdc], 0x3f000000  (float 0.5, deck 2)
+CrossFaderComp ctor (0x18f0740):
+0x18f0768: mov r12, rcx                     (r12 = this, never reassigned)
+0x18f07d4: lea rax, [rip + 0x21b72d5] -> 0x3aa7ab0
+0x18f07db: mov qword ptr [r12], rax
+0x18f08c8: movabs rax, 0x3fe0000000000000   (double 0.5)
+0x18f08d2: mov qword ptr [r12 + 0x2d8], rax
+ChannelFaderComp ctor (0x18ef490):
+0x18ef4b2: mov rdi, rcx                     (rdi = this)
+0x18ef4b5: xor r14d, r14d                   (r14 stays 0 to 0x18ef590)
+0x18ef52f: lea rcx, [rip + 0x21b8102] -> 0x3aa7638
+0x18ef536: mov qword ptr [rdi], rcx
+0x18ef590: mov qword ptr [rdi + 0x238], r14
+```
+
+`work/r2acc.py` (scans every function reachable from each class vtable and
+every function referencing the vtable for `[reg + off]`) found no other writer:
+the live value is written by shared JUCE value plumbing, so ctor + vtable store
++ live RTTI is the proof chain.
+
+Deviations from the task text:
+
+- Deck 1 / deck 2 do NOT always sit at the same offset in two per-deck objects:
+  the CFX control is ONE `RbxCfxControlBehavior` object serving both decks, so
+  the two decks are adjacent floats `+0xd8` / `+0xdc` in the same object (the
+  ctor centres both, and both follow their own control in both recordings).
+  CrossFaderComp likewise has a single instance (one crossfader).
+- The channel fader is pinned from the replay recording only: the manual run's
+  MID holds drift (like trim 0.4975 and crossfader 0.4873 above), so its
+  `+0x238` candidates fail the constant-within-hold filter there.
+- Deck 1 TRIM passes only in the replay recording; the manual run lists only
+  deck 2 (`+0x260` holds=[1.0, 0.0, 0.4975, 1.0, 0.0, 0.4945]).
+- Rejected candidates: audio-side `SmartFader` pair `+0x58` (deck 1) /
+  `+0x60` (deck 2) - heap adjacency, not a class layout (different object
+  bases, no shared vtable); `ChannelFaderComp +0x8f0` f32 0..1023 (deck 1
+  only); `GainSmoother +0x14/+0x18` f32 reversed gain curve (kept only as an
+  un-pinned cross-check for the crossfader); `AutoGainAdjuster`;
+  `juce::Slider::Pimpl +0xe0`.
+- `work/r2owner.py` (backwards RTTI scan of `final.bin` for the object below
+  each candidate) found nothing - objects are freed/reused by session end - so
+  the owner walk uses `roots.json`, which already stores each object's vtable
+  RVA and RTTI class read live during the recording.
+
+Commit/checker record (one control per commit, in order):
+`0f4a627` HI, `7b9914b` MID, `c871a90` LOW, `9f9abc7` TRIM, `8b47d6a` CFX
+(both decks), `9d87f71` crossfader, `628de1f` fader. After every commit
+`src\build.bat` was clean (no warnings), `py tools/check_offsets.py` printed
+`checks failed: 0` (the five new `kRva*Vtbl` anchors PASS with COL offset 0x0)
+and `py tools/check_evidence.py HEAD~1..HEAD` passed (4 ok on the last).
+`check_evidence.py main..HEAD` still shows the pre-existing
+`FAIL 493e21c ... changes offsets.h without checkable evidence`, an old commit
+not from this task.
 
 ### R3 Cross-check B3/B4 and B5 with the recording (Crush, offline)
 - [ ] done
