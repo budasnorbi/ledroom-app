@@ -187,6 +187,8 @@ constexpr uint32_t kMixerDeckRects = 0x2b0;  // Array<Rectangle<int>> deck areas
 //   0x18ebca0: mov qword ptr [rsi + 0x270], rax (HI)
 constexpr uint32_t kRvaEqControlCompVtbl = 0x3aa6fb0;  // rb.vt_owner: .?AVEqControlComp@@
 constexpr uint32_t kEqHiValue = 0x270;  // double 0..1, ctor default 0.5
+//   0x18ebca7: mov qword ptr [rsi + 0x278], rax (MID)
+constexpr uint32_t kEqMidValue = 0x278;  // double 0..1, ctor default 0.5
 
 // STEM ISO value v in [0,1] maps to gainTable[round(v*255)];
 // 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
