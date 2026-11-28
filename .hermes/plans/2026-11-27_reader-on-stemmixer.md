@@ -658,7 +658,7 @@ Evidence (2026-11-28):
   the `deck state: shared memory ready` log line is L2's first check.
 
 ### C2 `DeckStateThread`
-- [ ] done
+- [x] done
 5 ms loop; for each deck (use the same graph walk as `PollTrackChanges`) fill the
 fields found in B2–B6 with `SafeRead`; set the `valid` bit only when the read
 succeeded and the offset's byte check at startup passed. Stems from the existing
@@ -666,6 +666,99 @@ level array (`kIsoSteps` scale → 0..1). Seqlock as specified. Stop the thread 
 `DLL_PROCESS_DETACH` (flag + join with timeout, never TerminateThread).
 Offline check: build clean; walk every chain the thread uses through
 `tools/memdump.py` on the replay recording and write the values it would publish.
+
+Evidence (2026-11-28):
+- `cmd /c src\build.bat` -> `stemmixer.cpp` / `Creating library ..\build\version.lib
+  and object ..\build\version.exp`, exit 0, no warnings.
+- `py tools/check_offsets.py` -> `checks failed: 0` (C2 adds no offsets).
+- `py tools/check_evidence.py HEAD~1..HEAD` ->
+  `PASS 11e16b9  DeckState: publish deck fields from a 5 ms reader thread  (3 ok, 0 wrong)` /
+  `evidence: 0 commit(s) failed`.
+- Layout contract still holds: `py tools/deckstate_mock.py` ->
+  `layout: ctypes 344/80, deckstate.h 344/80 -> OK`.
+- Every chain the thread walks replayed offline by `py work/c2_pub.py <rec>`,
+  which resolves the targets with exactly the rule the DLL uses:
+
+  ```
+  work/rec/20261127-232537-replay
+  panel = 0x24dc5444980 (21 children)
+  targets eq=['0x24d90fb8ca0', '0x24d90fb6fc0', '0x24d90fb7260', '0x24d90fb7f80']
+          trim=['0x24df1166d10', '0x24df116f410', '0x24df1170f90', '0x24df116c710']
+          fader=['0x24d903a5ea0', '0x24d903a65c0', '0x24d903a9c60', '0x24d903a9540'] xfade=0x24dc6e08a50
+  deck 1 pos=0.000000 bpm=0.000000 pitch=0.0000 playing=0 fader=1.000000 trim=0.468718 eqHi=0.500031 eqMid=0.500031 eqLow=0.500031 stems=0.5019608 x4 valid=0x7e7
+  deck 2 pos=0.000000 bpm=0.000000 pitch=0.0000 playing=0 fader=1.000000 trim=0.494537 eqHi=0.500031 eqMid=0.500031 eqLow=0.500031 stems=0.5019608 x4 valid=0x7e7
+  deck 3 pos=0.000000 bpm=0.000000 pitch=0.0000 playing=0 fader=1.000000 trim=0.500000 eqHi=0.500000 eqMid=0.500000 eqLow=0.500000 stems=0.5019608 x4 valid=0x7e7
+  deck 4 pos=0.000000 bpm=0.000000 pitch=0.0000 playing=0 fader=1.000000 trim=0.500000 eqHi=0.500000 eqMid=0.500000 eqLow=0.500000 stems=0.5019608 x4 valid=0x7e7
+  crossfader=0.500030519 deckCount=4 validGlobal=0x1
+  ```
+
+  ```
+  work/rec/20261127-230053
+  panel = 0x1d75f304730 (21 children)
+  targets eq=['0x1d737834770', '0x1d7378359d0', '0x1d737834a10', '0x1d737834cb0']
+          trim=['0x1d77538c210', '0x1d775389a10', '0x1d775387210', '0x1d77538fb90']
+          fader=['0x1d72a199da0', '0x1d72a198aa0', '0x1d72a19cac0', '0x1d72a197540'] xfade=0x1d760cf0190
+  deck 1 pos=0.204989 bpm=124.031008 pitch=0.0000 playing=0 fader=1.000000 trim=0.466703 eqHi=0.500031 eqMid=0.500031 eqLow=0.500031 stems=0.5019608 x4 valid=0x7e7
+  deck 2 pos=0.000000 bpm=0.000000 pitch=0.0000 playing=0 fader=1.000000 trim=0.494537 eqHi=0.500031 eqMid=0.500031 eqLow=0.500031 stems=0.5019608 x4 valid=0x7e7
+  crossfader=0.478788989 deckCount=4 validGlobal=0x1
+  ```
+
+  (the second block is abridged to the decks that differ; decks 3/4 read the
+  same as in the replay recording). `valid=0x7e7` = position, bpm, pitch,
+  playing, fader, trim, eqHi, eqMid, eqLow, stems, with contentId and cfx
+  clear. The replay recording's `final.bin` has all four decks empty (no
+  `UiPlayer` at `*(state + 0x30)`), so the non-zero deck values come from
+  `20261127-230053`, whose deck 1 path is
+  `D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3`.
+- Deck-chain hops read in the replay recording: deck 1
+  `iface=0x24d087bbfe8 beh=0x24d906b6030 state=0x24d9025d8e0`, deck 2
+  `0x24d087bc348 / 0x24d906b5a90 / 0x24d9025df00`, deck 3
+  `0x24d087bebc8 / 0x24d906b5c70 / 0x24d9025c680`, deck 4
+  `0x24d087bdae8 / 0x24d906b47d0 / 0x24d9025d480`.
+- Not live-checked: the LIVE batch is disabled, so the
+  `deck state: writer thread running` line and the published values against a
+  running rekordbox are L2's to verify.
+
+Deviation (2026-11-28):
+- The design forbids the writer thread from touching HWNDs, but the B6 mixer
+  values live in JUCE components reachable only through the main window's peer
+  (`GetWindowLongPtrW(g_owner, juce_layout::kPeerFromHwnd)`). So `UiThread`
+  resolves them in `RefreshMixerTargets()` on its existing 250 ms `WM_TIMER`
+  tick and caches them in `g_mixer`; `DeckStateThread` only `SafeRead`s the
+  cache and re-checks every component's class vtable before each read, so a
+  rebuilt mixer makes those fields invalid rather than publishing garbage.
+  Vtable-at-column-offset-0 was confirmed for all five classes with
+  `rb.vtables_for` (`MixerControlPanel 0x3aa80f8`, `MixerControlComp 0x3aa7240`,
+  `EqControlComp 0x3aa6fb0`, `ChannelFaderComp 0x3aa7638`, `CrossFaderComp 0x3aa7ab0`
+  - all col 0), which is what makes `Vtbl(obj) == g_base + kRva…Vtbl` a valid
+  identity test.
+- ChannelFaderComp -> deck mapping: the panel's direct children are in deck
+  order, `MixerControlComp`, its `LevelMeter`, then that deck's
+  `ChannelFaderComp`. Recorded order under the panel in
+  `work/rec/20261127-232537-replay` (21 children): `0 MicControlComp`,
+  `1 MicConsole`, `2 HeadPhoneControlComp`, `3 MixerControlComp (688,26 36x157)`,
+  `4 LevelMeter@djplay`, `5 ChannelFaderComp (694,186 24x56)`,
+  `6 CustomTextButton PartIsoBtn0`, then the same four-tuple for decks 2-4
+  (decks 3/4 at `0,0 0x0`, hidden), `19 CrossFaderComp (644,281 254x30)`,
+  `20 CrossFaderCurveComp`. The deck index comes from the channel's child named
+  `PartIsoControlComp<N>`, the same identification `FindMixerSlots` uses.
+  `EqControlComp` is a direct child of the channel, a sibling of
+  `PartIsoControlComp<N>`. Verified identical in both recordings.
+- `cfx` and `kDsValidCfx` stay clear. `RbxCfxControlBehavior` is not reachable
+  from the mixer panel: a full holder scan of the replay recording
+  (`work/c2_find.py 0x24da3422ce0`) finds only effectGui objects
+  (`MultiCfxComponent`, `CFXPanel`, `MultiCfxPanel`, `SingleCfxPanel`,
+  `CFXSelectorComponent`, `RbxCFXDeviceComponent`, `juce::SimpleValueSource`),
+  none inside the panel's subtree, and statically the only call of its ctor
+  `0x175676d: call 0x1733020` stores the result into an owner member
+  (`0x1756777: mov rcx, qword ptr [rsi + 0x168]`,
+  `0x175677e: mov qword ptr [rsi + 0x168], rax`), which gives no global anchor.
+  Pinning it would mean new field offsets on effectGui classes B never pinned,
+  so it is left invalid rather than guessed; the reader sees the bit clear.
+- `contentId` is left to C3, which owns it (no-DB branch, per the note under C3).
+- The seqlock counter sits between `deckCount` and `deck[0]` in the block, so
+  the snapshot is copied in three parts around it rather than with one `memcpy`
+  of the whole struct, which would have overwritten the odd sequence number.
 
 ### C3 contentId
 - [ ] done
