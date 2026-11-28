@@ -924,12 +924,62 @@ decks=2 crossfader=0.5011 validGlobal=0x1
 ## Phase D: Node package on the shared memory (offline, with the mock)
 
 ### D1 Addon reads the mapping
-- [ ] done
+- [x] done
 `node/rekordbox-reader.cpp`: replace `LoadLibrary(reader.dll)`/`getData` with
 `OpenFileMappingW(FILE_MAP_READ, …, kDeckStateMappingName)` + seqlock copy
 (retry open every 1 s while it is missing → empty array to JS, as today). Include
 `../src/deckstate.h` via `binding.gyp` `include_dirs`. Keep the 2 ms poll and
 change detection. `git rm node/reader.dll`; `node/index.js` exports unchanged.
+
+Done 2026-11-28 (commit 884b860, offline: mock publisher only, rekordbox not
+started). The addon now includes `src/deckstate.h` (`binding.gyp`
+`include_dirs: [..., "../src"]`), copies the block with the deckstate.h
+seqlock (`seq` odd → retry; copy; retry unless `seq` unchanged; then check
+magic/version), and keeps the 16-value `trackChanges` contract from
+`deck[0..1]`: fader, positionSec, bpm, playing, contentId, eqLow/Mid/Hi.
+`node/index.js` untouched.
+
+Deviation (needed for correctness): the mapping is opened and closed on every
+2 ms poll instead of once. A held handle keeps the mapping object alive after
+StemMixer exits (C4's behaviour note), so a cached handle would publish the
+frozen block forever and never see a restarted rekordbox. While the open
+fails, the reader retries once a second and reports the empty array to JS
+exactly once per gone→present transition.
+
+Evidence (2026-11-28):
+- `git rm node/reader.dll` -> `rm 'node/reader.dll'` (in commit 884b860).
+- `cd node && npm run configure && npm run build` and a full
+  `npx node-gyp rebuild` -> `rekordbox-reader.vcxproj ->
+  D:\Code\rekordbox-reverse-engineering\node\build\Release\\rekordbox-reader.node`
+  / `gyp info ok`; the only warning is `v8-internal.h(174,18): warning C4018`
+  inside node's own headers, instantiated by the same `Integer::New(uint32_t)`
+  call the old code had. (First build attempt failed with `LNK1318
+  Unexpected PDB error` from PDBs the aborted runs left in `build/`; after
+  deleting them the link is clean.)
+- Offline check `py tools/deckstate_mock.py 12` + `node work/d1_check.js 8000`
+  (work script: prints each distinct callback once a second):
+  ```
+  t=1ms cb#1 d1 pos=13.577 play=true id=242355937 fader=1 eq=0.32436779141426086,0.5,0.6756321787834167 | d2 pos=3.000 play=false id=122197998
+  t=1023ms cb#67 d1 pos=14.602 play=true id=242355937 fader=1 eq=0.17768746614456177,0.5,0.8223125338554382 | d2 pos=3.000 play=false id=122197998
+  t=7064ms cb#455 d1 pos=20.644 play=true id=242355937 fader=1 eq=0.29302236437797546,0.5,0.7069776654243469 | d2 pos=3.000 play=false id=122197998
+  total callbacks: 515
+  ```
+  deck 1 position grew 13.577 -> 20.644 over 7.06 s (1.001 s/s), deck 2
+  stayed paused at 3.000, content IDs 242355937 / 122197998 (the mock's
+  Marianela/Control), playing flag and EQ values flow.
+- No publisher: `node work/d1_check.js 4000` -> `t=0ms cb#1 empty array (no
+  publisher)` / `total callbacks: 1` (empty once, not per retry).
+- Publisher appears and dies mid-run (consumer started 2 s before the mock,
+  mock ran 4 s): `cb#1 empty`, `cb#2` with data at t=2018 ms (within the 1 s
+  retry), data until the mock exits, `cb#257 empty array` at t=5991 ms - the
+  per-poll re-open detects publisher death.
+- `py tools/check_offsets.py` -> `checks failed: 0` (no offsets touched);
+  `py tools/check_evidence.py HEAD~1..HEAD` ->
+  `PASS 884b860  reader: read deck state from StemMixer's shared memory  (0 ok, 0 wrong)`.
+- Docs: AGENTS.md `node/` bullet and the README "Node package (node/)"
+  paragraph no longer claim a shipped `reader.dll` (README filled in fully in D3).
+- Not live-checked (LIVE batch disabled): reading the block written by the
+  real `DeckStateThread` through the addon is L3's check.
 
 ### D2 `trackState(cb)` + types
 - [ ] done
