@@ -29,6 +29,7 @@
 #include <map>
 #include <cmath>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
 #include <mutex>
 #include <string>
@@ -2227,8 +2228,8 @@ bool InstallMidiHook() {
 // ---------------------------------------------------------------- deck state (reader)
 //
 // Shared memory for the Node package (node/) and tools/deckstate.py: layout and
-// seqlock rules in deckstate.h. Here the block is only created and stamped;
-// DeckStateThread (C2) is the only writer of the deck fields.
+// seqlock rules in deckstate.h. Here the block is created, stamped, and written
+// by DeckStateThread, the only writer of the deck fields.
 
 HANDLE g_deckStateMapping = nullptr;
 DeckStateBlock* g_deckState = nullptr;
@@ -2251,6 +2252,225 @@ void CreateDeckStateMapping() {
   g_deckState->magic = kDeckStateMagic;
   g_deckState->version = kDeckStateVersion;
   Log("deck state: shared memory ready");
+}
+
+// The mixer values (trim/EQ/faders/crossfader) live in JUCE components that are
+// only reachable through the main window's peer, and DeckStateThread may not
+// touch HWNDs (Architecture). So UiThread resolves the components on its 250 ms
+// tick and the writer only SafeReads them, re-checking every class vtable
+// before each read: a stale pointer after a mixer rebuild reads invalid instead
+// of publishing a stray double.
+
+struct MixerTargets {
+  char* channel[kDecks];  // MixerControlComp: trim at rb::kTrimValue
+  char* eq[kDecks];       // EqControlComp: rb::kEqHi/Mid/LowValue
+  char* fader[kDecks];    // ChannelFaderComp: rb::kChannelFaderValue
+  char* crossfader;       // CrossFaderComp: rb::kCrossfaderValue
+};
+
+MixerTargets g_mixer = {};
+std::mutex g_mixerMx;
+char* g_mixerPanel = nullptr;  // UI thread only
+
+uintptr_t Vtbl(const void* p) {
+  uintptr_t vt = 0;
+  if (!p || !SafeRead(static_cast<const char*>(p), &vt)) return 0;
+  return vt;
+}
+
+bool VtblIs(const void* p, uint32_t rva) { return p && Vtbl(p) == g_base + rva; }
+
+// Deepest component whose direct children include both a mixer channel and the
+// crossfader: MixerControlPanel.
+char* FindMixerPanel(char* comp, int depth) {
+  if (!comp || depth > 40) return nullptr;
+  std::vector<char*> kids(512);
+  kids.resize(Children(comp, kids.data(), int(kids.size())));
+  bool channel = false, crossfader = false;
+  for (char* k : kids) {
+    channel |= VtblIs(k, rb::kRvaMixerControlCompVtbl);
+    crossfader |= VtblIs(k, rb::kRvaCrossFaderCompVtbl);
+  }
+  if (channel && crossfader) return comp;
+  for (char* k : kids)
+    if (char* p = FindMixerPanel(k, depth + 1)) return p;
+  return nullptr;
+}
+
+// Panel children come in deck order: MixerControlComp (its child named
+// PartIsoControlComp<N> says which deck), then its LevelMeter, then that
+// deck's ChannelFaderComp; the crossfader is a later direct child. Recorded
+// order (work/rec/20261127-232537-replay, panel 0x24dc5444980, 21 children):
+// 3 MixerControlComp(688,26) 4 LevelMeter@djplay 5 ChannelFaderComp(694,186)
+// 7 MixerControlComp(740,26) 8 LevelMeter 9 ChannelFaderComp(746,186) ...
+void ResolveMixerTargets(char* panel) {
+  MixerTargets t = {};
+  std::vector<char*> kids(512);
+  kids.resize(Children(panel, kids.data(), int(kids.size())));
+  int pending = -1;
+  for (char* k : kids) {
+    uintptr_t vt = Vtbl(k);
+    if (vt == g_base + rb::kRvaMixerControlCompVtbl) {
+      std::vector<char*> sub(64);
+      sub.resize(Children(k, sub.data(), int(sub.size())));
+      for (char* s : sub) {
+        const char* nm = nullptr;
+        int d = -1;
+        if (SafeRead(s + juce_layout::kName, &nm) && SafePrefixIndex(nm, rb::kPartIsoCompPrefix, &d) && d >= 0 && d < kDecks) {
+          t.channel[d] = k;
+          pending = d;
+          for (char* s2 : sub)
+            if (VtblIs(s2, rb::kRvaEqControlCompVtbl)) t.eq[d] = s2;
+          break;
+        }
+      }
+    } else if (vt == g_base + rb::kRvaChannelFaderCompVtbl) {
+      if (pending >= 0) t.fader[pending] = k;
+    } else if (vt == g_base + rb::kRvaCrossFaderCompVtbl) {
+      t.crossfader = k;
+    }
+  }
+  std::lock_guard<std::mutex> lk(g_mixerMx);
+  g_mixer = t;
+}
+
+void RefreshMixerTargets() {
+  if (!g_owner) return;
+  if (!VtblIs(g_mixerPanel, rb::kRvaMixerPanelVtbl)) {
+    auto peer = reinterpret_cast<char*>(GetWindowLongPtrW(g_owner, juce_layout::kPeerFromHwnd));
+    char* top = nullptr;
+    if (!peer || !SafeRead(peer + juce_layout::kPeerComponent, &top)) {
+      g_mixerPanel = nullptr;
+      return;
+    }
+    g_mixerPanel = FindMixerPanel(top, 0);
+  }
+  if (g_mixerPanel) ResolveMixerTargets(g_mixerPanel);
+}
+
+volatile LONG g_deckStateStop = 0;
+HANDLE g_deckStateThread = nullptr;
+
+// One snapshot of every published field, built off to the side and copied into
+// the mapping between the seqlock's increments.
+void PublishDeckState() {
+  if (!g_deckState) return;
+  DeckStateBlock blk = {};
+  blk.magic = kDeckStateMagic;
+  blk.version = kDeckStateVersion;
+  blk.deckCount = uint32_t(ReadDeckCount());
+
+  MixerTargets mx;
+  {
+    std::lock_guard<std::mutex> lk(g_mixerMx);
+    mx = g_mixer;
+  }
+
+  void* players[kDecks] = {};
+  {
+    std::lock_guard<std::mutex> lk(g_mx);
+    for (void* g : g_graphs) {
+      void* p[kDecks];
+      int n = GraphPlayers(g, p, kDecks);
+      for (int d = 0; d < n && d < kDecks; ++d)
+        if (!players[d]) players[d] = p[d];
+    }
+  }
+
+  for (int d = 0; d < kDecks; ++d) {
+    DeckState& ds = blk.deck[d];
+    void* iface = players[d];
+    if (iface) {
+      char* posObj = nullptr;
+      if (SafeRead(static_cast<char*>(iface) + rb::kIfacePositionObj, &posObj) && posObj) {
+        double sec = 0;
+        if (SafeRead(posObj + rb::kPositionSeconds, &sec)) {
+          ds.positionSec = sec;
+          ds.valid |= kDsValidPosition;
+        }
+        double bpm = 0;
+        if (SafeRead(posObj + rb::kBehaviorBpm, &bpm)) {
+          ds.bpm = bpm;
+          ds.valid |= kDsValidBpm;
+        }
+        float ratio = 0;
+        if (SafeRead(posObj + rb::kBehaviorTempoRatio, &ratio)) {
+          ds.pitchPercent = double(ratio) * 100.0;
+          ds.valid |= kDsValidPitch;
+        }
+      }
+      char* state = nullptr;
+      if (SafeRead(static_cast<char*>(iface) + rb::kIfacePlayerState, &state) && state) {
+        uint8_t playing = 0;
+        if (SafeRead(state + rb::kPlayerStatePlaying, &playing)) {
+          ds.playing = playing ? 1u : 0u;
+          ds.valid |= kDsValidPlaying;
+        }
+      }
+    }
+
+    // Mixer values: only while the cached component still carries its class
+    // vtable, and only when its read succeeds. The fields are doubles in the
+    // components, floats in DeckState.
+    double v = 0;
+    if (VtblIs(mx.channel[d], rb::kRvaMixerControlCompVtbl) && SafeRead(mx.channel[d] + rb::kTrimValue, &v)) {
+      ds.trim = float(v);
+      ds.valid |= kDsValidTrim;
+    }
+    if (VtblIs(mx.eq[d], rb::kRvaEqControlCompVtbl)) {
+      if (SafeRead(mx.eq[d] + rb::kEqHiValue, &v)) {
+        ds.eqHi = float(v);
+        ds.valid |= kDsValidEqHi;
+      }
+      if (SafeRead(mx.eq[d] + rb::kEqMidValue, &v)) {
+        ds.eqMid = float(v);
+        ds.valid |= kDsValidEqMid;
+      }
+      if (SafeRead(mx.eq[d] + rb::kEqLowValue, &v)) {
+        ds.eqLow = float(v);
+        ds.valid |= kDsValidEqLow;
+      }
+    }
+    if (VtblIs(mx.fader[d], rb::kRvaChannelFaderCompVtbl) && SafeRead(mx.fader[d] + rb::kChannelFaderValue, &v)) {
+      ds.fader = float(v);
+      ds.valid |= kDsValidFader;
+    }
+    // cfx stays invalid: RbxCfxControlBehavior has no anchor reachable from the
+    // mixer panel (its only ctor call site 0x175676d stores it into an owner
+    // member at +0x168), so pinning it needs effectGui field offsets that B
+    // never pinned. contentId is C3's.
+    for (int s = 0; s < kStems; ++s) ds.stems[s] = float(g_value[d][s]) / float(rb::kIsoSteps);
+    ds.valid |= kDsValidStems;
+  }
+
+  double xf = 0;
+  if (VtblIs(mx.crossfader, rb::kRvaCrossFaderCompVtbl) && SafeRead(mx.crossfader + rb::kCrossfaderValue, &xf)) {
+    blk.crossfader = float(xf);
+    blk.validGlobal |= kDsValidCrossfader;
+  }
+
+  InterlockedIncrement(&g_deckState->seq);  // odd: writing
+  MemoryBarrier();
+  // The block starts at magic, so the seqlock counter sits in the gap between
+  // the header and deck[0]; copy the two parts around it and leave it alone.
+  constexpr size_t kSeqGap = offsetof(DeckStateBlock, deck) - offsetof(DeckStateBlock, deckCount);
+  memcpy(g_deckState, &blk, offsetof(DeckStateBlock, deckCount));
+  memcpy(reinterpret_cast<char*>(g_deckState) + offsetof(DeckStateBlock, deckCount) + 4,
+         reinterpret_cast<char*>(&blk) + offsetof(DeckStateBlock, deckCount) + 4, kSeqGap - 4);
+  memcpy(&g_deckState->deck, &blk.deck, sizeof(blk.deck));
+  MemoryBarrier();
+  InterlockedIncrement(&g_deckState->seq);  // even: stable
+}
+
+// No Log() inside the loop: DllMain's detach holds the loader lock while it
+// waits for this thread, and Log takes the heap for _wfopen/fprintf.
+DWORD WINAPI DeckStateThread(void*) {
+  Log("deck state: writer thread running");
+  while (!g_deckStateStop) {
+    PublishDeckState();
+    Sleep(5);
+  }
+  return 0;
 }
 
 void FollowOwnerWindow();
@@ -2305,6 +2525,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (g_timerTicks == 40 && g_wmImport && g_ownerProc) PostMessageW(g_owner, g_wmImport, 1, 0);  // ~10 s in: check [Import] Playlist
       PollTrackChanges();
       RefreshDeckCount();
+      RefreshMixerTargets();
       PollLearn();
       if (++g_timerTicks % 4 == 0) ReapplyLevels();  // about once a second
       return 0;
@@ -2397,6 +2618,8 @@ void FollowOwnerWindow() {
 
 DWORD WINAPI UiThread(void*) {
   CreateDeckStateMapping();  // after InstallHooks (DllMain only spawns us on success)
+  g_deckStateThread = CreateThread(nullptr, 0, DeckStateThread, nullptr, 0, nullptr);
+  if (!g_deckStateThread) Log("deck state: CreateThread failed (%lu)", GetLastError());
   // Wait for the main rekordbox window (skips the splash screen by size).
   HWND owner = nullptr;
   while (!(owner = FindRekordboxMainWindow())) Sleep(500);
@@ -2499,6 +2722,18 @@ bool IsRekordbox() {
 }  // namespace
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
+  if (reason == DLL_PROCESS_DETACH) {
+    // Stop the writer before unmapping: a 5 ms tick landing in freed code after
+    // FreeLibrary would crash rekordbox. Never TerminateThread - if it does not
+    // report back in a second, leave the mapping mapped (leaked on purpose) so
+    // it can never read unmapped memory.
+    InterlockedExchange(&g_deckStateStop, 1);
+    if (g_deckStateThread && WaitForSingleObject(g_deckStateThread, 1000) == WAIT_OBJECT_0) {
+      CloseHandle(g_deckStateThread);
+      g_deckStateThread = nullptr;
+    }
+    return TRUE;
+  }
   if (reason != DLL_PROCESS_ATTACH) return TRUE;
   g_self = inst;
   DisableThreadLibraryCalls(inst);
