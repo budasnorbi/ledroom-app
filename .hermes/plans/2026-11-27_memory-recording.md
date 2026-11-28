@@ -394,7 +394,7 @@ and `py tools/check_evidence.py HEAD~1..HEAD` passed (4 ok on the last).
 not from this task.
 
 ### R3 Cross-check B3/B4 and B5 with the recording (Crush, offline)
-- [ ] done
+- [x] done
 Step 16 must show `kPlayerStatePlaying` flipping 4 times and the playhead
 growing only while playing; steps 14/15 must move `kBehaviorTempoRatio` with
 the slider; the track step (`work/rec/20261127-230053`, three different tracks)
@@ -402,6 +402,100 @@ must change the UiPlayer path text at each load and the content ID fields listed
 under R1 must equal 24799599 / 143029390 / 242355937. Write the lines.
 (Candidates only exist for fields that changed between the first two holds of a
 step; a field missing from a `cand_*.npz` is "not recorded", not "did not change".)
+
+  Result (2026-11-28, offline over the frozen dumps; scripts `work/r3*.py`).
+  Content ID at track load: PROVEN. Play flag/playhead, tempo ratio copy,
+  path text: NOT RECORDED (why below) - written per the "not recorded"
+  rule, no weaker candidate picked.
+
+  **Content ID proven at two independent objects.** Deck 1 was loaded 3
+  times in `20261127-230053` (snaps.json holds 0/1/2; holds 1/2 re-read
+  3x, values stable across reps):
+
+  ```
+  $ py work/r3trace.py work/rec/20261127-230053 deck1.track 0x1d7655b38c8:u32@4 0x1d76112ff68:u32@0 0x1d765a4a530:ptr
+  0x1d7655b38c8 u32@4 (qword 0x1d7655b38c8 in cand_deck1.track.npz):
+    hold 0 "TRACK A"   r0=24799599
+    hold 1 "TRACK B"   r0=143029390  r1=143029390  r2=143029390
+    hold 2 "TRACK A"   r0=242355937  r1=242355937  r2=242355937
+  0x1d76112ff68 u32@0 (qword 0x1d76112ff68 in cand_deck1.track.npz):
+    hold 0 "TRACK A"   r0=24799599
+    hold 1 "TRACK B"   r0=143029390  r1=143029390  r2=143029390
+    hold 2 "TRACK A"   r0=242355937  r1=242355937  r2=242355937
+  0x1d765a4a530 ptr: NOT a candidate of deck1.track
+  ```
+
+  Exactly the three values the task demanded, in hold order, agreeing on
+  both objects. Owners (roots.json 20261127-230053):
+  `deck1.uiplayer(state+0x30)->+0x1d8 = 0x1d7655b38a0
+  .?AVPlayHistoryManager@UiPlayer@djplay@@` (field +0x2c, the u32 at
+  0x1d7655b38cc) and `deck1.iface->+0x1d0->+0x218->+0x268 =
+  0x1d76112ff10 .?AVDJPlayerAccess@DJStatusSender@djmonitor@djplay@@`
+  (field +0x58 = 0x1d76112ff68). The last hold's ID is Marianela,
+  confirmed by the path walk:
+
+  ```
+  $ py tools/memdump.py work/rec/20261127-230053 walk "deck1.state(iface+0x120)" 0x30 0x130
+    deck1.state(iface+0x120)  0x1d6e291eba0  .?AVDjPlayerState@rbxfrm@@
+      [+0x30  ] -> 0x1d765a4a400  .?AVUiPlayer@djplay@@
+      [+0x130 ] -> 0x1d76728a180  None
+      as text: 'D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3'
+  ```
+
+  (The snaps.json hold labels are placeholders; the three loads carry
+  three distinct IDs. A DB cross-check of the other two IDs is not
+  possible: the rekordbox DB (master.db) opens as "file is
+  not a database" - encrypted since rekordbox 7.)
+
+  **Path text not recorded.** `UiPlayer+0x130` (0x1d765a4a530) is not a
+  candidate and its whole 4 KB page never entered any candidate set:
+  memrec drops dense pages (`tools/memrec.py:30 DENSE = 128`, applied at
+  `:105`), in place since 11c3f26 - before all three recordings, so no
+  recording can contain that page.
+
+  ```
+  $ py work/r3range.py work/rec/20261127-230053 0x1d765a4a000-0x1d765a4b000
+  (no output: 0 candidates in every cand_*.npz)
+  ```
+
+  **Play flag/playhead and tempo ratio copy: not recorded.** Root cause:
+  deck 1 was empty during those steps - in 224157 the first track load
+  is 22:56:53, after the play step at 22:56:00 (session.log) - and the
+  ratio copy chain (`mov ecx,[rax+0xec]` -> `mov [rdi+0x1a8],ecx`, B4)
+  runs per tick only while playing. Evidence:
+
+  - `state+0x10` (0x1d6e291ebb0 manual, 0x24d9025d8f0 replay): NOT a
+    candidate of deck1.play in either folder. Whole state pages:
+    `r3range 224157 0x1d6e291e000-0x1d6e291f000` -> only 2 hits, both
+    `cand_deck1.track.npz` (0x1d6e291ebc8, 0x1d6e291ebd8);
+    `r3range 232537-replay 0x24d9025d000-0x24d9025e000` -> 0 hits.
+  - `beh+0x1a8` (0x24d906b61d8 deck1, 0x24d906b5c38 deck2) and
+    `beh+0x130/0x138` (0x24d906b6160 / 0x24d906b6168): NOT candidates of
+    deck1.tempo / deck2.tempo (replay folder; roots
+    `deck1.behavior(iface+0x168) = 0x24d906b6030`,
+    `deck2.behavior(iface+0x168) = 0x24d906b5a90`, both
+    `DjSyncMasterBehavior@rbxfrm`). Behavior pages: manual
+    `0x1d72a1d5000-0x1d72a1d6000` -> 0 hits; replay
+    `0x24d906b6000-0x24d906b7000` -> only `cand_deck1.master.npz`
+    0x24d906b6040/0x24d906b6048 (the master's own fields, not these).
+  - Playhead shape scan (224157, deck1.play, 6231 candidates, holds
+    PAUSED/PLAYING/PAUSED/PLAYING/PAUSED): `int64 playhead-shaped: 0`,
+    `f64 playhead-shaped: 0`; the 14 strictly-increasing candidates
+    advance during PAUSED holds too (wall clocks). One play-correlated
+    bit exists but is NOT a pinned field: `0x1d6c0d12108 qword` flips
+    `0x8000810066ddc9e9 <-> 0x8800810066ddc9e9` exactly 4x (bit 51),
+    object reached at `state->+0x120->+0x58 +0xb08`, not DjPlayerState.
+  - The tempo slider did move UI-side fields (22 passes, deck1.tempo,
+    `work/r3-t1.txt`): `SmartFader@djplay +0x5c/+0x58`,
+    `DeckTempoSlider +0x24c/+0x254`, `SimpleValueSource +0x1cc`,
+    `DeviceComponent@djplay +0x9c`, uiplayer i32 at +0x1ac - none of
+    them the behavior copy.
+
+  Consequence: C3 of the reader plan can read the content ID directly
+  (written there); pinning the two ID fields still needs the static
+  clue (B5 step 4). A positive check of the play flag/playhead and the
+  tempo copy needs a new mini-recording with deck 1 actually playing
+  (`py tools/memrec.py session --only deck1.track`) or the LIVE batch.
 
 ### R4 Confirm after a restart (LIVE) - moved
 Moved to the LIVE batch of `.hermes/plans/2026-11-27_reader-on-stemmixer.md`

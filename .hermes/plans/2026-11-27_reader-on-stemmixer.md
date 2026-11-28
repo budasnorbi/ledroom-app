@@ -529,6 +529,14 @@ slashes; escape `'`) and stores the ID; log `deck N: content id <id>`; a post lo
 during the `FollowOwnerWindow` switch must be retried on the next 250 ms tick.
 Build clean.
 
+  Note (2026-11-28, R3 closed): the content ID is PROVEN in the recording -
+  `UiPlayer::PlayHistoryManager +0x2c` (u32) and
+  `djmonitor::DJStatusSender::DJPlayerAccess +0x58` (u32) both read
+  24799599 / 143029390 / 242355937 for the three deck 1 loads in
+  `work/rec/20261127-230053` (full evidence under R3 of the memory-recording
+  plan). Once B5 step 4 pins one of them (the static clue is still owed),
+  take the no-DB branch; until then use the DB lookup.
+
 ### C4 `tools/deckstate.py`
 - [ ] done
 Reader for the mapping (ctypes `OpenFileMappingW` + seqlock copy; reuse the
