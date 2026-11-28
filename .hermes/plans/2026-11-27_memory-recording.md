@@ -141,10 +141,9 @@ Evidence: `evidence/2026-11-27_memory-recording.md` (section "R2 Mixer values fr
 - [x] done
 Evidence: `evidence/2026-11-27_memory-recording.md` (section "R3 Cross-check B3/B4 and B5 with the recording (Crush, offline)").
 
-### R4 Confirm after a restart (LIVE) - moved
-Moved to the LIVE batch of `.hermes/plans/2026-11-27_reader-on-stemmixer.md`
-(task L1), which runs all live checks in one unattended session. L1 ticks it
-there; no box here so offline runs of this plan can finish.
+### R4 Confirm after a restart (LIVE)
+- [x] done
+covered by reader plan L1-L3
 
 ## Commands (reference)
 

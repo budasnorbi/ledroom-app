@@ -976,3 +976,35 @@ Evidence (2026-11-28):
   install` did not add one; `index.d.ts` unchanged since D2's review.
 - Not live-checked (LIVE batch disabled): `node node/test.js` against the real
   StemMixer publisher is L3's check.
+
+### L3 Node package live, then clean up
+
+Last lines of each command, in order (2026-11-28, Crush run):
+
+1. `py tools/rbwin.py status` -> `running pid=[26896] hwnd=0xe0c46`
+   (already running from L2, so no `start`/`gate` this run).
+2. `py tools/live_check.py --prepare`:
+
+   ```
+   PASS mapping                      Local\StemMixerDeckState open
+   PASS header                       magic 0x53444d53 version 1 deckCount 2
+   deck 1: content id 4539488, playing 1, position 13.66 s
+   deck 2: content id 86731317, playing 0, position 0.02 s
+   ```
+
+3. `node node/test.js` (last lines):
+
+   ```
+   t=9.1s xfade=0.372 | d1 pos=25.738 bpm=72.51 play=1 id=4539488 fader=1.000 eq=0.500/0.500/0.500 | d2 pos=0.022 bpm=78.92 play=0 id=86731317 fader=1.000 eq=0.500/0.500/0.500
+   last trackChanges: d1 pos=26.720 play=true id=4539488 | d2 pos=0.022 play=false id=86731317
+   callbacks: trackChanges=236 trackState=236 over 10.014 s
+   ```
+
+   Deck 1 `play=1`, pos grew 17.717 -> 26.720 s, non-zero ids on both decks,
+   `fader=1.000`, `callbacks:` line present - all expected values met.
+4. `py tools/live_check.py --stop` -> `deck 1: content id 4539488, playing 0,
+   position 33.59 s`; `tools/live.ps1 stop` -> `OK   stop: rekordbox closed`.
+5. Deleted `work/rec/20261127-224157/final.bin`,
+   `work/rec/20261127-230053/final.bin`,
+   `work/rec/20261127-232537-replay/final.bin`; glob `work/rec/**/final.bin`
+   afterwards: "No files found".

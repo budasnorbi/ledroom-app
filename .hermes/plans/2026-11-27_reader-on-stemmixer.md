@@ -217,18 +217,15 @@ reset the seqlock counter on every update (fixed in 7b049a7). After the fix:
 +-6 %. CFX is not published (stays invalid, see C2).
 
 ### L3 Node package live, then clean up
-- [ ] done
-Commands, in order, paste each one's last lines under this task:
-1. `py tools/rbwin.py status` - if "not running": `powershell -ExecutionPolicy Bypass -File tools/live.ps1 start`
-   then `... tools/live.ps1 gate` (both must print OK; on FAIL write BLOCKED + the line, stop).
-2. `py tools/live_check.py --prepare` (loads tracks if needed, starts deck 1).
-3. `node node/test.js` - expect deck 1 `play=1`, `pos` growing, non-zero `id` on both
-   decks, `fader=1.000`, and a `callbacks:` line.
-4. `py tools/live_check.py --stop`, then `powershell -ExecutionPolicy Bypass -File tools/live.ps1 stop`.
-5. `rm work/rec/*/final.bin` (copies of rekordbox's memory, no longer needed).
-6. Tick this task and R4 in `.hermes/plans/2026-11-27_memory-recording.md`
-   (replace its "moved" note with `- [x] done` + "covered by reader plan L1-L3"),
-   commit both plan files.
+- [x] done
+Done 2026-11-28 (Crush run): `rbwin.py status` -> `running pid=[26896]` (up
+since L2, no start/gate needed); `live_check.py --prepare` -> PASS
+mapping/header, deck 1 id 4539488 playing 1; `node node/test.js` -> deck 1
+`play=1`, pos 17.717 -> 26.720 s, ids 4539488/86731317, `fader=1.000`,
+`callbacks: trackChanges=236 trackState=236 over 10.014 s`; `--stop` -> deck 1
+playing 0; `live.ps1 stop` -> `OK   stop: rekordbox closed`; deleted the three
+`work/rec/*/final.bin`. Last lines of every command:
+`.hermes/plans/evidence/2026-11-27_reader-on-stemmixer.md`.
 
 ## Phase E: HUMAN (not for Crush; no boxes, the loop only counts "- [ ]")
 - mac: `mac/stemmixer.mm` publishing the same block (POSIX shm), separate plan.
