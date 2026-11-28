@@ -1042,12 +1042,61 @@ from `src/deckstate.h` (D1), so no `0x<rva>:` evidence lines apply.
   StemMixer publisher.
 
 ### D3 Build + test script + docs
-- [ ] done
+- [x] done
 `cd node && npm install && npm run configure && npm run build` must succeed;
 with `py tools/deckstate_mock.py 20` running, `node node/test.js` prints changes
 for 10 s (deck 1 position growing, content ID 242355937). README "Node package
 (node/)" section: install StemMixer first, then the yalc steps from
 `legacy/6.6/readme.md`.
+
+Done 2026-11-28 (commit a747905, offline: mock publisher only, rekordbox not
+started). `node/test.js` rewritten: it requires `./index` (the old file
+required the package by name, which only resolves after a yalc publish),
+prints the latest `trackState` per-deck values once a second for 10 s
+(`node node/test.js <seconds>` overrides), prints a waiting line while no
+publisher is up, and ends with the last `trackChanges` array and the callback
+counts. README "Node package (node/)": StemMixer installed first, build +
+mock-test commands, yalc publish/add steps from `legacy/6.6/readme.md`, and a
+`trackChanges`/`trackState`/`getSongByID` usage snippet.
+
+Evidence (2026-11-28):
+- `cd node && npm install` -> exit 0 (audit notices only);
+  `npm run configure` -> `CONFIGURE_EXIT=0`; `npm run build` ->
+  `BUILD_EXIT=0`, log:
+  ```
+  nothing.vcxproj -> D:\Code\rekordbox-reverse-engineering\node\build\Release\\nothing.lib
+  rekordbox-reader.vcxproj -> D:\Code\rekordbox-reverse-engineering\node\build\Release\\rekordbox-reader.node
+  gyp info ok
+  ```
+  `grep -i warning` of the build log -> no output (zero warnings, not even
+  node's usual C4018 this time). `npm install` synced `package-lock.json`'s
+  version field 1.6.0 -> 2.0.0 to match `package.json` (committed).
+- `py tools/deckstate_mock.py 20` + `node node/test.js 12` (repo root),
+  verbatim (abridged to the first, middle and last per-second lines):
+  ```
+  t=1.0s xfade=0.707 | d1 pos=14.631 bpm=124.00 play=1 id=242355937 fader=1.000 eq=0.174/0.500/0.826 | d2 pos=3.000 bpm=130.00 play=0 id=122197998 fader=1.000 eq=0.005/0.500/0.995
+  t=5.0s xfade=0.972 | d1 pos=18.660 bpm=124.00 play=1 id=242355937 fader=1.000 eq=0.057/0.500/0.943 | d2 pos=3.000 bpm=130.00 play=0 id=122197998 fader=1.000 eq=0.456/0.500/0.544
+  t=11.1s xfade=0.822 | d1 pos=24.711 bpm=124.00 play=1 id=242355937 fader=1.000 eq=0.900/0.500/0.100 | d2 pos=3.000 bpm=130.00 play=0 id=122197998 fader=1.000 eq=0.968/0.500/0.032
+  last trackChanges: d1 pos=25.629 play=true id=242355937 | d2 pos=3.000 play=false id=122197998
+  callbacks: trackChanges=774 trackState=774 over 12.002 s
+  ```
+  deck 1 position grew 14.631 -> 24.711 over 10.1 s (1.00 s/s), content IDs
+  242355937 (Marianela) / 122197998 (Control), deck 2 paused at 3.000,
+  ~65 callbacks/s on both exports.
+- No publisher: `node node/test.js 3` ->
+  ```
+  t=1.0s waiting for a publisher (rekordbox + StemMixer or tools/deckstate_mock.py)
+  t=2.0s waiting for a publisher (rekordbox + StemMixer or tools/deckstate_mock.py)
+  callbacks: trackChanges=0 trackState=0 over 3.016 s
+  ```
+- `py tools/check_offsets.py` -> `checks failed: 0` (no offsets touched);
+  `py tools/check_evidence.py HEAD~1..HEAD` ->
+  `PASS a747905  reader: make test.js a runnable smoke test, document the package  (0 ok, 0 wrong)` /
+  `evidence: 0 commit(s) failed`.
+- `tsc` still not run: TypeScript is not a dependency of `node/` and `npm
+  install` did not add one; `index.d.ts` unchanged since D2's review.
+- Not live-checked (LIVE batch disabled): `node node/test.js` against the real
+  StemMixer publisher is L3's check.
 
 ## LIVE batch (last; needs rekordbox, not a person)
 
