@@ -120,6 +120,19 @@ constexpr uint32_t kPlayerStatePlaying = 0x10;
 // vtable RVA 0x3e912c8, RTTI .?AVUiPlayer@djplay@@ (rb.vt_owner), on the
 // loaded deck; 0 on every unloaded deck (memdump, all 3 recordings).
 constexpr uint32_t kPlayerStateUiPlayer = 0x30;
+// The kPlayerStateUiPlayer sub-object holds a juce::String file path at its
+// +0x130 (complete UiPlayer +0x520; the text pointer is the String's first
+// field). Ctor: 0x25e8f93: lea rcx, [r14 + 0x520] and 0x25e8f9d: call
+// 0x2b56b90 (String copy ctor). UiPlayer::loadSongFile (located via the RTTI
+// local class GainInfo inside loadSongFile; its vtable 0x3e9b4b0 is
+// referenced only from 0x2635bf8 in 0x26355f0-0x263673b) writes the path:
+// 0x2635872: lea rcx, [rdi + 0x520] with 0x263587c: call 0x2b56a00
+// (String::operator=), then checks its extension against "dat"/"xml":
+// 0x263608f: lea rcx, [rdi + 0x520] and 0x2636122: lea rdx, [rdi + 0x520].
+// Recording: the loaded deck's text is
+// D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3;
+// unloaded decks point at the exe's static empty string (RVA 0x5ed4a08).
+constexpr uint32_t kUiPlayerPath = 0x130;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
