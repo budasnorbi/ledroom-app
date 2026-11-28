@@ -141,6 +141,16 @@ constexpr uint32_t kUiPlayerPath = 0x130;
 // *(UiPlayer-sub + 0x1d8) carries that vtable on the loaded deck
 // (memdump + rb.vt_owner).
 constexpr uint32_t kUiPlayerPlayHistory = 0x1d8;
+// u32 library content ID (djmdContent.ID) inside PlayHistoryManager at +0x2c,
+// valid while the manager holds the loaded track (0 otherwise). PH ctor
+// zeroes it: 0x263fda6: xor eax, eax with 0x263fda8: mov qword ptr
+// [rdi + 0x2c], rax; the vtable slot-1 method reads it as u32 and clears it:
+// 0x263fe6e: cmp dword ptr [rbx + 0x2c], 0, 0x263fe7f: mov edx, dword ptr
+// [rbx + 0x2c], 0x263fe8c: mov qword ptr [rbx + 0x2c], rax. Behaviour: in
+// work/rec/20261127-230053 deck 1 loaded 3 tracks and the field followed the
+// loads with the DB-verified content IDs 24799599 / 143029390 / 242355937
+// (master.db djmdContent cross-check, memory-recording plan R3).
+constexpr uint32_t kPlayHistoryContentId = 0x2c;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
