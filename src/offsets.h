@@ -201,6 +201,18 @@ constexpr uint32_t kEqLowValue = 0x280;  // double 0..1, ctor default 0.5
 constexpr uint32_t kRvaMixerControlCompVtbl = 0x3aa7240;  // rb.vt_owner: .?AVMixerControlComp@@
 constexpr uint32_t kTrimValue = 0x260;  // double 0..1, ctor default 0.5
 
+// RbxCfxControlBehavior: the CFX control. One object serves both decks, so the
+// two decks are two adjacent floats here rather than one offset in two objects.
+// Its constructor (0x1733020) stores the vtable and centres both values:
+//   0x1733035: mov rsi, rcx                            (rsi = this)
+//   0x173304c: lea rax, [rip + 0x22f0185] -> 0x3a231d8
+//   0x1733053: mov qword ptr [rsi], rax
+//   0x17332a9: mov dword ptr [rsi + 0xd8], 0x3f000000  (float 0.5, deck 1)
+//   0x17332b3: mov dword ptr [rsi + 0xdc], 0x3f000000  (float 0.5, deck 2)
+constexpr uint32_t kRvaCfxControlBehaviorVtbl = 0x3a231d8;  // rb.vt_owner: .?AVRbxCfxControlBehavior@effectGui@@
+constexpr uint32_t kCfxValueDeck1 = 0xd8;  // float 0..1, ctor default 0.5
+constexpr uint32_t kCfxValueDeck2 = 0xdc;  // float 0..1, ctor default 0.5
+
 // STEM ISO value v in [0,1] maps to gainTable[round(v*255)];
 // 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
 constexpr int kIsoSteps = 255;
