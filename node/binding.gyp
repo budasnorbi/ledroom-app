@@ -5,7 +5,7 @@
       'sources': [
         'rekordbox-reader.cpp'
       ],
-      'include_dirs': ["<!@(node -p \"require('node-addon-api').include\")"],
+      'include_dirs': ["<!@(node -p \"require('node-addon-api').include\")", "../src"],
       'dependencies': ["<!(node -p \"require('node-addon-api').gyp\")"],
         "defines": [
           "_GNU_SOURCE"

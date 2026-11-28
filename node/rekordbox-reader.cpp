@@ -1,74 +1,62 @@
-#define NOMINMAX
+// uv.h pulls in the Windows headers in the order node-gyp wants; including
+// Windows.h here first would clash with its winsock2.h. NOMINMAX is already
+// defined by node-gyp.
 #include <uv.h>
 #include <node.h>
-#include <filesystem>
-#include <iostream>
-#include <variant>
-#include <iostream>
 #include <chrono>
+#include <cstring>
+#include <mutex>
 #include <thread>
+#include <vector>
+
+#include "deckstate.h"
 
 using namespace v8;
 
-typedef std::vector<unsigned char> *(*DLLFunction1)();
-
-std::string GetCurrentDirectory()
-{
-    char buffer[MAX_PATH];
-    GetModuleFileNameA(NULL, buffer, MAX_PATH);
-    std::string::size_type pos = std::string(buffer).find_last_of("\\/");
-
-    return std::string(buffer).substr(0, pos);
-}
-
-#include <mutex>
-
-// Bytes of one reading: per deck fader (float), time (double), tempo (float),
-// playing (bool), song id (u32), low/mid/high knobs (double).
-static const size_t DECK_BYTES = 4 + 8 + 4 + 1 + 4 + 8 * 3;
-static const size_t DATA_BYTES = 2 * DECK_BYTES;
 // Pause between readings: ~500 readings/s, without keeping a CPU core busy.
 static const auto READ_INTERVAL = std::chrono::milliseconds(2);
+// While no StemMixer publishes the mapping, retry the open once a second.
+static const auto RETRY_OPEN_INTERVAL = std::chrono::seconds(1);
 
 struct Work
 {
-    uv_work_t request;
-    Persistent<Function> callback;
     uv_async_t async;
     std::mutex lock;                 // data is written by the reader thread, read on the JS thread
-    std::vector<unsigned char> data; // latest reading; empty = rekordbox not running
+    std::vector<unsigned char> data; // latest DeckStateBlock; empty = rekordbox not running
+    Persistent<Function> callback;
 };
 
-// reader.dll next to this addon (Electron app) or in the package root (build/Release/../..).
-static std::wstring FindReaderDll()
+// Seqlock copy (deckstate.h): copy and retry while seq is odd or changed.
+static bool CopyBlock(const volatile DeckStateBlock *blk, DeckStateBlock *out)
 {
-    HMODULE self = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&FindReaderDll), &self);
-    wchar_t buffer[MAX_PATH];
-    GetModuleFileNameW(self, buffer, MAX_PATH);
-    // The module path may be in \\?\ form, where Windows doesn't resolve "..": normalize it here.
-    const std::filesystem::path dir = std::filesystem::path(buffer).parent_path();
-    for (const auto &candidate : {dir / L"reader.dll", (dir / L".." / L".." / L"reader.dll").lexically_normal()})
+    for (int attempt = 0; attempt < 1000; ++attempt)
     {
-        if (std::filesystem::exists(candidate))
-            return candidate.wstring();
+        const long before = blk->seq;
+        if (before & 1)
+        {
+            Sleep(0);
+            continue;
+        }
+        MemoryBarrier();
+        memcpy(out, const_cast<const DeckStateBlock *>(blk), sizeof(*out));
+        MemoryBarrier();
+        if (before == blk->seq)
+            return out->magic == kDeckStateMagic && out->version == kDeckStateVersion;
+        Sleep(0);
     }
-    return (dir / L"reader.dll").wstring();
+    return false;
 }
 
-template <typename T>
-T extract(const std::vector<unsigned char> &buffer, uint8_t &offset)
+// Everything except the seqlock counter: the writer bumps seq on every publish,
+// so change detection must compare the payload around it (deckstate.h: seq sits
+// between version and deckCount).
+static bool PayloadEqual(const DeckStateBlock &a, const DeckStateBlock &b)
 {
-    if (offset + sizeof(T) > buffer.size())
-    {
-        throw std::out_of_range("Offset out of range for extraction");
-    }
-
-    T value;
-    std::memcpy(&value, buffer.data() + offset, sizeof(T));
-    offset += sizeof(T); // Increment the offset
-    return value;
+    constexpr size_t kHead = offsetof(DeckStateBlock, deckCount);
+    return memcmp(&a, &b, kHead) == 0 &&
+           memcmp(reinterpret_cast<const char *>(&a) + kHead,
+                  reinterpret_cast<const char *>(&b) + kHead,
+                  sizeof(DeckStateBlock) - kHead) == 0;
 }
 
 void AsyncCb(uv_async_t *handle)
@@ -84,71 +72,95 @@ void AsyncCb(uv_async_t *handle)
 
     Local<Function> callback = Local<Function>::New(isolate, work->callback);
     // An empty array tells the caller that rekordbox is not running.
-    if (data.size() < DATA_BYTES)
+    if (data.size() < sizeof(DeckStateBlock))
     {
         Local<Value> argv[1] = {Array::New(isolate, 0)};
         callback->Call(isolate->GetCurrentContext(), isolate->GetCurrentContext()->Global(), 1, argv);
         return;
     }
+    DeckStateBlock blk;
+    memcpy(&blk, data.data(), sizeof(blk));
+
     Local<Array> arr = Array::New(isolate, 16);
 
-    uint8_t offset = 0;
-    uint8_t index = 0;
-    for (uint8_t i = 0; i < 2; i++)
+    uint32_t index = 0;
+    for (uint32_t d = 0; d < 2; d++)
     {
+        const DeckState &ds = blk.deck[d];
         // CHANNEL FADER
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<float>(data, offset)));
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.fader));
         // Time
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<double>(data, offset)));
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.positionSec));
         // Tempo
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<float>(data, offset)));
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.bpm));
         // ISPLAYING
-        arr->Set(isolate->GetCurrentContext(), index++, Boolean::New(isolate, extract<bool>(data, offset)));
+        arr->Set(isolate->GetCurrentContext(), index++, Boolean::New(isolate, ds.playing != 0));
         // SONGID
-        arr->Set(isolate->GetCurrentContext(), index++, Integer::New(isolate, extract<uint32_t>(data, offset)));
+        arr->Set(isolate->GetCurrentContext(), index++, Integer::New(isolate, ds.contentId));
         // LOW KNOB
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<double>(data, offset)));
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.eqLow));
         // MID KNOB
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<double>(data, offset)));
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.eqMid));
         // HIGH KNOB
-        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, extract<double>(data, offset)));
+        arr->Set(isolate->GetCurrentContext(), index++, Number::New(isolate, ds.eqHi));
     }
 
     Local<Value> argv[1] = {arr};
     callback->Call(isolate->GetCurrentContext(), isolate->GetCurrentContext()->Global(), 1, argv);
 }
 
-// Reader thread: reads rekordbox through reader.dll and wakes the JS thread on changes.
+// Reader thread: copies the DeckStateBlock StemMixer publishes in
+// Local\StemMixerDeckState and wakes the JS thread on changes.
 // Runs on its own thread (not the libuv pool, which file system and DNS work share).
 static void ReadLoop(Work *work)
 {
-    const std::wstring dllPath = FindReaderDll();
-    HMODULE dllHandle = LoadLibraryW(dllPath.c_str());
-    if (!dllHandle)
-    {
-        fwprintf(stderr, L"rekordbox-reader: cannot load %ls\n", dllPath.c_str());
-        return;
-    }
-    DLLFunction1 getData = (DLLFunction1)GetProcAddress(dllHandle, "getData");
-    if (!getData)
-    {
-        fprintf(stderr, "rekordbox-reader: getData not found in reader.dll\n");
-        FreeLibrary(dllHandle);
-        return;
-    }
-
-    std::vector<unsigned char> last;
-    bool first = true;
+    DeckStateBlock last{};
+    bool haveData = false;
+    bool reportedEmpty = false;
     while (true)
     {
-        const std::vector<unsigned char> current = *getData();
-        if (first || current != last)
+        // Re-open every poll: while we hold a handle the mapping object outlives
+        // StemMixer, so a cached handle would pin the dead block and miss a
+        // restarted rekordbox.
+        DeckStateBlock blk{};
+        bool ok = false;
+        HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, kDeckStateMappingName);
+        if (mapping)
         {
-            first = false;
-            last = current;
+            void *view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(DeckStateBlock));
+            if (view)
+            {
+                ok = CopyBlock(static_cast<const volatile DeckStateBlock *>(view), &blk);
+                UnmapViewOfFile(view);
+            }
+            CloseHandle(mapping);
+        }
+
+        if (!ok)
+        {
+            // No publisher: report the empty array once, then look again once a second.
+            if (haveData || !reportedEmpty)
+            {
+                haveData = false;
+                reportedEmpty = true;
+                {
+                    std::lock_guard<std::mutex> guard(work->lock);
+                    work->data.clear();
+                }
+                uv_async_send(&work->async);
+            }
+            std::this_thread::sleep_for(RETRY_OPEN_INTERVAL);
+            continue;
+        }
+
+        if (!haveData || !PayloadEqual(blk, last))
+        {
+            haveData = true;
+            last = blk;
             {
                 std::lock_guard<std::mutex> guard(work->lock);
-                work->data = current;
+                work->data.assign(reinterpret_cast<const unsigned char *>(&blk),
+                                  reinterpret_cast<const unsigned char *>(&blk) + sizeof(blk));
             }
             uv_async_send(&work->async);
         }
