@@ -491,6 +491,15 @@ Steps:
 If step 2 finds nothing after the vtable and Ghidra routes: write UNKNOWN for the
 static clue with what you tried, keep the recording evidence, tick the task.
 
+  DB cross-check done (2026-11-28, read-only copy of the library DB, key +
+  `PRAGMA cipher_compatibility = 4` from `node/index.js`, table
+  `djmdContent`): the step 1 path `D:/Songs/songs/Warmup/Marianela (Que
+  Pasa) (Intro Clean)-5A-124.mp3` is ID **242355937** - exactly what both
+  candidate fields read in memory; the other two loads are 24799599
+  (Tarkan - Şımarık (JONVS Remix).mp3) and 143029390 (Can We Feel It
+  (Extended Mix).flac). Step 4's expected IDs are these; only the static
+  clue is still owed.
+
 ### B6 Mixer: channel fader, trim, EQ hi/mid/lo, CFX, crossfader  — OFFLINE
 - [ ] done
 Done through task R2 of `.hermes/plans/2026-11-27_memory-recording.md` (offline,
@@ -534,8 +543,10 @@ Build clean.
   `djmonitor::DJStatusSender::DJPlayerAccess +0x58` (u32) both read
   24799599 / 143029390 / 242355937 for the three deck 1 loads in
   `work/rec/20261127-230053` (full evidence under R3 of the memory-recording
-  plan). Once B5 step 4 pins one of them (the static clue is still owed),
-  take the no-DB branch; until then use the DB lookup.
+  plan). All three IDs DB-verified 2026-11-28 against the decrypted
+  `master.db` (`djmdContent.ID` <-> `FolderPath`, key + cipher 4 from
+  `node/index.js`). Once B5 step 4 pins one of them (the static clue is
+  still owed), take the no-DB branch; until then use the DB lookup.
 
 ### C4 `tools/deckstate.py`
 - [ ] done

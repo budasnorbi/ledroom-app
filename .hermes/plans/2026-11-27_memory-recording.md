@@ -443,9 +443,23 @@ step; a field missing from a `cand_*.npz` is "not recorded", not "did not change
   ```
 
   (The snaps.json hold labels are placeholders; the three loads carry
-  three distinct IDs. A DB cross-check of the other two IDs is not
-  possible: the rekordbox DB (master.db) opens as "file is
-  not a database" - encrypted since rekordbox 7.)
+  three distinct IDs.)
+
+  **DB cross-check (2026-11-28).** All three IDs are real library rows.
+  the rekordbox library DB is SQLCipher-4 encrypted; a
+  read-only copy opened with the key + `PRAGMA cipher_compatibility = 4`
+  already in `node/index.js` (table `djmdContent`, query `SELECT ID,
+  FileNameL, FolderPath ... WHERE ID IN (...)`):
+
+  ```
+  ID=24799599   FolderPath=D:/Songs/songs/Warmup/Tarkan - Şımarık (JONVS Remix).mp3
+  ID=143029390  FolderPath=D:/Songs/songs/Warmup/Can We Feel It (Extended Mix).flac
+  ID=242355937  FolderPath=D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3
+  ```
+
+  The 242355937 path matches the memory path text byte for byte, and the
+  other two rows are the holds 0/1 loads: ID <-> path now agrees on the
+  memory side AND the DB side (this is B5 step 4's expected-ID lookup).
 
   **Path text not recorded.** `UiPlayer+0x130` (0x1d765a4a530) is not a
   candidate and its whole 4 KB page never entered any candidate set:
