@@ -982,11 +982,64 @@ Evidence (2026-11-28):
   real `DeckStateThread` through the addon is L3's check.
 
 ### D2 `trackState(cb)` + types
-- [ ] done
+- [x] done
 New export passing `{ deckCount, crossfader, decks: [{positionSec, bpm, …, valid}] }`;
 add the types to `node/index.d.ts`; bump `node/package.json` to 2.0.0 (old 6.6.x
 users must stay on 1.x). Map the 16 legacy indices from the new fields
 (fader, position, bpm, playing, contentId, eqLow/Mid/Hi for decks 1–2).
+
+Done 2026-11-28 (commit eaed890, offline: mock publisher only, rekordbox not
+started). `trackState` shares the D1 reader thread/poll/retry machinery via a
+`fullState` flag on `Work`; the callback receives
+`{ deckCount, crossfader, validGlobal, decks: [4 x {positionSec, bpm,
+pitchPercent, contentId, playing, fader, trim, eqHi, eqMid, eqLow, cfx,
+stems[4], valid}] }`, or `null` while no publisher is present (`trackChanges`
+keeps its empty-array contract). Deviation: added `validGlobal` to the object
+for symmetry with the block layout and `tools/deckstate.py` output.
+`index.js` re-exports both functions (module.exports of the addon is now an
+object, not a bare function). No new offsets/slots/fields: everything comes
+from `src/deckstate.h` (D1), so no `0x<rva>:` evidence lines apply.
+- Build: `cd node && npm run configure && npm run build` (after deleting stale
+  `node/build/Release` - first attempt hit `LNK1318`-family `LNK1103 debugging
+  information corrupt` from stale PDBs):
+  ```
+  > rekordbox-reader@2.0.0 build  ->  EXIT=0
+  C:\Users\norbi\AppData\Local\node-gyp\Cache\24.22.3\include\node\v8-internal.h(174,18): warning C4018 ... (only warning, node's own header)
+    rekordbox-reader.vcxproj -> D:\Code\rekordbox-reverse-engineering\node\build\Release\\rekordbox-reader.node
+  gyp info ok
+  ```
+  The single C4018 is inside node's own headers (instantiated via
+  `ReturnValue<T>::Set`), not our code; identical to the one D1 accepted.
+- `work/d2_check.js` (scratch check script) exercises both exports; no
+  publisher, `node work/d2_check.js 3000`:
+  ```
+  t=1ms state cb#1 null (no publisher)
+  t=1ms changes cb#1 empty array (no publisher)
+  total: state=1 changes=1
+  ```
+- With `py tools/deckstate_mock.py 8` (started 2 s before
+  `node work/d2_check.js 7000`):
+  ```
+  t=1ms state cb#1 decks=2 xfade=0.7006 vg=0x1 d1 pos=14.564 bpm=124.000 pitch=0.0000 play=true id=242355937 fader=1.000 trim=0.500 eq=0.183/0.500/0.817 cfx=0.500 stems=0.502/0.502/0.502/0.502 valid=0xfff | d2 pos=3.000 bpm=130.000 pitch=0.0000 play=false id=122197998 ... valid=0xfff
+  t=1ms changes cb#1 len=16 d1 pos=14.564 play=true id=242355937 | d2 pos=3.000 id=122197998
+  t=5047ms state cb#327 ... d1 pos=19.613 ...
+  t=5946ms changes cb#385 empty array (no publisher)
+  t=5946ms state cb#385 null (no publisher)
+  total: state=385 changes=385
+  ```
+  d1 position grew 14.564 -> 19.613 over 5.05 s (~1.0 s/s), ~65 state
+  callbacks/s, publisher death detected once for both exports (re-run against
+  the dead mapping: total 1/1 again, no repeat callbacks).
+- `py tools/check_offsets.py` -> `checks failed: 0`;
+  `py tools/check_evidence.py HEAD~1..HEAD` ->
+  `PASS eaed890  reader: add trackState with the full deck-state block  (0 ok, 0 wrong)`.
+- `tsc` was NOT run: TypeScript is not installed under `node/` and not on PATH,
+  and installing it was not sanctioned for this task (`npx tsc` pulled the
+  wrong `tsc@2.0.4` stub into the npx cache outside the repo; nothing was added
+  to the repo). `index.d.ts` was verified by review only - plain interfaces and
+  enums. D3's `npm install` can add the type-check.
+- Not live-checked (LIVE batch disabled): L1/L3 will run this against the real
+  StemMixer publisher.
 
 ### D3 Build + test script + docs
 - [ ] done
