@@ -111,6 +111,15 @@ constexpr uint32_t kIfacePlayerState = 0x120;
 // [rcx + 0x10], 0). Live: 1 while deck 1 plays, 0 paused/stopped, 0 on
 // empty decks (5 play/pause toggles + Cue).
 constexpr uint32_t kPlayerStatePlaying = 0x10;
+// DjPlayerState -> djplay::UiPlayer interface at +0x30 (0 while the deck has
+// no loaded track). The pointer targets the UiPlayer base sub-object at
+// UiPlayer + 0x3f0 (COL offset 1008 of vtable RVA 0x3e912c8), whose deleting
+// dtor thunk adjusts back: 0x26098d0: sub rcx, 0x3f0. UiPlayer ctor:
+// 0x25e8e92: lea rax, [rip + 0x18a842f] (0x3e912c8) and 0x25e8e99: mov qword
+// ptr [r14 + 0x3f0], rax. Live/recording: *(DjPlayerState + 0x30) carries
+// vtable RVA 0x3e912c8, RTTI .?AVUiPlayer@djplay@@ (rb.vt_owner), on the
+// loaded deck; 0 on every unloaded deck (memdump, all 3 recordings).
+constexpr uint32_t kPlayerStateUiPlayer = 0x30;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.
