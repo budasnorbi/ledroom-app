@@ -2466,13 +2466,16 @@ void PublishDeckState() {
 
   InterlockedIncrement(&g_deckState->seq);  // odd: writing
   MemoryBarrier();
-  // The block starts at magic, so the seqlock counter sits in the gap between
-  // the header and deck[0]; copy the two parts around it and leave it alone.
-  constexpr size_t kSeqGap = offsetof(DeckStateBlock, deck) - offsetof(DeckStateBlock, deckCount);
-  memcpy(g_deckState, &blk, offsetof(DeckStateBlock, deckCount));
-  memcpy(reinterpret_cast<char*>(g_deckState) + offsetof(DeckStateBlock, deckCount) + 4,
-         reinterpret_cast<char*>(&blk) + offsetof(DeckStateBlock, deckCount) + 4, kSeqGap - 4);
-  memcpy(&g_deckState->deck, &blk.deck, sizeof(blk.deck));
+  // Copy everything except the seqlock counter itself: magic + version before
+  // it, deckCount .. end after it. (The first version copied [0, deckCount),
+  // which overwrote seq with 0 on every update, so seq stayed odd and no reader
+  // ever got a snapshot; it also skipped deckCount. The mock publisher has its
+  // own writer, so only the live check (tools/live_check.py) could see this.)
+  static_assert(offsetof(DeckStateBlock, seq) + sizeof(long) == offsetof(DeckStateBlock, deckCount), "seq sits right before deckCount");
+  memcpy(g_deckState, &blk, offsetof(DeckStateBlock, seq));
+  memcpy(reinterpret_cast<char*>(g_deckState) + offsetof(DeckStateBlock, deckCount),
+         reinterpret_cast<const char*>(&blk) + offsetof(DeckStateBlock, deckCount),
+         sizeof(DeckStateBlock) - offsetof(DeckStateBlock, deckCount));
   MemoryBarrier();
   InterlockedIncrement(&g_deckState->seq);  // even: stable
 }
