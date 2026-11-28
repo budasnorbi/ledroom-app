@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "offsets.h"
+#include "deckstate.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -2223,6 +2224,35 @@ bool InstallMidiHook() {
   return true;
 }
 
+// ---------------------------------------------------------------- deck state (reader)
+//
+// Shared memory for the Node package (node/) and tools/deckstate.py: layout and
+// seqlock rules in deckstate.h. Here the block is only created and stamped;
+// DeckStateThread (C2) is the only writer of the deck fields.
+
+HANDLE g_deckStateMapping = nullptr;
+DeckStateBlock* g_deckState = nullptr;
+
+void CreateDeckStateMapping() {
+  g_deckStateMapping =
+      CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, kDeckStateMappingSize, kDeckStateMappingName);
+  if (!g_deckStateMapping) {
+    Log("deck state: CreateFileMappingW failed (%lu)", GetLastError());
+    return;
+  }
+  g_deckState = static_cast<DeckStateBlock*>(MapViewOfFile(g_deckStateMapping, FILE_MAP_WRITE, 0, 0, kDeckStateMappingSize));
+  if (!g_deckState) {
+    Log("deck state: MapViewOfFile failed (%lu)", GetLastError());
+    CloseHandle(g_deckStateMapping);
+    g_deckStateMapping = nullptr;
+    return;
+  }
+  memset(g_deckState, 0, kDeckStateMappingSize);
+  g_deckState->magic = kDeckStateMagic;
+  g_deckState->version = kDeckStateVersion;
+  Log("deck state: shared memory ready");
+}
+
 void FollowOwnerWindow();
 
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -2366,6 +2396,7 @@ void FollowOwnerWindow() {
 }
 
 DWORD WINAPI UiThread(void*) {
+  CreateDeckStateMapping();  // after InstallHooks (DllMain only spawns us on success)
   // Wait for the main rekordbox window (skips the splash screen by size).
   HWND owner = nullptr;
   while (!(owner = FindRekordboxMainWindow())) Sleep(500);
