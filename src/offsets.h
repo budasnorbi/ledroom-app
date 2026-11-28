@@ -223,6 +223,20 @@ constexpr uint32_t kCfxValueDeck2 = 0xdc;  // float 0..1, ctor default 0.5
 constexpr uint32_t kRvaCrossFaderCompVtbl = 0x3aa7ab0;  // rb.vt_owner: .?AVCrossFaderComp@@
 constexpr uint32_t kCrossfaderValue = 0x2d8;  // double 0..1, ctor default 0.5
 
+// ChannelFaderComp: a channel line fader (six of them in the mixer). Its
+// constructor (0x18ef490) stores the vtable and zeroes the value:
+//   0x18ef4b2: mov rdi, rcx                           (rdi = this)
+//   0x18ef4b5: xor r14d, r14d                         (r14 = 0 for good)
+//   0x18ef52f: lea rcx, [rip + 0x21b8102] -> 0x3aa7638
+//   0x18ef536: mov qword ptr [rdi], rcx
+//   0x18ef590: mov qword ptr [rdi + 0x238], r14
+// Only the replay recording pins this field: the manual run's MID holds drift,
+// so they fail the constant-within-hold filter. The audio-side SmartFader
+// candidate is rejected - its two decks are +0x58 and +0x60, which is heap
+// adjacency, not a class layout.
+constexpr uint32_t kRvaChannelFaderCompVtbl = 0x3aa7638;  // rb.vt_owner: .?AVChannelFaderComp@@
+constexpr uint32_t kChannelFaderValue = 0x238;  // double 0..1, ctor default 0.0
+
 // STEM ISO value v in [0,1] maps to gainTable[round(v*255)];
 // 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
 constexpr int kIsoSteps = 255;
