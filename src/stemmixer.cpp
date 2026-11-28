@@ -2406,6 +2406,21 @@ void PublishDeckState() {
           ds.playing = playing ? 1u : 0u;
           ds.valid |= kDsValidPlaying;
         }
+        // contentId without the DB: UiPlayer::PlayHistoryManager holds the
+        // djmdContent.ID of the file loadSongFile gave this deck (offsets.h
+        // kPlayHistoryContentId: the field followed three loads with
+        // DB-verified IDs). state+0x30 is 0 while a deck has no track and the
+        // manager zeroes the field between clearing it and the next load, so
+        // only a non-zero id counts as found - a deck with no track keeps the
+        // bit clear.
+        char* ui = nullptr;
+        char* ph = nullptr;
+        uint32_t id = 0;
+        if (SafeRead(state + rb::kPlayerStateUiPlayer, &ui) && ui &&
+            SafeRead(ui + rb::kUiPlayerPlayHistory, &ph) && ph && SafeRead(ph + rb::kPlayHistoryContentId, &id) && id) {
+          ds.contentId = id;
+          ds.valid |= kDsValidContentId;
+        }
       }
     }
 
@@ -2438,7 +2453,7 @@ void PublishDeckState() {
     // cfx stays invalid: RbxCfxControlBehavior has no anchor reachable from the
     // mixer panel (its only ctor call site 0x175676d stores it into an owner
     // member at +0x168), so pinning it needs effectGui field offsets that B
-    // never pinned. contentId is C3's.
+    // never pinned.
     for (int s = 0; s < kStems; ++s) ds.stems[s] = float(g_value[d][s]) / float(rb::kIsoSteps);
     ds.valid |= kDsValidStems;
   }
