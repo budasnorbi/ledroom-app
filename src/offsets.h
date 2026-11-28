@@ -213,6 +213,16 @@ constexpr uint32_t kRvaCfxControlBehaviorVtbl = 0x3a231d8;  // rb.vt_owner: .?AV
 constexpr uint32_t kCfxValueDeck1 = 0xd8;  // float 0..1, ctor default 0.5
 constexpr uint32_t kCfxValueDeck2 = 0xdc;  // float 0..1, ctor default 0.5
 
+// CrossFaderComp: the crossfader (a single instance in the mixer). Its
+// constructor (0x18f0740) stores the vtable and centres the value:
+//   0x18f0768: mov r12, rcx                           (r12 = this)
+//   0x18f07d4: lea rax, [rip + 0x21b72d5] -> 0x3aa7ab0
+//   0x18f07db: mov qword ptr [r12], rax
+//   0x18f08c8: movabs rax, 0x3fe0000000000000         (double 0.5)
+//   0x18f08d2: mov qword ptr [r12 + 0x2d8], rax
+constexpr uint32_t kRvaCrossFaderCompVtbl = 0x3aa7ab0;  // rb.vt_owner: .?AVCrossFaderComp@@
+constexpr uint32_t kCrossfaderValue = 0x2d8;  // double 0..1, ctor default 0.5
+
 // STEM ISO value v in [0,1] maps to gainTable[round(v*255)];
 // 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
 constexpr int kIsoSteps = 255;
