@@ -192,6 +192,15 @@ constexpr uint32_t kEqMidValue = 0x278;  // double 0..1, ctor default 0.5
 //   0x18ebcae: mov qword ptr [rsi + 0x280], rax (LOW)
 constexpr uint32_t kEqLowValue = 0x280;  // double 0..1, ctor default 0.5
 
+// MixerControlComp: one per mixer channel column (parent of the EqControlComp
+// block and the PartIsoControlComp knobs above); its own value field is that
+// channel's TRIM knob. Constructor (0x18ece20):
+//   0x18ece56: mov rdi, rcx                     (rdi = this)
+//   0x18ecf86: movabs rax, 0x3fe0000000000000   (double 0.5)
+//   0x18ecf90: mov qword ptr [rdi + 0x260], rax (TRIM; the +0x268 twin never moves)
+constexpr uint32_t kRvaMixerControlCompVtbl = 0x3aa7240;  // rb.vt_owner: .?AVMixerControlComp@@
+constexpr uint32_t kTrimValue = 0x260;  // double 0..1, ctor default 0.5
+
 // STEM ISO value v in [0,1] maps to gainTable[round(v*255)];
 // 0 -> silence, 128/255 -> 1.0 (0 dB), 1 -> ~1.995 (+6 dB).
 constexpr int kIsoSteps = 255;
