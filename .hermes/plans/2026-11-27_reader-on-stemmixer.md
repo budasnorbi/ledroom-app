@@ -858,12 +858,68 @@ Evidence (2026-11-28, offline: recordings + exe, rekordbox not started):
   load in a running rekordbox is L2's check (content IDs 242355937 / 122197998).
 
 ### C4 `tools/deckstate.py`
-- [ ] done
+- [x] done
 Reader for the mapping (ctypes `OpenFileMappingW` + seqlock copy; reuse the
 `DeckStateBlock` ctypes struct from `tools/deckstate_mock.py`), prints one line
 per deck (`--watch` repeats every 200 ms). Offline check: run
 `py tools/deckstate_mock.py 10` in one shell and `py tools/deckstate.py` in
 another: deck 1 position grows, content IDs 242355937 / 122197998.
+
+Done 2026-11-28 (offline: mock publisher only, rekordbox not started).
+
+`tools/deckstate.py`: `OpenFileMappingW(FILE_MAP_READ)` + `MapViewOfFile` on the
+name parsed out of `src/deckstate.h` (`kDeckStateMappingName`, C escapes
+resolved), then the seqlock copy of deckstate.h - read `seq`, retry while odd,
+`memmove` the block, retry unless `seq` is unchanged afterwards. The ctypes
+struct, `magic`/`version` and the `kDsValid*` bits are imported from
+`tools/deckstate_mock.py` (`DeckState`, `DeckStateBlock`, `header`), which reads
+them out of the header, so this reader cannot drift from it. A field whose valid
+bit is clear prints `-`; output is one line per deck under a
+`decks=/crossfader=/validGlobal=` header line. Flags: `--watch` (200 ms repeat,
+Ctrl+C ends), `--all` (all four decks, not just the first `deckCount`).
+
+Offline check - `py tools/deckstate_mock.py 8` in one shell, the reader twice in
+another (run from the repo root, like every tool here):
+
+```
+decks=2 crossfader=0.8565 validGlobal=0x1
+  deck 1 pos=16.469 bpm=124.000 pitch=+0.000 play=1 id=242355937 fader=1.000 trim=0.500 eq=0.985/0.500/0.015 cfx=0.500 stems=0.502,0.502,0.502,0.502 valid=0xfff
+  deck 2 pos=3.000 bpm=130.000 pitch=+0.000 play=0 id=122197998 fader=1.000 trim=0.500 eq=0.865/0.500/0.135 cfx=0.500 stems=0.502,0.502,0.502,0.502 valid=0xfff
+decks=2 crossfader=0.9680 validGlobal=0x1
+  deck 1 pos=18.557 bpm=124.000 pitch=+0.000 play=1 id=242355937 fader=1.000 trim=0.500 eq=0.951/0.500/0.049 cfx=0.500 stems=0.502,0.502,0.502,0.502 valid=0xfff
+  deck 2 pos=3.000 bpm=130.000 pitch=+0.000 play=0 id=122197998 fader=1.000 trim=0.500 eq=0.561/0.500/0.439 cfx=0.500 stems=0.502,0.502,0.502,0.502 valid=0xfff
+```
+
+Deck 1's position grew 16.469 -> 18.557 (+2.088 over the 2 s sleep plus the two
+process starts, i.e. 1 s/s), deck 2 stayed paused at 3.000, content IDs are
+242355937 (Marianela) and 122197998 (Control), and every snapshot was internally
+consistent (no half-written deck).
+
+Other paths, verbatim:
+
+```
+$ py tools/deckstate.py --all            (mock running, decks 3/4 never written)
+  deck 3 pos=- bpm=- pitch=- play=- id=- fader=- trim=- eq=-/-/- cfx=- stems=- valid=0x0
+  deck 4 pos=- bpm=- pitch=- play=- id=- fader=- trim=- eq=-/-/- cfx=- stems=- valid=0x0
+
+$ py tools/deckstate.py                  (no publisher)
+Local\StemMixerDeckState not mapped (error 2): start rekordbox with StemMixer or tools/deckstate_mock.py
+                                             -> exit code 1
+$ py tools/deckstate.py --watch          (started before the mock, then it appeared)
+Local\StemMixerDeckState not mapped (error 2): waiting for a publisher
+decks=2 crossfader=0.5011 validGlobal=0x1
+  deck 1 pos=12.511 ...
+```
+
+- `py tools/deckstate_mock.py --check` -> `layout: ctypes 344/80, deckstate.h 344/80 -> OK`
+- `py tools/check_offsets.py` -> `checks failed: 0` (no offsets touched)
+- `cmd /c src\build.bat` not run: no `src/` file changed.
+- Not live-checked (LIVE batch disabled): reading the block written by the real
+  `DeckStateThread` is L2's check with `--watch`.
+- Behaviour note for L2: a reader holds a handle to the mapping, so while a
+  `--watch` runs the block survives the publisher's exit and its values simply
+  freeze; the reader cannot tell a dead publisher from an idle one (the block
+  carries no heartbeat - the seqlock only counts writes).
 
 ## Phase D: Node package on the shared memory (offline, with the mock)
 
