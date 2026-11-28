@@ -451,7 +451,7 @@ vt 0x7ff7bbb74810 -> rva 0x58b4810`, `deck 2 beh 0x16c3d5d43f0 ... -> rva
   stopped.
 
 ### B5 Loaded file path (and content ID)  — OFFLINE
-- [ ] done
+- [x] done
 No rekordbox: walk the chain in the recordings' memory copies with
 `tools/memdump.py` (same q/d/f/cstr calls as `mem.py`, on `final.bin`).
 
@@ -500,6 +500,81 @@ static clue with what you tried, keep the recording evidence, tick the task.
   (Extended Mix).flac). Step 4's expected IDs are these; only the static
   clue is still owed.
 
+Done 2026-11-28 (offline: recordings + static exe; rekordbox not started).
+
+Step 1 - walk outputs (`py tools/memdump.py work/rec/<rec> walk
+"deck1.state(iface+0x120)" 0x30 0x130`, same for deck2):
+
+```
+== 20261127-224157 deck1
+deck1.state(iface+0x120)     0x1d6e291eba0  .?AVDjPlayerState@rbxfrm@@
+  [+0x30  ] -> 0x1d765a4a400  .?AVUiPlayer@djplay@@
+  [+0x130 ] -> 0x1d76728a180  None
+  as text: 'D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3'
+== 20261127-224157 deck2   [+0x30] -> None   (raw bytes at state+0x30: 00*8)
+== 20261127-230053 deck1   identical to 224157 deck1 (same process, Marianela last)
+== 20261127-230053 deck2   [+0x30] -> None
+== 20261127-232537-replay deck1/deck2  [+0x30] -> None
+```
+
+Deviation from step 1 as written: deck 2 was never loaded in any recording
+(the manual session's first track load, 22:56:53, is the deck1.track step; the
+replay session had no load step, rekordbox having restarted before it), and
+both manual recordings are the same process ending with Marianela on deck 1,
+so "two recordings with different deck 1 tracks" is not obtainable from
+final.bin. Behaviour clues used instead: (a) every unloaded deck has
+`state+0x30 == 0` and the loaded one resolves to the path text; (b) the empty
+decks' UiPlayer `+0x130` points at the exe's static empty string
+(base+0x5ed4a08, `rb.cstr` -> `''`) while the loaded deck holds the path;
+(c) R3 already showed the fields follow three different track loads.
+
+Step 2 - static clues. Process base 0x7ff7b62c0000 (state vptr VA
+0x7ff7bbb6cc60 - DjPlayerState vtable RVA 0x58acc60).
+- `+0x30` object: vptr VA 0x7ff7ba1512c8 -> RVA 0x3e912c8;
+  `rb.vt_owner(0x3e912c8)` = `.?AVUiPlayer@djplay@@` (COL offset 1008).
+  UiPlayer ctor installs that vtable at UiPlayer+0x3f0:
+  `0x25e8e92: lea rax, [rip + 0x18a842f]` / `0x25e8e99: mov qword ptr [r14 + 0x3f0], rax`;
+  its deleting-dtor thunk adjusts back: `0x26098d0: sub rcx, 0x3f0` /
+  `0x26098d7: jmp 0x2609a50`. So the object at state+0x30 is the UiPlayer base
+  sub-object at UiPlayer+0x3f0, and `+0x130` (sub-relative) = complete +0x520.
+- Path field: `UiPlayer::loadSongFile(unsigned long long* MovableItemBasicInfo,
+  eLoadType, bool, int, int)` located via the RTTI local class GainInfo inside
+  loadSongFile (TD RVA 0x5f806f0 -> COL 0x59c7e88 -> vtable 0x3e9b4b0 -> sole
+  code ref 0x2635bf8 in 0x26355f0-0x263673b). Prologue `0x2635627: mov rdi, rcx`
+  (this). Writes the path: `0x2635872: lea rcx, [rdi + 0x520]` +
+  `0x263587c: call 0x2b56a00` (String::operator=); then checks its extension
+  against literals "dat" (0x3e98b74) / "xml" (0x3e98b78):
+  `0x263608f: lea rcx, [rdi + 0x520]`, `0x2636122: lea rdx, [rdi + 0x520]`.
+  Ctor constructs the member: `0x25e8f93: lea rcx, [r14 + 0x520]` +
+  `0x25e8f9d: call 0x2b56b90` (String copy ctor).
+- PlayHistoryManager hop: UiPlayer code `0x25ebade: mov rdi, rcx`,
+  `0x25ebbc1: call 0x263fd80` (PH ctor, `0x263fda3: mov qword ptr [rdi], rax`
+  installs vtable 0x3e9e350 = `.?AVPlayHistoryManager@UiPlayer@djplay@@`),
+  store `0x25ebc0b: mov qword ptr [rdi + 0x5c8], rax` (complete +0x5c8 =
+  sub +0x1d8).
+- Content ID: PH ctor `0x263fda6: xor eax, eax` / `0x263fda8: mov qword ptr
+  [rdi + 0x2c], rax`; PH vtable slot-1 method 0x263fe40 reads it as u32:
+  `0x263fe6e: cmp dword ptr [rbx + 0x2c], 0`, `0x263fe7f: mov edx, dword ptr
+  [rbx + 0x2c]`, clears `0x263fe8c: mov qword ptr [rbx + 0x2c], rax`.
+
+Step 3+4 - pinned in `src/offsets.h`, one value per commit, all with
+`check_offsets.py` 0 failures and `check_evidence.py` PASS:
+`kPlayerStateUiPlayer = 0x30` (f33961c), `kUiPlayerPath = 0x130` (5d2ae57),
+`kUiPlayerPlayHistory = 0x1d8` (76b5c3f), `kPlayHistoryContentId = 0x2c`
+(534b85b). Note `kUiPlayerPath`/`kUiPlayerPlayHistory` are relative to the
+object at state+0x30 (the UiPlayer+0x3f0 sub-object), as the chain uses it.
+
+Step 4 content-ID reads (memdump, u32):
+```
+20261127-224157 | ui 0x1d765a4a400 PH 0x1d7655b38a0 id= 242355937 | DJPA 0x1d76112ff10 id= 242355937
+20261127-230053 | ui 0x1d765a4a400 PH 0x1d7655b38a0 id= 242355937 | DJPA 0x1d76112ff10 id= 242355937
+20261127-232537-replay | state+0x30 = 0 (no loaded track)
+```
+Both manual recordings are the same process, so the per-load variation comes
+from R3's live reads (24799599 / 143029390 / 242355937, DB-verified). The
+PlayHistoryManager chain was pinned (shorter, reuses the UiPlayer hop);
+DJPlayerAccess+0x58 stays unpinned as the backup.
+
 ### B6 Mixer: channel fader, trim, EQ hi/mid/lo, CFX, crossfader  — OFFLINE
 - [ ] done
 Done through task R2 of `.hermes/plans/2026-11-27_memory-recording.md` (offline,
@@ -547,6 +622,11 @@ Build clean.
   `master.db` (`djmdContent.ID` <-> `FolderPath`, key + cipher 4 from
   `node/index.js`). Once B5 step 4 pins one of them (the static clue is
   still owed), take the no-DB branch; until then use the DB lookup.
+
+  C3: read the ID directly (2026-11-28, B5 done): B5 step 4 pinned
+  `kUiPlayerPlayHistory = 0x1d8` + `kPlayHistoryContentId = 0x2c`
+  (`kPlayerStateUiPlayer = 0x30` from the path chain), with static clues -
+  so C3 takes the no-DB branch in `DeckStateThread`.
 
 ### C4 `tools/deckstate.py`
 - [ ] done
