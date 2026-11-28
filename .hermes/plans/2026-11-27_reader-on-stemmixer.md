@@ -761,7 +761,7 @@ Deviation (2026-11-28):
   of the whole struct, which would have overwritten the odd sequence number.
 
 ### C3 contentId
-- [ ] done
+- [x] done
 If B5 step 4 pinned a direct content ID field: read it in `DeckStateThread`
 (no DB). Otherwise: on path change post `StemMixerDeckContent` to `g_owner`;
 `OwnerProc` runs the `QueryFirstInt` lookup (master.db `FolderPath` uses forward
@@ -783,6 +783,79 @@ Build clean.
   `kUiPlayerPlayHistory = 0x1d8` + `kPlayHistoryContentId = 0x2c`
   (`kPlayerStateUiPlayer = 0x30` from the path chain), with static clues -
   so C3 takes the no-DB branch in `DeckStateThread`.
+
+Done 2026-11-28 (commit ba008c3, no-DB branch). `PublishDeckState` now walks
+`iface + kIfacePlayerState` -> `+ kPlayerStateUiPlayer` -> `+ kUiPlayerPlayHistory`
+-> `+ kPlayHistoryContentId` (u32) with `SafeRead` only, next to the playing-flag
+read that already starts from the same `DjPlayerState`. No `StemMixerDeckContent`
+message, no `QueryFirstInt`, no path comparison: none of that is needed once the
+ID is in memory, and the writer thread stays free of DB work and HWNDs.
+Deviation from the task text: no `deck N: content id <id>` log line. That line
+belongs to the DB branch; the writer thread must not call `Log()` at all (C2's
+comment: `DllMain`'s detach holds the loader lock while it joins this thread and
+`Log` takes the heap), and the value is published every 5 ms, so there is no
+one-shot moment to log. L2 checks the published ID instead.
+
+Decision: the `kDsValidContentId` bit is set only on a **non-zero** ID. An empty
+deck has `state+0x30 == 0` (B5) and `PlayHistoryManager` zeroes the field while
+it clears the loaded track (0x263fe8c: mov qword ptr [rbx + 0x2c], rax), so 0 is
+"nothing loaded", not an answer; publishing it as valid would make readers see a
+deck flip to track 0 mid-load.
+
+Evidence (2026-11-28, offline: recordings + exe, rekordbox not started):
+- No new offsets: the chain is B5's `kPlayerStateUiPlayer`/`kUiPlayerPlayHistory`/
+  `kPlayHistoryContentId`, so no `check_evidence` value was re-derived. The
+  instructions the comment cites were re-read from the exe before quoting:
+  ```
+  0x263fda6: xor eax, eax
+  0x263fda8: mov qword ptr [rdi + 0x2c], rax
+  0x263fe6e: cmp dword ptr [rbx + 0x2c], 0
+  0x263fe7f: mov edx, dword ptr [rbx + 0x2c]
+  0x263fe8c: mov qword ptr [rbx + 0x2c], rax
+  0x25ebc0b: mov qword ptr [rdi + 0x5c8], rax
+  ```
+- Offline replay of the exact chain the thread walks
+  (`py work/c3_cid.py`, walks `deck<N>.iface` -> 0x120 -> 0x30 -> 0x1d8 -> +0x2c
+  in every recording that still has `final.bin`):
+  ```
+  == work\rec\20261127-224157
+    deck 1 ui=0x1d765a4a400 .?AVUiPlayer@djplay@@ ph=0x1d7655b38a0 cid=242355937 path='D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3'
+    deck 2 state=0x1d72a464760 ui=None (no track loaded)
+    deck 3 state=0x1d72a4643e0 ui=None (no track loaded)
+    deck 4 state=0x1d72a463880 ui=None (no track loaded)
+  == work\rec\20261127-230053
+    deck 1 ui=0x1d765a4a400 .?AVUiPlayer@djplay@@ ph=0x1d7655b38a0 cid=242355937 path='D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3'
+    deck 2 state=0x1d72a464760 ui=None (no track loaded)
+    deck 3 state=0x1d72a4643e0 ui=None (no track loaded)
+    deck 4 state=0x1d72a463880 ui=None (no track loaded)
+  == work\rec\20261127-232537-replay
+    deck 1 state=0x24d9025d8e0 ui=None (no track loaded)
+    deck 2 state=0x24d9025df00 ui=None (no track loaded)
+    deck 3 state=0x24d9025c680 ui=None (no track loaded)
+    deck 4 state=0x24d9025d480 ui=None (no track loaded)
+  ```
+  242355937 is the DB-verified ID of that path (B5 step 1/4 cross-check), so the
+  chain published by the thread returns the right ID for a loaded deck and the
+  invalid bit for an empty one. Both manual recordings are the same process, so
+  per-load variation is not in `final.bin`; R3's live reads (24799599 /
+  143029390 / 242355937) cover it.
+- Second clue (object identity, `py work/c3_vt.py work/rec/20261127-230053
+  0x7ff7b62c0000`, i.e. the vtable each dereferenced pointer carries):
+  ```
+  deck 1 ui=0x1d765a4a400 vtbl rva 0x3e912c8 -> (65606344, 0, '.?AVUiPlayer@djplay@@')
+  deck 1 ph=0x1d7655b38a0 vtbl rva 0x3e9e350 -> (65659728, 0, '.?AVPlayHistoryManager@UiPlayer@djplay@@')
+  ```
+  (65606344 = 0x3e912c8, 65659728 = 0x3e9e350 - the two vtables B5 pinned.)
+- `cmd /c src\build.bat` -> `stemmixer.cpp` / `Creating library ..\build\version.lib
+  and object ..\build\version.exp`, exit 0, no warnings.
+- `py tools/check_offsets.py` -> `checks failed: 0` (no offsets touched).
+- `py tools/check_evidence.py HEAD~1..HEAD` ->
+  `PASS ba008c3  DeckState: publish the loaded track's content ID from memory  (4 ok, 0 wrong)` /
+  `evidence: 0 commit(s) failed`.
+- `py tools/deckstate_mock.py` -> `layout: ctypes 344/80, deckstate.h 344/80 -> OK`
+  (layout untouched).
+- Not live-checked (LIVE batch disabled): that the field follows a real track
+  load in a running rekordbox is L2's check (content IDs 242355937 / 122197998).
 
 ### C4 `tools/deckstate.py`
 - [ ] done
