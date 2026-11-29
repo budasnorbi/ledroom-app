@@ -1,7 +1,6 @@
 const getAppDataPath = require("appdata-path");
 const os = require("os");
 const path = require("path");
-const sqlite3 = require("@journeyapps/sqlcipher").verbose();
 
 // rekordbox keeps master.db in %APPDATA%\Pioneer\rekordbox on Windows and in
 // ~/Library/Pioneer/rekordbox on macOS (not under Application Support).
@@ -16,6 +15,9 @@ const decryptKey =
 // error (open, key, query, close) rejects; later callbacks are ignored.
 function getSongByID(songId, masterDBPath = defaultMasterDB) {
   return new Promise((resolve, reject) => {
+    // Loaded on first use: trackChanges/trackState users (e.g. an Electron app)
+    // never need this second native module.
+    const sqlite3 = require("@journeyapps/sqlcipher");
     let row = null;
     let failed = null;
     const fail = (err) => {

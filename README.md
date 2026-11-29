@@ -192,6 +192,17 @@ yalc publish              # in node/, publishes rekordbox-reader locally
 yalc add rekordbox-reader # in your project
 ```
 
+or copy it into a project that vendors it as a workspace package (ledroom-app's
+`packages/rekordbox-reader`), then rebuild there:
+
+```
+py tools/vendor_node.py ..\ledroom-app\packages\rekordbox-reader
+```
+
+The addon uses Node-API 8, so one build loads in Node and in Electron (checked
+with Electron 45.4.1) without an Electron-specific rebuild. `getSongByID` loads
+its sqlcipher module only on first use.
+
 ```js
 const { trackChanges, trackState, getSongByID } = require("rekordbox-reader");
 

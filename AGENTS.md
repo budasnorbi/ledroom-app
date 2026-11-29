@@ -279,6 +279,7 @@ work/venv/bin/python tools/live_check.py ; work/venv/bin/python tools/stem_check
 | `memrec.py` `memcorr.py` `memdump.py` | guided or MIDI-replayed memory recording, candidate analysis, offline pointer walks in a recording's `final.bin` (plan `2026-11-27_memory-recording.md`) |
 | `deckstate.py` `deckstate_mock.py` | read / fake the `Local\StemMixerDeckState` block (`src/deckstate.h`; macOS: shm `/StemMixerDeckState`, live only while the `deckstate.lock` fcntl lock is held) |
 | `loop_start.ps1` `loop_status.ps1` `loop_stop.ps1` `crushwatch.py` | supervise the unattended loop, see "Supervising the loop" below |
+| `vendor_node.py` | copies `node/` + `src/deckstate.h` into another project's vendored package folder (ledroom-app `packages/rekordbox-reader`), syncing version/dependencies in its package.json |
 | `rms.py` | loopback RMS in dBFS of the default speaker (needs `soundcard`) |
 | `strings.py` | ASCII+UTF-16 string dump of any binary to a file |
 | `port_loop.ps1` | unattended port: runs `crush run -y` once per plan task (fresh context each run) until `check_offsets.py` is green or progress stops; each run's commits must pass `check_evidence.py` and `sigport.py` (no DIFFER) to count as progress, failures go into the next run's prompt; logs to `work/port-loop/`, blocks `git push` and system sleep while running |

@@ -1,8 +1,6 @@
-// uv.h pulls in the Windows headers in the order node-gyp wants; including
-// Windows.h here first would clash with its winsock2.h. NOMINMAX is already
-// defined by node-gyp.
-#include <uv.h>
-#include <node.h>
+// Node-API (node-addon-api) addon: ABI-stable, so one build loads in any Node
+// or Electron version that has Node-API 8, without an Electron-specific rebuild.
+#include <napi.h>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -14,7 +12,15 @@
 #include <string>
 #include <thread>
 #include <vector>
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -22,28 +28,26 @@
 
 #include "deckstate.h"
 
-using namespace v8;
-
 // Pause between readings: ~500 readings/s, without keeping a CPU core busy.
 static const auto READ_INTERVAL = std::chrono::milliseconds(2);
 // While no StemMixer publishes the mapping, retry the open once a second.
 static const auto RETRY_OPEN_INTERVAL = std::chrono::seconds(1);
 
-// One subscription. Owned jointly by its reader thread and its uv_async handle
-// (refs = 2): the thread drops its ref when it leaves its loop, the handle in
-// uv_close's callback; the last one deletes. `stopped` is only changed under
-// `lock`, and the thread sends wake-ups under the same lock, so no
-// uv_async_send can land after Stop has closed the handle.
+// One subscription. Owned jointly by its reader thread and the thread-safe
+// function's finalizer (refs = 2): the thread drops its ref when it leaves its
+// loop, the finalizer when Node-API has released the function; the last one
+// deletes. `stopped` and `pending` are only changed under `lock`.
 struct Work
 {
-    uv_async_t async;
     std::mutex lock;                 // data is written by the reader thread, read on the JS thread
     std::condition_variable wake;    // Stop wakes the thread from its sleep
     bool stopped = false;
+    bool pending = false;            // a call into JS is queued: later data only replaces `data`
     std::atomic<int> refs{2};
     std::vector<unsigned char> data; // latest DeckStateBlock; empty = rekordbox not running
-    Persistent<Function> callback;
+    Napi::ThreadSafeFunction tsfn;
     bool fullState = false;          // true: pass the whole block as an object (trackState)
+    uint64_t id = 0;
 };
 
 static void Release(Work *work)
@@ -81,8 +85,7 @@ static bool CopyBlock(const volatile DeckStateBlock *blk, DeckStateBlock *out)
 
 // Everything except the seqlock counter: the writer bumps seq on every publish,
 // so change detection must compare the payload around it (deckstate.h: seq sits
-// between version and deckCount). The first version compared [0, deckCount),
-// which includes seq, so every publish (each 5 ms) looked like a change.
+// between version and deckCount).
 static bool PayloadEqual(const DeckStateBlock &a, const DeckStateBlock &b)
 {
     constexpr size_t kSeq = offsetof(DeckStateBlock, seq);
@@ -93,39 +96,24 @@ static bool PayloadEqual(const DeckStateBlock &a, const DeckStateBlock &b)
                   sizeof(DeckStateBlock) - kAfter) == 0;
 }
 
-static void SetField(Isolate *isolate, Local<Context> ctx, Local<Object> obj, const char *key, Local<Value> value)
-{
-    obj->Set(ctx, String::NewFromUtf8(isolate, key).ToLocalChecked(), value);
-}
-
 // The legacy 16-value array (ChangeIndexes in index.d.ts): fader, position,
-// bpm, playing, contentId, eqLow/Mid/Hi for decks 1-2. The uint32 fields are
-// cast to double explicitly: every value fits a double exactly (all are
-// below 2^53), and this keeps JS seeing plain numbers either way.
-static Local<Value> BuildChanges(Isolate *isolate, Local<Context> ctx, const DeckStateBlock &blk)
+// bpm, playing, contentId, eqLow/Mid/Hi for decks 1-2. Every uint32 field fits
+// a double exactly.
+static Napi::Value BuildChanges(Napi::Env env, const DeckStateBlock &blk)
 {
-    Local<Array> arr = Array::New(isolate, 16);
-
+    Napi::Array arr = Napi::Array::New(env, 16);
     uint32_t index = 0;
     for (uint32_t d = 0; d < 2; d++)
     {
         const DeckState &ds = blk.deck[d];
-        // CHANNEL FADER
-        arr->Set(ctx, index++, Number::New(isolate, ds.fader));
-        // Time
-        arr->Set(ctx, index++, Number::New(isolate, ds.positionSec));
-        // Tempo
-        arr->Set(ctx, index++, Number::New(isolate, ds.bpm));
-        // ISPLAYING
-        arr->Set(ctx, index++, Boolean::New(isolate, ds.playing != 0));
-        // SONGID
-        arr->Set(ctx, index++, Number::New(isolate, static_cast<double>(ds.contentId)));
-        // LOW KNOB
-        arr->Set(ctx, index++, Number::New(isolate, ds.eqLow));
-        // MID KNOB
-        arr->Set(ctx, index++, Number::New(isolate, ds.eqMid));
-        // HIGH KNOB
-        arr->Set(ctx, index++, Number::New(isolate, ds.eqHi));
+        arr.Set(index++, Napi::Number::New(env, ds.fader));
+        arr.Set(index++, Napi::Number::New(env, ds.positionSec));
+        arr.Set(index++, Napi::Number::New(env, ds.bpm));
+        arr.Set(index++, Napi::Boolean::New(env, ds.playing != 0));
+        arr.Set(index++, Napi::Number::New(env, static_cast<double>(ds.contentId)));
+        arr.Set(index++, Napi::Number::New(env, ds.eqLow));
+        arr.Set(index++, Napi::Number::New(env, ds.eqMid));
+        arr.Set(index++, Napi::Number::New(env, ds.eqHi));
     }
     return arr;
 }
@@ -133,71 +121,66 @@ static Local<Value> BuildChanges(Isolate *isolate, Local<Context> ctx, const Dec
 // The full block as an object (trackState). Fields stay raw exactly as the
 // block holds them; a field only means anything while its kDsValid* bit in
 // valid (or kDsValidCrossfader in validGlobal) is set.
-static Local<Value> BuildState(Isolate *isolate, Local<Context> ctx, const DeckStateBlock &blk)
+static Napi::Value BuildState(Napi::Env env, const DeckStateBlock &blk)
 {
-    Local<Object> state = Object::New(isolate);
-    SetField(isolate, ctx, state, "deckCount", Number::New(isolate, static_cast<double>(blk.deckCount)));
-    SetField(isolate, ctx, state, "crossfader", Number::New(isolate, blk.crossfader));
-    SetField(isolate, ctx, state, "validGlobal", Number::New(isolate, static_cast<double>(blk.validGlobal)));
+    Napi::Object state = Napi::Object::New(env);
+    state.Set("deckCount", Napi::Number::New(env, static_cast<double>(blk.deckCount)));
+    state.Set("crossfader", Napi::Number::New(env, blk.crossfader));
+    state.Set("validGlobal", Napi::Number::New(env, static_cast<double>(blk.validGlobal)));
 
-    Local<Array> decks = Array::New(isolate, kDeckStateDecks);
+    Napi::Array decks = Napi::Array::New(env, kDeckStateDecks);
     for (uint32_t d = 0; d < kDeckStateDecks; d++)
     {
         const DeckState &ds = blk.deck[d];
-        Local<Object> deck = Object::New(isolate);
-        SetField(isolate, ctx, deck, "positionSec", Number::New(isolate, ds.positionSec));
-        SetField(isolate, ctx, deck, "bpm", Number::New(isolate, ds.bpm));
-        SetField(isolate, ctx, deck, "pitchPercent", Number::New(isolate, ds.pitchPercent));
-        SetField(isolate, ctx, deck, "contentId", Number::New(isolate, static_cast<double>(ds.contentId)));
-        SetField(isolate, ctx, deck, "playing", Boolean::New(isolate, ds.playing != 0));
-        SetField(isolate, ctx, deck, "fader", Number::New(isolate, ds.fader));
-        SetField(isolate, ctx, deck, "trim", Number::New(isolate, ds.trim));
-        SetField(isolate, ctx, deck, "eqHi", Number::New(isolate, ds.eqHi));
-        SetField(isolate, ctx, deck, "eqMid", Number::New(isolate, ds.eqMid));
-        SetField(isolate, ctx, deck, "eqLow", Number::New(isolate, ds.eqLow));
-        SetField(isolate, ctx, deck, "cfx", Number::New(isolate, ds.cfx));
-        Local<Array> stems = Array::New(isolate, 4);
-        for (int s = 0; s < 4; s++)
-            stems->Set(ctx, s, Number::New(isolate, ds.stems[s]));
-        SetField(isolate, ctx, deck, "stems", stems);
-        SetField(isolate, ctx, deck, "valid", Number::New(isolate, static_cast<double>(ds.valid)));
-        decks->Set(ctx, d, deck);
+        Napi::Object deck = Napi::Object::New(env);
+        deck.Set("positionSec", Napi::Number::New(env, ds.positionSec));
+        deck.Set("bpm", Napi::Number::New(env, ds.bpm));
+        deck.Set("pitchPercent", Napi::Number::New(env, ds.pitchPercent));
+        deck.Set("contentId", Napi::Number::New(env, static_cast<double>(ds.contentId)));
+        deck.Set("playing", Napi::Boolean::New(env, ds.playing != 0));
+        deck.Set("fader", Napi::Number::New(env, ds.fader));
+        deck.Set("trim", Napi::Number::New(env, ds.trim));
+        deck.Set("eqHi", Napi::Number::New(env, ds.eqHi));
+        deck.Set("eqMid", Napi::Number::New(env, ds.eqMid));
+        deck.Set("eqLow", Napi::Number::New(env, ds.eqLow));
+        deck.Set("cfx", Napi::Number::New(env, ds.cfx));
+        Napi::Array stems = Napi::Array::New(env, 4);
+        for (uint32_t s = 0; s < 4; s++)
+            stems.Set(s, Napi::Number::New(env, ds.stems[s]));
+        deck.Set("stems", stems);
+        deck.Set("valid", Napi::Number::New(env, static_cast<double>(ds.valid)));
+        decks.Set(d, deck);
     }
-    SetField(isolate, ctx, state, "decks", decks);
+    state.Set("decks", decks);
     return state;
 }
 
-void AsyncCb(uv_async_t *handle)
+// JS thread: hands the newest data to the callback (calls queued before Stop
+// are dropped). env is null while Node-API tears the function down.
+static void CallJs(Napi::Env env, Napi::Function callback, Work *work, std::nullptr_t *)
 {
-    Isolate *isolate = Isolate::GetCurrent();
-    HandleScope scope(isolate);
-    Work *work = static_cast<Work *>(handle->data);
+    if (env == nullptr || callback == nullptr)
+        return;
     std::vector<unsigned char> data;
     {
         std::lock_guard<std::mutex> guard(work->lock);
+        work->pending = false;
         if (work->stopped)
             return;
         data = work->data;
     }
-
-    Local<Function> callback = Local<Function>::New(isolate, work->callback);
-    Local<Context> ctx = isolate->GetCurrentContext();
     // No publisher: trackChanges gets an empty array, trackState null.
     if (data.size() < sizeof(DeckStateBlock))
     {
-        Local<Value> argv[1] = {work->fullState
-                                    ? Local<Value>(Null(isolate))
-                                    : Local<Value>(Array::New(isolate, 0))};
-        callback->Call(ctx, ctx->Global(), 1, argv);
+        callback.Call({work->fullState ? env.Null() : Napi::Array::New(env, 0)});
         return;
     }
     DeckStateBlock blk;
     memcpy(&blk, data.data(), sizeof(blk));
-
-    Local<Value> argv[1] = {work->fullState ? BuildState(isolate, ctx, blk)
-                                            : BuildChanges(isolate, ctx, blk)};
-    callback->Call(ctx, ctx->Global(), 1, argv);
+    callback.Call({work->fullState ? BuildState(env, blk) : BuildChanges(env, blk)});
 }
+
+using Tsfn = Napi::TypedThreadSafeFunction<Work, std::nullptr_t, CallJs>;
 
 // One snapshot of the published block; false while no StemMixer publishes.
 #ifdef _WIN32
@@ -255,12 +238,10 @@ static bool ReadOnce(DeckStateBlock *blk)
 }
 #endif
 
-// Reader thread: copies the DeckStateBlock StemMixer publishes in
-// Local\StemMixerDeckState (macOS: shm /StemMixerDeckState) and wakes the JS
-// thread on changes.
-// Runs on its own thread (not the libuv pool, which file system and DNS work share).
-// Stores `blk` (null = no publisher) and wakes the JS thread, unless stopped.
-static bool Publish(Work *work, const DeckStateBlock *blk)
+// Reader thread side: stores `blk` (null = no publisher) and queues one call
+// into JS unless one is queued already (JS then gets the newest values only).
+// False once stopped.
+static bool Publish(Work *work, Tsfn &tsfn, const DeckStateBlock *blk)
 {
     std::lock_guard<std::mutex> guard(work->lock);
     if (work->stopped)
@@ -270,7 +251,12 @@ static bool Publish(Work *work, const DeckStateBlock *blk)
                           reinterpret_cast<const unsigned char *>(blk) + sizeof(*blk));
     else
         work->data.clear();
-    uv_async_send(&work->async); // under the lock: Stop cannot close the handle meanwhile
+    if (!work->pending)
+    {
+        if (tsfn.NonBlockingCall() != napi_ok)
+            return false; // Node-API is closing the function (environment shutting down)
+        work->pending = true;
+    }
     return true;
 }
 
@@ -282,7 +268,8 @@ static bool Pause(Work *work, D d)
     return !work->wake.wait_for(lk, d, [work] { return work->stopped; });
 }
 
-static void ReadLoop(Work *work)
+// Runs on its own thread (not the libuv pool, which file system and DNS work share).
+static void ReadLoop(Work *work, Tsfn tsfn)
 {
     DeckStateBlock last{};
     bool haveData = false;
@@ -292,12 +279,12 @@ static void ReadLoop(Work *work)
         DeckStateBlock blk{};
         if (!ReadOnce(&blk))
         {
-            // No publisher: report the empty array once, then look again once a second.
+            // No publisher: report it once, then look again once a second.
             if (haveData || !reportedEmpty)
             {
                 haveData = false;
                 reportedEmpty = true;
-                if (!Publish(work, nullptr))
+                if (!Publish(work, tsfn, nullptr))
                     break;
             }
             if (!Pause(work, RETRY_OPEN_INTERVAL))
@@ -308,79 +295,91 @@ static void ReadLoop(Work *work)
         {
             haveData = true;
             last = blk;
-            if (!Publish(work, &blk))
+            if (!Publish(work, tsfn, &blk))
                 break;
         }
         if (!Pause(work, READ_INTERVAL))
             break;
     }
+    // Our thread's hold on the function: once released, Node-API finalizes it
+    // and the event loop no longer waits on this subscription.
+    tsfn.Release();
     Release(work);
 }
 
-static void OnClosed(uv_handle_t *handle)
+// Finalizer (JS thread): the function is gone; also runs at environment shutdown
+// without a Stop, so stop the thread here too.
+static void Finalize(Napi::Env, void *, Work *work)
 {
-    Release(static_cast<Work *>(handle->data));
+    {
+        std::lock_guard<std::mutex> guard(work->lock);
+        work->stopped = true;
+    }
+    work->wake.notify_all();
+    g_subscriptions.erase(work->id);
+    Release(work);
 }
 
 // The function trackChanges/trackState return. Idempotent.
-static void Stop(const FunctionCallbackInfo<Value> &args)
+static Napi::Value Stop(const Napi::CallbackInfo &info)
 {
-    const auto id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(args.Data().As<External>()->Value()));
+    const auto id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(info.Data()));
     auto it = g_subscriptions.find(id);
     if (it == g_subscriptions.end())
-        return;
+        return info.Env().Undefined();
     Work *work = it->second;
     g_subscriptions.erase(it);
     {
         std::lock_guard<std::mutex> guard(work->lock);
         work->stopped = true;
     }
-    work->wake.notify_all();
-    work->callback.Reset();
-    uv_close(reinterpret_cast<uv_handle_t *>(&work->async), OnClosed); // the loop no longer waits on us
+    work->wake.notify_all(); // the thread leaves its loop and releases the function
+    return info.Env().Undefined();
 }
 
-static void StartPolling(const FunctionCallbackInfo<Value> &args, bool fullState)
+static Napi::Value StartPolling(const Napi::CallbackInfo &info, bool fullState)
 {
-    Isolate *isolate = args.GetIsolate();
-    if (args.Length() < 1 || !args[0]->IsFunction())
+    Napi::Env env = info.Env();
+    if (info.Length() < 1 || !info[0].IsFunction())
     {
-        isolate->ThrowException(Exception::TypeError(
-            String::NewFromUtf8(isolate, "rekordbox-reader: expected a callback function").ToLocalChecked()));
-        return;
+        Napi::TypeError::New(env, "rekordbox-reader: expected a callback function").ThrowAsJavaScriptException();
+        return env.Undefined();
     }
-    Local<Function> callback = Local<Function>::Cast(args[0]);
-    Local<Context> ctx = isolate->GetCurrentContext();
-
     const uint64_t id = g_nextId++;
-    Local<Function> stop;
-    if (!Function::New(ctx, Stop, External::New(isolate, reinterpret_cast<void *>(static_cast<uintptr_t>(id)))).ToLocal(&stop))
-        return; // exception pending
+    Napi::Function stop = Napi::Function::New(env, Stop, "stop", reinterpret_cast<void *>(static_cast<uintptr_t>(id)));
+    if (env.IsExceptionPending())
+        return env.Undefined();
 
     Work *work = new Work();
     work->fullState = fullState;
-    work->callback.Reset(isolate, callback);
-    uv_async_init(node::GetCurrentEventLoop(isolate), &work->async, AsyncCb);
-    work->async.data = work;
+    work->id = id;
+    // queue size 0 = unlimited (Publish keeps at most one call queued), one thread (the reader)
+    Tsfn tsfn = Tsfn::New(env, info[0].As<Napi::Function>(), "rekordbox-reader", 0, 1, work, Finalize, static_cast<void *>(nullptr));
+    if (env.IsExceptionPending())
+    {
+        delete work;
+        return env.Undefined();
+    }
     g_subscriptions[id] = work;
-    std::thread(ReadLoop, work).detach();
-    args.GetReturnValue().Set(stop);
+    std::thread(ReadLoop, work, tsfn).detach();
+    return stop;
 }
 
-void trackChanges(const FunctionCallbackInfo<Value> &args)
+static Napi::Value TrackChanges(const Napi::CallbackInfo &info)
 {
-    StartPolling(args, false);
+    return StartPolling(info, false);
 }
 
-void trackState(const FunctionCallbackInfo<Value> &args)
+static Napi::Value TrackState(const Napi::CallbackInfo &info)
 {
-    StartPolling(args, true);
+    return StartPolling(info, true);
 }
 
-void Init(Local<Object> exports, Local<Object> module)
+static Napi::Object Init(Napi::Env env, Napi::Object exports)
 {
-    NODE_SET_METHOD(exports, "trackChanges", trackChanges);
-    NODE_SET_METHOD(exports, "trackState", trackState);
+    exports.Set("trackChanges", Napi::Function::New(env, TrackChanges, "trackChanges"));
+    exports.Set("trackState", Napi::Function::New(env, TrackState, "trackState"));
+    return exports;
 }
 
-NODE_MODULE(addon, Init)
+NODE_API_MODULE(rekordbox_reader, Init)
