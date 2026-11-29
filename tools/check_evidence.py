@@ -166,7 +166,8 @@ def main():
                                capture_output=True, text=True, check=True).stdout.split()
         title = msg.strip().splitlines()[0] if msg.strip() else ''
         msg = re.sub(r'\s+', ' ', msg)  # instructions are often wrapped across lines
-        ok = wrong = skipped = 0
+        ok = wrong = 0
+        skip_win = skip_mac = 0  # claims for a binary not on this machine
         lines = []
         seen = set()
         for pos, label, addr, mnem, rest, why in evidence_mac.claims(msg, mac, evidence_mac.mnemonic_ok):
@@ -174,7 +175,7 @@ def main():
                 lines.append('  ? %s: %s %s' % (label, mnem, why))
                 continue
             if not mac:
-                skipped += 1
+                skip_mac += 1
                 continue
             if (addr, 'mac') in seen: continue
             seen.add((addr, 'mac'))
@@ -188,7 +189,7 @@ def main():
         for pos, addr, kind, payload in sorted(claims(msg), key=lambda c: c[0]):
             if evidence_mac.is_mac_addr(addr): continue  # the Mac binary's addresses: checked above
             if new is None:
-                skipped += 1
+                skip_win += 1
                 continue
             if (addr, kind) in seen: continue
             seen.add((addr, kind))
@@ -209,20 +210,25 @@ def main():
             else:
                 wrong += 1
                 lines.append('  WRONG %#x: %s%s -> %s' % (addr, what, tag, info))
-        if skipped:
-            lines.append('  (%d claim(s) skipped: %s binary not here)' % (skipped, 'Windows' if new is None else 'macOS'))
-        results.append([sha, title, offtables.touches_tables(files), ok, wrong, lines, skipped])
+        if skip_win:
+            lines.append('  (%d claim(s) skipped: Windows exe not here)' % skip_win)
+        if skip_mac:
+            lines.append('  (%d claim(s) skipped: macOS binary not here)' % skip_mac)
+        results.append([sha, title, offtables.touches_tables(files), ok, wrong, lines, skip_win, skip_mac])
     # a later commit titled "evidence: <sha>" supplies the checkable evidence an earlier one lacked
     for r in results:
         m = re.match(r'evidence:\s*([0-9a-f]{7,40})', r[1])
-        if m and (r[3] or r[6]) and not r[4]:  # r[6]: its claims were skipped here (binary not on this machine)
+        if m and (r[3] or r[6]) and not r[4]:  # r[6]: its Windows claims were skipped (no exe on this machine)
             for t in results:
                 if t[0].startswith(m.group(1)): t[3] += r[3]; t[6] += r[6]; t[1] += '  (+evidence %s)' % r[0][:7]
     bad = 0
-    for sha, title, touches, ok, wrong, lines, skipped in results:
-        # claims skipped for a binary that is not on this machine: unchecked here, not missing
-        no_ev = touches and ok == 0 and not skipped
-        status = 'FAIL' if wrong or no_ev else 'SKIP' if skipped and not ok else 'PASS'
+    for sha, title, touches, ok, wrong, lines, skip_win, skip_mac in results:
+        # Windows claims skipped because the exe is not on this machine (macOS) are
+        # unchecked here, not missing. Skipped Mac-shaped claims never excuse an
+        # offset-table commit: on Windows, text like "Foo+0x12: mov ..." must not
+        # stand in for checkable PE evidence.
+        no_ev = touches and ok == 0 and not skip_win
+        status = 'FAIL' if wrong or no_ev else 'SKIP' if (skip_win or skip_mac) and not ok else 'PASS'
         print('%s %s  %s  (%d ok, %d wrong%s)' % (status, sha[:7], title[:80],
                                                ok, wrong, ', changes offsets.h without checkable evidence' if no_ev else ''))
         for l in lines: print(l)

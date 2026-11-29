@@ -22,7 +22,8 @@
 #
 # macOS (python3 tools/stem_check.py; ini and log in their Mac places, replay
 # socket): no foreign-process reads, so "gain" is StemMixer's own log line of
-# the setPartIsoValue call it made (value must equal the published level / 255,
+# the setPartIsoValue call it made, logged on each tap / jog release and only
+# lines newer than the step count (value must equal the published level / 255,
 # gain = the exe's ISOLATOR_GAIN_TABLE entry StemMixer read) - it proves the
 # call, not rekordbox's live part gain. BASS is skipped while StemMixer logs
 # "stem mode: 3 stems".
@@ -93,6 +94,9 @@ class Live:
     def has_part(self, d, s, pos):
         return pos < len(self.gains(d - 1))
 
+    def mark(self):
+        pass  # live reads need no log position
+
 
 class LogLive:
     """macOS: StemMixer's own "setPartIsoValue" log lines (see the header)."""
@@ -102,14 +106,28 @@ class LogLive:
         modes = re.findall(r'stem mode: (\d) stems', session)
         self.stems = int(modes[-1]) if modes else None
         self.version = 'macOS (symbols)'
+        self.pos = 0
+
+    def mark(self):
+        """Only lines written after this count (StemMixer logs on a tap / jog release)."""
+        self.pos = os.path.getsize(replay.stemmixer_log())
+
+    def _new_lines(self):
+        with open(replay.stemmixer_log(), 'rb') as f:
+            f.seek(self.pos)
+            return f.read().decode('utf-8', 'replace')
 
     def gain(self, d, s, pos, lv):
         last = None
-        for m in self.LINE.finditer(log_session()):
-            if int(m.group(1)) == d and m.group(2) == s:
-                last = m
+        t0 = time.time()
+        while last is None and time.time() - t0 < 2.0:  # the tap's line is written on the main thread
+            for m in self.LINE.finditer(self._new_lines()):
+                if int(m.group(1)) == d and m.group(2) == s:
+                    last = m
+            if last is None:
+                time.sleep(0.1)
         if not last:
-            return None, False, 'no setPartIsoValue line'
+            return None, False, 'no new setPartIsoValue line'
         value, gain = float(last.group(4)), float(last.group(5))
         ok = abs(value - lv / 255.0) < 1e-5
         return gain, ok, 'logged value %.6f%s' % (value, '' if ok else ' != level/255')
@@ -197,12 +215,14 @@ def main():
                 b = snap()
             others = [level(b, d, t) for t in STEMS if t != s]
 
+            live.mark()
             send(pads[s] + ' 7F', pads[s] + ' 00')
             b = snap()
             lv = level(b, d, s)
             g, gok, note = live.gain(d, s, pos, lv)
             C.check(lv == 0 and gok and g == 0.0, name + '.tap', 'killed: level %d, gain %s %s' % (lv, g, note))
 
+            live.mark()
             send(pads[s] + ' 7F', pads[s] + ' 00')
             b = snap()
             lv = level(b, d, s)
@@ -211,6 +231,7 @@ def main():
 
             if jogcc:
                 p0 = b.deck[d - 1].positionSec
+                live.mark()
                 send(pads[s] + ' 7F')
                 send(*[jogcc + ' ' + down] * a.ticks, gap=0.004)
                 send(pads[s] + ' 00')

@@ -25,22 +25,31 @@ result() {  # result <0|1> <message>: 0 = PASS
   return "$1"
 }
 
-running() { pgrep -xq rekordbox; }
+# Both apps run a process named "rekordbox"; tell them apart by executable path.
+copy_exe="$STEMMIXER_APP/Contents/MacOS/rekordbox"
+running() { pgrep -xq rekordbox; }                         # any rekordbox (only one can run at a time)
+copy_running() { pgrep -f -- "^$copy_exe( |$)" > /dev/null; }  # the copy itself, not its rekordboxAgent helpers
+other_running() { running && ! copy_running; }            # the original rekordbox.app (or another copy)
 
 # The newest StemMixer session in the log (it appends across runs).
 session() { awk '/StemMixer loaded/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }' "$log" 2>/dev/null; }
 
 do_stop() {
-  if ! running; then result 0 "rekordbox not running"; return; fi
+  if ! copy_running; then
+    if other_running; then result 0 "the StemMixer copy is not running (the original rekordbox.app is, left alone)"
+    else result 0 "rekordbox not running"; fi
+    return
+  fi
   # quit the copy by name; the original app (same bundle id) is not asked
   osascript -e "quit app \"$app_name\"" >/dev/null 2>&1
   i=0
-  while running && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
-  if running; then result 1 "rekordbox still running after 60 s (a dialog open?); not killing it"; else result 0 "rekordbox quit"; fi
+  while copy_running && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+  if copy_running; then result 1 "the StemMixer copy still runs after 60 s (a dialog open?); not killing it"; else result 0 "rekordbox quit"; fi
 }
 
 do_deploy() {
-  if running; then do_stop || return 1; fi
+  if copy_running; then do_stop || return 1; fi
+  if other_running; then result 1 "the original rekordbox.app is running; quit it first (install.sh needs every rekordbox closed)"; return 1; fi
   sh mac/build.sh > "$out/build.txt" 2>&1 || { result 1 "build failed (see $out/build.txt)"; return 1; }
   if grep -q "warning:" "$out/build.txt"; then result 1 "build has warnings (see $out/build.txt)"; return 1; fi
   sh mac/install.sh > "$out/install.txt" 2>&1 || { result 1 "install failed (see $out/install.txt)"; return 1; }
@@ -51,7 +60,8 @@ do_deploy() {
 }
 
 do_start() {
-  if running; then result 1 "rekordbox is already running; run stop first"; return 1; fi
+  if copy_running; then result 1 "the StemMixer copy is already running; run stop first"; return 1; fi
+  if other_running; then result 1 "the original rekordbox.app is running; quit it first (one rekordbox at a time)"; return 1; fi
   start_lines=$(wc -l < "$log" 2>/dev/null || echo 0)
   open -a "$STEMMIXER_APP"
   # done = StemMixer found the main window and built its panel

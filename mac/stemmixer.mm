@@ -212,6 +212,8 @@ int DeckOfIface(void* iface) {
   return -1;
 }
 
+std::atomic<int> g_sent[kDecks][kStems];  // level last passed to setPartIsoValue, -1 = none (StemMixerInit)
+
 void ApplyStem(int deck, int stem) {
   TrackInOut(deck, stem);
   uintptr_t players[16], vt = 0, fn = 0;
@@ -224,13 +226,17 @@ void ApplyStem(int deck, int stem) {
   t_ourCall = true;
   reinterpret_cast<SetPartIsoFn>(fn)(reinterpret_cast<void*>(players[deck]), g_partId[stem], v / double(kIsoSteps));
   t_ourCall = false;
-  // One line per new level (not per ~1 s safety-net re-send): tools/stem_check.py
-  // checks the call against the gain table here, as macOS has no foreign-process
-  // reads of the part's live gain (Windows reads it with tools/mem.py).
-  static std::atomic<int> logged[kDecks][kStems];  // level + 1, 0 = none yet
-  if (deck < kDecks && logged[deck][stem].exchange(v + 1) != v + 1)
-    Log("deck %d: %s setPartIsoValue part %d value %.6f, gain table %.6f", deck + 1, kStemNames[stem], g_partId[stem],
-        v / double(kIsoSteps), double(g_gainTable[v]));
+  g_sent[deck][stem] = v;  // logged by LogSent on a tap / jog release, never per jog tick (MIDI thread)
+}
+
+// What ApplyStem last sent rekordbox for this stem: tools/stem_check.py checks it
+// against the published level, as macOS has no foreign-process reads of the
+// part's live gain (Windows reads it with tools/mem.py).
+void LogSent(int d, int s, const char* why) {
+  int v = g_sent[d][s];
+  if (v < 0) return Log("deck %d: %s no setPartIsoValue sent yet (%s)", d + 1, kStemNames[s], why);
+  Log("deck %d: %s setPartIsoValue part %d value %.6f, gain table %.6f (%s)", d + 1, kStemNames[s], g_partId[s],
+      v / double(kIsoSteps), double(g_gainTable[v]), why);
 }
 
 void ApplyDeck(int deck) {
@@ -582,7 +588,7 @@ void PadTapStem(int d, int s) {
   g_value[d][s] = g_out[d][s] ? kIsoUnity : 0;
   ApplyStem(d, s);
   SyncUi(d);
-  Log("deck %d: %s %s by pad tap", d + 1, kStemNames[s], g_value[d][s] ? "on" : "killed");
+  LogSent(d, s, g_value[d][s] ? "on by pad tap" : "killed by pad tap");
 }
 
 void SetStemValue(int d, int s, int v) {
@@ -648,7 +654,11 @@ bool HandleMidi(uint32_t word, uint32_t* replay) {
         if (!hm.down) return g_modifierTap != 1;
         hm.down = false;
         LogJogStats(d);
-        if (hm.usedJog) Log("deck %d: %s level %d after jog", d + 1, kStemNames[s], g_value[d][s].load());
+        if (hm.usedJog) {  // once per release; the jog steps themselves log nothing
+          char why[32];
+          snprintf(why, sizeof(why), "level %d after jog", g_value[d][s].load());
+          LogSent(d, s, why);
+        }
         if (hm.usedJog || g_modifierTap == 0) return true;
         if (g_modifierTap == 2) {
           dispatch_async(dispatch_get_main_queue(), ^{ PadTapStem(d, s); });
@@ -1735,11 +1745,16 @@ bool CreateDeckStateShm() {
   struct flock fl {};
   fl.l_type = F_WRLCK;
   fl.l_whence = SEEK_SET;  // l_start = l_len = 0: the whole file
-  if (lock < 0 || fcntl(lock, F_SETLK, &fl) != 0) {
-    Log("deck state: another StemMixer already publishes - this instance stays read-only");
-    if (lock >= 0) close(lock);
+  if (lock < 0) {
+    Log("deck state: cannot open %s (errno %d) - deck state disabled", lockPath.c_str(), errno);
     return false;
-  }  // the fd stays open (and locked) for the life of the process; nothing else here opens the file
+  }
+  if (fcntl(lock, F_SETLK, &fl) != 0) {
+    Log("deck state: another StemMixer already publishes - this instance stays read-only");
+    close(lock);
+    return false;
+  }  // on success the fd stays open (and locked) for the life of the process; nothing else here opens the file
+  // every failure below closes it again: a held lock tells readers the block is live
   bool existed = false;
   int fd = shm_open(kDeckStateShmName, O_RDWR | O_CREAT | O_EXCL, 0600);
   if (fd < 0 && errno == EEXIST) {
@@ -1750,18 +1765,21 @@ bool CreateDeckStateShm() {
   if (fd < 0 || fstat(fd, &st) != 0) {
     Log("deck state: shm_open failed (errno %d)", errno);
     if (fd >= 0) close(fd);
+    close(lock);
     return false;
   }
   // macOS sets a segment's size once; an existing one keeps its size
   if (st.st_size < off_t(kDeckStateMappingSize) && ftruncate(fd, kDeckStateMappingSize) != 0) {
     Log("deck state: ftruncate failed (errno %d, size %lld)", errno, (long long)st.st_size);
     close(fd);
+    close(lock);
     return false;
   }
   void* m = mmap(nullptr, kDeckStateMappingSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   close(fd);
   if (m == MAP_FAILED) {
     Log("deck state: mmap failed (errno %d)", errno);
+    close(lock);
     return false;
   }
   g_deckState = static_cast<DeckStateBlock*>(m);
@@ -1866,6 +1884,23 @@ void ReadContentId(int deck, DeckState& ds) {
 // EQ move channel 0 only, deck 2's channel 1 only. cfx stays invalid, as on Windows.
 constexpr int kBandHi = 0, kBandMid = 1, kBandLow = 2;
 
+// ReadMixer calls rekordbox code (the getters), so it runs only on the main
+// thread, the one rekordbox's own UI reads these getters from and that rebuilds
+// the mixer: a call can never race the unit being freed (a 5 ms writer thread
+// calling them could, on a device change or at quit). MixerSnapshotTick runs it
+// every 10 ms and the writer copies the snapshot.
+std::mutex g_mixerSnapMx;
+DeckStateBlock g_mixerSnap = {};
+
+void ReadMixer(DeckStateBlock& blk);
+
+void MixerSnapshotTick() {
+  DeckStateBlock snap = {};
+  ReadMixer(snap);
+  std::lock_guard<std::mutex> lk(g_mixerSnapMx);
+  g_mixerSnap = snap;
+}
+
 void ReadMixer(DeckStateBlock& blk) {
   using GetCh = float (*)(uintptr_t, int);
   using GetEq = float (*)(uintptr_t, int, int);
@@ -1945,7 +1980,18 @@ void PublishDeckState() {
     }
     ds.valid |= kDsValidStems;
   }
-  ReadMixer(blk);
+  {  // mixer values: the main thread's latest snapshot (MixerSnapshotTick)
+    std::lock_guard<std::mutex> lk(g_mixerSnapMx);
+    constexpr uint32_t kMixerBits = kDsValidFader | kDsValidTrim | kDsValidEqHi | kDsValidEqMid | kDsValidEqLow;
+    for (int d = 0; d < kDeckStateDecks; ++d) {
+      const DeckState& m = g_mixerSnap.deck[d];
+      DeckState& ds = blk.deck[d];
+      ds.fader = m.fader, ds.trim = m.trim, ds.eqHi = m.eqHi, ds.eqMid = m.eqMid, ds.eqLow = m.eqLow;
+      ds.valid |= m.valid & kMixerBits;
+    }
+    blk.crossfader = g_mixerSnap.crossfader;
+    blk.validGlobal |= g_mixerSnap.validGlobal & kDsValidCrossfader;
+  }
   __atomic_fetch_add(&g_deckState->seq, 1, __ATOMIC_SEQ_CST);  // odd: writing
   std::atomic_thread_fence(std::memory_order_seq_cst);
   // everything except seq itself: magic + version before it, deckCount .. end after it
@@ -1960,6 +2006,12 @@ void PublishDeckState() {
 
 void StartDeckState() {
   if (!CreateDeckStateShm()) return;
+  // main-queue timer (the main queue is served in every run loop mode, also
+  // while a menu is open or a window is dragged)
+  static dispatch_source_t mixerTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  dispatch_source_set_timer(mixerTimer, dispatch_time(DISPATCH_TIME_NOW, 0), 10 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
+  dispatch_source_set_event_handler(mixerTimer, ^{ MixerSnapshotTick(); });
+  dispatch_resume(mixerTimer);
   std::thread([] {
     Log("deck state: writer thread running");
     for (;;) {
@@ -2453,7 +2505,7 @@ void StemMixerInit() {
           sizeof(g_iniPath));
   for (int s = 0; s < kStems; ++s) g_partId[s] = IniInt("Parts", kStemNames[s], g_partId[s]);
   for (int d = 0; d < kDecks; ++d)
-    for (int s = 0; s < kStems; ++s) g_value[d][s] = kIsoUnity;
+    for (int s = 0; s < kStems; ++s) g_value[d][s] = kIsoUnity, g_sent[d][s] = -1;
   Log("StemMixer loaded, parts %s=%d %s=%d %s=%d %s=%d", kStemNames[0], g_partId[0], kStemNames[1], g_partId[1], kStemNames[2], g_partId[2], kStemNames[3], g_partId[3]);
   if (!InstallHooks()) return;
   Log("hooks installed");
