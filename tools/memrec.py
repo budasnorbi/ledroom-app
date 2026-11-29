@@ -204,39 +204,9 @@ STEPPERS = {('FX1-1Select.Up', 'FX1-1Select.Down'): 'fx1.select', ('FX2-1Select.
 PAD_MODES = ['PadFx1', 'HotCueMode', 'BeatJumpMode', 'SamplerMode', 'PadFx1']  # ends in PAD FX1 (StemMixer's pads)
 
 
-def flx4_csv():
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from dotenv_lite import env
-    p = os.path.join(env('REKORDBOX_DIR', ''), 'MidiMappings', 'DDJ-FLX4.midi.csv')
-    if not os.path.exists(p):
-        sys.exit('mapping not found: %s (REKORDBOX_DIR in .env)' % p)
-    return p
-
-
-def csv_inputs(path):
-    """function -> list of (status, data1) per deck (index 0 = deck 1, or the global one)."""
-    out = {}
-    for line in open(path, encoding='utf-8', errors='replace'):
-        f = line.rstrip('\n').split(',')
-        if len(f) < 6 or f[0].startswith(('@', '#')) or not f[1] or len(f[3]) != 4:
-            continue
-        st, d1 = int(f[3][:2], 16), int(f[3][2:], 16)
-        decks = [x for x in f[4:6] if x != '']
-        out[f[1]] = [(st + int(x), d1) for x in decks] if decks else [(st, d1)]
-    return out
-
-
-def m(*b):
-    return ' '.join('%02X' % x for x in b)
-
-
-def hires_msgs(st, cc, v):
-    v = max(0, min(0x3fff, int(round(v * 0x3fff)) if v != 0.5 else 0x2000))
-    return [m(st, cc, v >> 7), m(st, cc + 0x20, v & 0x7f)]
-
-
-def press(st, n):
-    return [m(st, n, 0x7f), m(st, n, 0)]
+# flx4_csv, csv_inputs, m, hires_msgs, press, PipeMover: tools/replay.py (shared with macOS)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from replay import flx4_csv, csv_inputs, m, hires_msgs, press, PipeMover  # noqa: E402,F401
 
 
 def replay_script(csv):
@@ -296,26 +266,6 @@ def replay_script(csv):
             h['midi'] = press(*modes[hi])
         s.append(c)
     return s
-
-
-class PipeMover:
-    """Sends each hold's MIDI through StemMixer's replay pipe ([Midi] Replay=1)."""
-    def __init__(self):
-        try:
-            self.f = open(r'\\.\pipe\StemMixerMidi', 'w', buffering=1)
-        except OSError as e:
-            sys.exit('cannot open \\\\.\\pipe\\StemMixerMidi (%s): is [Midi] Replay=1 set in the installed '
-                     'StemMixer.ini and rekordbox restarted?' % e)
-
-    def __call__(self, c, hi, h):
-        for msg in h.get('midi', []):
-            self.f.write(msg + '\n')
-            time.sleep(0.03)  # a hand never sends faster; rekordbox handles each message
-        print('   %s -> %s  %s' % (c['name'], h['label'], ' | '.join(h.get('midi', [])) or '(no MIDI)'), flush=True)
-        return 'ok'
-
-    def close(self):
-        self.f.close()
 
 
 # ---------------------------------------------------------------- roots (pointer chains, rekordbox only)

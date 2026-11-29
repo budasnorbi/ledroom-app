@@ -1,5 +1,6 @@
 # Live verification of StemMixer's deck-state publisher against a running
 # rekordbox, driven only by the MIDI replay pipe (no mouse, no memory writes).
+# Windows and macOS (replay socket, POSIX deck state; python3 tools/live_check.py).
 #
 #   py tools/live_check.py             run all checks (rekordbox + StemMixer running,
 #                                      [Midi] Replay=1, DDJ-FLX4 plugged in)
@@ -15,8 +16,8 @@
 import argparse, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import memrec
-from deckstate import open_view, read_block
+import replay as memrec  # shared MIDI helpers (Windows + macOS)
+from deckstate import open_view, read_block, mapping_name
 from deckstate_mock import header
 
 LINES = []
@@ -45,7 +46,17 @@ def content_rows(ids):
     import logging, warnings
     warnings.filterwarnings('ignore')
     logging.disable(logging.WARNING)
-    from pyrekordbox import MasterDatabase
+    # tools/glob.py would shadow the stdlib glob that pyrekordbox's imports need
+    # (construct -> pdb -> glob on Python 3.15): import it without tools/ on the path
+    here = os.path.dirname(os.path.abspath(__file__))
+    saved = sys.path[:]
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or '.') != here]
+    if getattr(sys.modules.get('glob'), '__file__', '').startswith(here):
+        del sys.modules['glob']
+    try:
+        from pyrekordbox import MasterDatabase
+    finally:
+        sys.path[:] = saved
     db = MasterDatabase()
     res = {}
     for i in ids:
@@ -101,7 +112,7 @@ def main():
 
     C = Checks()
     view, err = open_view()
-    if not C.check(view is not None, 'mapping', 'Local\\StemMixerDeckState %s' % ('open' if view else 'missing (%d)' % err)):
+    if not C.check(view is not None, 'mapping', '%s %s' % (mapping_name(), 'open' if view else 'missing (%d)' % err)):
         return finish(C)
     snap = read_block(view)
     if not C.check(snap and snap.magic == magic and snap.version == ver and snap.deckCount >= 2, 'header',

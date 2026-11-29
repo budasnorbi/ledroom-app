@@ -220,10 +220,17 @@ void ApplyStem(int deck, int stem) {
     Log("ApplyStem deck %d: %d players, player %p, no call", deck + 1, n, deck < n ? (void*)players[deck] : nullptr);
     return;
   }
+  const int v = g_value[deck][stem];
   t_ourCall = true;
-  reinterpret_cast<SetPartIsoFn>(fn)(reinterpret_cast<void*>(players[deck]), g_partId[stem],
-                                     g_value[deck][stem] / double(kIsoSteps));
+  reinterpret_cast<SetPartIsoFn>(fn)(reinterpret_cast<void*>(players[deck]), g_partId[stem], v / double(kIsoSteps));
   t_ourCall = false;
+  // One line per new level (not per ~1 s safety-net re-send): tools/stem_check.py
+  // checks the call against the gain table here, as macOS has no foreign-process
+  // reads of the part's live gain (Windows reads it with tools/mem.py).
+  static std::atomic<int> logged[kDecks][kStems];  // level + 1, 0 = none yet
+  if (deck < kDecks && logged[deck][stem].exchange(v + 1) != v + 1)
+    Log("deck %d: %s setPartIsoValue part %d value %.6f, gain table %.6f", deck + 1, kStemNames[stem], g_partId[stem],
+        v / double(kIsoSteps), double(g_gainTable[v]));
 }
 
 void ApplyDeck(int deck) {
@@ -2341,6 +2348,9 @@ void CreatePanel() {
                                       PollLearn();
                                       UpdateStrips();  // follows layout / 4-stem changes
                                       SetShownDecks(LayoutDeckCount());
+                                      static int stems = 0;  // logged on change, for tools/stem_check.py
+                                      if (g_settingsInstance && (FourStems() ? 4 : 3) != stems)
+                                        Log("stem mode: %d stems", stems = FourStems() ? 4 : 3);
                                       if (++ticks % 4 == 0) ReapplyLevels();  // about once a second
                                     }];
   [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer*) { UpdatePadLeds(); }];
