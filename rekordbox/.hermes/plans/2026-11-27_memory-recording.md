@@ -1,0 +1,161 @@
+# Memory recording: find the mixer values from one guided session
+
+Replaces the live field hunt of B6 (and re-checks B3/B4) in
+`.hermes/plans/2026-11-27_reader-on-stemmixer.md`. The user does a fixed list of
+control moves on the DDJ-FLX4 once (~20 min); a recorder reads rekordbox's memory
+at every step; afterwards Crush/Qwen finds each value offline from the recording.
+
+Idea: we know for every step which control moved, to which end, and how many
+times. A field that belongs to that control must
+- have the right type (float32, float64, int32, uint8; tried in that order),
+- stay inside the control's range (fader/knob float: `0.0 <= v <= 1.0`, no NaN),
+- change exactly when the control moved (N moves = N changes) and stay constant
+  while it is held and while every OTHER control moves,
+- order the same way as the positions (`min < mid < max`, or reversed).
+Very few memory locations pass all of that, so the recording itself proves the field.
+
+## Part 1: how the snapshots are taken (tools/memrec.py)
+
+READ ONLY: `OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION)`,
+`VirtualQueryEx`, `ReadProcessMemory`. No debugger, no thread suspension, no
+writes (AGENTS.md evidence rule 8). rekordbox keeps running normally.
+
+rekordbox has ~3.6 GB of private read/write memory (2545 regions in the B5 scan),
+too much to save at every step, so the recorder works in two kinds of snapshot:
+
+1. **Full snapshot** (~15-30 s): walk every committed `MEM_PRIVATE` region with
+   `PAGE_READWRITE` (skip guard/no-access pages, skip regions > 256 MB = audio/GPU
+   buffers), read it in 1 MB chunks. Used only twice per control:
+   - at `MAX`: write the raw bytes to `work/rec/<stamp>/full.bin` (+ region map
+     `full.json`: base, size per region);
+   - at `MIN`: read again and compare chunk by chunk with `full.bin` (numpy):
+     every 4-byte-aligned offset whose bytes differ becomes a candidate, minus the
+     noise set (below). `full.bin` is overwritten by the next control's MAX.
+2. **Quick snapshot** (< 1 s): re-read only the candidate addresses (grouped into
+   pages). Taken 3 times during every hold (start, middle, end of the 3 s hold),
+   so a value that moves while the control is still is dropped.
+
+**Noise set** (session start, nothing touched, decks stopped): two full
+snapshots 10 s apart; every offset that differs is noise (meters, timers,
+caches) and is excluded from all controls. Quick snapshots of all candidates
+of all earlier controls keep running during later controls, so a field that
+moves with the wrong control is dropped too.
+
+**Root map** (session end, ~10 s): from the known objects, walk pointers 3 levels
+deep (each object read as 0x1000 bytes) and save which address ranges belong to
+which path, so a heap address becomes a chain such as
+`iface -> +0x120 -> +0x30 + 0x2a4`. Roots:
+- per deck: sender, IPlayer, core, source, DjPlayerState (+0x120), UiPlayer
+  (+0x120 -> +0x30), DjSyncMasterBehavior (+0x168): the walk of `tools/gains.py`
+  plus the offsets already in `src/offsets.h`;
+- the mixer JUCE components (`MixerControlComp<N>`, `PartIsoControlComp<N>`,
+  `MixerControlPanel`, the crossfader component and their children), found the
+  way `tools/jtree.py` walks the tree.
+A candidate outside every root range gets a reverse pointer search in the last
+`full.bin` (8-byte values pointing into `[cand - 0x1000, cand]`), 2 levels.
+
+Output in `work/rec/<stamp>/` (gitignored, never committed or uploaded: it holds
+library data and possibly account tokens): `script.json` (the steps), `snaps.json`
+(control, hold, label, rep, time per quick read), `cand_<control>.npz` (qword
+addresses + every quick read as raw bytes), `noise.npy`, `roots.json`,
+`session.log`, and `final.bin`/`final.json` (one full snapshot at the end, for
+`memcorr.py --ptrscan`). `full.bin` is deleted at the end; delete `final.bin`
+yourself once R2 is done (task R4).
+
+Disk: ~4 GB peak on D: (138 GB free); RAM ~1 GB for the compare (31 GB installed).
+
+## Part 2: the session (the user, at the DDJ-FLX4)
+
+Before: rekordbox 7.2.20 running with StemMixer (`tools/live.ps1 start`), 2-deck
+horizontal layout, Track A (`marianela`) on deck 1, Track B (`control extended`)
+on deck 2 (test tracks: see the reader plan), both **stopped** at the start,
+master volume low. Then:
+
+```
+py tools/memrec.py session
+```
+
+The recorder prints every step with a 3-2-1 countdown and a beep; you move the
+control on the beep and hold it until the next beep (3 s). Move only the
+control named. "Full" steps take longer: keep holding until it says DONE.
+
+| # | Control | Positions in order (hold 3 s each) | Changes |
+|---|---|---|---|
+| 0 | nothing, hands off | idle, idle (noise set, 2 full snapshots) | 0 |
+| 1 | Deck 1 channel fader | MAX(full) MIN(full) MID MAX MIN MAX | 5 |
+| 2 | Deck 2 channel fader | MAX(full) MIN(full) MID MAX MIN MAX | 5 |
+| 3 | Crossfader | right(full) left(full) centre right left centre | 5 |
+| 4 | Deck 1 TRIM | right(full) left(full) centre right left centre | 5 |
+| 5 | Deck 1 HI | right(full) left(full) centre right left centre | 5 |
+| 6 | Deck 1 MID | same as HI | 5 |
+| 7 | Deck 1 LOW | same as HI | 5 |
+| 8 | Deck 1 CFX | same as HI | 5 |
+| 9-13 | Deck 2 TRIM, HI, MID, LOW, CFX | same as deck 1 | 5 each |
+| 14 | Deck 1 tempo slider | top(full) bottom(full) centre top bottom centre | 5 |
+| 15 | Deck 2 tempo slider | same | 5 |
+| 16 | Deck 1 PLAY/PAUSE | press, wait 3 s, press, wait, press, wait, press (full snapshots at the first two) | 4 |
+| 17 | Load Track B on deck 1 from the browser, wait 5 s, load Track A back | (full at each) | 2 |
+| 18 | nothing | root map | - |
+
+- Positions: MAX/MIN = fader all the way up/down; knobs full right/left;
+  centre = the knob's centre click. Every control ends where it is normally
+  (faders up, knobs centred, tempo centred) so the next steps start clean.
+- Faders up + track stopped: no sound. Step 16 plays deck 1 (keep master low).
+- A mistake (wrong control, missed beep): press `r` to redo the current
+  control, `q` to stop; the recording so far is kept.
+- About 20 min. After step 18 it prints a summary (candidates per control).
+
+## Part 3: analysis (tools/memcorr.py, then Crush/Qwen)
+
+`py tools/memcorr.py work/rec/<stamp>` prints per control the ranked
+candidates that pass all filters:
+
+```
+deck1.fader  float32  UiPlayer(+0x120 +0x30) +0x2a4  holds: 1.00 0.00 0.50 1.00 0.00 1.00  changes 5/5  still-in-hold 18/18  quiet-elsewhere yes
+```
+
+Filters, in this order, each logged with how many candidates remain:
+1. type decode (f32, f64, i32, u8) and range (floats finite, faders/knobs
+   `0..1` first; if nothing remains, any finite value - rekordbox may store dB);
+2. constant within each hold (3 reads equal, float tolerance 1e-6);
+3. change count equals the table (moves of this control) and zero changes
+   during every other control's steps and the noise steps;
+4. ordering matches the positions (`MIN < MID < MAX` or reversed, consistently);
+5. reachable from a root (chain known) - unreachable ones are listed separately.
+
+## Tasks
+
+### R0 Build the recorder and analyser (Claude, not Crush)
+- [x] done
+Evidence: `evidence/2026-11-27_memory-recording.md` (section "R0 Build the recorder and analyser (Claude, not Crush)").
+
+### R1 The session (user)
+- [x] done
+Evidence: `evidence/2026-11-27_memory-recording.md` (section "R1 The session (user)").
+
+### R2 Mixer values from the recording (Crush, offline)
+- [x] done
+Evidence: `evidence/2026-11-27_memory-recording.md` (section "R2 Mixer values from the recording (Crush, offline)").
+
+### R3 Cross-check B3/B4 and B5 with the recording (Crush, offline)
+- [x] done
+Evidence: `evidence/2026-11-27_memory-recording.md` (section "R3 Cross-check B3/B4 and B5 with the recording (Crush, offline)").
+
+### R4 Confirm after a restart (LIVE)
+- [x] done
+covered by reader plan L1-L3
+
+## Commands (reference)
+
+```
+py tools/memrec.py selftest                         # no rekordbox needed; must print SELFTEST PASS
+py tools/memrec.py session --dry-run --out work/rec/dry   # timing only, no prompts, results meaningless
+py tools/memrec.py session                          # R1, with the user at the controller
+py tools/memcorr.py work/rec/<stamp>                # all controls, top 8 each, filter counts per type
+py tools/memcorr.py work/rec/<stamp> --control deck1.fader --top 20
+py tools/memcorr.py work/rec/<stamp> --ptrscan      # who points at candidates without a chain
+py tools/memcorr.py work/rec/<stamp> --loose        # if nothing inside 0..1 passes (dB values)
+```
+Read the per-type filter counts first: if "quiet-elsewhere" is 0 for every type,
+the field was probably not among the candidates (dense page or outside private
+RW memory) - write that under the task instead of picking a weaker candidate.
