@@ -35,6 +35,11 @@ export type TimelinePluginOptions = {
   secondaryLabelOpacity?: number;
   primaryColor?: string;
   secondaryColor?: string;
+  /**
+   * Explicit notch positions in seconds (e.g. an analysed beat grid with tempo changes).
+   * When set, replaces the evenly spaced `timeInterval` notches and ignores `timeOffset`.
+   */
+  ticks?: { time: number; primary: boolean }[];
 };
 
 const defaultOptions = {
@@ -77,6 +82,17 @@ class TimelinePlugin extends BasePlugin<TimelinePluginEvents, TimelinePluginOpti
 
   public setOptions(options: Partial<TimelinePluginOptions>) {
     Object.assign(this.options, options);
+    // Wavesurfer redraws the timeline during a zoom *before* emitting "zoom", so colors set
+    // from a zoom handler would only show on the next redraw (one zoom step late). Recolor
+    // the existing notches right away instead.
+    if (options.primaryColor || options.secondaryColor) {
+      this.notchElements.forEach((_data, notch) => {
+        const part = notch.getAttribute("part") ?? "";
+        notch.style.color = part.includes("timeline-notch-primary")
+          ? (this.options.primaryColor ?? "#E8761A")
+          : (this.options.secondaryColor ?? "rgba(45, 52, 54, 1)");
+      });
+    }
   }
 
   /** Called by wavesurfer, don't call manually */
@@ -238,22 +254,31 @@ class TimelinePlugin extends BasePlugin<TimelinePluginEvents, TimelinePluginOpti
       }
     });
 
-    for (let i = 0, notches = 0; i < duration; i += timeInterval, notches++) {
+    const addNotch = (time: number, isBar: boolean) => {
       const notch = notchEl.cloneNode() as HTMLElement;
-      const isBar = notches % 4 === 0;
 
       notch.style.color = isBar
         ? (this.options.primaryColor ?? "#E8761A")
         : (this.options.secondaryColor ?? "rgba(45, 52, 54, 1)");
 
-      notch.textContent = this.options.formatTimeCallback(i);
+      notch.textContent = this.options.formatTimeCallback(time);
 
       const mode = isBar ? "primary" : "secondary";
       notch.setAttribute("part", `timeline-notch timeline-notch-${mode}`);
 
-      const offset = (Math.round((i + this.options.timeOffset) * 100) / 100) * pxPerSec;
+      const offset = time * pxPerSec;
       notch.style.left = `${offset}px`;
       this.virtualAppend(offset, timeline, notch);
+    };
+
+    if (this.options.ticks) {
+      for (const tick of this.options.ticks) {
+        if (tick.time >= 0 && tick.time < duration) addNotch(tick.time, tick.primary);
+      }
+    } else {
+      for (let i = 0, notches = 0; i < duration; i += timeInterval, notches++) {
+        addNotch(i + this.options.timeOffset, notches % 4 === 0);
+      }
     }
 
     this.timelineWrapper.innerHTML = "";

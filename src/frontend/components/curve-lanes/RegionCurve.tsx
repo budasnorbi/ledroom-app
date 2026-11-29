@@ -1,0 +1,480 @@
+import { isColorParam, isSteppedParam, laneValue } from "@backend/nest/features/led/automation";
+import type {
+  AutomationParam,
+  Keyframe,
+  Region as LedRegion,
+  Rgb
+} from "@backend/nest/features/led/led.types";
+import { rgbToHex } from "@render/utils/wled-fxdata";
+import {
+  FC,
+  PointerEvent as ReactPointerEvent,
+  RefObject,
+  useEffect,
+  useRef,
+  useState
+} from "react";
+import type { ColorTarget } from "./ColorPopover";
+import { addPoint, isAnchor, movePoint, removePoint, setBend, setValue } from "./curve-keys";
+import {
+  CAPTION_HEIGHT,
+  COLOR_BAND_HEIGHT,
+  COLOR_BAND_TOP,
+  COLOR_BAND_Y,
+  formatValue,
+  LaneScale,
+  snapStep
+} from "./lane-params";
+import { LaneGrid, ValueLabel } from "./LaneGrid";
+
+const KEY_RADIUS = 5;
+/** Grab area around a point (px): larger than it looks. */
+const HIT_RADIUS = 10;
+/** Vertical drag distance (px) for a full bend change. */
+const BEND_DRAG_PX = 60;
+/** Bend handles only on segments at least this wide (px). */
+const MIN_BEND_SEGMENT_PX = 24;
+/** Sample spacing (px) when drawing a curve. */
+const CURVE_STEP_PX = 3;
+/** Left/Right with Alt moves a point by this much (ms) instead of to the next beat. */
+const FINE_NUDGE_MS = 10;
+/** Opacity of the curves of regions other than the selected one. */
+const OTHER_REGION_OPACITY = 0.45;
+
+/** One region's part of a lane: where it is, its points and how to change them. */
+export interface RegionPart {
+  region: LedRegion;
+  /** Its points with anchors on both edges (see curve-keys.ts); flat at the setting without a curve. */
+  keys: Keyframe[];
+  /** It has a curve of its own (not just the effect's setting). */
+  curved: boolean;
+  /** Caption at the top left: the effect's name for the parameter and the value. */
+  caption: string;
+  x0: number;
+  x1: number;
+  keyX: (k: Keyframe) => number;
+  /** Time in the region (ms) at lane x, snapped to the grid (quarter beats or beats) unless `free`. */
+  timeAt: (x: number, free: boolean) => number;
+  /** Quarter-beat grid lines. */
+  subXs: number[];
+  beatXs: number[];
+  barXs: number[];
+  /** The snap grid inside the region (ms from its start): the arrow keys' steps. */
+  beatTimes: number[];
+  onChange: (keys: Keyframe[]) => void;
+  /** Removes the curve: the effect's own setting again. */
+  onRemove: () => void;
+  /** Color lanes: one color over the whole region (the effect's color, no curve). */
+  setConstant: (rgb: Rgb) => void;
+}
+
+/**
+ * One region's curve (or color gradient) in a lane. Other regions only show their
+ * curve (a click selects them); the selected one gets the grid, its points and the
+ * bend handles. A clicked point stays selected: the arrow keys move it (Up/Down: value,
+ * Left/Right: to the previous/next beat; Alt: fine steps), Delete removes it.
+ */
+export const RegionCurve: FC<{
+  param: AutomationParam;
+  part: RegionPart;
+  scale: LaneScale;
+  width: number;
+  svgRef: RefObject<SVGSVGElement | null>;
+  selected: boolean;
+  onSelect: () => void;
+  onPickColor: (target: ColorTarget) => void;
+  /** The selected point of this curve (keyboard target), if any. */
+  selectedPoint: number | null;
+  onSelectPoint: (i: number | null) => void;
+}> = ({
+  param,
+  part,
+  scale,
+  width,
+  svgRef,
+  selected,
+  onSelect,
+  onPickColor,
+  selectedPoint,
+  onSelectPoint
+}) => {
+  const { keys, x0, x1, keyX, timeAt, onChange } = part;
+  const picked = selectedPoint !== null && selectedPoint < keys.length ? selectedPoint : null;
+  /** Point whose value is shown (hovered or dragged), and whether it is dragged. */
+  const [active, setActive] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const color = isColorParam(param);
+  // speed and count (c3) lanes are staircases: no curve between points, so no bend handles
+  const stepped = isSteppedParam(param);
+  const lengthMs = part.region.endMs - part.region.startMs;
+
+  // The wheel over a point steps its value (Alt: fine steps). A native listener: React's
+  // wheel events are passive and can't keep the page from scrolling or the lanes from zooming.
+  const root = useRef<SVGGElement>(null);
+  const wheel = useRef<(i: number, e: WheelEvent) => void>(() => undefined);
+  /**
+   * Point `i`'s value one step up or down on the screen (fine: steps of 1). The period
+   * lane is drawn upside down (shorter cycles higher), so up there is a smaller value.
+   */
+  const stepValue = (i: number, up: boolean, fine: boolean) => {
+    const k = keys[i];
+    if (!k || color) return;
+    const step = snapStep(param, fine);
+    const v = Math.max(
+      scale.range.min,
+      Math.min(
+        scale.range.max,
+        Math.round((k.v as number) / step + (up === scale.risesWithValue ? 1 : -1)) * step
+      )
+    );
+    onChange(setValue(keys, i, v, stepped));
+  };
+  wheel.current = (i, e) => {
+    setActive(i);
+    stepValue(i, (e.deltaY || e.deltaX) < 0, e.altKey);
+  };
+
+  // Keys for the selected point, ahead of the waveform's (which would move the region).
+  const keyDown = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keyDown.current = (e) => {
+    if (picked === null) return;
+    const k = keys[picked];
+    const later = e.code === "ArrowRight";
+    if (e.code === "ArrowUp" || e.code === "ArrowDown") {
+      stepValue(picked, e.code === "ArrowUp", e.altKey);
+    } else if (later || e.code === "ArrowLeft") {
+      const beat = later
+        ? (part.beatTimes.find((t) => t > k.t + 0.5) ?? lengthMs)
+        : (part.beatTimes.findLast((t) => t < k.t - 0.5) ?? 0);
+      const t = e.altKey ? k.t + (later ? FINE_NUDGE_MS : -FINE_NUDGE_MS) : beat;
+      onChange(movePoint(keys, picked, t, k.v, lengthMs, stepped));
+    } else if (e.code === "Delete" || e.code === "Backspace") {
+      const next = removePoint(keys, picked, stepped);
+      if (next) onChange(next);
+      onSelectPoint(null);
+    } else if (e.code === "Escape") {
+      onSelectPoint(null);
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  useEffect(() => {
+    if (picked === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]")) return;
+      keyDown.current(e);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [picked]);
+  const visible = x1 >= 0 && x0 <= width;
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const point = (e.target as Element).closest("[data-point]");
+      if (!point) return;
+      e.preventDefault();
+      e.stopPropagation();
+      wheel.current(Number(point.getAttribute("data-point")), e);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [visible]);
+  if (!visible) return null; // off screen
+  const yOf = (k: Keyframe) => (color ? COLOR_BAND_Y : scale.toY(k.v as number));
+  const localXY = (e: { clientX: number; clientY: number }) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const pickColor = (x: number, value: Rgb, apply: (rgb: Rgb) => void, whole?: typeof apply) =>
+    onPickColor({ songId: part.region.songId, x, y: COLOR_BAND_Y, value, apply, whole });
+  /** A new color point at `x` (the color the band has there), its picker open. */
+  const addColorPoint = (x: number, free: boolean) => {
+    const t = timeAt(x, free);
+    const value = laneValue(keys, t) as Rgb;
+    const next = addPoint(keys, t, value);
+    const index = next.findIndex((k) => k.t === t);
+    onChange(next);
+    pickColor(
+      x,
+      value,
+      (v) => onChange(next.map((k, j) => (j === index ? { ...k, v } : k))),
+      part.setConstant
+    );
+  };
+
+  /** Drags with pointer capture until the button is released. */
+  const drag = (
+    e: ReactPointerEvent,
+    move: (pt: { x: number; y: number; dy: number; free: boolean }) => void,
+    onEnd?: () => void
+  ) => {
+    e.stopPropagation();
+    const target = e.currentTarget as Element;
+    target.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    const onMove = (ev: PointerEvent) =>
+      move({ ...localXY(ev), dy: ev.clientY - startY, free: ev.altKey });
+    const onUp = () => {
+      target.removeEventListener("pointermove", onMove as EventListener);
+      target.removeEventListener("pointerup", onUp);
+      onEnd?.();
+    };
+    target.addEventListener("pointermove", onMove as EventListener);
+    target.addEventListener("pointerup", onUp);
+  };
+
+  // the curve, sampled across the visible part of the region
+  const left = Math.max(0, x0);
+  const right = Math.min(width, x1);
+  let path = "";
+  if (!color && right > left) {
+    // samples every few px, the visible end, and every point's own time (so the line
+    // meets each point exactly; a staircase steps up or down right at it)
+    const xOf = (t: number) => keyX({ t, v: 0, bend: 0 });
+    const tLeft = timeAt(left, true);
+    const tRight = timeAt(right, true);
+    const times = new Set<number>([tRight]);
+    for (let x = left; x < right; x += CURVE_STEP_PX) times.add(timeAt(x, true));
+    for (const k of keys) if (k.t > tLeft && k.t < tRight) times.add(k.t);
+    const point = (t: number, v: number) =>
+      (path += `${path ? "L" : "M"}${xOf(t).toFixed(1)},${scale.toY(v).toFixed(1)}`);
+    for (const t of [...times].sort((a, b) => a - b)) {
+      const step = stepped ? keys.findIndex((k) => k.t === t) : -1;
+      if (step > 0) point(t, keys[step - 1].v as number);
+      point(t, laneValue(keys, t, stepped) as number);
+    }
+  }
+  const gradientId = `grad-${param}-${part.region.id}`;
+  // the value label: the hovered or dragged point, else the selected one
+  const shownIndex = active ?? picked;
+  const shown = shownIndex !== null ? keys[shownIndex] : undefined;
+
+  return (
+    <g ref={root} opacity={selected ? 1 : OTHER_REGION_OPACITY}>
+      {/* the region's span: a click selects it, a double-click adds a point */}
+      <rect
+        x={x0}
+        y={0}
+        width={Math.max(0, x1 - x0)}
+        height={scale.height}
+        fill="transparent"
+        onClick={onSelect}
+        onDoubleClick={(e) => {
+          onSelect();
+          const { x, y } = localXY(e);
+          // colors: a point with its picker open (a one-color region starts a gradient)
+          if (color) {
+            addColorPoint(x, e.altKey);
+            return;
+          }
+          onChange(addPoint(keys, timeAt(x, e.altKey), scale.fromY(y, e.altKey)));
+        }}
+      />
+      {selected && (
+        <LaneGrid
+          param={param}
+          subXs={part.subXs}
+          beatXs={part.beatXs}
+          barXs={part.barXs}
+          x0={left}
+          x1={right}
+          toY={scale.toY}
+          range={scale.range}
+          height={scale.height}
+        />
+      )}
+      {color ? (
+        <>
+          <defs>
+            <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1={x0} x2={x1}>
+              {keys.map((k, i) => (
+                <stop
+                  key={i}
+                  offset={x1 > x0 ? (keyX(k) - x0) / (x1 - x0) : 0}
+                  stopColor={rgbToHex(k.v as Rgb)}
+                />
+              ))}
+            </linearGradient>
+          </defs>
+          <rect
+            x={x0}
+            y={COLOR_BAND_TOP}
+            width={Math.max(0, x1 - x0)}
+            height={COLOR_BAND_HEIGHT}
+            rx={4}
+            fill={`url(#${gradientId})`}
+            pointerEvents="none"
+          />
+        </>
+      ) : (
+        <path
+          d={path}
+          className="stroke-primary"
+          strokeWidth={2}
+          fill="none"
+          pointerEvents="none"
+        />
+      )}
+      {/* caption top left in the region, on a backing; cut with "…" when narrow */}
+      <foreignObject
+        x={left + 4}
+        y={2}
+        width={Math.max(0, right - left - 8)}
+        height={CAPTION_HEIGHT}
+        pointerEvents="none"
+      >
+        <div className="inline-block max-w-full px-1 truncate align-top rounded-sm bg-background/80 text-[11px] leading-[14px] font-medium text-muted-foreground">
+          {part.caption}
+        </div>
+      </foreignObject>
+
+      {selected && (
+        <>
+          {/* bend handles: the middle of each segment wide enough for one */}
+          {!stepped &&
+            keys.slice(0, -1).map((k, i) => {
+              const next = keys[i + 1];
+              if (keyX(next) - keyX(k) < MIN_BEND_SEGMENT_PX) return null;
+              const mx = (keyX(k) + keyX(next)) / 2;
+              const my = color
+                ? COLOR_BAND_Y
+                : scale.toY(laneValue(keys, (k.t + next.t) / 2) as number);
+              return (
+                <rect
+                  key={`b${i}`}
+                  x={mx - 4}
+                  y={my - 4}
+                  width={8}
+                  height={8}
+                  transform={`rotate(45 ${mx} ${my})`}
+                  className="cursor-ns-resize fill-background stroke-primary"
+                  strokeWidth={1.5}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    // a positive bend holds the first point's value longer: the curve sags
+                    // toward wherever that point sits, so the drag follows the cursor only
+                    // when the first point is the lower one on screen
+                    const sign =
+                      color || scale.toY(k.v as number) >= scale.toY(next.v as number) ? 1 : -1;
+                    drag(e, ({ dy }) =>
+                      onChange(setBend(keys, i, k.bend + (sign * dy) / BEND_DRAG_PX))
+                    );
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    // on a color band the handle sits where a new point goes: add it there
+                    if (color) addColorPoint(mx, e.altKey);
+                    else onChange(setBend(keys, i, 0));
+                  }}
+                >
+                  <title>
+                    {color
+                      ? "Drag up/down to ease the blend · double-click: new point"
+                      : "Drag up/down to bend · double-click: straight"}
+                  </title>
+                </rect>
+              );
+            })}
+
+          {keys.map((k, i) => {
+            const anchor = isAnchor(keys, i);
+            return (
+              <g
+                key={`k${i}`}
+                data-point={i}
+                className={anchor ? "cursor-ns-resize" : "cursor-grab"}
+                onPointerEnter={() => !dragging && setActive(i)}
+                onPointerLeave={() => !dragging && setActive(null)}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  onSelectPoint(i);
+                  setDragging(true);
+                  setActive(i);
+                  drag(
+                    e,
+                    ({ x, y, free }) =>
+                      onChange(
+                        movePoint(
+                          keys,
+                          i,
+                          timeAt(x, free),
+                          color ? k.v : scale.fromY(y, free),
+                          lengthMs,
+                          stepped
+                        )
+                      ),
+                    () => {
+                      setDragging(false);
+                      setActive(null);
+                    }
+                  );
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (!color) return;
+                  const value = k.v as Rgb;
+                  // without a curve the region has one color: the picker sets it
+                  if (!part.curved) pickColor(keyX(k), value, part.setConstant);
+                  else
+                    pickColor(
+                      keyX(k),
+                      value,
+                      (v) => onChange(keys.map((kk, j) => (j === i ? { ...kk, v } : kk))),
+                      part.setConstant
+                    );
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  const next = removePoint(keys, i, stepped);
+                  if (next) onChange(next);
+                  else if (part.curved) part.onRemove();
+                }}
+              >
+                <title>
+                  {(color ? rgbToHex(k.v as Rgb) : formatValue(param, k.v as number)) +
+                    (anchor
+                      ? " · drag up/down · right-click: remove the curve"
+                      : " · right-click: delete") +
+                    (color ? "" : " · wheel: change the value") +
+                    " · click, then arrow keys: move"}
+                </title>
+                {/* invisible, larger grab area */}
+                <circle cx={keyX(k)} cy={yOf(k)} r={HIT_RADIUS} fill="transparent" />
+                {i === picked && (
+                  <circle
+                    cx={keyX(k)}
+                    cy={yOf(k)}
+                    r={KEY_RADIUS + 3}
+                    fill="none"
+                    className="stroke-primary"
+                    strokeWidth={1.5}
+                  />
+                )}
+                <circle
+                  cx={keyX(k)}
+                  cy={yOf(k)}
+                  r={KEY_RADIUS}
+                  className="stroke-background"
+                  strokeWidth={2}
+                  fill={color ? rgbToHex(k.v as Rgb) : "var(--primary)"}
+                />
+              </g>
+            );
+          })}
+
+          {shown && !color && (
+            <ValueLabel
+              x={keyX(shown)}
+              y={yOf(shown)}
+              width={width}
+              height={scale.height}
+              text={formatValue(param, shown.v as number)}
+            />
+          )}
+        </>
+      )}
+    </g>
+  );
+};

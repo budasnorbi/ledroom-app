@@ -1,0 +1,287 @@
+import { LayerSegments } from "@backend/nest/features/led/layer-segments";
+import { DeckMixService } from "@backend/nest/features/led/deck-mix.service";
+import type { DeckState } from "@backend/nest/features/led/deck-reader.service";
+import { DJ_LAYER_SEGMENT_NAME } from "@backend/nest/features/led/led.constants";
+import type { Region, WledDevice } from "@backend/nest/features/led/led.types";
+import type { StreamSegment } from "@backend/nest/features/led/wled.stream";
+import { performance } from "perf_hooks";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const device = { id: "dev", host: "10.0.0.5", name: "strip", latencyMs: 0 } as WledDevice;
+
+const region = (songId: string, segId: number, startMs: number, endMs: number): Region =>
+  ({
+    id: `${songId}-${segId}-${startMs}`,
+    songId,
+    label: "",
+    startMs,
+    endMs,
+    deviceId: device.id,
+    segId,
+    effect: {
+      fx: 7,
+      sx: 0,
+      ix: 0,
+      c1: 0,
+      c2: 0,
+      c3: 0,
+      o1: false,
+      o2: false,
+      o3: false,
+      pal: 0,
+      bri: 200,
+      col: [
+        [1, 2, 3],
+        [0, 0, 0],
+        [0, 0, 0]
+      ]
+    }
+  }) as Region;
+
+const deck = (songId: string, timeMs: number, over: Partial<DeckState> = {}): DeckState => ({
+  fader: 1,
+  timeMs,
+  bpm: 120,
+  playing: true,
+  songId,
+  low: 0.5,
+  mid: 0.5,
+  high: 0.5,
+  cfx: 0,
+  readAt: 0,
+  rate: 1,
+  ...over
+});
+
+const segment = (id: number, start: number, stop: number, name = "") => ({ id, start, stop, name });
+
+describe("DeckMixService", () => {
+  let decks: (DeckState | null)[];
+  let catalog: {
+    segments: ReturnType<typeof segment>[];
+    maxSegments: number;
+    effects: string[];
+    fxdata: string[];
+  };
+  /** Beat grids the fake rekordbox library has (others can't be read). */
+  let grids: Record<string, { bpm: number; startOffsetMs: number; encoderDelayMs?: number }>;
+  let sent: StreamSegment[][];
+  let showEnabled: boolean;
+  const wled = {
+    canStream: () => true,
+    measuredDelayMs: () => 0,
+    streamSegments: vi.fn((_host: string, segs: StreamSegment[]) => sent.push(segs)),
+    getCatalog: vi.fn(async () => catalog),
+    setLayerSegments: vi.fn(),
+    onSegments: () => () => {}
+  };
+  const regions: Record<string, Region[]> = {
+    songA: [region("songA", 0, 0, 10_000), region("songA", 1, 0, 10_000)],
+    songB: [region("songB", 0, 0, 10_000)]
+  };
+  let mix: DeckMixService;
+  let overlays: LayerSegments;
+  const priv = () => ({
+    tick: () => (mix as unknown as { tick(): void }).tick(),
+    ensureLayers: async (d: WledDevice) => {
+      overlays.ensure(d, DJ_LAYER_SEGMENT_NAME);
+      await overlays.idle(d.host);
+    }
+  });
+  const tick = () => {
+    vi.advanceTimersByTime(100); // past the stream interval
+    priv().tick();
+    return sent.at(-1) ?? [];
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(performance, "now").mockImplementation(() => 0);
+    decks = [deck("songA", 1000), null];
+    catalog = {
+      segments: [segment(0, 0, 30), segment(1, 30, 60)],
+      maxSegments: 16,
+      effects: ["Solid", "Fest Pulse Wave", "Fest Bump"],
+      fxdata: ["", "", ""]
+    };
+    grids = {};
+    sent = [];
+    showEnabled = true;
+    wled.streamSegments.mockClear();
+    wled.setLayerSegments.mockClear();
+    const reader = { getDecks: () => decks, deckTimeMs: (i: number) => decks[i]?.timeMs ?? null };
+    const timeline = { listRegions: (songId: string) => regions[songId] ?? [] };
+    const show = { isEnabled: () => showEnabled, listDevices: () => [device] };
+    mix = new DeckMixService(
+      reader as never,
+      timeline as never,
+      wled as never,
+      show as never,
+      (overlays = new LayerSegments(wled as never)),
+      {
+        getSongDetails: async (id: string) => {
+          const grid = grids[String(id)];
+          if (!grid) throw new Error("not found");
+          const { encoderDelayMs = 0, ...beatGrid } = grid;
+          return { beatGrid: { beats: [], ...beatGrid }, encoderDelayMs };
+        }
+      } as never
+    );
+  });
+
+  it("plays deck 1 on the regions' own segments", () => {
+    const segs = tick();
+    expect(segs.map((s) => s.segId).sort()).toEqual([0, 1]);
+    expect(segs[0].effect).toMatchObject({ fx: 7, bri: 200 });
+  });
+
+  it("dims a layer by its channel fader", () => {
+    decks[0] = deck("songA", 1000, { fader: 0.5 });
+    expect(tick()[0].effect!.bri).toBe(100);
+  });
+
+  it("dims a layer by the sum of its EQ knobs, full at the centers", () => {
+    decks[0] = deck("songA", 1000, { low: 0, mid: 0.5, high: 0.25 });
+    expect(tick()[0].effect!.bri).toBe(100); // 0.75 of 1.5
+    decks[0] = deck("songA", 1000, { fader: 0.5, low: 1, mid: 1, high: 1 });
+    expect(tick()[0].effect!.bri).toBe(100); // boosts never pass full; times the fader
+  });
+
+  it("darkens a deck's lights with its CFX knob turned left, washes them white to the right", () => {
+    decks[0] = deck("songA", 1000, { cfx: -0.5 });
+    expect(tick()[0].effect!.bri).toBe(100);
+    decks[0] = deck("songA", 1000, { cfx: 1 });
+    expect(tick()[0].effect!.col.every((c) => c.every((v) => v === 255))).toBe(true);
+  });
+
+  it("takes a test CFX value from the app over the knob, per deck", () => {
+    mix.setCfxTest(0, -1);
+    expect(tick()[0].effect!.bri).toBe(0);
+    expect(mix.cfxOf(1, null)).toBe(0);
+    mix.setCfxTest(0, null);
+    expect(tick()[0].effect!.bri).toBe(200);
+  });
+
+  it("switches a layer off once when its deck stops", () => {
+    tick();
+    decks[0] = deck("songA", 1000, { playing: false });
+    expect(tick()).toEqual([{ segId: 0 }, { segId: 1 }]);
+    const before = sent.length;
+    tick();
+    expect(sent.length).toBe(before); // nothing left to send
+  });
+
+  it("creates deck 2 layer segments after the existing ones", async () => {
+    await priv().ensureLayers(device);
+    const layers = wled.setLayerSegments.mock.calls[0][1];
+    expect(layers).toEqual([
+      { id: 2, start: 0, stop: 30, name: DJ_LAYER_SEGMENT_NAME, blendMode: 10 },
+      { id: 3, start: 30, stop: 60, name: DJ_LAYER_SEGMENT_NAME, blendMode: 10 }
+    ]);
+  });
+
+  it("plays deck 2 on its layer segment", async () => {
+    await priv().ensureLayers(device);
+    decks = [null, deck("songB", 500)];
+    expect(tick().map((s) => s.segId)).toEqual([2]);
+  });
+
+  it("reuses layer segments named by an earlier session", async () => {
+    catalog.segments.push(segment(5, 0, 30, DJ_LAYER_SEGMENT_NAME));
+    await priv().ensureLayers(device);
+    const layers = wled.setLayerSegments.mock.calls[0][1] as { id: number }[];
+    expect(layers.map((l) => l.id)).toEqual([5, 3]);
+  });
+
+  it("gives up (and retries later) when the device has too few segments", async () => {
+    catalog.maxSegments = 3;
+    await priv().ensureLayers(device);
+    expect(wled.setLayerSegments).not.toHaveBeenCalled();
+    await priv().ensureLayers(device);
+    expect(wled.getCatalog).toHaveBeenCalledTimes(1); // waits LAYER_RETRY_MS
+  });
+
+  it("switches everything off while the show is off", () => {
+    tick();
+    showEnabled = false;
+    priv().tick();
+    expect(sent.at(-1)).toEqual([{ segId: 0 }, { segId: 1 }]);
+  });
+
+  describe("songs without a show", () => {
+    /** Lets the background catalog / beat grid reads finish. */
+    const settle = async () => {
+      tick();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    it("plays the calm generic look on every segment of the strip", async () => {
+      decks = [deck("songX", 1000), null];
+      await settle();
+      const segs = tick();
+      expect(segs.map((s) => s.segId).sort()).toEqual([0, 1]);
+      expect(segs[0].effect).toMatchObject({ fx: 1, clock: true, period: 2 });
+      // no beat grid: the deck's tempo, from the song start (1000 ms = 2 beats = 1 cycle)
+      expect(segs[0].clock).toEqual({ periodMs: 1000, position: 1 });
+    });
+
+    it("guesses a drop when the bass comes back after a build-up, not after a quick swipe", async () => {
+      decks = [deck("songX", 1000), null];
+      await settle();
+      const fx = () => tick()[0].effect!.fx;
+      decks[0] = deck("songX", 1000, { low: 0.1 });
+      expect(fx()).toBe(1);
+      vi.mocked(performance.now).mockImplementation(() => 1000);
+      decks[0] = deck("songX", 1000, { low: 0.5 });
+      expect(fx()).toBe(1); // a 1 s cut: a swipe
+      decks[0] = deck("songX", 1000, { low: 0.1 });
+      fx();
+      vi.mocked(performance.now).mockImplementation(() => 4000);
+      decks[0] = deck("songX", 1000, { low: 0.5 });
+      expect(fx()).toBe(2); // a 3 s build-up: the drop
+      decks[0] = deck("songX", 1000, { low: 0.1 });
+      expect(fx()).toBe(1); // the bass cut again ends it
+    });
+
+    it("plays deck 2's generic look on its layer segments", async () => {
+      decks = [null, deck("songX", 1000)];
+      await settle();
+      await overlays.idle(device.host);
+      const segs = tick();
+      expect(segs.map((s) => s.segId).sort()).toEqual([2, 3]);
+    });
+
+    it("leaves the strip dark while its effect list isn't known", () => {
+      decks = [deck("songX", 1000), null];
+      expect(tick()).toEqual([]);
+    });
+  });
+
+  it("counts cycles in the song's own beats on a pitched deck", async () => {
+    const base = region("3", 0, 0, 10_000);
+    regions["3"] = [{ ...base, effect: { ...base.effect, clock: true, period: 1 } }];
+    grids["3"] = { bpm: 120, startOffsetMs: 0 };
+    decks = [deck("3", 1000, { bpm: 126 }), null];
+    tick();
+    await vi.advanceTimersByTimeAsync(0);
+    const clock = tick()[0].clock!;
+    expect(clock.position).toBeCloseTo(2); // 1000 ms of the song at 120 BPM
+    expect(clock.periodMs).toBeCloseTo(60000 / 126); // the beat as heard
+  });
+
+  it("plays regions on the decoded audio's time line: the deck position minus the encoder delay", async () => {
+    const base = region("4", 0, 1000, 10_000);
+    regions["4"] = [{ ...base, effect: { ...base.effect, clock: true, period: 1 } }];
+    grids["4"] = { bpm: 120, startOffsetMs: 0, encoderDelayMs: 50 };
+    decks = [deck("4", 0), null];
+    tick();
+    await vi.advanceTimersByTimeAsync(0); // the beat grid is read
+    // rekordbox at 1030 ms = 980 ms of the decoded audio: the region (from 1000) not yet
+    decks = [deck("4", 1030), null];
+    tick();
+    expect(sent).toEqual([]);
+    decks = [deck("4", 1550), null];
+    const clock = tick()[0].clock!;
+    expect(clock.position).toBeCloseTo(1); // 500 ms into the region at 120 BPM
+  });
+});

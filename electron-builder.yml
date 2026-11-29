@@ -1,18 +1,34 @@
-appId: com.electron.app
-productName: electron-trpc-react
+appId: com.ledroom.app
+productName: LEDroom
 directories:
   buildResources: build
 files:
   - "!**/.vscode/*"
   - "!src/*"
+  - "!firmware/**"
+  - "!tools/**"
+  # merged projects: the app only needs their packages (dependencies) and the built guest page (extraResources)
+  - "!rekordbox/**"
+  - "!song-request/**"
+  - "!packages/**"
+  # tests, their results and tool settings are not part of the app
+  - "!{tests,test-results,.claude}/**"
+  - "!{*.tsbuildinfo,playwright.config.ts,vitest.config.ts,pnpm-workspace.yaml,.nvmrc}"
+  # song-request as a dependency: only server.js / sources.js (never its git-ignored .env with the QR key, its request list or the guest page sources)
+  - "!**/node_modules/song-request/{.env,.env.*,requests.json,README.md}"
+  - "!**/node_modules/song-request/{web,node_modules}/**"
   - "!electron.vite.config.{js,ts,mjs,cjs}"
-  - "!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}"
+  - "!{eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}"
   - "!{.env,.env.*,.npmrc,pnpm-lock.yaml}"
   - "!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}"
 asarUnpack:
   - resources/**
+# the guest page of the song request server (Song Requests tab), served from disk
+extraResources:
+  - from: song-request/web/dist
+    to: song-request-web
 win:
-  executableName: electron-trpc-react
+  executableName: LEDroom
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}

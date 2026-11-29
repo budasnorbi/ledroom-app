@@ -1,9 +1,41 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SongsList } from "@backend/nest/features/rekordbox-db/table.types";
-import { LucideFileQuestion } from "lucide-react";
+import {
+  LucideAudioWaveform,
+  LucideFileQuestion,
+  LucideListChecks,
+  LucideMusic,
+  LucideSettings
+} from "lucide-react";
 import { useDebounce } from "use-debounce";
+import {
+  LayoutSplitter,
+  MIN_TIMELINE_HEIGHT,
+  SPLITTER_HEIGHT,
+  useStageHeight
+} from "./components/LayoutSplitter";
 import { LedStageEditor } from "./components/LedStageEditor";
+import { AutomationLanes } from "./components/curve-lanes/AutomationLanes";
+import { CurveHelp } from "./components/CurveHelp";
+import { DjDecks } from "./components/DjDecks";
+import { EffectBank } from "./components/EffectBank";
+import { useDjStore } from "./store/dj.store";
+import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
+import { GenerateShowButton } from "./components/GenerateShowButton";
+import { SectionMarksPanel } from "./components/SectionMarks";
+import { ReviewDialog } from "./components/ReviewDialog";
+import { RefineShowButton } from "./components/RefineShowButton";
+import { ReviewStatus } from "./components/ReviewStatus";
+import { SongPalette } from "./components/SongPalette";
+import { StripHealth } from "./components/StripHealth";
+import { LoopBand } from "./components/LoopBand";
+import { SelectedRegionEditor } from "./components/RegionEditor";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { VolumeControl } from "./components/VolumeControl";
+import { SetBuilderPage } from "./components/set-builder/SetBuilderPage";
+import { SongRequestsPage } from "./components/song-requests/SongRequestsPage";
+import { Segmented } from "./components/ui/segmented";
 import { Button } from "./components/ui/button";
 import {
   Combobox,
@@ -13,19 +45,97 @@ import {
   ComboboxList
 } from "./components/ui/combobox";
 import { Dialog, DialogContent, DialogTrigger } from "./components/ui/dialog";
-import { Spinner } from "./components/ui/spinner";
+import { Toaster } from "./components/ui/sonner";
+import { EqualizerLoader, LoadError } from "./components/ui/loading";
 import { WavesurferPlayer } from "./components/WavesurferPlayer";
 import { useWavesurferStore } from "./store/wavesurfer.store";
+import { cn } from "./utils/cn";
+import { focusPlayer, PLAYER_FOCUS_ID } from "./utils/player-focus";
+import { songMatches } from "./utils/song-search";
 import { trpc } from "./utils/trpc";
 
+/** Last opened song, so the app reopens it (per user, in this browser profile). */
+const LAST_SONG_KEY = "ledroom.lastSong";
+const readLastSong = (): SongsList[number] | null => {
+  try {
+    const stored = localStorage.getItem(LAST_SONG_KEY);
+    return stored ? (JSON.parse(stored) as SongsList[number]) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The app's pages: the LED show editor, the DJ set builder and the party song requests. */
+type Page = "show" | "sets" | "requests";
+const PAGE_KEY = "ledroom.page";
+const readPage = (): Page => {
+  try {
+    const stored = localStorage.getItem(PAGE_KEY);
+    return stored === "sets" || stored === "requests" ? stored : "show";
+  } catch {
+    return "show";
+  }
+};
+
 function App() {
-  const songsList = trpc.getSongsList.useQuery();
+  const [page, setPageState] = useState<Page>(readPage);
+  const setPage = (next: Page) => {
+    setPageState(next);
+    try {
+      localStorage.setItem(PAGE_KEY, next);
+    } catch {
+      // not remembered: the show page opens next time
+    }
+  };
+
+  // The library only changes when rekordbox does; don't refetch it on every window focus.
+  const songsList = trpc.getSongsList.useQuery(undefined, {
+    staleTime: Infinity,
+    refetchOnWindowFocus: false
+  });
+
+  // Devices changed by the backend (a strip found under a new IP): refetch, so no
+  // panel saves its stale copy back over the change.
+  const utils = trpc.useUtils();
+  // optional: after a hot reload the preload may still be the one from before this channel
+  useEffect(() => window.electron.onWledDevices?.(() => utils.wledListDevices.invalidate()), []);
+  // a strip came back with another effect list (new firmware): every picker reloads it
+  useEffect(
+    () =>
+      window.electron.onWledCatalog?.((deviceId) => utils.wledGetCatalog.invalidate({ deviceId })),
+    []
+  );
+
+  // the Set Builder's library, fetched while the app is idle: switching pages is then instant
+  useEffect(() => {
+    const prefetch = () =>
+      void utils.setsLibrary.prefetch(undefined, { staleTime: Infinity }).catch(() => undefined);
+    if (typeof requestIdleCallback === "function") {
+      const id = requestIdleCallback(prefetch, { timeout: 3000 });
+      return () => cancelIdleCallback(id);
+    }
+    const timer = setTimeout(prefetch, 1000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const bpm = useWavesurferStore((s) => s.bpm);
 
   const [searchValue, setSearchValue] = useState("");
-  const [debouncedSearchValue] = useDebounce(searchValue, 500);
+  const [debouncedSearchValue] = useDebounce(searchValue, 150);
 
-  const [selectedSong, selectSong] = useState<SongsList[number] | null>(null);
-  const { selectedRegion } = useWavesurferStore();
+  const mainRef = useRef<HTMLElement>(null);
+  const [stageHeight, setStageHeight, saveStageHeight] = useStageHeight();
+
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [selectedSong, setSelectedSong] = useState<SongsList[number] | null>(readLastSong);
+  const selectSong = (song: SongsList[number]) => {
+    setSelectedSong(song);
+    try {
+      localStorage.setItem(LAST_SONG_KEY, JSON.stringify(song));
+    } catch {
+      // storage unavailable: the song just isn't remembered
+    }
+  };
 
   const comboboxItems = useMemo(() => {
     if (!songsList.data) return [];
@@ -33,74 +143,296 @@ function App() {
     const query = debouncedSearchValue.toLowerCase();
     if (!query) return songsList.data.slice(0, 100); // show first 100 when empty
 
-    return songsList.data
-      .filter(
-        (song) =>
-          song.Title?.toLowerCase().includes(query) || song.Title?.toLowerCase().includes(query)
-      )
-      .slice(0, 100); // cap results
+    return songsList.data.filter((song) => songMatches(song, query)).slice(0, 100); // cap results
   }, [songsList.data, debouncedSearchValue]);
+
+  // The remembered song as the library has it now (artist, artwork); a track removed
+  // from rekordbox since is no longer opened.
+  useEffect(() => {
+    if (!songsList.data || !selectedSong) return;
+    const current = songsList.data.find((s) => s.ID === selectedSong.ID);
+    if (!current) setSelectedSong(null);
+    else if (JSON.stringify(current) !== JSON.stringify(selectedSong)) selectSong(current);
+  }, [songsList.data]);
+
+  // DJ mode: the main player shows the song on rekordbox deck 1
+  const djEnabled = useDjStore((s) => s.enabled);
+  const deck1Song = useDjStore((s) => s.decks?.decks[0]?.songId ?? null);
+  useEffect(() => {
+    if (!djEnabled || !deck1Song || deck1Song === selectedSong?.ID) return;
+    const song = songsList.data?.find((s) => s.ID === deck1Song);
+    if (song) selectSong(song);
+  }, [djEnabled, deck1Song, songsList.data]);
 
   if (songsList.isLoading) {
     return (
-      <div className="flex items-center justify-center w-full h-25">
-        <Spinner className="size-8" />
+      <div className="flex flex-col items-center justify-center w-full h-full gap-5">
+        <div className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+          <LucideAudioWaveform className="size-7 text-primary" />
+          LEDroom
+        </div>
+        <EqualizerLoader bars={7} className="h-10 gap-1.5" />
+        <div className="text-sm text-muted-foreground">Loading your rekordbox library…</div>
+      </div>
+    );
+  }
+
+  // Without the library there is nothing to pick: say why instead of an empty search box.
+  if (songsList.isError && !songsList.data) {
+    return (
+      <div className="flex items-center justify-center w-full h-full">
+        <LoadError
+          className="h-auto"
+          title="Could not read your rekordbox library"
+          detail={
+            `${songsList.error.message || "The rekordbox database could not be opened"}. ` +
+            "Is rekordbox installed for this Windows user, and its database key set in .env?"
+          }
+          onRetry={() => void songsList.refetch()}
+        />
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col w-full gap-y-1">
-      <div className="flex flex-row">
-        <Combobox
-          items={comboboxItems}
-          onInputValueChange={setSearchValue}
-          inputValue={searchValue}
-          onValueChange={(value) => {
-            const song = songsList.data?.find((s) => s.ID === value) ?? null;
-            if (!song) return;
-            selectSong(song);
-          }}
-          value={selectedSong?.Title ?? ""}
-        >
-          <ComboboxInput placeholder="Search songs…" />
-          <ComboboxContent>
-            <ComboboxList>
-              {(item: SongsList[number]) => (
-                <ComboboxItem key={item.ID} value={item.ID}>
-                  <div className="flex items-center gap-2.5 w-full min-w-0">
-                    {item.ImagePath ? (
-                      <img src={item.ImagePath} className="object-cover rounded size-8 shrink-0" />
-                    ) : (
-                      <div className="flex items-center justify-center rounded bg-zinc-700 size-8 shrink-0">
-                        <LucideFileQuestion className="size-4 text-zinc-400" />
+    <div className="flex flex-col w-full h-full">
+      <Toaster position="bottom-right" />
+
+      {/* top bar: the song search fills the room the sides leave, so it never runs under the buttons */}
+      <header className="flex items-center gap-3 px-3 border-b h-12 shrink-0 bg-toolbar text-toolbar-foreground">
+        <div className="flex items-center gap-2 pr-1 font-semibold tracking-tight shrink-0">
+          <LucideAudioWaveform className="size-5 text-primary" />
+          LEDroom
+        </div>
+        <Segmented
+          value={page}
+          onChange={setPage}
+          aria-label="Page"
+          className="shrink-0"
+          options={[
+            { value: "show", label: "LED Show" },
+            { value: "sets", label: "Set Builder" },
+            { value: "requests", label: "Song Requests" }
+          ]}
+        />
+        {page !== "show" && <div className="flex-1" />}
+        <div className={cn("flex-1 min-w-0 flex justify-center", page !== "show" && "hidden")}>
+          <div className="w-full min-w-0">
+            <Combobox
+              items={comboboxItems}
+              // Items are already filtered above. Base UI's default filter would also JSON.stringify
+              // every song object per keystroke, since it can't otherwise tell what their label is.
+              filter={null}
+              itemToStringLabel={(item: SongsList[number] | string) =>
+                typeof item === "string" ? item : (item.Title ?? "")
+              }
+              onInputValueChange={setSearchValue}
+              inputValue={searchValue}
+              onValueChange={(value) => {
+                const song = songsList.data?.find((s) => s.ID === value) ?? null;
+                if (!song) return;
+                selectSong(song);
+                focusPlayer();
+              }}
+              value={selectedSong?.Title ?? ""}
+            >
+              <ComboboxInput
+                placeholder="Search songs or artists…"
+                aria-label="Search songs or artists"
+              />
+              <ComboboxContent>
+                <ComboboxList>
+                  {(item: SongsList[number]) => (
+                    <ComboboxItem key={item.ID} value={item.ID}>
+                      <div className="flex items-center gap-2.5 w-full min-w-0">
+                        <SongCover src={item.ImagePath} className="size-8" />
+                        <span className="flex flex-col min-w-0">
+                          <span className="text-sm truncate">{item.Title}</span>
+                          {item.Artist && (
+                            <span className="text-xs truncate text-muted-foreground">
+                              {item.Artist}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    </ComboboxItem>
+                  )}
+                </ComboboxList>
+              </ComboboxContent>
+            </Combobox>
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-3 shrink-0">
+          <DjDecks />
+          {page === "show" && (
+            <>
+              <VolumeControl />
+              <PreviewModeSwitch />
+            </>
+          )}
+          <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
+            <DialogTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn(page !== "show" && "hidden")}
+                title="Review the library's shows, generate many at once"
+              >
+                <LucideListChecks /> Review
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="p-0 overflow-hidden sm:max-w-xl">
+              <ReviewDialog
+                openSongId={selectedSong?.ID ?? null}
+                onOpen={(song) => {
+                  selectSong(song);
+                  setReviewOpen(false);
+                  focusPlayer();
+                }}
+              />
+            </DialogContent>
+          </Dialog>
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button variant="ghost" size="icon-sm" title="Settings" aria-label="Settings">
+                <LucideSettings />
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="p-0 overflow-hidden sm:max-w-md">
+              <SettingsDialog />
+            </DialogContent>
+          </Dialog>
+        </div>
+      </header>
+
+      {/*
+        DAW-style layout: the timeline (waveform, curves) gets the full width; the
+        selected region's settings sit under the song header. The stage runs as a
+        live monitor along the bottom.
+      */}
+      {page === "sets" ? (
+        <SetBuilderPage />
+      ) : page === "requests" ? (
+        <SongRequestsPage />
+      ) : (
+        <main ref={mainRef} className="flex flex-col flex-1 min-h-0 p-3">
+          {/* timeline: song and region settings, waveform, minimap, curve lanes */}
+          <section className="flex flex-col flex-1 min-h-0 overflow-y-auto border rounded-xl bg-card text-card-foreground">
+            {selectedSong ? (
+              <>
+                <div className="flex items-center h-[52px] gap-3 px-3 mt-3 mb-2">
+                  <SongCover src={selectedSong.ImagePath} className="size-10" />
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{selectedSong.Title}</div>
+                    {(selectedSong.Artist || bpm) && (
+                      <div className="text-xs truncate text-muted-foreground tabular-nums">
+                        {[selectedSong.Artist, bpm && `${bpm.toFixed(1)} BPM`]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </div>
                     )}
-                    <span className="text-sm truncate">{item.Title}</span>
                   </div>
-                </ComboboxItem>
-              )}
-            </ComboboxList>
-          </ComboboxContent>
-        </Combobox>
-        <Dialog>
-          <DialogTrigger>
-            <Button
-              className="w-full h-full text-white border-none rounded-none cursor-pointer bg-zinc-900 hover:bg-zinc-600"
-              variant={"default"}
-            >
-              Stage
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="top-0 left-0 flex items-center justify-center h-full border-none rounded-none sm:max-w-full -translate-x-0 -translate-y-0">
+                  <div className="flex-1" />
+                  <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                    <StripHealth />
+                    <ReviewStatus songId={selectedSong.ID} />
+                    <SongPalette songId={selectedSong.ID} />
+                    <EffectBank songId={selectedSong.ID} />
+                    <GenerateShowButton songId={selectedSong.ID} />
+                    <RefineShowButton songId={selectedSong.ID} />
+                    <CurveHelp />
+                  </div>
+                </div>
+                {/* the selected region's settings, on their own line */}
+                <div className="px-3 pt-2 mb-2 border-t">
+                  <SelectedRegionEditor />
+                </div>
+                <SectionMarksPanel songId={selectedSong.ID} title={selectedSong.Title ?? ""} />
+                {/* focusable, so the player's keyboard shortcuts work after picking a song or effect */}
+                <div id={PLAYER_FOCUS_ID} tabIndex={-1} className="px-3 pb-3 outline-none">
+                  <div className="relative">
+                    <WavesurferPlayer songId={selectedSong.ID} />
+                    <LoopBand />
+                  </div>
+                  <AutomationLanes />
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col items-center justify-center flex-1 gap-2 py-16 text-muted-foreground">
+                <LucideMusic className="size-8" />
+                Pick a song to start
+              </div>
+            )}
+          </section>
+
+          <LayoutSplitter
+            height={stageHeight}
+            // the main area's inner height: its padding (2 × 12 px) and the bar (12 px) left out
+            total={() => (mainRef.current?.clientHeight ?? 0) - 36}
+            onResize={setStageHeight}
+            onDone={saveStageHeight}
+          />
+
+          {/* stage monitor + editor */}
+          {/* a height saved on a bigger window must not squeeze the timeline out of a smaller one */}
+          <Panel
+            title="Stage"
+            className="shrink-0"
+            style={{
+              height: stageHeight,
+              maxHeight: `calc(100% - ${MIN_TIMELINE_HEIGHT + SPLITTER_HEIGHT}px)`
+            }}
+          >
             <LedStageEditor />
-          </DialogContent>
-        </Dialog>
-      </div>
-      {selectedSong && <WavesurferPlayer songId={selectedSong.ID} />}
-      <div className="flex">
-        <div className="basis-1/2">{JSON.stringify(selectedRegion)}</div>
-      </div>
+          </Panel>
+        </main>
+      )}
+    </div>
+  );
+}
+
+/** Card with a small header row; the body scrolls on its own. */
+function Panel({
+  title,
+  className,
+  style,
+  children
+}: {
+  title: string;
+  className?: string;
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}) {
+  return (
+    <section
+      className={cn(
+        "flex flex-col min-h-0 border rounded-xl bg-card text-card-foreground",
+        className
+      )}
+      style={style}
+    >
+      <h2 className="px-3 pt-2.5 pb-1 text-xs font-semibold tracking-wider uppercase text-muted-foreground">
+        {title}
+      </h2>
+      <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
+    </section>
+  );
+}
+
+/** Rekordbox artwork, or a placeholder icon. */
+function SongCover({ src, className }: { src: string | null; className?: string }) {
+  return src ? (
+    <img
+      src={src}
+      // decorative: the title is right next to it
+      alt=""
+      loading="lazy"
+      decoding="async"
+      className={cn("object-cover rounded shrink-0 bg-muted", className)}
+    />
+  ) : (
+    <div className={cn("flex items-center justify-center rounded bg-muted shrink-0", className)}>
+      <LucideFileQuestion className="size-4 text-muted-foreground" />
     </div>
   );
 }

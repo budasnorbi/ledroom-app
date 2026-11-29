@@ -1,0 +1,352 @@
+import { randomUUID } from "crypto";
+import { StoredRegionSchema } from "./led.schemas";
+import { RegionInput, SongSettings, StoredRegion, WledDevice, WledDeviceInput } from "./led.types";
+import { TimelineRepository } from "./timeline.repository";
+
+// Minimal structural types for the bits of better-sqlite3 we use, so this file
+// compiles without the (native) package installed. The real module is loaded
+// at runtime via require() in tryOpen().
+interface SqliteStatement {
+  run(...params: unknown[]): unknown;
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+}
+interface SqliteDatabase {
+  prepare(sql: string): SqliteStatement;
+  exec(sql: string): void;
+  pragma(source: string, options?: { simple: boolean }): unknown;
+  transaction<T>(fn: () => T): () => T;
+}
+type SqliteConstructor = new (path: string) => SqliteDatabase;
+
+interface RegionRow {
+  id: string;
+  songId: string;
+  label: string;
+  startMs: number;
+  endMs: number;
+  deviceId: string;
+  segId: number;
+  allStrips: number;
+  layer: number;
+  effect: string;
+  automation: string | null;
+  notes: string | null;
+  parentId: string | null;
+}
+
+/**
+ * Bump when the table layout changes. Older layouts only ever held throwaway
+ * dev data, so an outdated `regions` table is dropped and recreated.
+ */
+const SCHEMA_VERSION = 2;
+
+/**
+ * SQLite-backed timeline store via better-sqlite3 (synchronous, fast, no server).
+ * `effect` is stored as a JSON column holding the WLED segment settings.
+ *
+ * Construct via {@link SqliteTimelineRepository.tryOpen} so a missing/unbuilt
+ * native module degrades gracefully to the in-memory fallback instead of
+ * crashing backend boot.
+ */
+export class SqliteTimelineRepository extends TimelineRepository {
+  private constructor(private readonly db: SqliteDatabase) {
+    super();
+    this.db.pragma("journal_mode = WAL");
+    const version = this.db.pragma("user_version", { simple: true }) as number;
+    if (version < SCHEMA_VERSION) {
+      this.db.exec(`DROP TABLE IF EXISTS regions; PRAGMA user_version = ${SCHEMA_VERSION};`);
+    }
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS regions (
+        id       TEXT PRIMARY KEY,
+        songId   TEXT NOT NULL,
+        startMs  REAL NOT NULL,
+        endMs    REAL NOT NULL,
+        deviceId TEXT NOT NULL,
+        segId    INTEGER NOT NULL,
+        effect   TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_regions_song ON regions(songId);
+      CREATE TABLE IF NOT EXISTS devices (
+        id        TEXT PRIMARY KEY,
+        name      TEXT NOT NULL,
+        host      TEXT NOT NULL,
+        latencyMs INTEGER NOT NULL,
+        idle      TEXT NOT NULL,
+        x         REAL,
+        y         REAL,
+        rotation  REAL NOT NULL DEFAULT 0,
+        variation TEXT
+      );
+      DROP TABLE IF EXISTS stage_strips;
+      CREATE TABLE IF NOT EXISTS song_settings (
+        songId TEXT PRIMARY KEY,
+        data   TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key  TEXT PRIMARY KEY,
+        data TEXT NOT NULL
+      );
+    `);
+    // Regions saved before automation existed: add the column (no curves).
+    const regionColumns = this.db.prepare("PRAGMA table_info(regions)").all() as { name: string }[];
+    if (!regionColumns.some((c) => c.name === "automation")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN automation TEXT;");
+    }
+    // Regions saved before they had a name get one when the column is added.
+    if (!regionColumns.some((c) => c.name === "label")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN label TEXT NOT NULL DEFAULT 'Region';");
+    }
+    if (!regionColumns.some((c) => c.name === "allStrips")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN allStrips INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!regionColumns.some((c) => c.name === "layer")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN layer INTEGER NOT NULL DEFAULT 0;");
+    }
+    // melody note onsets of regions that follow a melody (JSON array of song ms)
+    if (!regionColumns.some((c) => c.name === "notes")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN notes TEXT;");
+    }
+    // linked regions: a child row keeps its placement and its parent (no look of its own)
+    if (!regionColumns.some((c) => c.name === "parentId")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN parentId TEXT;");
+    }
+    if (regionColumns.some((c) => c.name === "linkId")) this.migrateLinkGroups();
+    // Devices saved before they had a stage position: add the columns (unplaced).
+    const columns = this.db.prepare("PRAGMA table_info(devices)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "x")) {
+      this.db.exec(`
+        ALTER TABLE devices ADD COLUMN x REAL;
+        ALTER TABLE devices ADD COLUMN y REAL;
+        ALTER TABLE devices ADD COLUMN rotation REAL NOT NULL DEFAULT 0;
+      `);
+    }
+    if (!columns.some((c) => c.name === "mac")) {
+      this.db.exec("ALTER TABLE devices ADD COLUMN mac TEXT;");
+    }
+    if (!columns.some((c) => c.name === "variation")) {
+      this.db.exec("ALTER TABLE devices ADD COLUMN variation TEXT;");
+    }
+  }
+
+  /**
+   * Returns null if better-sqlite3 cannot be loaded (not installed / not rebuilt for
+   * Electron). A database that fails to open or migrate throws: falling back to the
+   * in-memory store would silently lose every edit of the session.
+   */
+  static tryOpen(dbPath: string): SqliteTimelineRepository | null {
+    let Database: SqliteConstructor;
+    try {
+      // Lazy require so the backend boots even when the native binary is absent.
+      Database = require("better-sqlite3") as SqliteConstructor;
+    } catch {
+      return null;
+    }
+    try {
+      return new SqliteTimelineRepository(new Database(dbPath));
+    } catch (error) {
+      throw new Error(`Cannot open the show database ${dbPath}: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Regions linked by an earlier version (a shared `linkId`, each with a full copy
+   * of the look): the earliest of each group becomes the parent, the others its
+   * children. The old column goes afterwards.
+   */
+  private migrateLinkGroups(): void {
+    const rows = this.db
+      .prepare("SELECT id, linkId FROM regions WHERE linkId IS NOT NULL ORDER BY startMs")
+      .all() as { id: string; linkId: string }[];
+    const parents = new Map<string, string>();
+    const setChild = this.db.prepare(
+      "UPDATE regions SET parentId = ?, effect = 'null', label = '', automation = NULL, notes = NULL WHERE id = ?"
+    );
+    for (const { id, linkId } of rows) {
+      const parent = parents.get(linkId);
+      if (parent) setChild.run(parent, id);
+      else parents.set(linkId, id);
+    }
+    this.db.exec("ALTER TABLE regions DROP COLUMN linkId;");
+  }
+
+  /** A stored row, checked; a row that doesn't fit the schema is reported and left out. */
+  private toRegion(row: RegionRow): StoredRegion | null {
+    const placement = {
+      id: row.id,
+      songId: row.songId,
+      startMs: row.startMs,
+      endMs: row.endMs,
+      deviceId: row.deviceId,
+      segId: row.segId,
+      allStrips: row.allStrips === 1 || undefined,
+      layer: row.layer || undefined
+    };
+    let raw: unknown;
+    try {
+      raw = row.parentId
+        ? { ...placement, parentId: row.parentId }
+        : {
+            ...placement,
+            label: row.label,
+            effect: JSON.parse(row.effect),
+            automation: row.automation ? JSON.parse(row.automation) : undefined,
+            notes: row.notes ? JSON.parse(row.notes) : undefined
+          };
+    } catch (error) {
+      // damaged JSON in one row must not take the whole song's regions with it
+      console.warn(`Region ${row.id} skipped: ${(error as Error).message}`);
+      return null;
+    }
+    const parsed = StoredRegionSchema.safeParse(raw);
+    if (parsed.success) return parsed.data;
+    console.warn(`Region ${row.id} skipped: ${parsed.error.message}`);
+    return null;
+  }
+
+  listRegions(songId: string): StoredRegion[] {
+    const rows = this.db
+      .prepare("SELECT * FROM regions WHERE songId = ? ORDER BY startMs")
+      .all(songId) as RegionRow[];
+    return rows.map((r) => this.toRegion(r)).filter((r): r is StoredRegion => !!r);
+  }
+
+  getRegion(id: string): StoredRegion | null {
+    const row = this.db.prepare("SELECT * FROM regions WHERE id = ?").get(id) as
+      | RegionRow
+      | undefined;
+    return row ? this.toRegion(row) : null;
+  }
+
+  upsertRegion(region: RegionInput): StoredRegion {
+    const stored = StoredRegionSchema.parse({ ...region, id: region.id ?? randomUUID() });
+    const look =
+      "parentId" in stored
+        ? {
+            label: "",
+            effect: "null",
+            automation: null,
+            notes: null,
+            parentId: stored.parentId
+          }
+        : {
+            label: stored.label,
+            effect: JSON.stringify(stored.effect),
+            automation: stored.automation ? JSON.stringify(stored.automation) : null,
+            notes: stored.notes ? JSON.stringify(stored.notes) : null,
+            parentId: null
+          };
+    this.db
+      .prepare(
+        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, layer, effect, automation, notes, parentId)
+         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @layer, @effect, @automation, @notes, @parentId)
+         ON CONFLICT(id) DO UPDATE SET
+           songId=@songId, label=@label, startMs=@startMs, endMs=@endMs, deviceId=@deviceId,
+           segId=@segId, allStrips=@allStrips, layer=@layer, effect=@effect, automation=@automation, notes=@notes,
+           parentId=@parentId`
+      )
+      .run({
+        id: stored.id,
+        songId: stored.songId,
+        startMs: stored.startMs,
+        endMs: stored.endMs,
+        deviceId: stored.deviceId,
+        segId: stored.segId,
+        allStrips: stored.allStrips ? 1 : 0,
+        layer: stored.layer ?? 0,
+        ...look
+      });
+    return stored;
+  }
+
+  deleteRegion(id: string): void {
+    this.db.prepare("DELETE FROM regions WHERE id = ?").run(id);
+  }
+
+  clearSong(songId: string): void {
+    this.db.prepare("DELETE FROM regions WHERE songId = ?").run(songId);
+  }
+
+  replaceRegions(songId: string, regions: RegionInput[]): StoredRegion[] {
+    // one transaction: an invalid region rolls the delete back (and one commit instead of many)
+    return this.inTransaction(() => {
+      this.clearSong(songId);
+      return regions.map((region) => this.upsertRegion({ ...region, songId }));
+    });
+  }
+
+  /** Nested calls become savepoints (better-sqlite3). */
+  inTransaction<T>(fn: () => T): T {
+    return this.db.transaction(fn)();
+  }
+
+  countRegionsBySong(): Record<string, number> {
+    const rows = this.db
+      .prepare("SELECT songId, COUNT(*) AS n FROM regions GROUP BY songId")
+      .all() as { songId: string; n: number }[];
+    return Object.fromEntries(rows.map((r) => [r.songId, r.n]));
+  }
+
+  listDevices(): WledDevice[] {
+    const rows = this.db.prepare("SELECT * FROM devices ORDER BY name").all() as (Omit<
+      WledDevice,
+      "variation"
+    > & { variation: string | null })[];
+    return rows.map((r) => ({ ...r, variation: r.variation ? JSON.parse(r.variation) : null }));
+  }
+
+  upsertDevice(device: WledDeviceInput): WledDevice {
+    const stored: WledDevice = { ...device, id: device.id ?? randomUUID() };
+    this.db
+      .prepare(
+        `INSERT INTO devices (id, name, host, mac, latencyMs, idle, x, y, rotation, variation)
+         VALUES (@id, @name, @host, @mac, @latencyMs, @idle, @x, @y, @rotation, @variation)
+         ON CONFLICT(id) DO UPDATE SET
+           name=@name, host=@host, mac=@mac, latencyMs=@latencyMs, idle=@idle,
+           x=@x, y=@y, rotation=@rotation, variation=@variation`
+      )
+      .run({
+        ...stored,
+        mac: stored.mac ?? null,
+        variation: stored.variation ? JSON.stringify(stored.variation) : null
+      });
+    return stored;
+  }
+
+  deleteDevice(id: string): void {
+    this.db.prepare("DELETE FROM devices WHERE id = ?").run(id);
+  }
+
+  getSongSettings(songId: string): SongSettings | null {
+    const row = this.db.prepare("SELECT data FROM song_settings WHERE songId = ?").get(songId) as
+      | { data: string }
+      | undefined;
+    return row ? (JSON.parse(row.data) as SongSettings) : null;
+  }
+
+  listSongSettings(): SongSettings[] {
+    const rows = this.db.prepare("SELECT data FROM song_settings").all() as { data: string }[];
+    return rows.map((r) => JSON.parse(r.data) as SongSettings);
+  }
+
+  saveSongSettings(settings: SongSettings): SongSettings {
+    this.db
+      .prepare("INSERT OR REPLACE INTO song_settings (songId, data) VALUES (?, ?)")
+      .run(settings.songId, JSON.stringify(settings));
+    return settings;
+  }
+
+  getAppData(key: string): unknown {
+    const row = this.db.prepare("SELECT data FROM app_settings WHERE key = ?").get(key) as
+      | { data: string }
+      | undefined;
+    return row ? (JSON.parse(row.data) as unknown) : null;
+  }
+
+  saveAppData(key: string, data: unknown): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO app_settings (key, data) VALUES (?, ?)")
+      .run(key, JSON.stringify(data));
+  }
+}

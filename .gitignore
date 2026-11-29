@@ -1,10 +1,18 @@
 node_modules
 dist
 out
-packages/rekordbox-reader/build
 .DS_Store
 *.log*
 .yalc
 .env
-packages/rekordbox-reader/reader-dll/reader/x64/
-packages/rekordbox-reader/reader-dll/.vs
+
+# local library analysis exports (AudioMuse etc.)
+analysis-import/
+# the receiver firmware: its own git repo (WLED fork with the festival_fx usermod)
+firmware/WLED/
+# Demucs environment and model downloads for stem analysis (tools/stems)
+tools/stems/.venv/
+
+# test and build artifacts
+test-results/
+*.tsbuildinfo

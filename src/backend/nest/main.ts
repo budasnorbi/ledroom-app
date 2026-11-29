@@ -1,5 +1,8 @@
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
+import { DeckMixService } from "./features/led/deck-mix.service";
+import { DeckReaderService } from "./features/led/deck-reader.service";
+import { LedService } from "./features/led/led.service";
 import { TrpcControllerService } from "./features/trpc/trpc.controller";
 
 export async function bootstrapNest() {
@@ -7,9 +10,20 @@ export async function bootstrapNest() {
     logger: ["error", "warn", "debug", "verbose", "log"]
   });
   const trpc = app.get(TrpcControllerService);
+  const led = app.get(LedService);
+  const decks = app.get(DeckReaderService);
 
   app.enableShutdownHooks();
 
   await app.init();
-  return { trpc };
+  const mix = app.get(DeckMixService);
+  /**
+   * Switches off what the show and DJ mode lit (while the WLED connections are still
+   * up), then closes the services.
+   */
+  const close = async () => {
+    await Promise.all([led.shutdown(), mix.shutdown()]).catch(() => undefined);
+    await app.close();
+  };
+  return { trpc, led, decks, close };
 }

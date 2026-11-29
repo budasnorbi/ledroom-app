@@ -38,6 +38,7 @@ def rip_refs():
     for i, tg in zip(idx[ok], tgt[ok]):
         res.setdefault(int(tg), []).append(int(TS + i))  # rva of modrm byte
     _rip = res
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
     pickle.dump(res, open(cache,'wb'))
     return res
 

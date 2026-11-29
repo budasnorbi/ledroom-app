@@ -1,0 +1,267 @@
+import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
+import type { WledDevice } from "@backend/nest/features/led/led.types";
+import { WledClient } from "@backend/nest/features/led/wled.client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** A WebSocket that never connects by itself; tests open it and read what was sent. */
+class FakeSocket {
+  static readonly OPEN = 1;
+  static sockets: FakeSocket[] = [];
+  readyState = 0;
+  binaryType = "";
+  sent: string[] = [];
+  closed = false;
+  private listeners = new Map<string, ((event: unknown) => void)[]>();
+
+  constructor(readonly url: string) {
+    FakeSocket.sockets.push(this);
+  }
+  addEventListener(type: string, fn: (event: unknown) => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+  }
+  emit(type: string, event: unknown = {}) {
+    for (const fn of this.listeners.get(type) ?? []) fn(event);
+  }
+  open() {
+    this.readyState = FakeSocket.OPEN;
+    this.emit("open");
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.closed = true;
+    this.readyState = 3;
+  }
+}
+
+const device = (host: string) => ({ id: host, host, mac: null }) as unknown as WledDevice;
+const socketsOf = (host: string) => FakeSocket.sockets.filter((s) => s.url === `ws://${host}/ws`);
+
+describe("WledClient", () => {
+  let client: WledClient;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.sockets = [];
+    fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+    vi.stubGlobal("WebSocket", FakeSocket);
+    vi.stubGlobal("fetch", fetchMock);
+    client = new WledClient();
+  });
+
+  afterEach(() => {
+    client.onModuleDestroy();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("sends state over the open WebSocket, cutting on the beat (tt 0) with the mute flag", () => {
+    const d = device("10.0.0.1");
+    client.connect(d);
+    const [ws] = socketsOf("10.0.0.1");
+    ws.open();
+
+    client.applySegment(d, 2, { ...DEFAULT_WLED_EFFECT, fx: 7 });
+
+    const sent = JSON.parse(ws.sent[ws.sent.length - 1]);
+    expect(sent).toMatchObject({ tt: 0, v: false, fmute: false });
+    expect(sent.seg[0]).toMatchObject({ id: 2, on: true, frz: false, fx: 7 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps app-only effect fields out of what the device gets", () => {
+    const d = device("10.0.0.1");
+    client.connect(d);
+    socketsOf("10.0.0.1")[0].open();
+    client.applySegment(d, 0, {
+      ...DEFAULT_WLED_EFFECT,
+      period: 4,
+      phase: 0.5,
+      fadeIn: 1,
+      fadeOut: 1,
+      fxName: "Fest Strobe",
+      dir: -1,
+      follow: "vocals"
+    });
+    const [seg] = JSON.parse(socketsOf("10.0.0.1")[0].sent.pop()!).seg;
+    for (const field of [
+      "period",
+      "periodFit",
+      "phase",
+      "clock",
+      "audio",
+      "fadeIn",
+      "fadeOut",
+      "fxName",
+      "dir",
+      "follow"
+    ])
+      expect(seg).not.toHaveProperty(field);
+  });
+
+  it("sends byte fields as whole numbers (WLED ignores fractional ones)", () => {
+    const d = device("10.0.0.1");
+    client.connect(d);
+    const [ws] = socketsOf("10.0.0.1");
+    ws.open();
+    // a fade or brightness follow gives a fractional brightness
+    client.applySegment(d, 0, { ...DEFAULT_WLED_EFFECT, bri: 127.6 });
+    expect(JSON.parse(ws.sent.pop()!).seg[0].bri).toBe(128);
+    client.updateSegment(d, 0, { bri: 63.2, sx: 300.4, ix: 7 });
+    expect(JSON.parse(ws.sent.pop()!).seg[0]).toMatchObject({ bri: 63, sx: 255, ix: 7 });
+  });
+
+  it("measures a device's delay from its ping replies: half the median round trip plus a frame", () => {
+    const priv = client as unknown as {
+      pings: Map<number, { host: string; sentAt: number }>;
+      readPingReply(msg: Buffer): void;
+    };
+    const reply = (token: number, fps: number) => {
+      const msg = Buffer.alloc(14);
+      msg.write("LRP1", 0);
+      msg.writeUInt32LE(token, 4);
+      msg.writeUInt16LE(fps, 8);
+      return msg;
+    };
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    expect(client.measuredDelayMs("10.0.0.9")).toBeNull();
+    // round trips of 10, 30 and 12 ms: the median (12) counts, not the slow one
+    [10, 30, 12].forEach((rtt, token) => {
+      priv.pings.set(token, { host: "10.0.0.9", sentAt: now });
+      now += rtt;
+      priv.readPingReply(reply(token, 50));
+    });
+    expect(client.measuredDelayMs("10.0.0.9")).toBeCloseTo(12 / 2 + 1000 / 50);
+    // an unknown token (late or foreign reply) changes nothing
+    priv.readPingReply(reply(99, 10));
+    expect(client.measuredDelayMs("10.0.0.9")).toBeCloseTo(26);
+    // forgetting the device forgets its delay
+    client.forget("10.0.0.9");
+    expect(client.measuredDelayMs("10.0.0.9")).toBeNull();
+  });
+
+  it("anchors a cycle that began before device time 0 without losing its phase", () => {
+    const d = device("10.0.0.1");
+    client.connect(d);
+    const [ws] = socketsOf("10.0.0.1");
+    ws.open();
+    const effect = { ...DEFAULT_WLED_EFFECT, clock: true, period: 4 };
+
+    // song time 100 ms, a quarter into a 2 s cycle: the cycle began at -400 ms
+    client.applySegment(d, 0, effect, {
+      clock: { periodMs: 2000, startMs: -400 },
+      timebaseMs: 100
+    });
+    const early = JSON.parse(ws.sent[ws.sent.length - 1]);
+    // as the device's unsigned 32 bit clock has it: its (now - start) is 500 ms again
+    expect(early.fc.t).toBe(2 ** 32 - 400);
+    expect((early.tb - early.fc.t) | 0).toBe(500);
+
+    // later in the song nothing changes
+    client.applySegment(d, 0, effect, {
+      clock: { periodMs: 2000, startMs: 61_234.4 },
+      timebaseMs: 62_000
+    });
+    expect(JSON.parse(ws.sent[ws.sent.length - 1]).fc).toMatchObject({
+      seg: 0,
+      p: 2000,
+      t: 61_234
+    });
+  });
+
+  it("falls back to an HTTP POST while the socket is down", () => {
+    const d = device("10.0.0.2");
+    client.segmentOff(d, 1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://10.0.0.2/json/state");
+    expect(JSON.parse(init.body).seg).toEqual([{ id: 1, on: false }]);
+  });
+
+  it("freezes a held effect without a cycle clock shortly after it started", () => {
+    const d = device("10.0.0.3");
+    client.connect(d);
+    const [ws] = socketsOf("10.0.0.3");
+    ws.open();
+    client.applySegment(d, 0, DEFAULT_WLED_EFFECT, { hold: true });
+    const before = ws.sent.length;
+
+    vi.advanceTimersByTime(500);
+
+    expect(ws.sent.length).toBe(before + 1);
+    expect(JSON.parse(ws.sent[before]).seg).toEqual([{ id: 0, frz: true }]);
+  });
+
+  it("a newer apply cancels the pending freeze of the one before", () => {
+    const d = device("10.0.0.3");
+    client.connect(d);
+    const [ws] = socketsOf("10.0.0.3");
+    ws.open();
+    client.applySegment(d, 0, DEFAULT_WLED_EFFECT, { hold: true });
+    client.applySegment(d, 0, DEFAULT_WLED_EFFECT);
+    const before = ws.sent.length;
+    vi.advanceTimersByTime(500);
+    expect(ws.sent.length).toBe(before);
+  });
+
+  it("a forgotten device is left alone: its pending freeze does not reconnect to it", () => {
+    const d = device("10.0.0.4");
+    client.connect(d);
+    socketsOf("10.0.0.4")[0].open();
+    client.applySegment(d, 0, DEFAULT_WLED_EFFECT, { hold: true });
+
+    client.forget("10.0.0.4");
+    expect(socketsOf("10.0.0.4")[0].closed).toBe(true);
+    vi.advanceTimersByTime(60_000);
+
+    // no second socket, no HTTP fallback to the deleted device
+    expect(socketsOf("10.0.0.4")).toHaveLength(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("forgetting one host keeps another host's pending freeze", () => {
+    const a = device("10.0.0.5");
+    const b = device("10.0.0.6");
+    client.connect(a);
+    client.connect(b);
+    socketsOf("10.0.0.5")[0].open();
+    socketsOf("10.0.0.6")[0].open();
+    client.applySegment(b, 3, DEFAULT_WLED_EFFECT, { hold: true });
+
+    client.forget("10.0.0.5");
+    vi.advanceTimersByTime(500);
+
+    const sent = socketsOf("10.0.0.6")[0].sent;
+    expect(JSON.parse(sent[sent.length - 1]).seg).toEqual([{ id: 3, frz: true }]);
+  });
+
+  it("reconnects with backoff after the socket closes, but not after forget", () => {
+    client.connect(device("10.0.0.7"));
+    socketsOf("10.0.0.7")[0].emit("close");
+    vi.advanceTimersByTime(600);
+    expect(socketsOf("10.0.0.7")).toHaveLength(2);
+
+    client.forget("10.0.0.7");
+    socketsOf("10.0.0.7")[1].emit("close");
+    vi.advanceTimersByTime(60_000);
+    expect(socketsOf("10.0.0.7")).toHaveLength(2);
+  });
+
+  it("learns the UDP stream port from the device's state", () => {
+    client.connect(device("10.0.0.8"));
+    const [ws] = socketsOf("10.0.0.8");
+    ws.open();
+    expect(client.canStream("10.0.0.8")).toBe(false);
+    ws.emit("message", { data: JSON.stringify({ state: { fudp: 21324, seg: [] } }) });
+    expect(client.canStream("10.0.0.8")).toBe(true);
+    // an ack without a state changes nothing; a state without the port takes it away
+    ws.emit("message", { data: JSON.stringify({ success: true }) });
+    expect(client.canStream("10.0.0.8")).toBe(true);
+    ws.emit("message", { data: JSON.stringify({ state: { seg: [] } }) });
+    expect(client.canStream("10.0.0.8")).toBe(false);
+  });
+});

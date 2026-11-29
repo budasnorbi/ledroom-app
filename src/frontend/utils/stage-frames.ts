@@ -1,0 +1,218 @@
+import type { Region as LedRegion, WledCatalog } from "@backend/nest/features/led/led.types";
+import { useWavesurferStore } from "../store/wavesurfer.store";
+import { paletteLut, PaletteLut, renderFest } from "./fest-render";
+import { isClockEffect } from "./wled-timing";
+import { regionClockAt, regionEffectAt } from "@backend/nest/features/led/automation";
+import { playsOn } from "@backend/nest/features/led/region-targets";
+import { audioBriFactor, releasedLevelAt } from "@backend/nest/features/led/audio-signals";
+import { audioUse } from "@backend/nest/features/led/effect-catalog";
+import type { StripVariation } from "@backend/nest/features/led/variation";
+
+/** WLED's Solid effect: one color, drawn here so layers over it blend like on the strip. */
+const SOLID_FX = 0;
+
+/** Palette lookups cached per palette + colors; cleared when it grows past this. */
+const MAX_CACHED_LUTS = 64;
+
+/** One live LED frame of a device (WLED live view), as pushed by the main process. */
+export type Frame = Parameters<Parameters<Window["electron"]["onWledLive"]>[0]>[0];
+
+/**
+ * Regions drawn here (Fest effects, Solid) on air for a device at song time `timeMs`:
+ * one owner per segment and layer, as the scheduler does, base layer first (higher
+ * layers blend over it). Other effects run on the device and come with its frame.
+ */
+export function festOwners(
+  deviceId: string,
+  timeMs: number,
+  regions: Record<string, LedRegion>
+): LedRegion[] {
+  const owners = new Map<string, LedRegion>();
+  for (const r of sortedByStart(regions)) {
+    // sorted by start: the rest start later
+    if (r.startMs > timeMs) break;
+    if (playsOn(r, deviceId) && timeMs < r.endMs) owners.set(`${r.segId}:${r.layer ?? 0}`, r);
+  }
+  return [...owners.values()]
+    .filter((r) => r.effect.clock || r.effect.fx === SOLID_FX)
+    .sort((a, b) => (a.layer ?? 0) - (b.layer ?? 0));
+}
+
+/**
+ * The regions sorted by start, worked out once per regions object: the store
+ * replaces the object on every change, and the preview asks every frame.
+ */
+const sorted = new WeakMap<Record<string, LedRegion>, LedRegion[]>();
+function sortedByStart(regions: Record<string, LedRegion>): LedRegion[] {
+  let list = sorted.get(regions);
+  if (!list) {
+    list = Object.values(regions).sort((a, b) => a.startMs - b.startMs);
+    sorted.set(regions, list);
+  }
+  return list;
+}
+
+/** Screen blend (WLED blend mode 10), the way layers mix on the strip: `top` over `rgb` from `at`. */
+export function screenOver(rgb: Uint8Array, top: Uint8Array, at: number): void {
+  for (let i = 0; i < top.length && at + i < rgb.length; i++) {
+    const a = rgb[at + i];
+    rgb[at + i] = 255 - ((255 - a) * (255 - top[i])) / 255;
+  }
+}
+
+/**
+ * Multiply blend (WLED blend mode 6) at opacity `amount` (0..1), as a darkening
+ * layer mixes on the strip: `top` (white = untouched, black = cut) over `rgb` from `at`.
+ */
+export function multiplyOver(rgb: Uint8Array, top: Uint8Array, at: number, amount: number): void {
+  for (let i = 0; i < top.length && at + i < rgb.length; i++) {
+    const a = rgb[at + i];
+    rgb[at + i] = a + ((a * top[i]) / 255 - a) * amount;
+  }
+}
+
+/** Reverses the order of RGB pixels in place (a mirrored strip). */
+function reversePixels(rgb: Uint8Array): void {
+  for (let a = 0, b = rgb.length - 3; a < b; a += 3, b -= 3) {
+    for (let c = 0; c < 3; c++) {
+      const t = rgb[a + c];
+      rgb[a + c] = rgb[b + c];
+      rgb[b + c] = t;
+    }
+  }
+}
+
+/** Renders Fest segments locally on top of the device's live frame. */
+export class LocalFest {
+  private lastCycle = new Map<string, number>();
+  private luts = new Map<string, PaletteLut>();
+
+  /**
+   * Returns a composed frame, or null when no Fest effect is on air (use the live
+   * frame as is). The strip's `variation` is applied like the device does.
+   */
+  compose(
+    deviceId: string,
+    catalog: WledCatalog | undefined,
+    frame: Frame | null,
+    variation?: StripVariation | null
+  ): Frame | null {
+    const store = useWavesurferStore.getState();
+    if (!catalog || !store.bpm) return null;
+
+    // Same song time the device clock follows: playback, or a running live preview.
+    let timeMs: number;
+    let regions: LedRegion[];
+    let held = false;
+    if (!store.livePreview) return null; // show switched off
+    if (store.ws?.isPlaying()) {
+      // what is heard now (smooth, latency-corrected), like the strip shows it
+      timeMs = store.heardTimeMs?.() ?? store.ws.getCurrentTime() * 1000;
+      regions = festOwners(deviceId, timeMs, store.ledRegions);
+    } else if (store.livePreview && store.previewClock) {
+      const r = store.ledRegions[store.previewClock.regionId];
+      if (!r || !playsOn(r, deviceId)) return null;
+      // Paused preview: the still frame of that moment with every region on air
+      // then, so overlapping layers show blended while editing.
+      timeMs = store.previewClock.atMs;
+      held = true;
+      regions = festOwners(deviceId, timeMs, store.ledRegions);
+    } else return null;
+    if (regions.length === 0) return null;
+
+    const ledCount = frame ? frame.rgb.length / 3 : catalog.ledCount;
+    const rgb = frame ? frame.rgb.slice() : new Uint8Array(ledCount * 3);
+    const beatMs = 60000 / store.bpm;
+
+    for (const r of regions) {
+      const name = catalog.effects[r.effect.fx];
+      const seg = catalog.segments.find((sg) => sg.id === r.segId);
+      const solid = r.effect.fx === SOLID_FX;
+      if (!seg || (!solid && (!isClockEffect(name) || !r.effect.period))) continue;
+      // curves: parameter values and the (integrated) cycle position at this moment
+      const tRel = Math.max(0, timeMs - r.startMs);
+      const curved = regionEffectAt(r, tRel, beatMs);
+      const [c0, c1, c2] = curved.col;
+      const effect = variation?.swapColors
+        ? { ...curved, col: [c2, c1, c0] as typeof curved.col }
+        : curved;
+      const start = Math.min(seg.start, ledCount);
+      const stop = Math.min(seg.stop, ledCount);
+      // the brightness follow as the strip gets it (stream-audio.ts)
+      const use = audioUse(effect);
+      const song = store.songAudio;
+      const follow =
+        song && use
+          ? audioBriFactor(releasedLevelAt(song[use.bri.signal], timeMs, use.releaseMs), use.bri)
+          : 1;
+      const out = solid
+        ? solidPixels(effect.col[0], stop - start)
+        : this.renderClock(r, name, effect, catalog, beatMs, tRel, stop - start, held, variation);
+      if (out) {
+        const bri = (effect.bri ?? 255) * follow;
+        if (variation?.mirror) reversePixels(out);
+        // a darkening layer: its brightness is how strongly it multiplies what is under it
+        if (r.layer && r.effect.blend === "darken") {
+          multiplyOver(rgb, out, start * 3, bri / 255);
+          continue;
+        }
+        // segment brightness (automatable, audio follow) scales the whole segment, as on the device
+        if (bri < 255) {
+          for (let i = 0; i < out.length; i++) out[i] = (out[i] * bri) / 255;
+        }
+        if (r.layer) screenOver(rgb, out, start * 3);
+        else rgb.set(out, start * 3);
+      }
+    }
+    return { deviceId, width: frame?.width ?? ledCount, height: frame?.height ?? 1, rgb };
+  }
+
+  /** One frame of a region's Fest effect, `len` pixels, at `tRel` ms into the region. */
+  private renderClock(
+    r: LedRegion,
+    name: string,
+    effect: LedRegion["effect"],
+    catalog: WledCatalog,
+    beatMs: number,
+    tRel: number,
+    len: number,
+    held: boolean,
+    variation?: StripVariation | null
+  ): Uint8Array | null {
+    const clock = regionClockAt(r, beatMs, tRel);
+    const pos = clock.position + (variation?.offset ?? 0);
+    const cycle = Math.floor(pos);
+    // A held frame is exact, so no forced strobe flash (same rule as the firmware).
+    const newCycle = !held && this.lastCycle.get(r.id) !== cycle;
+    this.lastCycle.set(r.id, cycle);
+
+    const lutKey = `${effect.pal}|${effect.col.join()}`;
+    if (!this.luts.has(lutKey)) {
+      // automated colors make new keys every frame: keep the cache small
+      if (this.luts.size > MAX_CACHED_LUTS) this.luts.clear();
+      this.luts.set(
+        lutKey,
+        paletteLut(effect.pal, catalog.paletteDefs[String(effect.pal)], effect.col)
+      );
+    }
+    const out = renderFest({
+      name,
+      effect,
+      len,
+      cycle,
+      frac: pos - cycle,
+      palette: this.luts.get(lutKey) ?? null,
+      newCycle
+    });
+    // direction below 0: the effect starts from the other end (the device's segment reverse)
+    if (out && clock.mirrored) reversePixels(out);
+    return out;
+  }
+}
+
+/** `len` pixels of one color (WLED's Solid). */
+function solidPixels(color: readonly number[], len: number): Uint8Array {
+  const out = new Uint8Array(len * 3);
+  for (let i = 0; i < len; i++) out.set(color.slice(0, 3), i * 3);
+  return out;
+}

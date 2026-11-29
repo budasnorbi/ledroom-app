@@ -1,0 +1,117 @@
+import { Injectable, Logger } from "@nestjs/common";
+import { performance } from "perf_hooks";
+import { isAppSegment, OVERLAY_BLEND_MODE } from "./led.constants";
+import { WledDevice } from "./led.types";
+import { SeenSegment, WledClient } from "./wled.client";
+
+/** Wait before setting up a device's overlay segments again after a failure (ms). */
+const RETRY_MS = 30000;
+/** Time for a device to make newly set-up segments before its reported state must show them (ms). */
+const SETTLE_MS = 3000;
+
+/**
+ * Overlay segments: WLED segments over the same LEDs as a strip's own segments,
+ * blended over them (screen), one set per name (DJ mode's deck 2, each region
+ * layer). Found by name on the device and reused, or created on first use.
+ * Set-ups on one device run one after the other: new segments get the next free
+ * ids, so two at once would claim the same ones. WLED doesn't keep segments made
+ * at run time over a reboot: when a device reports its state without them, they
+ * are set up again on next use.
+ */
+@Injectable()
+export class LayerSegments {
+  private readonly logger = new Logger(LayerSegments.name);
+  /** Per "host|name": overlay segment id for each of the strip's own segment ids. */
+  private readonly maps = new Map<string, Map<number, number>>();
+  private readonly failedAt = new Map<string, number>();
+  /** The set-up running (or last run) per host. */
+  private readonly queue = new Map<string, Promise<void>>();
+  private readonly pending = new Set<string>();
+  /** When each overlay set was last set up (performance.now()). */
+  private readonly setUpAt = new Map<string, number>();
+
+  constructor(private readonly wled: WledClient) {
+    wled.onSegments((host, segments) => this.check(host, segments));
+  }
+
+  /** Forgets the overlay sets of `host` the device no longer has (it rebooted, or they were deleted). */
+  private check(host: string, segments: SeenSegment[]): void {
+    for (const [key, map] of this.maps) {
+      const [keyHost, name] = key.split("|");
+      if (keyHost !== host) continue;
+      // a state sent before the device made the new segments doesn't count
+      if (performance.now() - (this.setUpAt.get(key) ?? -Infinity) < SETTLE_MS) continue;
+      const gone = [...map.values()].some(
+        (id) => !segments.some((s) => s.id === id && s.name === name)
+      );
+      if (!gone) continue;
+      this.maps.delete(key);
+      this.logger.log(`${host}: "${name}" segments are gone, set up again on next use`);
+    }
+  }
+
+  /** The overlay segment for a strip segment, once set up (undefined: not yet). */
+  get(host: string, name: string, segId: number): number | undefined {
+    return this.maps.get(`${host}|${name}`)?.get(segId);
+  }
+
+  /** Forget what was set up (the devices' segments may have changed). */
+  clear(): void {
+    this.maps.clear();
+    this.failedAt.clear();
+  }
+
+  /** Sets up the `name` overlay segments on a device (in the background, once). */
+  ensure(device: WledDevice, name: string): void {
+    const key = `${device.host}|${name}`;
+    if (this.maps.has(key) || this.pending.has(key)) return;
+    if (performance.now() - (this.failedAt.get(key) ?? -Infinity) < RETRY_MS) return;
+    this.pending.add(key);
+    const run = (this.queue.get(device.host) ?? Promise.resolve())
+      .then(() => this.setUp(device, name, key))
+      .finally(() => this.pending.delete(key));
+    this.queue.set(device.host, run);
+  }
+
+  /** Resolves once the set-ups started on a device are done. */
+  idle(host: string): Promise<void> {
+    return this.queue.get(host) ?? Promise.resolve();
+  }
+
+  private async setUp(device: WledDevice, name: string, key: string): Promise<void> {
+    try {
+      const catalog = await this.wled.getCatalog(device, true);
+      // the saved copy of an unreachable strip: its segments may be gone, and nothing can be made
+      if (catalog.offline) throw new Error("the device does not answer");
+      const own = catalog.segments.filter((s) => !isAppSegment(s.name));
+      const existing = catalog.segments.filter((s) => s.name === name);
+      const map = new Map<number, number>();
+      const missing: typeof own = [];
+      for (const s of own) {
+        const layer = existing.find((l) => l.start === s.start && l.stop === s.stop);
+        if (layer) map.set(s.id, layer.id);
+        else missing.push(s);
+      }
+      if (catalog.segments.length + missing.length > catalog.maxSegments) {
+        throw new Error(
+          `${missing.length} more segments needed, the device allows ${catalog.maxSegments} in all`
+        );
+      }
+      // WLED appends new segments in this order, so they get the next ids
+      let next = catalog.segments.length;
+      for (const s of missing) map.set(s.id, next++);
+      this.wled.setLayerSegments(
+        device,
+        [...map].map(([baseId, id]) => {
+          const s = own.find((o) => o.id === baseId)!;
+          return { id, start: s.start, stop: s.stop, name, blendMode: OVERLAY_BLEND_MODE };
+        })
+      );
+      this.maps.set(key, map);
+      this.setUpAt.set(key, performance.now());
+    } catch (err) {
+      this.failedAt.set(key, performance.now());
+      this.logger.warn(`${device.host}: "${name}" segments not set up: ${(err as Error).message}`);
+    }
+  }
+}

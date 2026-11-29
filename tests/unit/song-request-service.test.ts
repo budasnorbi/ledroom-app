@@ -1,0 +1,157 @@
+import fs from "fs";
+import net from "net";
+import os from "os";
+import path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const paths = vi.hoisted(() => ({ userData: "", appPath: "" }));
+const openPath = vi.hoisted(() => vi.fn(async () => ""));
+vi.mock("electron", () => ({
+  app: {
+    getPath: () => paths.userData,
+    getAppPath: () => paths.appPath,
+    isPackaged: false
+  },
+  shell: { openPath }
+}));
+
+const { SongRequestService } = await import(
+  "@backend/nest/features/song-request/song-request.service"
+);
+
+let root: string;
+let port = 3940;
+let service: InstanceType<typeof SongRequestService> | null = null;
+
+/** A service with the old standalone server's files (.env, requests.json) in song-request/. */
+function withLegacy(env: string, requests?: unknown[]) {
+  const legacy = path.join(paths.appPath, "song-request");
+  fs.mkdirSync(path.join(legacy, "web", "dist"), { recursive: true });
+  fs.writeFileSync(path.join(legacy, "web", "dist", "index.html"), "guest");
+  fs.writeFileSync(path.join(legacy, ".env"), env);
+  if (requests) fs.writeFileSync(path.join(legacy, "requests.json"), JSON.stringify(requests));
+}
+
+const stored = () =>
+  JSON.parse(fs.readFileSync(path.join(paths.userData, "song-request.json"), "utf8"));
+
+describe("SongRequestService", () => {
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "song-request-svc-"));
+    paths.userData = path.join(root, "userData");
+    paths.appPath = path.join(root, "app");
+    fs.mkdirSync(paths.appPath, { recursive: true });
+    port += 2;
+  });
+
+  afterEach(async () => {
+    await service?.stop();
+    service = null;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("imports the old server's .env and request list once", async () => {
+    withLegacy(
+      [
+        "# comment",
+        "PARTY_KEY=old-key-123",
+        `OUT_DIR=${path.join(root, "out")}`,
+        `GUEST_PORT=${port}`,
+        "TUNNEL=tailscale",
+        "PUBLIC_URL=https://filled-by-start-ps1.ts.net",
+        "RATE_MAX=7",
+        "MAX_QUEUED=not-a-number",
+        ""
+      ].join("\n"),
+      [
+        {
+          id: 3,
+          source: "youtube",
+          tag: "abc",
+          url: "u",
+          ip: "1.2.3.4",
+          createdAt: "x",
+          status: "done"
+        }
+      ]
+    );
+    service = new SongRequestService();
+    const s = stored();
+    expect(s.partyKey).toBe("old-key-123");
+    expect(s.settings).toMatchObject({
+      outDir: path.join(root, "out"),
+      guestPort: port,
+      tunnel: "tailscale",
+      publicUrl: "", // start.ps1 wrote Tailscale's address; LEDroom finds it itself
+      rateMax: 7,
+      maxQueued: 20 // garbage: the default
+    });
+    expect(service.list().requests).toEqual([
+      { id: 3, source: "youtube", tag: "abc", url: "u", createdAt: "x", status: "done" }
+    ]);
+    // a second start reads its own file, not the .env again
+    fs.writeFileSync(path.join(paths.appPath, "song-request", ".env"), "PARTY_KEY=changed\n");
+    expect(new SongRequestService()["stored"].partyKey).toBe("old-key-123");
+  });
+
+  it("starts, serves a QR code with the key, restarts on new settings and stops", async () => {
+    withLegacy(
+      `PARTY_KEY=k1\nTUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`
+    );
+    service = new SongRequestService();
+    expect(await service.qr(null)).toBeNull(); // stopped
+    await service.start();
+    let st = await service.status();
+    expect(st).toMatchObject({ running: true, error: null, guestPageBuilt: true });
+    expect(st.tunnel).toMatchObject({ mode: "none", funnelOn: false, publicUrl: null });
+    expect((await service.qr(null))?.svg).toMatch(/^<svg/);
+    const r = await fetch(`http://127.0.0.1:${port}/?k=k1`, { redirect: "manual" });
+    expect(r.status).toBe(302);
+
+    await service.saveSettings({ guestPort: port + 1 }, true);
+    st = await service.status();
+    expect(st.running).toBe(true);
+    expect(st.lanUrl).toContain(`:${port + 1}`);
+    expect(stored()).toMatchObject({ autoStart: true, settings: { guestPort: port + 1 } });
+    // the old port is free again
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+
+    await service.stop();
+    expect((await service.status()).running).toBe(false);
+  });
+
+  it("says when the port is taken", async () => {
+    withLegacy(`TUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`);
+    const blocker = net.createServer().listen(port, "0.0.0.0");
+    await new Promise((r) => blocker.once("listening", r));
+    try {
+      service = new SongRequestService();
+      await expect(service.start()).rejects.toThrow(/already in use/);
+      const st = await service.status();
+      expect(st.running).toBe(false);
+      expect(st.error).toMatch(`Port ${port} is already in use`);
+    } finally {
+      blocker.close();
+    }
+  });
+
+  it("makes a new key at the next start when rotated while stopped", async () => {
+    withLegacy(
+      `PARTY_KEY=k1\nTUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`
+    );
+    service = new SongRequestService();
+    service.rotateKey();
+    expect(stored().partyKey).toBe("");
+    await service.start();
+    expect(stored().partyKey).toMatch(/^[A-Za-z0-9_-]{16}$/);
+  });
+
+  it("opens the download folder, creating it", async () => {
+    const out = path.join(root, "new-out");
+    withLegacy(`OUT_DIR=${out}\n`);
+    service = new SongRequestService();
+    await service.openFolder();
+    expect(fs.existsSync(out)).toBe(true);
+    expect(openPath).toHaveBeenCalledWith(out);
+  });
+});

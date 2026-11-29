@@ -1,0 +1,101 @@
+import {
+  InMemorySetRepository,
+  SetRepository,
+  SqliteSetRepository
+} from "@backend/nest/features/set-builder/set.repository";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterAll, describe, expect, it } from "vitest";
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-sets-test-"));
+afterAll(() => {
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  } catch {
+    // Windows keeps the still-open database files locked: the temp dir stays
+  }
+});
+
+// better-sqlite3 is rebuilt for Electron's ABI: under plain Node it may not load,
+// then the SQLite store is skipped (tryOpen returns null) and only the fallback runs.
+let dbCount = 0;
+const openSqlite = () => SqliteSetRepository.tryOpen(path.join(tmpDir, `sets-${dbCount++}.db`));
+const sqliteAvailable = (() => {
+  try {
+    return openSqlite() !== null;
+  } catch {
+    return false;
+  }
+})();
+
+/** The same behaviour from every store. */
+function contract(name: string, make: () => SetRepository) {
+  describe(name, () => {
+    it("creates a set, empty, and lists it with its track count", () => {
+      const repo = make();
+      const set = repo.create("Friday");
+      expect(set).toMatchObject({ name: "Friday", trackIds: [], target: [] });
+      expect(repo.list()).toEqual([
+        { id: set.id, name: "Friday", createdAt: set.createdAt, trackCount: 0 }
+      ]);
+    });
+
+    it("keeps the tracks in play order, replacing them on every save", () => {
+      const repo = make();
+      const { id } = repo.create("Set");
+      repo.saveTracks(id, ["3", "1", "2"]);
+      expect(repo.get(id)?.trackIds).toEqual(["3", "1", "2"]);
+      repo.saveTracks(id, ["1", "3"]);
+      expect(repo.get(id)?.trackIds).toEqual(["1", "3"]);
+      expect(repo.list()[0].trackCount).toBe(2);
+    });
+
+    it("stores the target curve with its gaps", () => {
+      const repo = make();
+      const { id } = repo.create("Set");
+      repo.saveTarget(id, [5, null, 7.5]);
+      expect(repo.get(id)?.target).toEqual([5, null, 7.5]);
+    });
+
+    it("renames and deletes (tracks go with the set)", () => {
+      const repo = make();
+      const a = repo.create("A");
+      const b = repo.create("B");
+      repo.saveTracks(a.id, ["1"]);
+      repo.rename(a.id, "Warmup set");
+      expect(repo.get(a.id)?.name).toBe("Warmup set");
+      repo.delete(a.id);
+      expect(repo.get(a.id)).toBeNull();
+      expect(repo.list().map((s) => s.id)).toEqual([b.id]);
+    });
+
+    it("hands out copies, not its own state", () => {
+      const repo = make();
+      const { id } = repo.create("Set");
+      repo.saveTracks(id, ["1"]);
+      repo.get(id)!.trackIds.push("2");
+      expect(repo.get(id)?.trackIds).toEqual(["1"]);
+    });
+
+    it("answers null for an unknown set", () => {
+      expect(make().get("nope")).toBeNull();
+    });
+  });
+}
+
+contract("InMemorySetRepository", () => new InMemorySetRepository());
+
+describe.skipIf(!sqliteAvailable)("SqliteSetRepository", () => {
+  contract("SQLite store", () => openSqlite()!);
+
+  it("keeps the sets across a reopen of the file", () => {
+    const file = path.join(tmpDir, "reopen.db");
+    const first = SqliteSetRepository.tryOpen(file)!;
+    const { id } = first.create("Saved");
+    first.saveTracks(id, ["9", "8"]);
+    first.saveTarget(id, [6]);
+    const again = SqliteSetRepository.tryOpen(file)!;
+    expect(again.get(id)).toMatchObject({ name: "Saved", trackIds: ["9", "8"], target: [6] });
+  });
+});

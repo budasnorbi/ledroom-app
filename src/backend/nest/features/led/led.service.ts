@@ -1,0 +1,1062 @@
+import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { SongAudioService } from "../song-analysis/song-audio.service";
+import { BeatGrid } from "../rekordbox-analysis-parser/rekordbox-analysis.type";
+import { audioBriFactor, releasedLevelAt } from "./audio-signals";
+import { effectAt, regionClockAt, regionEffectAt } from "./automation";
+import { effectDef, normalizeEffect } from "./effect-catalog";
+import { withEffectName } from "./effect-names";
+import {
+  AUTOMATION_INTERVAL_MS,
+  layerBlendMode,
+  MULTIPLY_BLEND_MODE,
+  regionLayerSegmentName,
+  SCHEDULER_INTERVAL_MS,
+  SWITCH_AHEAD_MS,
+  WLED_STREAM_INTERVAL_MS
+} from "./led.constants";
+import {
+  Automation,
+  DiscoveredWled,
+  LiveFrameListener,
+  Region,
+  EditStats,
+  EffectTaste,
+  SectionKindName,
+  RegionInput,
+  SongSettings,
+  TransportState,
+  DeviceHealth,
+  WledCatalog,
+  WledDevice,
+  WledDeviceInput,
+  WledEffect
+} from "./led.types";
+import type { ShowExample } from "../show-director/show-plan";
+import { LayerSegments } from "./layer-segments";
+import { SavedLooksSchema, type SavedLook } from "./look-library";
+import {
+  isChild,
+  NO_GRID,
+  promoteChildren,
+  resolveRegions,
+  songGrid,
+  type SongGrid
+} from "./region-links";
+import { playsOn } from "./region-targets";
+import { TimelineRepository } from "./timeline.repository";
+import { TransportService } from "./transport.service";
+import { withVariation } from "./variation";
+import { CycleClock, WledClient } from "./wled.client";
+import { WledDiscovery } from "./wled.discovery";
+import { withAudio, type AudioSegment } from "./stream-audio";
+import { StreamSegment } from "./wled.stream";
+
+/** Song position a preview starts from, for effects to show the phase they have there. */
+export interface PreviewAnchor {
+  regionStartMs: number;
+  atMs: number;
+  /** The region's melody notes, when its effect follows them. */
+  notes?: number[];
+}
+
+/** Key for one physical output: a segment on a device. */
+const segKey = (deviceId: string, segId: number): string => `${deviceId}:${segId}`;
+
+/** `applied` marker for a segment whose real state is unknown and must be re-evaluated. */
+const STALE = "";
+
+/** Unknown device effects named in the health report (the rest only counted). */
+const MAX_LISTED_UNKNOWN_EFFECTS = 5;
+
+/** Songs kept as examples for the AI refine pass. */
+const MAX_SHOW_EXAMPLES = 40;
+
+/**
+ * Region scheduler: maps the transport clock → regions active at that time →
+ * WLED segment state changes.
+ *
+ * WLED effects are stateful and run on the device, so nothing is streamed per
+ * frame. Instead, each tick computes which region owns each segment and only
+ * sends when that owner changes. Each device's lead time (see leadMs) shifts its lookup
+ * time forward so the change lands on the beat rather than after it.
+ *
+ * Ownership is recomputed from the transport's ABSOLUTE time, so seeks and
+ * jittery timer ticks self-correct instead of drifting.
+ *
+ * Devices with the festival_fx UDP receiver get the complete state of their
+ * segments streamed instead (current curve values and cycle positions), which
+ * avoids JSON parsing on the device and self-heals lost packets.
+ */
+@Injectable()
+export class LedService implements OnModuleDestroy {
+  private readonly logger = new Logger(LedService.name);
+  private loopId: NodeJS.Timeout | null = null;
+  private songId: string | null = null;
+  private regions: Region[] = [];
+  /** The loaded song's beat grid: linked children are fitted to it. */
+  private grid: SongGrid = NO_GRID;
+  private devices = new Map<string, WledDevice>();
+  /** Segment keys showing a region sent ahead of its start (held on its first frame). */
+  private readonly waiting = new Set<string>();
+  /** Region id currently applied per segment key (null = segment switched off by us). */
+  private applied = new Map<string, string | null>();
+  /** Last automated values sent per segment key (JSON), and when. */
+  private automationSent = new Map<string, { values: string; at: number }>();
+  /** Wall time of the last UDP state packet per device host. */
+  private streamSentAt = new Map<string, number>();
+  /** Segment keys currently showing a live preview instead of the timeline. */
+  private previewed = new Set<string>();
+  /** Off = nothing is sent to the devices (no playback effects, no previews). */
+  private enabled = true;
+  /**
+   * The range the renderer loops playback over (focus loop), or null. The renderer
+   * seeks back when the audio reaches its end; the devices, sent their state ahead
+   * of the music, are sent the loop's start before that instead of what follows it.
+   */
+  private playLoop: { startMs: number; endMs: number } | null = null;
+  /** Device whose live LED view is streamed to the renderer, if any. */
+  private liveDeviceIds = new Set<string>();
+  private readonly liveListeners = new Set<LiveFrameListener>();
+  /** Told when devices change without the renderer asking (discovery followed a new IP). */
+  private readonly deviceListeners = new Set<() => void>();
+  /** Told when a device's effect list changes (new firmware), with the device's id. */
+  private readonly catalogListeners = new Set<(deviceId: string) => void>();
+  /** Per device, the effect list its regions were last synced to (syncEffectNames). */
+  private readonly syncedNames = new Map<string, string>();
+
+  constructor(
+    private readonly transport: TransportService,
+    private readonly timeline: TimelineRepository,
+    private readonly wled: WledClient,
+    private readonly discovery: WledDiscovery,
+    private readonly overlays: LayerSegments,
+    /** The songs' audio signals (audio effects, brightness follow); none in tests that leave it out. */
+    private readonly songAudio?: SongAudioService
+  ) {
+    this.refreshDevices();
+    this.discovery.onFound((found) => this.followDevice(found));
+    this.wled.onLive((host, leds) => {
+      for (const id of this.liveDeviceIds) {
+        const device = this.devices.get(id);
+        if (device?.host !== host) continue;
+        for (const listener of this.liveListeners) listener({ deviceId: device.id, ...leds });
+      }
+    });
+    this.wled.onCatalogChanged((host, catalog) => {
+      for (const device of this.devices.values()) {
+        if (device.host !== host) continue;
+        this.syncEffectNames(device.id, catalog.effects);
+        for (const listener of this.catalogListeners) listener(device.id);
+      }
+    });
+  }
+
+  onCatalogChanged(listener: (deviceId: string) => void): () => void {
+    this.catalogListeners.add(listener);
+    return () => this.catalogListeners.delete(listener);
+  }
+
+  /** Load a song's beat grid + regions; segments are applied once playback starts. */
+  loadSong(songId: string, grid: BeatGrid): void {
+    // the old song's segments go off and the loop stops with the transport, so the
+    // new regions are never applied by a loop that thinks the clock is stopped
+    const playing = this.transport.isPlaying();
+    const atMs = this.transport.currentTimeMs();
+    this.stop();
+    this.playLoop = null;
+    this.songId = songId;
+    this.grid = songGrid(grid);
+    this.transport.loadGrid(grid);
+    this.refreshRegions();
+    // play arrived before the song finished loading: the new song plays on from there
+    if (playing) this.play(atMs);
+  }
+
+  /** Re-read regions from the store (call after edits). */
+  refreshRegions(): void {
+    // by start (stable: the store's order among equal starts), so ownersAt() can stop early
+    this.regions = this.songId
+      ? this.resolved(this.songId).sort((a, b) => a.startMs - b.startMs)
+      : [];
+  }
+
+  /**
+   * A song's regions with linked children resolved to their parent's look (fitted
+   * to the beat grid when it is the loaded song; the renderer fits the others).
+   */
+  private resolved(songId: string): Region[] {
+    const grid = songId === this.songId ? this.grid : NO_GRID;
+    const { regions, orphans } = resolveRegions(this.timeline.listRegions(songId), grid);
+    if (orphans.length) this.logger.warn(`${orphans.length} linked regions lost their parent`);
+    return regions;
+  }
+
+  // --- timeline CRUD (store + live refresh) ---
+
+  /** A song's settings (its own palette, its review). */
+  getSongSettings(songId: string): SongSettings {
+    return this.timeline.getSongSettings(songId) ?? { songId };
+  }
+
+  listSongSettings(): SongSettings[] {
+    return this.timeline.listSongSettings();
+  }
+
+  /** Changes some of a song's settings, keeping the others. */
+  updateSongSettings(change: SongSettings): SongSettings {
+    return this.timeline.saveSongSettings({ ...this.getSongSettings(change.songId), ...change });
+  }
+
+  getEffectTaste(): EffectTaste {
+    return (
+      (this.timeline.getAppData("effectTaste") as EffectTaste | null) ?? {
+        favorites: [],
+        bans: []
+      }
+    );
+  }
+
+  saveEffectTaste(taste: EffectTaste): EffectTaste {
+    this.timeline.saveAppData("effectTaste", taste);
+    return taste;
+  }
+
+  /** The effect bank: the looks the user saved (look-library.ts); a damaged list counts as empty. */
+  getLooks(): SavedLook[] {
+    const parsed = SavedLooksSchema.safeParse(this.timeline.getAppData("looks") ?? []);
+    if (!parsed.success) this.logger.warn(`Saved looks unreadable: ${parsed.error.message}`);
+    return parsed.success ? parsed.data : [];
+  }
+
+  saveLooks(looks: SavedLook[]): SavedLook[] {
+    this.timeline.saveAppData("looks", looks);
+    return looks;
+  }
+
+  /** What the app learned from the user's edits (see EditStats). */
+  getEditStats(): EditStats {
+    return (
+      (this.timeline.getAppData("editStats") as EditStats | null) ?? {
+        kept: {},
+        replaced: {},
+        chosen: {}
+      }
+    );
+  }
+
+  /**
+   * Counts edits: `replaced` / `chosen` when the user swaps a region's effect,
+   * `kept` for the effects of a show the user approves.
+   */
+  recordEdits(
+    edits: { kind: SectionKindName; as: "kept" | "replaced" | "chosen"; effect: string }[]
+  ): EditStats {
+    const stats = this.getEditStats();
+    for (const e of edits) {
+      const counts = (stats[e.as][e.kind] ??= {});
+      counts[e.effect] = (counts[e.effect] ?? 0) + 1;
+    }
+    this.timeline.saveAppData("editStats", stats);
+    return stats;
+  }
+
+  /** Forgets what the edits taught: the counts and the example shows. */
+  resetEditStats(): EditStats {
+    this.timeline.saveAppData("editStats", null);
+    this.timeline.saveAppData("showExamples", null);
+    return this.getEditStats();
+  }
+
+  /** Songs whose regions the AI refine pass learns from (newest last). */
+  getShowExamples(): ShowExample[] {
+    return (this.timeline.getAppData("showExamples") as ShowExample[] | null) ?? [];
+  }
+
+  /**
+   * Keeps a song's regions as an example (replacing its earlier one); a song
+   * without regions set by hand is dropped. Only the newest MAX_SHOW_EXAMPLES stay.
+   */
+  saveShowExample(example: ShowExample): void {
+    const rest = this.getShowExamples().filter((e) => e.songId !== example.songId);
+    const next = example.regions.length ? [...rest, example] : rest;
+    this.timeline.saveAppData("showExamples", next.slice(-MAX_SHOW_EXAMPLES));
+  }
+
+  listRegions(songId: string): Region[] {
+    return this.resolved(songId);
+  }
+
+  countRegionsBySong(): Record<string, number> {
+    return this.timeline.countRegionsBySong();
+  }
+
+  /** Replaces all of a song's regions (a generated show, saved by the batch). */
+  replaceSongRegions(songId: string, regions: RegionInput[]): number {
+    // all or nothing: an invalid region must not leave the song with half a show
+    this.timeline.replaceRegions(
+      songId,
+      regions.map((region) =>
+        isChild(region) ? { ...region, songId } : this.namedEffect({ ...region, songId })
+      )
+    );
+    if (songId === this.songId) this.refreshRegions();
+    return regions.length;
+  }
+
+  upsertRegion(input: RegionInput): Region {
+    const stored = this.timeline.upsertRegion(isChild(input) ? input : this.namedEffect(input));
+    const region = this.resolved(stored.songId).find((r) => r.id === stored.id);
+    if (stored.songId === this.songId) {
+      this.refreshRegions();
+      // Edits to the region currently on air must reach the strip, and to a parent its children.
+      const changed = new Set([
+        stored.id,
+        ...this.regions.filter((r) => r.parentId === stored.id).map((r) => r.id)
+      ]);
+      for (const [key, regionId] of this.applied) {
+        if (regionId !== null && changed.has(regionId)) this.applied.set(key, STALE);
+      }
+      // While paused the editor previews effects directly; re-evaluating here
+      // would switch the previewed segment straight back off.
+      if (this.transport.isPlaying()) this.tick();
+    }
+    return region ?? (stored as Region);
+  }
+
+  /** Deletes a region; a parent's children stay, its earliest child takes over as the parent. */
+  deleteRegion(id: string): void {
+    const gone = this.timeline.getRegion(id);
+    this.timeline.deleteRegion(id);
+    if (gone && !isChild(gone)) {
+      const rest = resolveRegions(
+        this.timeline.listRegions(gone.songId).concat(gone),
+        gone.songId === this.songId ? this.grid : NO_GRID
+      ).regions.filter((r) => r.id !== id);
+      for (const r of promoteChildren(rest, id)) this.timeline.upsertRegion(r);
+    }
+    this.refreshRegions();
+    for (const [key, regionId] of this.applied) {
+      if (regionId === id) this.applied.set(key, STALE);
+    }
+    if (this.transport.isPlaying()) this.tick();
+  }
+
+  // --- WLED devices ---
+
+  listDevices(): WledDevice[] {
+    return [...this.devices.values()];
+  }
+
+  upsertDevice(input: WledDeviceInput): WledDevice {
+    const previous = input.id ? this.devices.get(input.id) : undefined;
+    // the MAC is learnt by discovery; an edit from a copy without it must not erase it
+    const stored = this.timeline.upsertDevice({
+      ...input,
+      mac: input.mac ?? previous?.mac ?? null
+    });
+    const moved = !!previous && previous.host !== stored.host;
+    if (moved) this.wled.forget(previous.host);
+    this.refreshDevices();
+    // The only strip (again): regions of strips that are gone (a controller removed and
+    // added back gets a new id) or made before there was one play on it.
+    if (!previous && this.devices.size === 1)
+      this.moveRegions((region) => !this.devices.has(region.deviceId), stored.id);
+    // the live view was requested on the old host's connection
+    if (moved && this.liveDeviceIds.has(stored.id)) this.wled.setLive(stored.host, true);
+    return stored;
+  }
+
+  /** Listen for device changes made by the backend itself. */
+  onDevicesChanged(listener: () => void): () => void {
+    this.deviceListeners.add(listener);
+    return () => this.deviceListeners.delete(listener);
+  }
+
+  deleteDevice(id: string): void {
+    const device = this.devices.get(id);
+    this.timeline.deleteDevice(id);
+    if (device) this.wled.forget(device.host);
+    this.liveDeviceIds.delete(id);
+    this.syncedNames.delete(id);
+    this.refreshDevices();
+    // Regions for all strips only named the deleted one for its effect list: they go
+    // on with another strip. Regions for that strip alone stay as they are (silent,
+    // still in the editor to be given another strip), until it is the only strip again.
+    const heir = this.devices.values().next().value;
+    if (heir) this.moveRegions((region) => region.deviceId === id && !!region.allStrips, heir.id);
+  }
+
+  /**
+   * Gives the stored regions `which` picks to device `deviceId` (every song), and
+   * tells the renderer to take its regions again. Returns how many moved.
+   */
+  private moveRegions(
+    which: (region: { deviceId: string; allStrips?: boolean }) => boolean,
+    deviceId: string
+  ): number {
+    let moved = 0;
+    this.timeline.inTransaction(() => {
+      for (const songId of Object.keys(this.timeline.countRegionsBySong())) {
+        for (const region of this.timeline.listRegions(songId)) {
+          if (!which(region)) continue;
+          this.timeline.upsertRegion({ ...region, deviceId });
+          moved++;
+        }
+      }
+    });
+    if (!moved) return 0;
+    // the moved regions' effect numbers are from another strip's list: check them again
+    this.syncedNames.delete(deviceId);
+    this.logger.log(`${moved} regions moved to strip ${this.devices.get(deviceId)?.name}`);
+    this.refreshRegions();
+    for (const listener of this.catalogListeners) listener(deviceId);
+    return moved;
+  }
+
+  /** WLED devices on the network, with the id of the saved device each one is (if any). */
+  async discoverDevices(): Promise<(DiscoveredWled & { deviceId: string | null })[]> {
+    const found = await this.discovery.discover();
+    const saved = [...this.devices.values()];
+    return found.map((d) => ({
+      ...d,
+      deviceId: saved.find((s) => s.mac === d.mac || (!s.mac && s.host === d.host))?.id ?? null
+    }));
+  }
+
+  /**
+   * Keep saved devices reachable: a device found under a new IP gets its host
+   * updated; one saved by IP only learns its MAC.
+   */
+  private followDevice(found: DiscoveredWled): void {
+    const device = [...this.devices.values()].find(
+      (d) => d.mac === found.mac || (!d.mac && d.host === found.host)
+    );
+    if (!device || (device.mac === found.mac && device.host === found.host)) return;
+    if (device.host !== found.host)
+      this.logger.log(`WLED "${device.name}" moved ${device.host} -> ${found.host}`);
+    this.upsertDevice({ ...device, host: found.host, mac: found.mac });
+    for (const listener of this.deviceListeners) listener();
+  }
+
+  async getCatalog(deviceId: string, refresh?: boolean): Promise<WledCatalog> {
+    const catalog = await this.wled.getCatalog(this.requireDevice(deviceId), refresh);
+    this.syncEffectNames(deviceId, catalog.effects);
+    return catalog;
+  }
+
+  /**
+   * A region with the name of its effect from its device's effect list (when
+   * known), its settings made consistent with the effect's catalog entry
+   * (normalizeEffect()).
+   */
+  private namedEffect<T extends { deviceId: string; effect: WledEffect }>(region: T): T {
+    const device = this.devices.get(region.deviceId);
+    const names = device && this.wled.cachedCatalog(device.host)?.effects;
+    // saved without its name (effect list not loaded): the next sync names it
+    if (!names) this.syncedNames.delete(region.deviceId);
+    // an edit picks the effect by number: its name is the one on the device now
+    const named = names
+      ? withEffectName({ ...region.effect, fxName: undefined }, names)
+      : region.effect;
+    const effect = normalizeEffect(named.fxName === region.effect.fxName ? region.effect : named);
+    return effect === region.effect ? region : { ...region, effect };
+  }
+
+  /**
+   * Regions of a device that know their effect's name follow it to its number in
+   * the device's effect list `names` (a firmware with another layout); regions
+   * without one learn it. Saved right away.
+   */
+  private syncEffectNames(deviceId: string, names: readonly string[]): void {
+    // The same list as last time: the regions follow it already (new and edited ones
+    // are named when saved, see namedEffect()). Spares reading every song's regions.
+    const list = names.join("\n");
+    if (this.syncedNames.get(deviceId) === list) return;
+    let moved = 0;
+    let lost = 0;
+    // one commit for all of them, not one per region
+    this.timeline.inTransaction(() => {
+      for (const songId of Object.keys(this.timeline.countRegionsBySong())) {
+        for (const region of this.timeline.listRegions(songId)) {
+          if (region.deviceId !== deviceId || isChild(region)) continue;
+          const effect = withEffectName(region.effect, names);
+          // neither its name nor its number is on the device: the region shows no effect
+          const slot = names[effect.fx];
+          if (!slot || slot === "RSVD" || (effect.fxName && slot !== effect.fxName)) lost++;
+          if (effect === region.effect) continue;
+          this.timeline.upsertRegion({ ...region, effect });
+          if (effect.fx !== region.effect.fx) moved++;
+        }
+      }
+    });
+    this.syncedNames.set(deviceId, list);
+    if (moved) this.logger.log(`${moved} regions moved to their effect's new number`);
+    if (lost) this.logger.warn(`${lost} regions have an effect the strip no longer has`);
+    this.refreshRegions();
+  }
+
+  /**
+   * Send an effect immediately (live preview while editing): on segment `segId`
+   * of `deviceId`, or of every device with `allStrips`; a region on a higher
+   * `layer` on the overlay segment over it, as in playback. Only one region is
+   * previewed at a time, so other previewed segments switch off.
+   */
+  preview(
+    deviceId: string,
+    segId: number,
+    effect: WledEffect,
+    anchor?: PreviewAnchor,
+    automation?: Automation,
+    allStrips = false,
+    layer = 0
+  ): void {
+    if (!this.enabled) return;
+    const devices = allStrips ? [...this.devices.values()] : [this.requireDevice(deviceId)];
+    // the segment per device (an overlay that is still being set up: not this time)
+    const targets = devices.flatMap((device) => {
+      const seg = this.segmentOf({ segId, layer }, device);
+      return seg === undefined ? [] : [{ device, seg }];
+    });
+    const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
+    this.switchOff([...this.previewed].filter((k) => !keys.has(k)));
+    // Previews only happen while paused, so they show a still frame: the frame
+    // the effect (with its curves) has at `atMs` in the song (exact for clock effects).
+    const shown = anchor
+      ? effectAt(effect, automation, anchor.atMs - anchor.regionStartMs)
+      : effect;
+    const clock = anchor
+      ? this.regionClock(
+          { effect, automation, startMs: anchor.regionStartMs, notes: anchor.notes },
+          anchor.atMs,
+          true
+        )
+      : this.clockFor(effect);
+    for (const { device, seg } of targets) {
+      // the strip's variation, as the state stream plays it (see withVariation)
+      const { mirror = false, offset = 0, swapColors = false } = device.variation ?? {};
+      const [c0, c1, c2] = shown.col;
+      this.wled.applySegment(device, seg, swapColors ? { ...shown, col: [c2, c1, c0] } : shown, {
+        clock:
+          clock && offset && clock.startMs !== undefined
+            ? { ...clock, startMs: clock.startMs - offset * clock.periodMs }
+            : clock,
+        timebaseMs: clock && anchor ? anchor.atMs + this.leadMs(device) : undefined,
+        hold: true,
+        reverse: mirror,
+        blendMode: layerBlendMode({ layer, effect })
+      });
+      // The strip no longer shows whatever the scheduler last applied there.
+      this.applied.delete(segKey(device.id, seg));
+    }
+    this.previewed = keys;
+  }
+
+  /** Whether the show is on (top-bar switch not on "Off"). */
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  /**
+   * Turn the whole show on/off. Off switches off every segment the app lit and
+   * stops sending effects (playback and previews) until it is turned on again.
+   */
+  setEnabled(enabled: boolean): void {
+    if (enabled === this.enabled) return;
+    this.enabled = enabled;
+    if (!enabled) {
+      this.switchOff(new Set([...this.applied.keys(), ...this.previewed]));
+      this.applied.clear();
+      this.previewed.clear();
+      this.waiting.clear();
+    } else if (this.transport.isPlaying()) {
+      this.resync();
+    }
+  }
+
+  /** Turn the physical LED output of all devices on/off (rendering and live view continue). */
+  setOutputEnabled(enabled: boolean): void {
+    this.wled.setMuted(
+      [...this.devices.values()].map((d) => d.host),
+      !enabled
+    );
+  }
+
+  isOutputEnabled(): boolean {
+    return !this.wled.isMuted();
+  }
+
+  /** End live preview: previewed segments switch off (playback re-applies the timeline). */
+  endPreview(): void {
+    this.switchOff(this.previewed);
+    this.previewed.clear();
+  }
+
+  // --- live LED view ---
+
+  /** Stream these devices' live LED colors to listeners (empty = stop all). */
+  setLiveDevices(deviceIds: string[]): void {
+    const next = new Set(deviceIds);
+    for (const id of this.liveDeviceIds) {
+      const device = this.devices.get(id);
+      if (device && !next.has(id)) this.wled.setLive(device.host, false);
+    }
+    for (const id of next) {
+      const device = this.devices.get(id);
+      if (device && !this.liveDeviceIds.has(id)) this.wled.setLive(device.host, true);
+    }
+    this.liveDeviceIds = next;
+  }
+
+  onLiveFrame(listener: LiveFrameListener): () => void {
+    this.liveListeners.add(listener);
+    return () => this.liveListeners.delete(listener);
+  }
+
+  // --- transport control (delegated; renderer audio is the source of truth) ---
+
+  play(fromMs?: number): void {
+    this.transport.play(fromMs);
+    // The scheduler takes over every segment, previewed ones included.
+    this.previewed.clear();
+    this.resync();
+    this.startLoop();
+  }
+
+  /** The strip follows playback: pausing switches off what the timeline turned on. */
+  pause(): void {
+    this.transport.pause();
+    this.stopLoop();
+    this.switchOff(this.applied.keys());
+    this.applied.clear();
+    this.waiting.clear();
+  }
+
+  /** Seeking while paused (e.g. clicking a region to edit it) sends nothing. */
+  seek(timeMs: number): void {
+    this.transport.seek(timeMs);
+    if (this.transport.isPlaying()) this.resync();
+  }
+
+  stop(): void {
+    this.transport.stop();
+    this.stopLoop();
+    this.switchOff(new Set([...this.applied.keys(), ...this.previewed]));
+    this.applied.clear();
+    this.previewed.clear();
+    this.waiting.clear();
+  }
+
+  /** Re-anchor the main clock to the renderer's reported playback time. */
+  sync(timeMs: number): void {
+    // Timing diagnostics: how far the main-process clock drifted from the audio.
+    const driftMs = this.transport.currentTimeMs() - timeMs;
+    if (Math.abs(driftMs) > 30)
+      this.logger.debug(`sync drift ${driftMs.toFixed(0)} ms at ${timeMs.toFixed(0)}`);
+    this.transport.sync(timeMs);
+  }
+
+  getState(): TransportState {
+    return this.transport.getState();
+  }
+
+  /** Loop playback over a range of the song (the renderer seeks back at its end); null ends it. */
+  setLoop(range: { startMs: number; endMs: number } | null): void {
+    this.playLoop = range && range.endMs > range.startMs ? range : null;
+  }
+
+  /**
+   * Song time `t` as playback will reach it: past the loop's end (while the music
+   * is in or after the loop) it is back at the loop's start.
+   */
+  private looped(t: number, nowMs = this.transport.currentTimeMs()): number {
+    const loop = this.playLoop;
+    if (!loop || t < loop.endMs || nowMs < loop.startMs) return t;
+    return loop.startMs + ((t - loop.endMs) % (loop.endMs - loop.startMs));
+  }
+
+  /** The song time a device is sent now: its lead time ahead of the music, through the loop. */
+  private sentAt(device: WledDevice): number {
+    return this.looped(this.transport.currentTimeMs() + this.leadMs(device));
+  }
+
+  // --- scheduler ---
+
+  private refreshDevices(): void {
+    this.devices = new Map(this.timeline.listDevices().map((d) => [d.id, d]));
+    for (const device of this.devices.values()) this.wled.connect(device);
+  }
+
+  /** Cycle clock for clock-driven effects: `period` beats at the song's BPM. */
+  private clockFor(effect: WledEffect): CycleClock | undefined {
+    if (!effect.clock || !effect.period) return undefined;
+    return { periodMs: (60000 / this.transport.getBpm()) * effect.period };
+  }
+
+  /**
+   * Cycle clock of a region's clock effect at song time `nowMs`. With an automated
+   * period the phase is the integral over the region so far, so the anchor is
+   * placed where the current period would reach that phase now.
+   */
+  private regionClock(
+    region: Pick<Region, "effect" | "automation" | "startMs" | "notes">,
+    nowMs: number,
+    hold = false
+  ): CycleClock | undefined {
+    const tRel = Math.max(0, nowMs - region.startMs);
+    const current = effectAt(region.effect, region.automation, tRel);
+    if (!current.clock || !current.period) return undefined;
+    const clock = regionClockAt(region, 60000 / this.transport.getBpm(), tRel);
+    return {
+      periodMs: clock.periodMs,
+      startMs: nowMs - clock.position * clock.periodMs,
+      holdAtMs: hold || clock.hold ? nowMs : undefined,
+      mirrored: clock.mirrored
+    };
+  }
+
+  /**
+   * How far ahead (ms) of the music a device is sent its state, so the LEDs light
+   * on the beat: the measured delay to the LEDs (wled.client measuredDelayMs; 0
+   * for devices without the probe) plus the device's own offset (latencyMs), which
+   * covers what can't be measured, e.g. sound travelling from distant speakers.
+   */
+  private leadMs(device: WledDevice): number {
+    return (this.wled.measuredDelayMs(device.host) ?? 0) + device.latencyMs;
+  }
+
+  /** How each device's link is doing, for the header badge. */
+  deviceHealth(): DeviceHealth[] {
+    return [...this.devices.values()].map((device) => {
+      // festival_fx effects the app has no definition for: the strip runs other firmware
+      const unknown = (this.wled.cachedCatalog(device.host)?.effects ?? []).filter(
+        (name) => name.startsWith("Fest ") && !effectDef(name)
+      );
+      return {
+        id: device.id,
+        name: device.name,
+        host: device.host,
+        ...this.wled.status(device.host),
+        liveView: this.liveDeviceIds.has(device.id),
+        unknownEffects: unknown.slice(0, MAX_LISTED_UNKNOWN_EFFECTS),
+        unknownEffectCount: unknown.length
+      };
+    });
+  }
+
+  /** Measured delay (ms) from sending to the LEDs, per device (null = not measured). */
+  measuredDelays(): Record<string, number | null> {
+    return Object.fromEntries(
+      [...this.devices.values()].map((d) => [d.id, this.wled.measuredDelayMs(d.host)])
+    );
+  }
+
+  private requireDevice(id: string): WledDevice {
+    const device = this.devices.get(id);
+    if (!device) throw new Error(`Unknown WLED device ${id}`);
+    return device;
+  }
+
+  private switchOff(keys: Iterable<string>): void {
+    for (const key of keys) {
+      const [deviceId, segId] = this.splitKey(key);
+      const device = this.devices.get(deviceId);
+      if (device) this.wled.segmentOff(device, segId);
+    }
+  }
+
+  private splitKey(key: string): [string, number] {
+    const i = key.lastIndexOf(":");
+    return [key.slice(0, i), Number(key.slice(i + 1))];
+  }
+
+  /**
+   * After a jump in time, mark every segment the song uses as stale so the
+   * next tick re-applies the right effect or switches it off.
+   */
+  private resync(): void {
+    this.applied = new Map();
+    this.waiting.clear();
+    for (const region of this.regions) {
+      for (const device of this.devicesOf(region)) {
+        const segId = this.segmentOf(region, device);
+        if (segId !== undefined) this.applied.set(segKey(device.id, segId), STALE);
+      }
+    }
+    this.tick();
+  }
+
+  private startLoop(): void {
+    if (this.loopId) return;
+    this.loopId = setInterval(() => this.tick(), SCHEDULER_INTERVAL_MS);
+  }
+
+  private stopLoop(): void {
+    if (this.loopId) clearInterval(this.loopId);
+    this.loopId = null;
+  }
+
+  /** Known devices a region plays on. */
+  private devicesOf(region: Region): WledDevice[] {
+    return [...this.devices.values()].filter((d) => playsOn(region, d.id));
+  }
+
+  /**
+   * The WLED segment a region plays on: its own segment, or for a higher layer
+   * the overlay segment over it (set up on first use; undefined until then).
+   */
+  private segmentOf(
+    region: Pick<Region, "segId" | "layer">,
+    device: WledDevice
+  ): number | undefined {
+    const layer = region.layer ?? 0;
+    if (!layer) return region.segId;
+    const name = regionLayerSegmentName(layer);
+    this.overlays.ensure(device, name);
+    return this.overlays.get(device.host, name, region.segId);
+  }
+
+  /**
+   * Owner region per WLED segment at time t (+ device latency). On overlap within
+   * a layer, the region that started last wins, since regions are sorted by startMs.
+   * Streaming devices get a region SWITCH_AHEAD_MS before it starts (holding its
+   * first frame until then, see streamedSegment), so its first beat isn't lost to
+   * the scheduler's tick and the device's next frame.
+   */
+  private ownersAt(t: number): Map<string, Region> {
+    const owners = new Map<string, Region>();
+    // per device once: the song time it is sent, and from when a region is sent to it
+    // (both through the loop: near its end, `from` may already be back at its start)
+    const targets = [...this.devices.values()].map((device) => {
+      const lead = t + this.leadMs(device);
+      return {
+        device,
+        at: this.looped(lead, t),
+        from: this.looped(lead + (this.wled.canStream(device.host) ? SWITCH_AHEAD_MS : 0), t)
+      };
+    });
+    const latest = Math.max(-Infinity, ...targets.map((d) => Math.max(d.at, d.from)));
+    /** Whether a region is sent: on air at `at`, or starting by `from` (sent ahead). */
+    const sent = (region: Region, at: number, from: number) =>
+      from >= at
+        ? from >= region.startMs && at < region.endMs
+        : // wrapped by the loop: on air now, or the loop's start sent ahead
+          (at >= region.startMs && at < region.endMs) ||
+          (from >= region.startMs && from < region.endMs);
+    for (const region of this.regions) {
+      // regions are sorted by start: this one and all after it start later for every device
+      if (region.startMs > latest) break;
+      for (const { device, at, from } of targets) {
+        if (!playsOn(region, device.id) || !sent(region, at, from)) continue;
+        const segId = this.segmentOf(region, device);
+        if (segId !== undefined) owners.set(segKey(device.id, segId), region);
+      }
+    }
+    return owners;
+  }
+
+  private tick(): void {
+    if (!this.enabled) return;
+    const owners = this.ownersAt(this.transport.currentTimeMs());
+    /** Streaming hosts whose segments changed owner: sent now, not at the next interval. */
+    const changed = new Set<string>();
+
+    for (const [key, region] of owners) {
+      if (this.applied.get(key) === region.id) {
+        // a region sent ahead starts now: released from its first frame right away
+        if (this.waiting.has(key)) {
+          const device = this.devices.get(this.splitKey(key)[0]);
+          if (device && this.sentAt(device) >= region.startMs) {
+            this.waiting.delete(key);
+            changed.add(device.host);
+          }
+        }
+        continue;
+      }
+      const [deviceId, segId] = this.splitKey(key);
+      const device = this.devices.get(deviceId)!;
+      this.applied.set(key, region.id);
+      this.automationSent.delete(key);
+      if (this.wled.canStream(device.host)) {
+        changed.add(device.host);
+        continue;
+      }
+      // For clock (Fest) effects the device clock is set to the song time it will
+      // be showing, so cycle 0 starts exactly at the (beat-snapped) region start
+      // and joining a region mid-way (seek) shows the phase of that point.
+      // Regular WLED effects keep the device's own clock: many store absolute
+      // times (e.g. Android: SEGENV.step = strip.now + delay) and would stall
+      // when the clock jumps backwards without an effect change.
+      this.logger.debug(
+        `apply fx ${region.effect.fx} seg ${segId} at t=${this.transport.currentTimeMs().toFixed(0)} ` +
+          `(region ${region.startMs.toFixed(0)}–${region.endMs.toFixed(0)}, lead ${this.leadMs(device).toFixed(1)})`
+      );
+      const now = this.sentAt(device);
+      const clock = this.regionClock(region, now);
+      this.wled.applySegment(device, segId, this.effectNow(region, now - region.startMs), {
+        clock,
+        timebaseMs: clock ? now : undefined,
+        blendMode: layerBlendMode(region)
+      });
+    }
+
+    this.sendAutomation(owners);
+
+    // Segments that lost their region: honour the device's idle behaviour. Keys
+    // with a null value were already switched off.
+    for (const [key, regionId] of this.applied) {
+      if (owners.has(key) || regionId === null) continue;
+      const [deviceId, segId] = this.splitKey(key);
+      const device = this.devices.get(deviceId);
+      if (device?.idle === "off") {
+        this.logger.debug(`off seg ${segId} at t=${this.transport.currentTimeMs().toFixed(0)}`);
+        if (this.wled.canStream(device.host)) changed.add(device.host);
+        else this.wled.segmentOff(device, segId);
+        this.applied.set(key, null);
+      } else {
+        // idle "keep": the segment leaves the state stream, so the device's stream
+        // failsafe (no packets for 2 s) doesn't replace the kept effect
+        if (device && this.wled.canStream(device.host)) this.wled.releaseSegment(device, segId);
+        this.applied.delete(key);
+      }
+    }
+
+    this.streamState(owners, changed);
+  }
+
+  /**
+   * UDP state stream: every streaming device gets all segments the timeline
+   * controls (regions on air, and switched-off ones as off) every
+   * WLED_STREAM_INTERVAL_MS, or right away when `changed` lists it.
+   */
+  private streamState(owners: Map<string, Region>, changed: Set<string>): void {
+    if (!this.transport.isPlaying()) return;
+    const wall = Date.now();
+    const packets = new Map<string, AudioSegment[]>();
+    const song = this.songId && this.songAudio ? this.songAudio.signals(this.songId) : null;
+    for (const [key, regionId] of this.applied) {
+      const [deviceId, segId] = this.splitKey(key);
+      const device = this.devices.get(deviceId);
+      if (!device || !this.wled.canStream(device.host)) continue;
+      const due =
+        changed.has(device.host) ||
+        wall - (this.streamSentAt.get(device.host) ?? 0) >= WLED_STREAM_INTERVAL_MS;
+      if (!due) continue;
+      const region = owners.get(key);
+      const segment = region
+        ? this.streamedSegment(region, device, segId)
+        : regionId === null
+          ? { segId }
+          : null;
+      if (!segment) continue;
+      const list = packets.get(device.host) ?? [];
+      list.push({
+        segment: withVariation(segment, device.variation ?? undefined),
+        song,
+        atMs: this.sentAt(device)
+      });
+      packets.set(device.host, list);
+    }
+    for (const [host, entries] of packets) {
+      const { segments, audio } = withAudio(entries);
+      this.wled.streamSegments(host, segments, audio);
+      this.streamSentAt.set(host, wall);
+    }
+  }
+
+  /** A region's state on WLED segment `segId` as the device should show it when the packet arrives. */
+  private streamedSegment(region: Region, device: WledDevice, segId: number): StreamSegment {
+    const early = this.sentAt(device) < region.startMs;
+    const key = segKey(device.id, segId);
+    if (early) this.waiting.add(key);
+    else this.waiting.delete(key);
+    const tRel = Math.max(0, this.sentAt(device) - region.startMs);
+    const effect = this.effectNow(region, tRel);
+    const multiply = layerBlendMode(region) === MULTIPLY_BLEND_MODE || undefined;
+    if (!effect.clock || !effect.period) return { segId, effect, multiply };
+    const { position, periodMs, hold, mirrored } = regionClockAt(
+      region,
+      60000 / this.transport.getBpm(),
+      tRel
+    );
+    return {
+      segId,
+      effect,
+      clock: { periodMs, position },
+      // sent ahead: the first frame, held until the region starts
+      hold: hold || early || undefined,
+      reverse: mirrored || undefined,
+      multiply
+    };
+  }
+
+  /** A region's effect at `tRel` ms into it: curves and fades. */
+  private effectNow(region: Region, tRel: number): WledEffect {
+    return regionEffectAt(region, tRel, 60000 / this.transport.getBpm());
+  }
+
+  /**
+   * Stream curve values of the regions on air: only what changed since the last
+   * send, at most every AUTOMATION_INTERVAL_MS per segment.
+   */
+  private sendAutomation(owners: Map<string, Region>): void {
+    if (!this.transport.isPlaying()) return;
+    const wall = Date.now();
+    for (const [key, region] of owners) {
+      const follow = region.effect.audio?.bri;
+      const fades = !!(region.effect.fadeIn || region.effect.fadeOut);
+      if ((!region.automation && !follow && !fades) || this.applied.get(key) !== region.id)
+        continue;
+      const last = this.automationSent.get(key);
+      if (last && wall - last.at < AUTOMATION_INTERVAL_MS) continue;
+      const [deviceId, segId] = this.splitKey(key);
+      const device = this.devices.get(deviceId);
+      if (!device || this.wled.canStream(device.host)) continue;
+      const now = this.sentAt(device);
+      const e = this.effectNow(region, now - region.startMs);
+      // brightness follow over JSON: only as often as the curves (the stream does it per frame)
+      const song = follow && this.songId && this.songAudio?.signals(this.songId);
+      const bri = song
+        ? (e.bri ?? 255) *
+          audioBriFactor(
+            releasedLevelAt(song[follow.signal], now, region.effect.audio?.releaseMs),
+            follow
+          )
+        : e.bri;
+      const fields = { sx: e.sx, ix: e.ix, c1: e.c1, c2: e.c2, c3: e.c3, bri, col: e.col };
+      // a running clock follows its period and direction curves (phase-continuously);
+      // the direction's sign mirrors the segment
+      const clock =
+        e.clock && e.period && (region.automation?.period || region.automation?.dir)
+          ? regionClockAt(region, 60000 / this.transport.getBpm(), now - region.startMs)
+          : undefined;
+      const periodMs = clock?.periodMs;
+      const sent = clock ? { ...fields, rev: !!clock.mirrored } : fields;
+      const values = JSON.stringify([sent, periodMs?.toFixed(2)]);
+      if (last?.values === values) continue;
+      this.wled.updateSegment(device, segId, sent, periodMs);
+      this.automationSent.set(key, { values, at: wall });
+    }
+  }
+
+  /**
+   * Quitting: what the show lit goes off instead of looping on the strip, and the
+   * devices confirmed it before the app ends (the device's stream failsafe catches
+   * what this misses, e.g. a crash). Runs before the services shut down.
+   */
+  async shutdown(): Promise<void> {
+    this.stopLoop();
+    const perHost = new Map<string, number[]>();
+    for (const key of new Set([...this.applied.keys(), ...this.previewed])) {
+      const [deviceId, segId] = this.splitKey(key);
+      const device = this.devices.get(deviceId);
+      if (device) perHost.set(device.host, [...(perHost.get(device.host) ?? []), segId]);
+    }
+    this.applied = new Map();
+    this.previewed.clear();
+    await Promise.all([...perHost].map(([host, ids]) => this.wled.segmentsOffNow(host, ids)));
+  }
+
+  onModuleDestroy(): void {
+    this.stopLoop();
+  }
+}

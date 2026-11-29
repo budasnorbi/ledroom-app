@@ -1,7 +1,28 @@
 import { electronApp, is, optimizer } from "@electron-toolkit/utils";
-import { app, BrowserWindow, ipcMain, net, protocol, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  nativeImage,
+  nativeTheme,
+  net,
+  protocol,
+  shell
+} from "electron";
 import fs from "fs";
 import path, { join } from "path";
+import { pathToFileURL } from "url";
+import icon from "../../resources/icon.png?asset";
+import { aiffToWav } from "./aiff-to-wav";
+import { moveLegacyUserData } from "./user-data-migration";
+
+// The app was called "electron-trpc-react" before it became LEDroom: bring its
+// data (sets, timeline, strips, UI preferences) over to the new folder, before
+// anything opens it.
+moveLegacyUserData(
+  path.join(app.getPath("appData"), "electron-trpc-react"),
+  app.getPath("userData")
+);
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "audio", privileges: { stream: true, corsEnabled: true, supportFetchAPI: true } },
@@ -9,16 +30,48 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 import { bootstrapNest } from "./nest/main";
+import { callProcedure } from "./trpc-bridge";
 
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
 
+/**
+ * The picture under the cursor while tracks are dragged out of the app: a small
+ * accent-blue square (startDrag needs a non-empty image).
+ */
+const dragIcon = (() => {
+  const size = 24;
+  const bgra = Buffer.alloc(size * size * 4);
+  for (let i = 0; i < size * size; i++) bgra.set([0xe5, 0x6f, 0x1f, 0xff], i * 4);
+  return nativeImage.createFromBuffer(bgra, { width: size, height: size });
+})();
+
+/** Content types of the audio files the player is served (anything else as MP3). */
+const AUDIO_TYPES: Record<string, string> = {
+  ".wav": "audio/wav",
+  ".flac": "audio/flac",
+  ".m4a": "audio/mp4",
+  ".mp4": "audio/mp4",
+  ".aac": "audio/aac",
+  ".ogg": "audio/ogg"
+};
+
+/** Least time between two rekordbox deck pushes to the renderer (ms). */
+const DJ_PUSH_INTERVAL_MS = 33;
+
 async function init() {
-  function createWindow() {
+  function createWindow(): BrowserWindow {
     const mainWindow = new BrowserWindow({
-      width: 900,
-      height: 670,
+      width: 1280,
+      height: 800,
+      minWidth: 960,
+      minHeight: 600,
+      title: "LEDroom",
+      // Matches --background in style.css, so there is no white flash before the page paints.
+      backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0d12" : "#f6f7f9",
       show: false,
       autoHideMenuBar: true,
+      // taskbar / title bar icon while running unpackaged (the installed app has it in its .exe)
+      ...(process.platform === "darwin" ? {} : { icon }),
       webPreferences: {
         preload: join(__dirname, "../preload/preload.js")
       }
@@ -40,40 +93,95 @@ async function init() {
     } else {
       mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
     }
+
+    return mainWindow;
   }
+
+  // Quitting: let the backend switch off what the show lit first, so the strip
+  // doesn't keep looping its last effect (Electron runs no shutdown hooks itself),
+  // and close its database connections. Hooked before the backend starts, so a
+  // quit while it starts waits for it too: a query still running at exit (the
+  // rekordbox library read at start) answers into a torn-down Node and aborts the
+  // process ("FATAL ERROR: Error::ThrowAsJavaScriptException napi_throw").
+  let backend: ReturnType<typeof bootstrapNest> | null = null;
+  let quitting = false;
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    quitting = true;
+    if (!backend) return; // not started: nothing to close
+    event.preventDefault();
+    void backend
+      .then((b) => b.close())
+      .catch(() => undefined)
+      .finally(() => app.quit());
+  });
 
   // This method will be called when Electron has finished
   // initialization and is ready to create browser windows.
   // Some APIs can only be used after this event occurs.
   app.whenReady().then(async () => {
-    protocol.handle("audio", (request) => {
-      const filePath = decodeURIComponent(request.url.replace("audio:///", ""));
-      const ext = path.extname(filePath).toLowerCase();
-      const contentType = ext === ".wav" ? "audio/wav" : ext === ".flac" ? "audio/flac" : "audio/mpeg";
-
+    protocol.handle("audio", async (request) => {
       try {
-        const data = fs.readFileSync(filePath);
-        return new Response(data.buffer as ArrayBuffer, {
+        // inside the try: a malformed URL is a missing file, not a failed request
+        const filePath = decodeURIComponent(request.url.replace("audio:///", ""));
+        const ext = path.extname(filePath).toLowerCase();
+        // Async read: a sync read of a whole song blocks the main process (and the UI with it).
+        let data = await fs.promises.readFile(filePath);
+        let contentType = AUDIO_TYPES[ext] ?? "audio/mpeg";
+        // Chromium can't decode AIFF: hand it the same samples as WAV
+        if (ext === ".aif" || ext === ".aiff" || ext === ".aifc") {
+          const wav = aiffToWav(data);
+          if (!wav) return new Response(null, { status: 415 });
+          data = wav;
+          contentType = "audio/wav";
+        }
+        // the bytes of this file only: a Buffer may be a view into a larger pooled ArrayBuffer
+        return new Response(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), {
           status: 200,
-          headers: { "Content-Type": contentType }
+          // the length too: without it Chromium reads a WAV as a live stream (duration
+          // Infinity), so the player can't show its length or seek in it
+          headers: { "Content-Type": contentType, "Content-Length": String(data.byteLength) }
         });
       } catch {
         return new Response(null, { status: 404 });
       }
     });
-    protocol.handle("image", (request) =>
-      net.fetch(request.url.replace("image://", "file://"))
-    );
-    // Set app user model id for windows
-    electronApp.setAppUserModelId("com.electron");
-    const { trpc } = await bootstrapNest();
-
-    ipcMain.handle("trpc", (_, payload: TrpcEvent) => {
-      // eslint-disable-next-line @typescript-eslint/ban-types
-      return (trpc.caller[payload.procedureName as keyof typeof trpc.caller] as Function)?.(
-        JSON.parse(payload.data)
-      );
+    protocol.handle("image", async (request) => {
+      try {
+        const filePath = decodeURIComponent(request.url.replace("image:///", ""));
+        return await net.fetch(pathToFileURL(filePath).toString());
+      } catch {
+        return new Response(null, { status: 404 });
+      }
     });
+    // Set app user model id for windows
+    // (matches appId in electron-builder.yml: taskbar grouping and pinned shortcuts)
+    electronApp.setAppUserModelId("com.ledroom.app");
+    if (quitting) return; // quit before the app was ready: don't start the backend at all
+    // assigned before it runs: a quit can come in while its first step still runs
+    backend = Promise.resolve().then(bootstrapNest);
+    const { trpc, led, decks } = await backend;
+    if (quitting) return; // quitting while it started: no window
+
+    // The renderer's theme preference also drives native UI (dialogs, scrollbars).
+    ipcMain.on("theme:set", (_, source: "system" | "light" | "dark") => {
+      if (source === "system" || source === "light" || source === "dark") {
+        nativeTheme.themeSource = source;
+      }
+    });
+
+    // Set builder: tracks dragged out of the app as real files, so rekordbox (or
+    // Explorer) takes them like a drop from the file manager. Only existing files go.
+    ipcMain.on("sets:startDrag", (event, paths: unknown) => {
+      if (!Array.isArray(paths)) return;
+      const files = paths.filter(
+        (p): p is string => typeof p === "string" && path.isAbsolute(p) && fs.existsSync(p)
+      );
+      if (!files.length) return;
+      event.sender.startDrag({ file: files[0], files, icon: dragIcon });
+    });
+
+    ipcMain.handle("trpc", (_, payload: TrpcEvent) => callProcedure(trpc.caller, payload));
 
     // Default open or close DevTools by F12 in development
     // and ignore CommandOrControl + R in production.
@@ -82,7 +190,43 @@ async function init() {
       optimizer.watchWindowShortcuts(window);
     });
 
-    createWindow();
+    const mainWindow = createWindow();
+
+    // Live LED frames (main -> renderer). The IPC tRPC bridge is request/response
+    // only, so streamed data goes over a dedicated push channel.
+    led.onLiveFrame((frame) => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send("wled:live", frame);
+    });
+    // Devices changed by the backend (a strip found under a new IP): the renderer
+    // refetches, so it doesn't save its stale copy back over the change.
+    led.onDevicesChanged(() => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send("wled:devices");
+    });
+    // A strip's effect list changed (new firmware): the renderer reloads it.
+    led.onCatalogChanged((deviceId) => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send("wled:catalog", deviceId);
+    });
+
+    // rekordbox deck updates for the DJ mode readout, pushed as they happen (at most
+    // every DJ_PUSH_INTERVAL_MS; the renderer moves the time on smoothly between them).
+    let lastDeckPush = 0;
+    let deckPushTimer: NodeJS.Timeout | null = null;
+    const pushDecks = () => {
+      deckPushTimer = null;
+      lastDeckPush = Date.now();
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send("dj:decks", decks.snapshot());
+    };
+    decks.onChange(() => {
+      if (deckPushTimer) return;
+      deckPushTimer = setTimeout(
+        pushDecks,
+        Math.max(0, DJ_PUSH_INTERVAL_MS - (Date.now() - lastDeckPush))
+      );
+    });
+
+    // A reload (Ctrl+R, dev reload) drops the renderer's audio without any cleanup
+    // reaching the backend, so stop the show here or the strip keeps playing.
+    mainWindow.webContents.on("did-start-loading", () => led.stop());
 
     app.on("activate", function () {
       // On macOS it's common to re-create a window in the app when the
@@ -101,8 +245,8 @@ async function init() {
   });
 }
 
-try {
-  init();
-} catch (error) {
+// init() is async: a failure rejects its promise (a try/catch around the call never saw it)
+init().catch((error) => {
+  console.error(error);
   app.quit();
-}
+});

@@ -1,0 +1,446 @@
+import type { AppRouter } from "@backend/trpc-server";
+import type { inferRouterOutputs } from "@trpc/server";
+import {
+  LucideEyeOff,
+  LucideFolderOpen,
+  LucideGlobe,
+  LucideMaximize2,
+  LucidePlay,
+  LucideRefreshCw,
+  LucideRotateCcw,
+  LucideSquare,
+  LucideWifi
+} from "lucide-react";
+import { FC, ReactNode, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { cn } from "../../utils/cn";
+import { trpc } from "../../utils/trpc";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger
+} from "../ui/alert-dialog";
+import { Button } from "../ui/button";
+import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog";
+import { LoadError } from "../ui/loading";
+import { SongRequestSettingsForm } from "./SongRequestSettingsForm";
+
+type Outputs = inferRouterOutputs<AppRouter>;
+type Status = Outputs["songRequestStatus"];
+type Request = Outputs["songRequestList"]["requests"][number];
+
+const SOURCE_LABELS: Record<Request["source"], string> = {
+  youtube: "YouTube",
+  soundcloud: "SoundCloud",
+  spotify: "Spotify",
+  apple: "Apple Music"
+};
+
+const STATUS_STYLE: Record<Request["status"], string> = {
+  queued: "bg-muted text-muted-foreground",
+  downloading: "bg-warning/15 text-warning",
+  done: "bg-success/15 text-success",
+  failed: "bg-destructive/15 text-destructive"
+};
+
+const Card: FC<{
+  title: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}> = ({ title, actions, className, children }) => (
+  <section
+    className={cn(
+      "flex flex-col min-h-0 border rounded-xl bg-card text-card-foreground overflow-hidden",
+      className
+    )}
+  >
+    <header className="flex items-center gap-2 px-3 py-2 border-b min-h-10">
+      <span className="text-xs font-semibold tracking-wide uppercase text-muted-foreground">
+        {title}
+      </span>
+      <div className="flex-1" />
+      {actions}
+    </header>
+    <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
+  </section>
+);
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Party song requests: guests scan a QR code and send YouTube / SoundCloud /
+ * Spotify / Apple Music links; the songs download into a folder rekordbox's
+ * Explorer shows. This page is the DJ side: server, QR code, requests, settings.
+ */
+export const SongRequestsPage: FC = () => {
+  const utils = trpc.useUtils();
+  const status = trpc.songRequestStatus.useQuery(undefined, { refetchInterval: 5000 });
+  const running = !!status.data?.running;
+  const list = trpc.songRequestList.useQuery(undefined, {
+    refetchInterval: running ? 3000 : false
+  });
+
+  const refresh = () => {
+    void utils.songRequestStatus.invalidate();
+    void utils.songRequestList.invalidate();
+    void utils.songRequestQr.invalidate();
+  };
+  const onError = (err: unknown) => toast.error(errorText(err));
+  const start = trpc.songRequestStart.useMutation({
+    onError,
+    // also after a failed start: its error shows in the status
+    onSettled: refresh
+  });
+  const stop = trpc.songRequestStop.useMutation({ onSuccess: refresh, onError });
+  const hide = trpc.songRequestHide.useMutation({ onSuccess: refresh, onError });
+  const retry = trpc.songRequestRetry.useMutation({ onSuccess: refresh, onError });
+  const openFolder = trpc.songRequestOpenFolder.useMutation({ onError });
+  const rotate = trpc.songRequestRotateKey.useMutation({
+    onSuccess: () => {
+      refresh();
+      toast.success("New QR code ready", {
+        description: "Old QR codes and shared links no longer work."
+      });
+    },
+    onError
+  });
+
+  // Requests that arrive while the page is open: a toast and a highlight for 15 seconds.
+  const seen = useRef<Set<number> | null>(null);
+  const [fresh, setFresh] = useState<Set<number>>(() => new Set());
+  useEffect(() => {
+    if (!list.data) return;
+    const prev = seen.current;
+    seen.current = new Set(list.data.requests.map((r) => r.id));
+    if (!prev) return;
+    const added = list.data.requests.filter((r) => !prev.has(r.id));
+    if (!added.length) return;
+    for (const r of added) toast(`New song request #${r.id}`, { description: r.title || r.url });
+    const ids = added.map((r) => r.id);
+    setFresh((s) => new Set([...s, ...ids]));
+    const t = setTimeout(
+      () => setFresh((s) => new Set([...s].filter((id) => !ids.includes(id)))),
+      15_000
+    );
+    return () => clearTimeout(t);
+  }, [list.data]);
+
+  if (status.isError && !status.data) {
+    return (
+      <LoadError
+        title="Song requests unavailable"
+        detail={status.error.message}
+        onRetry={() => void status.refetch()}
+      />
+    );
+  }
+
+  const requests = list.data?.requests ?? [];
+
+  return (
+    <main className="grid flex-1 min-h-0 gap-3 p-3 grid-cols-[minmax(320px,380px)_1fr]">
+      <div className="flex flex-col min-h-0 gap-3 overflow-y-auto">
+        <Card
+          title="Server"
+          actions={
+            running ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => stop.mutate()}
+                disabled={stop.isPending}
+              >
+                <LucideSquare /> Stop
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                onClick={() => start.mutate()}
+                disabled={start.isPending || !status.data}
+              >
+                <LucidePlay /> {start.isPending ? "Starting…" : "Start"}
+              </Button>
+            )
+          }
+        >
+          {status.data && <ServerStatus s={status.data} />}
+        </Card>
+        <Card
+          title="QR code"
+          actions={
+            <>
+              {running && <QrFullscreen />}
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button size="sm" variant="ghost" disabled={rotate.isPending} title="New QR key">
+                    <LucideRefreshCw /> New
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Make a new QR code?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Old QR codes, shared links and guests&apos; saved access stop working. Guests
+                      must scan the new code.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => rotate.mutate()}>
+                      Make new QR code
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </>
+          }
+        >
+          {running ? (
+            <QrPanel />
+          ) : (
+            <p className="p-4 text-sm text-muted-foreground">
+              Start the server to show the QR code.
+            </p>
+          )}
+        </Card>
+        <Card title="Settings">
+          {status.data && <SongRequestSettingsForm status={status.data} onSaved={refresh} />}
+        </Card>
+      </div>
+
+      <Card
+        title={`Requests${requests.length ? ` (${requests.length})` : ""}`}
+        actions={
+          <Button size="sm" variant="ghost" onClick={() => openFolder.mutate()}>
+            <LucideFolderOpen /> Open folder
+          </Button>
+        }
+      >
+        {list.data && (
+          <p className="px-3 pt-2 text-xs truncate text-muted-foreground" title={list.data.outDir}>
+            Folder: {list.data.outDir} · in rekordbox: Explorer → this folder
+          </p>
+        )}
+        {requests.length === 0 ? (
+          <p className="p-10 text-center text-muted-foreground">
+            {list.isPending ? "Loading…" : "No requests yet."}
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y">
+            {requests.map((r) => (
+              <RequestRow
+                key={r.id}
+                r={r}
+                isNew={fresh.has(r.id)}
+                canAct={running}
+                onHide={() => hide.mutate({ id: r.id })}
+                onRetry={() => retry.mutate({ id: r.id })}
+              />
+            ))}
+          </ul>
+        )}
+      </Card>
+    </main>
+  );
+};
+
+function ServerStatus({ s }: { s: Status }) {
+  const update = trpc.songRequestUpdateYtdlp.useMutation({
+    onSuccess: (r) =>
+      r.ok ? toast.success("yt-dlp updated", { description: r.output }) : toast.error(r.output),
+    onError: (err) => toast.error(errorText(err))
+  });
+  return (
+    <div className="flex flex-col gap-2 p-3 text-sm">
+      <div className="flex items-center gap-2">
+        <span
+          className={cn(
+            "size-2.5 rounded-full",
+            s.running ? "bg-success" : "bg-muted-foreground/40"
+          )}
+        />
+        <span className="font-medium">{s.running ? "Running" : "Stopped"}</span>
+      </div>
+      {s.error && <p className="text-destructive">{s.error}</p>}
+      {!s.guestPageBuilt && (
+        <p className="text-destructive">
+          Guest page not built: guests get an error after scanning. Run{" "}
+          <code>pnpm --filter song-request-web build</code>.
+        </p>
+      )}
+      {s.running && (
+        <>
+          {s.tunnel.publicUrl && (
+            <p className="flex items-center gap-1.5 break-all">
+              <LucideGlobe className="size-4 shrink-0 text-success" /> {s.tunnel.publicUrl}
+            </p>
+          )}
+          {s.lanUrl && (
+            <p className="flex items-center gap-1.5 break-all text-muted-foreground">
+              <LucideWifi className="size-4 shrink-0" /> {s.lanUrl}
+            </p>
+          )}
+        </>
+      )}
+      {s.tunnel.message && <p className="text-warning break-words">{s.tunnel.message}</p>}
+      <div className="flex flex-col gap-1 pt-1 text-xs text-muted-foreground">
+        <span className={cn(!s.ytdlp.path && "text-destructive")}>
+          yt-dlp:{" "}
+          {s.ytdlp.path
+            ? `${s.ytdlp.version ?? "?"}`
+            : "not found (python -m pip install --user -U yt-dlp)"}
+          {s.ytdlp.path && (
+            <Button
+              size="xs"
+              variant="link"
+              className="h-auto px-1 text-xs"
+              onClick={() => update.mutate()}
+              disabled={update.isPending}
+            >
+              {update.isPending ? "updating…" : "update"}
+            </Button>
+          )}
+        </span>
+        <span className={cn(!s.ffmpeg && "text-destructive")}>
+          ffmpeg: {s.ffmpeg ? "found" : "not found (yt-dlp needs it)"}
+        </span>
+        <span>Tailscale: {s.tailscale ? "installed" : "not installed (guests need the WiFi)"}</span>
+      </div>
+    </div>
+  );
+}
+
+/** The QR code with the address choices (public, or one WiFi card). */
+function QrPanel({ big = false }: { big?: boolean }) {
+  const [ip, setIp] = useState<string | null>(null);
+  // picks up a new key without a reload
+  const qr = trpc.songRequestQr.useQuery({ ip }, { refetchInterval: 10_000 });
+  if (qr.isPending) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>;
+  if (qr.isError || !qr.data) {
+    return <p className="p-4 text-sm text-destructive">{qr.error?.message ?? "No QR code."}</p>;
+  }
+  const d = qr.data;
+  return (
+    <div className={cn("flex flex-col items-center gap-3 p-3 text-center", big && "gap-[3vh]")}>
+      {big && <h1 className="text-[clamp(24px,4vw,56px)] font-bold">🎵 Scan to request a song</h1>}
+      <div
+        className={cn(
+          "rounded-xl bg-white p-2 [&_svg]:block [&_svg]:h-auto [&_svg]:w-full",
+          big ? "w-[min(65vh,80vw)]" : "w-full max-w-64"
+        )}
+        // SVG made by the server's qrcode library, not user input
+        dangerouslySetInnerHTML={{ __html: d.svg }}
+      />
+      <p className={cn("break-all", big ? "text-[clamp(14px,1.8vw,28px)]" : "text-xs")}>{d.url}</p>
+      <p className="text-xs text-muted-foreground">
+        {d.isPublic
+          ? "Works on mobile data or any WiFi."
+          : "Guests must be on the same WiFi as this laptop."}
+      </p>
+      {d.options.length > 1 && (
+        <div className="flex flex-wrap justify-center gap-1.5">
+          {d.options.map((o) => (
+            <Button
+              key={o.label}
+              size="xs"
+              variant={o.ip === d.selectedIp ? "default" : "outline"}
+              onClick={() => setIp(o.ip)}
+            >
+              {o.ip ? <LucideWifi /> : <LucideGlobe />} {o.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The QR code over the whole window, for a screen or projector. */
+function QrFullscreen() {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="ghost" title="Show the QR code over the whole window">
+          <LucideMaximize2 /> Show
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="flex items-center justify-center w-screen h-screen max-w-none sm:max-w-none rounded-none bg-neutral-950 text-white">
+        <QrPanel big />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RequestRow({
+  r,
+  isNew,
+  canAct,
+  onHide,
+  onRetry
+}: {
+  r: Request;
+  isNew: boolean;
+  canAct: boolean;
+  onHide: () => void;
+  onRetry: () => void;
+}) {
+  const time = new Date(r.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return (
+    <li className={cn("flex items-start gap-3 px-3 py-2.5", isNew && "bg-success/10")}>
+      <span className="w-8 pt-0.5 text-xs tabular-nums text-muted-foreground">#{r.id}</span>
+      <div className="flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+          <span className="break-words">{r.title || r.url}</span>
+          {r.source !== "youtube" && (
+            <span className="px-1.5 py-0.5 text-[11px] font-normal border rounded-md text-muted-foreground">
+              {r.source === "spotify" || r.source === "apple"
+                ? `from ${SOURCE_LABELS[r.source]}`
+                : SOURCE_LABELS[r.source]}
+            </span>
+          )}
+        </div>
+        <div className="mt-0.5 text-xs break-all text-muted-foreground">{r.file ?? r.url}</div>
+        {r.error && <div className="mt-0.5 text-xs text-destructive break-words">{r.error}</div>}
+        {r.skipped && <div className="mt-0.5 text-xs text-muted-foreground">already in folder</div>}
+      </div>
+      <span className="pt-0.5 text-xs tabular-nums text-muted-foreground">{time}</span>
+      <span
+        className={cn(
+          "px-2 py-0.5 text-xs font-medium capitalize rounded-md shrink-0",
+          STATUS_STYLE[r.status]
+        )}
+      >
+        {r.status}
+      </span>
+      <div className="flex gap-1 shrink-0">
+        {r.status === "failed" && (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={onRetry}
+            disabled={!canAct}
+            title="Download again"
+          >
+            <LucideRotateCcw /> Retry
+          </Button>
+        )}
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={onHide}
+          disabled={!canAct}
+          title="Remove from the list"
+        >
+          <LucideEyeOff />
+        </Button>
+      </div>
+    </li>
+  );
+}

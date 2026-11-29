@@ -13,11 +13,13 @@
   "types": "index.d.ts",
   "dependencies": {
     "@journeyapps/sqlcipher": "^5.3.1",
-    "appdata-path": "^1.0.0",
-    "node-addon-api": "^8.0.0",
-    "node-gyp": "^12.4.0"
+    "appdata-path": "^1.0.0"
   },
   "allowScripts": {
     "@journeyapps/sqlcipher@5.3.1": true
+  },
+  "devDependencies": {
+    "node-gyp": "^12.4.0",
+    "node-addon-api": "^8.0.0"
   }
 }

@@ -1,0 +1,187 @@
+import { trpc } from "@render/utils/trpc";
+import { LucideDisc3, LucidePause, LucidePlay } from "lucide-react";
+import { FC, useEffect, useMemo, useRef, useState } from "react";
+import { deckTimeMs, useDjStore } from "../store/dj.store";
+import { useWavesurferStore } from "../store/wavesurfer.store";
+import { cn } from "../utils/cn";
+import { useAutoPrep } from "../utils/use-auto-prep";
+
+/** Deck time as m:ss.t */
+const clock = (ms: number) => {
+  const tenths = Math.max(0, Math.floor(ms / 100));
+  const s = Math.floor(tenths / 10);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.${tenths % 10}`;
+};
+
+/**
+ * DJ mode switch and live readout of the two rekordbox decks. In DJ mode the
+ * strips follow both decks (each deck's song plays its regions, mixed by the
+ * channel faders) instead of the in-app player. Also feeds the DJ store with the
+ * deck updates the backend pushes. Songs without a show get one made (useAutoPrep).
+ */
+export const DjDecks: FC = () => {
+  const utils = trpc.useUtils();
+  // on/off and the first deck state; afterwards the backend pushes deck updates
+  const state = trpc.djState.useQuery();
+  const setEnabled = trpc.djSetEnabled.useMutation({ onSuccess: () => utils.djState.invalidate() });
+  const live = useDjStore((s) => s.decks);
+  const enabled = useDjStore((s) => s.enabled);
+  const counts = trpc.ledRegionCounts.useQuery(undefined, { enabled });
+  useAutoPrep();
+
+  // optional: after a hot reload the preload may still be the one from before this channel
+  useEffect(() => window.electron.onDjDecks?.((s) => useDjStore.getState().setDecks(s)), []);
+  useEffect(() => {
+    if (!state.data) return;
+    const dj = useDjStore.getState();
+    dj.setEnabled(state.data.enabled);
+    // the first readout before any push arrives
+    if (!dj.decks) {
+      dj.setDecks({ ...state.data, decks: state.data.decks.map((d) => d && { ...d, rate: 1 }) });
+    }
+  }, [state.data]);
+
+  // Deck times move on every frame (written straight into the labels, so React
+  // doesn't re-render 60 times a second); the pushes only correct them.
+  const timeLabels = useRef<(HTMLSpanElement | null)[]>([]);
+  useEffect(() => {
+    let frame = 0;
+    const draw = () => {
+      frame = requestAnimationFrame(draw);
+      timeLabels.current.forEach((label, i) => {
+        const t = deckTimeMs(i);
+        if (label && t !== null) label.textContent = clock(t);
+      });
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const songs = trpc.getSongsList.useQuery(undefined, {
+    staleTime: Infinity,
+    refetchOnWindowFocus: false
+  });
+  const titles = useMemo(
+    () => new Map((songs.data ?? []).map((s) => [s.ID, s.Title ?? ""])),
+    [songs.data]
+  );
+
+  const connected = live?.connected ?? false;
+
+  const toggle = () => {
+    const ws = useWavesurferStore.getState().ws;
+    setEnabled.mutate(
+      { enabled: !enabled },
+      {
+        onSuccess: (on) => {
+          useDjStore.getState().setEnabled(on);
+          // back from DJ mode while the app's audio plays: its show resumes
+          if (!on && ws?.isPlaying())
+            utils.client.ledPlay.mutate({ fromMs: ws.getCurrentTime() * 1000 });
+        }
+      }
+    );
+  };
+
+  return (
+    <div className="flex items-center min-w-0 gap-2 text-xs">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-pressed={enabled}
+        title={
+          connected
+            ? "DJ mode: the strips follow both rekordbox decks, mixed by the channel faders"
+            : "rekordbox is not running (or this version is not supported)"
+        }
+        className={cn(
+          "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border cursor-pointer shrink-0",
+          enabled ? "bg-primary text-primary-foreground border-primary" : "hover:bg-muted"
+        )}
+      >
+        <LucideDisc3
+          className={cn("size-3.5", enabled && connected && "animate-spin [animation-duration:3s]")}
+        />
+        DJ mode
+      </button>
+      {enabled && !connected && (
+        <span className="text-muted-foreground">waiting for rekordbox…</span>
+      )}
+      {enabled &&
+        connected &&
+        live?.decks.map((d, i) => (
+          <div
+            key={i}
+            className="flex items-center min-w-0 gap-1.5 px-2 py-0.5 rounded-md bg-muted/60"
+            title={d?.songId ? titles.get(d.songId) : "no track"}
+          >
+            <span className="font-semibold">{i + 1}</span>
+            {d?.playing ? (
+              <LucidePlay className="size-3" />
+            ) : (
+              <LucidePause className="size-3 opacity-60" />
+            )}
+            <span className="truncate max-w-32">
+              {d?.songId ? (titles.get(d.songId) ?? d.songId) : "—"}
+            </span>
+            {d && (
+              <span
+                ref={(el) => {
+                  timeLabels.current[i] = el;
+                }}
+                className="tabular-nums text-muted-foreground"
+              >
+                {clock(d.timeMs)}
+              </span>
+            )}
+            {d && <span className="tabular-nums text-muted-foreground">{d.bpm.toFixed(1)}</span>}
+            {d?.songId && counts.data && !counts.data[d.songId] && (
+              <span
+                className="text-warning"
+                title="No show yet: a generic look plays (calm pulse, drop when the bass comes back) while one is made"
+              >
+                generic
+              </span>
+            )}
+            {/* channel fader */}
+            <span
+              className="relative w-1.5 h-4 overflow-hidden rounded-sm bg-background"
+              title="channel fader"
+            >
+              <span
+                className="absolute inset-x-0 bottom-0 bg-primary"
+                style={{ height: `${(d?.fader ?? 0) * 100}%` }}
+              />
+            </span>
+            <CfxTest deck={i} />
+          </div>
+        ))}
+    </div>
+  );
+};
+
+/**
+ * A stand-in for a deck's CFX knob until rekordbox reports it: left darkens the
+ * deck's lights, right washes them to white; double-click goes back to the center.
+ */
+const CfxTest: FC<{ deck: number }> = ({ deck }) => {
+  const set = trpc.djSetCfxTest.useMutation();
+  const [value, setValue] = useState(0);
+  const change = (v: number) => {
+    setValue(v);
+    set.mutate({ deck, value: v === 0 ? null : v });
+  };
+  return (
+    <input
+      type="range"
+      min={-1}
+      max={1}
+      step={0.05}
+      value={value}
+      aria-label={`Deck ${deck + 1} CFX (test)`}
+      title="CFX (test): left darkens this deck's lights, right washes them to white. Double-click: center."
+      className="w-14 h-3 accent-primary"
+      onChange={(e) => change(Number(e.target.value))}
+      onDoubleClick={() => change(0)}
+    />
+  );
+};

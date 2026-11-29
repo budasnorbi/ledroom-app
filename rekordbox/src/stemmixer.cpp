@@ -2430,7 +2430,17 @@ char* FindByVtbl(char* comp, uint32_t rva, int depth) {
 // (CFXPanel) owns at kCfxPanelBehavior, not in the mixer panel.
 char* ResolveCfx(char* top) {
   if (!Has(R->kRvaCfxPanelVtbl) || !Has(R->kCfxPanelBehavior) || !Has(R->kRvaCfxControlBehaviorVtbl)) return nullptr;
-  if (!VtblIs(g_cfxPanel, R->kRvaCfxPanelVtbl)) g_cfxPanel = FindByVtbl(top, R->kRvaCfxPanelVtbl, 0);
+  if (!VtblIs(g_cfxPanel, R->kRvaCfxPanelVtbl)) {
+    // A layout without the COLOR FX panel has none to find: walk the whole tree only
+    // every 8th tick (2 s) then, not on every 250 ms tick.
+    static int skip = 0;
+    if (skip > 0) {
+      --skip;
+      return nullptr;
+    }
+    g_cfxPanel = FindByVtbl(top, R->kRvaCfxPanelVtbl, 0);
+    if (!g_cfxPanel) skip = 7;
+  }
   char* beh = nullptr;
   if (!g_cfxPanel || !SafeRead(g_cfxPanel + R->kCfxPanelBehavior, &beh)) return nullptr;
   return VtblIs(beh, R->kRvaCfxControlBehaviorVtbl) ? beh : nullptr;

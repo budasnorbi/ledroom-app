@@ -11,5 +11,16 @@
     "source.organizeImports": "explicit",
     "source.fixAll": "never"
   },
-  "js/ts.experimental.useTsgo": true
+  "js/ts.experimental.useTsgo": true,
+  // the firmware's PlatformIO builds: thousands of generated files
+  "files.watcherExclude": {
+    "**/firmware/WLED/.pio/**": true,
+    "**/firmware/WLED/build_output/**": true
+  },
+  "search.exclude": {
+    "**/firmware/WLED/.pio": true,
+    "**/firmware/WLED/build_output": true
+  },
+  "python.terminal.useEnvFile": true,
+  "python-envs.defaultEnvManager": "ms-python.python:system"
 }

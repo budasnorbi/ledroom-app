@@ -1,0 +1,90 @@
+/** @vitest-environment jsdom */
+import type { Region, Rgb } from "@backend/nest/features/led/led.types";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const backend = vi.hoisted(() => ({
+  settings: { data: { songId: "1" } as { songId: string; palette?: unknown } },
+  update: vi.fn()
+}));
+vi.mock("@render/utils/trpc", () => ({
+  trpc: {
+    songSettings: { useQuery: () => backend.settings },
+    updateSongSettings: { useMutation: () => ({ mutate: backend.update }) },
+    useUtils: () => ({ songSettings: { setData: vi.fn() } })
+  }
+}));
+
+const { SongPalette } = await import("@render/components/SongPalette");
+const { useWavesurferStore } = await import("@render/store/wavesurfer.store");
+const { resetHistory, stopHistory, undo } = await import("@render/utils/region-history");
+
+const RED: Rgb = [255, 0, 0];
+const BLUE: Rgb = [0, 0, 255];
+const region = (id: string, col: [Rgb, Rgb, Rgb]): Region =>
+  ({
+    id,
+    songId: "1",
+    label: id,
+    startMs: 0,
+    endMs: 1,
+    deviceId: "d",
+    segId: 0,
+    effect: { col }
+  }) as Region;
+const cols = () => Object.values(useWavesurferStore.getState().ledRegions).map((r) => r.effect.col);
+
+describe("SongPalette", () => {
+  beforeEach(() => {
+    backend.settings = { data: { songId: "1" } };
+    backend.update.mockReset();
+    useWavesurferStore.setState({
+      ledRegions: { a: region("a", [RED, [0, 0, 0], BLUE]), b: region("b", [RED, RED, BLUE]) }
+    });
+    resetHistory();
+    return () => stopHistory();
+  });
+
+  it("recolors the show with a picked color, as one undo step", async () => {
+    render(<SongPalette songId="1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
+    fireEvent.change(screen.getByLabelText("Main"), { target: { value: "#00ff00" } });
+    const GREEN: Rgb = [0, 255, 0];
+    await waitFor(() =>
+      expect(backend.update).toHaveBeenCalledWith({ songId: "1", palette: [GREEN, BLUE] })
+    );
+    expect(cols()[0]).toEqual([GREEN, [0, 0, 0], BLUE]);
+    undo();
+    expect(cols()[0]).toEqual([RED, [0, 0, 0], BLUE]);
+  });
+
+  it("only saves the colors when recoloring is off", async () => {
+    render(<SongPalette songId="1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
+    await userEvent.click(screen.getByRole("switch"));
+    fireEvent.change(screen.getByLabelText("Main"), { target: { value: "#00ff00" } });
+    // saved once the picker pauses
+    expect(backend.update).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(backend.update).toHaveBeenCalledWith({ songId: "1", palette: [[0, 255, 0], BLUE] })
+    );
+    expect(cols()[0]).toEqual([RED, [0, 0, 0], BLUE]);
+  });
+
+  it("goes back to automatic colors", async () => {
+    backend.settings = { data: { songId: "1", palette: [RED, BLUE] } };
+    render(<SongPalette songId="1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
+    await userEvent.click(screen.getByRole("button", { name: "Automatic colors" }));
+    expect(backend.update).toHaveBeenCalledWith({ songId: "1", palette: null });
+  });
+
+  it("closes on Escape", async () => {
+    render(<SongPalette songId="1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
+    expect(screen.getByRole("button", { name: "Automatic colors" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: "Automatic colors" })).not.toBeInTheDocument();
+  });
+});

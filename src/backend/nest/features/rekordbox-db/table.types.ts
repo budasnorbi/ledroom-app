@@ -790,6 +790,9 @@ export const SongListItemSchema = DjmdContentSchema.pick({
   ID: true,
   Title: true,
   ImagePath: true
+}).extend({
+  /** The artist's name (djmdArtist); null for tracks without one. */
+  Artist: z.string().nullable()
 });
 
 export type SongListItem = z.infer<typeof SongListItemSchema>;

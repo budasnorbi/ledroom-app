@@ -1,0 +1,740 @@
+import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { createSocket, Socket } from "node:dgram";
+import fs from "fs";
+import path from "path";
+import {
+  WLED_DEFAULT_FPS,
+  WLED_DEFAULT_MAX_SEGMENTS,
+  WLED_DEFAULT_FRAME_MS,
+  WLED_FREEZE_FRAMES,
+  WLED_FREEZE_MARGIN_MS,
+  WLED_HTTP_TIMEOUT_MS,
+  WLED_PING_INTERVAL_MS,
+  WLED_PING_SAMPLES,
+  WLED_MIN_FRAME_DELAY_MS,
+  WLED_WS_RETRY_MAX_MS,
+  WLED_WS_RETRY_MIN_MS
+} from "./led.constants";
+import { WledCatalogSchema } from "./led.schemas";
+import { WledCatalog, WledDevice, WledEffect } from "./led.types";
+import { encodeStatePacket, StreamAudio, StreamSegment } from "./wled.stream";
+
+/** Tries to reload a strip's effect list after it reconnected, and the wait between them. */
+const CATALOG_RECHECK_ATTEMPTS = 6;
+const CATALOG_RECHECK_DELAY_MS = 2000;
+
+/** Cycle clock settings for festival_fx effects (all times in ms). */
+export interface CycleClock {
+  /** Cycle length (ms); negative = the clock runs backwards. */
+  periodMs: number;
+  /** Device time at which cycle 0 starts; omit to change the length phase-continuously. */
+  startMs?: number;
+  /** Device time to hold at: the effect shows that moment's frame and stays (festival_fx `f`). */
+  holdAtMs?: number;
+  /** The segment is mirrored: the effect starts from the other end (direction below 0). */
+  mirrored?: boolean;
+}
+
+export interface ApplyOptions {
+  clock?: CycleClock;
+  /**
+   * Sets the device clock (WLED `tb`) to this value on receipt. Time-based WLED
+   * effects and clock anchors then follow song time.
+   */
+  timebaseMs?: number;
+  /**
+   * Show a still frame instead of running (paused show). Clock effects hold
+   * exactly at `clock.holdAtMs`; other effects are frozen shortly after they start.
+   */
+  hold?: boolean;
+  /** Plays the segment backwards (WLED `rev`; a strip's mirror variation); unset: unchanged. */
+  reverse?: boolean;
+  /** WLED blend mode of the segment (`bm`, layer segments); unset: unchanged. */
+  blendMode?: number;
+}
+
+/** A segment as a device's state reports it. */
+export interface SeenSegment {
+  id: number;
+  name: string;
+}
+
+/** One persistent WebSocket per device host, with reconnect backoff. */
+interface Connection {
+  host: string;
+  ws: WebSocket | null;
+  retryMs: number;
+  retryTimer: NodeJS.Timeout | null;
+  closed: boolean;
+  /** Live LED view requested; re-sent after reconnects. */
+  live: boolean;
+  /** UDP port of the festival_fx state stream (`fudp` in the WLED state), if supported. */
+  streamPort: number | null;
+  /** The stream takes audio levels (LRF3; `faud` in the WLED state). */
+  streamAudio: boolean;
+}
+
+/** Segment fields WLED reads as one byte each (wled00/json.cpp: getVal). */
+const BYTE_FIELDS = ["bri", "sx", "ix", "c1", "c2", "c3", "pal", "fx"] as const;
+
+/**
+ * The fields with every byte value a whole number: WLED's getVal() takes only
+ * integers (`elem.is<int>()`), so a fractional value (a brightness fade, a curve,
+ * a brightness follow) would be ignored and the segment keep its old value.
+ */
+function wholeBytes<T extends Record<string, unknown>>(fields: T): T {
+  let out: Record<string, unknown> | null = null;
+  for (const key of BYTE_FIELDS) {
+    const v = fields[key];
+    if (typeof v !== "number" || Number.isInteger(v)) continue;
+    out ??= { ...fields };
+    out[key] = Math.max(0, Math.min(255, Math.round(v)));
+  }
+  return (out ?? fields) as T;
+}
+
+/** Live view frame as received from WLED, before it is tagged with a device id. */
+export interface LiveLeds {
+  width: number;
+  height: number;
+  rgb: Uint8Array;
+}
+
+/**
+ * Parse a WLED live-view WebSocket frame (wled00/ws.cpp sendLiveLedsWs):
+ * 'L', version 1 (1D) or 2 (2D, then width + height bytes), then RGB triplets.
+ * Large setups arrive downsampled by the device.
+ */
+function parseLiveFrame(data: ArrayBuffer): LiveLeds | null {
+  const bytes = new Uint8Array(data);
+  if (bytes.length < 2 || bytes[0] !== 0x4c) return null; // 'L'
+  const is2D = bytes[1] === 2;
+  const offset = is2D ? 4 : 2;
+  const rgb = bytes.slice(offset, offset + Math.floor((bytes.length - offset) / 3) * 3);
+  const count = rgb.length / 3;
+  const width = is2D ? bytes[2] : count;
+  const height = is2D ? bytes[3] : 1;
+  return width > 0 ? { width, height, rgb } : null;
+}
+
+/**
+ * Talks to WLED devices over the stock JSON API.
+ *
+ * State changes go over the `/ws` WebSocket (no per-request TCP/HTTP setup, so
+ * region transitions land with minimal latency); when the socket is down they
+ * fall back to `POST /json/state`. Metadata (effects, fxdata, palettes,
+ * segments) is fetched over HTTP and cached per host.
+ */
+@Injectable()
+export class WledClient implements OnModuleDestroy {
+  private readonly logger = new Logger(WledClient.name);
+  private readonly connections = new Map<string, Connection>();
+  private readonly catalogs = new Map<string, WledCatalog>();
+  /** The device each cached catalog was fetched for (to fetch it again on a reconnect). */
+  private readonly catalogDevices = new Map<string, WledDevice>();
+  private readonly catalogListeners = new Set<(host: string, catalog: WledCatalog) => void>();
+  /** Pending delayed freezes per "host:segment" (see ApplyOptions.hold). */
+  private readonly freezeTimers = new Map<string, NodeJS.Timeout>();
+  private readonly liveListeners = new Set<(host: string, leds: LiveLeds) => void>();
+  private readonly segmentListeners = new Set<(host: string, segments: SeenSegment[]) => void>();
+  /** LED output muted (festival_fx `fmute`): devices render, the strip stays dark. */
+  private muted = false;
+  private udp: Socket | null = null;
+  private streamSeq = 0;
+  /** Latency probes in flight: token -> host and send time. */
+  private readonly pings = new Map<number, { host: string; sentAt: number }>();
+  private pingSeq = 0;
+  /**
+   * Measured round trips (ms, newest last), frame rate and the delay worked out
+   * from them per host (the scheduler asks for it many times a tick).
+   */
+  private readonly delays = new Map<string, { rtts: number[]; fps: number; delayMs: number }>();
+  private readonly pingTimer = setInterval(() => this.pingAll(), WLED_PING_INTERVAL_MS);
+
+  // `tt: 0` = one-off transition time of 0 for this request (WLED json.cpp
+  // deserializeState), so region changes cut on the beat instead of blending
+  // over the device's default transition (700 ms). The device setting stays.
+
+  /**
+   * Switch a segment on with the given effect settings. With `clock`, also set
+   * the segment's cycle clock (festival_fx usermod: `fc`) and optionally the
+   * device timebase (`tb`) so cycle starts can be given in song time.
+   */
+  applySegment(
+    device: WledDevice,
+    segId: number,
+    effect: WledEffect,
+    opts: ApplyOptions = {}
+  ): void {
+    const { clock, timebaseMs, hold, reverse, blendMode } = opts;
+    const freezeKey = `${device.host}:${segId}`;
+    clearTimeout(this.freezeTimers.get(freezeKey));
+    this.freezeTimers.delete(freezeKey);
+    const {
+      period: _period,
+      periodFit: _periodFit,
+      phase: _phase,
+      clock: _clock,
+      audio: _audio,
+      fadeIn: _fadeIn,
+      fadeOut: _fadeOut,
+      blend: _blend,
+      fxName: _fxName,
+      dir: _dir,
+      follow: _follow,
+      ...rest
+    } = effect;
+    // `beats` = app-only field of regions saved by older app versions
+    const { beats: _legacy, ...seg } = rest as typeof rest & { beats?: number };
+    // a clock effect's mirror (direction below 0) flips the strip's own
+    const rev = clock ? (reverse ?? false) !== !!clock.mirrored : reverse;
+    const payload: Record<string, unknown> = {
+      // frz: false releases a freeze left by an earlier hold
+      seg: [
+        {
+          id: segId,
+          on: true,
+          frz: false,
+          ...wholeBytes(seg),
+          ...(rev !== undefined && { rev }),
+          ...(blendMode !== undefined && { bm: blendMode })
+        }
+      ],
+      tt: 0,
+      v: false
+    };
+    if (timebaseMs !== undefined) payload.tb = Math.max(0, Math.round(timebaseMs));
+    if (clock) {
+      payload.fc = {
+        seg: segId,
+        // festival_fx: r = the clock runs backwards
+        p: Number(Math.abs(clock.periodMs).toFixed(3)),
+        ...(clock.periodMs < 0 && { r: true }),
+        // A cycle may start before device time 0 (a region with a start phase at the
+        // song's beginning). The device's clock is an unsigned 32 bit ms counter and
+        // takes the difference to "now" as signed, so the start wraps instead of being
+        // clamped to 0, which would lose the phase for the whole region.
+        ...(clock.startMs !== undefined && { t: Math.round(clock.startMs) >>> 0 }),
+        ...(clock.holdAtMs !== undefined && { f: Math.max(0, Math.round(clock.holdAtMs)) })
+      };
+    }
+    this.send(device.host, payload);
+    if (hold && clock?.holdAtMs === undefined) {
+      // No exact time control: let the effect start, then freeze its current frame.
+      this.freezeTimers.set(
+        freezeKey,
+        setTimeout(() => {
+          this.freezeTimers.delete(freezeKey);
+          this.send(device.host, { seg: [{ id: segId, frz: true }], v: false });
+        }, this.freezeDelayMs(device.host))
+      );
+    }
+  }
+
+  /**
+   * Change some settings of a running segment (automation): no effect restart.
+   * `periodMs` updates a clock effect's cycle length phase-continuously.
+   */
+  updateSegment(
+    device: WledDevice,
+    segId: number,
+    fields: Record<string, unknown>,
+    periodMs?: number
+  ): void {
+    const payload: Record<string, unknown> = {
+      seg: [{ id: segId, ...wholeBytes(fields) }],
+      tt: 0,
+      v: false
+    };
+    if (periodMs !== undefined)
+      payload.fc = {
+        seg: segId,
+        p: Number(Math.abs(periodMs).toFixed(3)),
+        ...(periodMs < 0 && { r: true })
+      };
+    this.send(device.host, payload);
+  }
+
+  /** Whether the device takes segment state over UDP (festival_fx usermod reported `fudp`). */
+  canStream(host: string): boolean {
+    return this.connections.get(host)?.streamPort != null;
+  }
+
+  /**
+   * Send the complete state of these segments in one UDP packet (see wled.stream.ts),
+   * with the audio levels when the device takes them. No delivery guarantee:
+   * callers resend the full state continuously.
+   */
+  streamSegments(host: string, segments: StreamSegment[], audio?: StreamAudio): void {
+    const conn = this.connections.get(host);
+    const port = conn?.streamPort;
+    if (port == null || segments.length === 0) return;
+    this.streamSeq = (this.streamSeq + 1) >>> 0;
+    const packet = encodeStatePacket(
+      this.streamSeq,
+      this.muted,
+      segments,
+      conn?.streamAudio ? (audio ?? { stepMs: 10, slots: [] }) : undefined
+    );
+    this.getUdp().send(packet, port, host);
+  }
+
+  /**
+   * Time (ms) from sending a state packet to the LEDs showing it, measured: half
+   * the median round trip of the latency probes (network, one way) plus one
+   * frame of the device (rendering and sending to the LEDs). Null until measured.
+   */
+  measuredDelayMs(host: string): number | null {
+    return this.delays.get(host)?.delayMs ?? null;
+  }
+
+  /** The link to a device: socket up, state stream, measured delay and frame rate. */
+  status(host: string): {
+    connected: boolean;
+    streaming: boolean;
+    delayMs: number | null;
+    fps: number | null;
+  } {
+    const conn = this.connections.get(host);
+    const delay = this.delays.get(host);
+    return {
+      connected: conn?.ws?.readyState === WebSocket.OPEN,
+      streaming: conn?.streamPort != null,
+      delayMs: delay?.delayMs ?? null,
+      fps: delay?.fps || null
+    };
+  }
+
+  private getUdp(): Socket {
+    if (!this.udp) {
+      this.udp = createSocket("udp4");
+      this.udp.on("error", (err) => this.logger.warn(`UDP stream: ${err.message}`));
+      this.udp.on("message", (msg) => this.readPingReply(msg));
+    }
+    return this.udp;
+  }
+
+  /** Probe every device with the state stream (festival_fx answers "LRP1" pings). */
+  private pingAll(): void {
+    for (const conn of this.connections.values()) {
+      if (conn.streamPort == null) continue;
+      const token = (this.pingSeq = (this.pingSeq + 1) >>> 0);
+      const packet = Buffer.alloc(8);
+      packet.write("LRP1", 0);
+      packet.writeUInt32LE(token, 4);
+      this.pings.set(token, { host: conn.host, sentAt: performance.now() });
+      this.getUdp().send(packet, conn.streamPort, conn.host);
+    }
+    // forget probes that never came back
+    const stale = performance.now() - WLED_PING_INTERVAL_MS * 5;
+    for (const [token, p] of this.pings) if (p.sentAt < stale) this.pings.delete(token);
+  }
+
+  private readPingReply(msg: Buffer): void {
+    if (msg.length < 10 || msg.toString("ascii", 0, 4) !== "LRP1") return;
+    const ping = this.pings.get(msg.readUInt32LE(4));
+    if (!ping) return;
+    this.pings.delete(msg.readUInt32LE(4));
+    const d = this.delays.get(ping.host) ?? { rtts: [], fps: 0, delayMs: 0 };
+    d.rtts.push(performance.now() - ping.sentAt);
+    if (d.rtts.length > WLED_PING_SAMPLES) d.rtts.shift();
+    d.fps = msg.readUInt16LE(8);
+    // half the median round trip (one way) plus one device frame
+    const sorted = [...d.rtts].sort((a, b) => a - b);
+    d.delayMs = sorted[Math.floor(sorted.length / 2)] / 2 + (d.fps > 0 ? 1000 / d.fps : 0);
+    this.delays.set(ping.host, d);
+  }
+
+  segmentOff(device: WledDevice, segId: number): void {
+    this.send(device.host, { seg: [{ id: segId, on: false }], tt: 0, v: false });
+  }
+
+  /**
+   * Takes a segment out of the state stream, leaving it as it is: any JSON command
+   * for a segment hands it back from the stream (festival_fx), so the device's
+   * stream failsafe no longer touches it.
+   */
+  releaseSegment(device: WledDevice, segId: number): void {
+    this.send(device.host, { seg: [{ id: segId }], v: false });
+  }
+
+  /**
+   * Switches segments off and waits until the device took it (quitting: the app is
+   * about to end, a queued WebSocket message could be lost). A JSON command also
+   * hands the segments back from the state stream, so the device's stream
+   * failsafe leaves them off.
+   */
+  async segmentsOffNow(host: string, segIds: number[]): Promise<void> {
+    if (!segIds.length) return;
+    const body = JSON.stringify({
+      seg: segIds.map((id) => ({ id, on: false })),
+      tt: 0,
+      v: false,
+      fmute: this.muted
+    });
+    try {
+      await fetch(`http://${host}/json/state`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS)
+      });
+    } catch (err) {
+      this.logger.warn(`WLED ${host}: switching off failed: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Create or update overlay segments (DJ mode, deck 2): each covers the LEDs of
+   * a strip segment and is blended over it (WLED `bm`). They stay off until the
+   * state stream lights them. Ids not existing yet are appended by WLED in order.
+   */
+  setLayerSegments(
+    device: WledDevice,
+    segments: { id: number; start: number; stop: number; name: string; blendMode: number }[]
+  ): void {
+    if (segments.length === 0) return;
+    this.send(device.host, {
+      seg: segments.map((s) => ({
+        id: s.id,
+        start: s.start,
+        stop: s.stop,
+        n: s.name,
+        bm: s.blendMode,
+        on: false,
+        frz: false
+      })),
+      v: false
+    });
+    // the device's segment list changed
+    this.catalogs.delete(device.host);
+  }
+
+  /** Open the socket ahead of time so the first region doesn't pay the connect cost. */
+  connect(device: WledDevice): void {
+    this.getConnection(device.host);
+  }
+
+  /**
+   * Start/stop the device's live LED stream (WLED sends ~25 frames/s). WLED
+   * streams to one WebSocket client at a time, so an open WLED web UI with
+   * "peek" enabled competes for it.
+   */
+  setLive(host: string, on: boolean): void {
+    const conn = this.getConnection(host);
+    conn.live = on;
+    if (conn.ws?.readyState === WebSocket.OPEN) conn.ws.send(JSON.stringify({ lv: on }));
+  }
+
+  onLive(listener: (host: string, leds: LiveLeds) => void): () => void {
+    this.liveListeners.add(listener);
+    return () => this.liveListeners.delete(listener);
+  }
+
+  /** Told when a device's effect list changed (new firmware), with the new catalog. */
+  onCatalogChanged(listener: (host: string, catalog: WledCatalog) => void): () => void {
+    this.catalogListeners.add(listener);
+    return () => this.catalogListeners.delete(listener);
+  }
+
+  /** The segments a device has, each time it reports its state (also right after it rebooted). */
+  onSegments(listener: (host: string, segments: SeenSegment[]) => void): () => void {
+    this.segmentListeners.add(listener);
+    return () => this.segmentListeners.delete(listener);
+  }
+
+  /** Drop the socket and cached catalog for a host (device deleted or host changed). */
+  forget(host: string): void {
+    const conn = this.connections.get(host);
+    this.delays.delete(host);
+    // a pending freeze would send to the host again, reopening its connection for good
+    for (const [key, timer] of this.freezeTimers) {
+      if (key.slice(0, key.lastIndexOf(":")) !== host) continue;
+      clearTimeout(timer);
+      this.freezeTimers.delete(key);
+    }
+    for (const [token, ping] of this.pings) if (ping.host === host) this.pings.delete(token);
+    if (conn) {
+      conn.closed = true;
+      if (conn.retryTimer) clearTimeout(conn.retryTimer);
+      conn.ws?.close();
+      this.connections.delete(host);
+    }
+    this.catalogs.delete(host);
+    this.catalogDevices.delete(host);
+  }
+
+  /** The device's effect catalog if it was fetched before (no request). */
+  cachedCatalog(host: string): WledCatalog | undefined {
+    return this.catalogs.get(host);
+  }
+
+  async getCatalog(device: WledDevice, refresh = false): Promise<WledCatalog> {
+    const cached = this.catalogs.get(device.host);
+    if (cached && !refresh) return cached;
+    try {
+      const catalog = await this.fetchCatalog(device);
+      this.catalogs.set(device.host, catalog);
+      this.catalogDevices.set(device.host, device);
+      this.saveCatalog(device, catalog);
+      return catalog;
+    } catch (error) {
+      // the strip is off (prepping songs at home): the last effect list it gave
+      const saved = this.savedCatalog(device);
+      if (saved) return { ...saved, offline: true };
+      throw error;
+    }
+  }
+
+  /**
+   * Fetch a cached catalog again (the device reconnected: it may have rebooted
+   * into new firmware) and tell the listeners when its effects changed.
+   */
+  private async recheckCatalog(host: string, attempt = 1): Promise<void> {
+    const old = this.catalogs.get(host);
+    const device = this.catalogDevices.get(host);
+    if (!old || !device) return;
+    // right after a reboot the WebSocket is often back before the HTTP API answers:
+    // try again a few times instead of keeping the old list
+    const retry = (why: string) => {
+      if (attempt < CATALOG_RECHECK_ATTEMPTS) {
+        setTimeout(() => void this.recheckCatalog(host, attempt + 1), CATALOG_RECHECK_DELAY_MS);
+      } else this.logger.warn(`WLED ${host}: effect list not reloaded: ${why}`);
+    };
+    try {
+      const fresh = await this.getCatalog(device, true);
+      if (fresh.offline) return retry("no answer");
+      const same = (a: readonly string[], b: readonly string[]) =>
+        a.length === b.length && a.every((v, i) => v === b[i]);
+      if (same(old.effects, fresh.effects) && same(old.fxdata, fresh.fxdata)) return;
+      this.logger.log(
+        `WLED ${host}: effect list changed (${old.effects.length} -> ${fresh.effects.length})`
+      );
+      for (const listener of this.catalogListeners) listener(host, fresh);
+    } catch (err) {
+      retry((err as Error).message);
+    }
+  }
+
+  /** Folder for the strips' saved effect lists (app data), or null outside the app (tests). */
+  private catalogDir(): string | null {
+    try {
+      const { app } = require("electron") as typeof import("electron");
+      return path.join(app.getPath("userData"), "wled-catalogs");
+    } catch {
+      return null;
+    }
+  }
+
+  private catalogFile(device: WledDevice): string | null {
+    const dir = this.catalogDir();
+    const key = (device.mac ?? device.id).replace(/[^a-zA-Z0-9_-]/g, "");
+    return dir && key ? path.join(dir, `${key}.json`) : null;
+  }
+
+  /** Keeps a strip's effect list on disk, so editing works while the strip is off. */
+  private saveCatalog(device: WledDevice, catalog: WledCatalog): void {
+    const file = this.catalogFile(device);
+    if (!file) return;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(catalog));
+    } catch (err) {
+      this.logger.warn(`WLED ${device.host}: effect list not saved: ${(err as Error).message}`);
+    }
+  }
+
+  /** The strip's effect list as last saved (checked: a damaged or outdated file counts as none), or null. */
+  private savedCatalog(device: WledDevice): WledCatalog | null {
+    const file = this.catalogFile(device);
+    try {
+      if (!file) return null;
+      const parsed = WledCatalogSchema.safeParse(JSON.parse(fs.readFileSync(file, "utf8")));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** A strip's effect list, palettes and segments, read from its JSON API. */
+  private async fetchCatalog(device: WledDevice): Promise<WledCatalog> {
+    const base = `http://${device.host}/json`;
+    const [effects, fxdata, palettes, si, fps] = await Promise.all([
+      this.getJson<string[]>(`${base}/eff`),
+      this.getJson<string[]>(`${base}/fxdata`),
+      this.getJson<string[]>(`${base}/pal`),
+      this.getJson<{
+        state: { seg: { id: number; start: number; stop: number; n?: string }[] };
+        info: {
+          name: string;
+          ver: string;
+          leds: { count: number; maxseg?: number; matrix?: { w: number; h: number } };
+        };
+      }>(`${base}/si`),
+      // Only the target fps is needed from the (large) config; tolerate failure.
+      this.getJson<{ hw?: { led?: { fps?: number } } }>(`${base}/cfg`)
+        .then((cfg) => cfg.hw?.led?.fps ?? WLED_DEFAULT_FPS)
+        .catch(() => WLED_DEFAULT_FPS)
+    ]);
+
+    const catalog: WledCatalog = {
+      name: si.info.name,
+      ver: si.info.ver,
+      ledCount: si.info.leds.count,
+      // Same as WS2812FX::setTargetFps(); fps 0 = unlimited (MIN_FRAME_DELAY).
+      frameTimeMs: fps > 0 ? Math.floor(1000 / fps) : WLED_MIN_FRAME_DELAY_MS,
+      is2D: !!si.info.leds.matrix,
+      effects,
+      fxdata,
+      palettes,
+      segments: si.state.seg.map((s) => ({ id: s.id, start: s.start, stop: s.stop, name: s.n })),
+      maxSegments: si.info.leds.maxseg ?? WLED_DEFAULT_MAX_SEGMENTS,
+      paletteDefs: await this.getPaletteDefs(base)
+    };
+    return catalog;
+  }
+
+  /**
+   * Mute/unmute the physical LED output of these hosts. Effects keep rendering
+   * (live view still works). The flag also rides along with every state message,
+   * so a device that rebooted picks it up again. Needs the festival_fx usermod;
+   * stock WLED ignores it.
+   */
+  setMuted(hosts: string[], muted: boolean): void {
+    this.muted = muted;
+    for (const host of hosts) this.send(host, {});
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  private send(host: string, payload: object): void {
+    const body = JSON.stringify({ ...payload, fmute: this.muted });
+    const ws = this.getConnection(host).ws;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(body);
+      return;
+    }
+    fetch(`http://${host}/json/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS)
+    }).catch((err: Error) => this.logger.warn(`WLED ${host}: state POST failed: ${err.message}`));
+  }
+
+  private getConnection(host: string): Connection {
+    let conn = this.connections.get(host);
+    if (!conn) {
+      conn = {
+        host,
+        ws: null,
+        retryMs: WLED_WS_RETRY_MIN_MS,
+        retryTimer: null,
+        closed: false,
+        live: false,
+        streamPort: null,
+        streamAudio: false
+      };
+      this.connections.set(host, conn);
+      this.open(conn);
+    }
+    return conn;
+  }
+
+  private open(conn: Connection): void {
+    if (conn.closed) return;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(`ws://${conn.host}/ws`);
+    } catch (err) {
+      this.logger.warn(`WLED ${conn.host}: invalid WebSocket URL: ${(err as Error).message}`);
+      return;
+    }
+    conn.ws = ws;
+    ws.binaryType = "arraybuffer";
+    ws.addEventListener("open", () => {
+      conn.retryMs = WLED_WS_RETRY_MIN_MS;
+      this.logger.log(`WLED ${conn.host}: WebSocket connected`);
+      if (conn.live) ws.send(JSON.stringify({ lv: true }));
+      void this.recheckCatalog(conn.host);
+    });
+    // Text messages are state echoes (read for stream support); binary ones are live LED frames.
+    ws.addEventListener("message", (event) => {
+      if (typeof event.data === "string") return this.readState(conn, event.data);
+      if (!(event.data instanceof ArrayBuffer) || this.liveListeners.size === 0) return;
+      const leds = parseLiveFrame(event.data);
+      if (leds) for (const listener of this.liveListeners) listener(conn.host, leds);
+    });
+    ws.addEventListener("close", () => {
+      if (conn.ws === ws) conn.ws = null;
+      // The UDP stream keeps going: it doesn't need the WebSocket, and stopping it
+      // would put the strip in its failsafe look after 2 s of a Wi-Fi hiccup. The
+      // state on reconnecting tells whether the device (new firmware?) still has it.
+      if (conn.closed) return;
+      // Exponential backoff so an offline device doesn't spin the event loop.
+      conn.retryTimer = setTimeout(() => this.open(conn), conn.retryMs);
+      conn.retryMs = Math.min(conn.retryMs * 2, WLED_WS_RETRY_MAX_MS);
+    });
+    // Errors are always followed by "close", which handles the retry.
+    ws.addEventListener("error", () => undefined);
+  }
+
+  /** Pick the stream port out of a state message; messages without a state are acks. */
+  private readState(conn: Connection, text: string): void {
+    let msg: { state?: { fudp?: unknown; faud?: unknown; seg?: { id: number; n?: string }[] } };
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (!msg.state) return;
+    const port = typeof msg.state.fudp === "number" ? msg.state.fudp : null;
+    if (port !== conn.streamPort)
+      this.logger.log(
+        `WLED ${conn.host}: UDP state stream ${port ? `on port ${port}` : "unavailable"}`
+      );
+    conn.streamPort = port;
+    conn.streamAudio = msg.state.faud === 1;
+    const segments = msg.state.seg;
+    if (Array.isArray(segments)) {
+      const seen = segments.map((s) => ({ id: s.id, name: s.n ?? "" }));
+      for (const listener of this.segmentListeners) listener(conn.host, seen);
+    }
+  }
+
+  /** All pages of `/json/palx` (palette colors); optional, so failures give an empty map. */
+  private async getPaletteDefs(base: string): Promise<WledCatalog["paletteDefs"]> {
+    type Page = { m: number; p: WledCatalog["paletteDefs"] };
+    try {
+      const first = await this.getJson<Page>(`${base}/palx?page=0`);
+      const rest = await Promise.all(
+        Array.from({ length: first.m }, (_, k) => this.getJson<Page>(`${base}/palx?page=${k + 1}`))
+      );
+      return Object.assign({}, first.p, ...rest.map((r) => r.p));
+    } catch (err) {
+      this.logger.warn(`WLED palette colors unavailable: ${(err as Error).message}`);
+      return {};
+    }
+  }
+
+  /** Time for the device to render the new settings before freezing (see WLED_FREEZE_FRAMES). */
+  private freezeDelayMs(host: string): number {
+    const frameMs = this.catalogs.get(host)?.frameTimeMs ?? WLED_DEFAULT_FRAME_MS;
+    return WLED_FREEZE_FRAMES * frameMs + WLED_FREEZE_MARGIN_MS;
+  }
+
+  private async getJson<T>(url: string): Promise<T> {
+    const res = await fetch(url, { signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS) });
+    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+    return (await res.json()) as T;
+  }
+
+  onModuleDestroy(): void {
+    for (const host of [...this.connections.keys()]) this.forget(host);
+    clearInterval(this.pingTimer);
+    this.udp?.close();
+    this.udp = null;
+  }
+}

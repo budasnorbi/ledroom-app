@@ -3,34 +3,141 @@ import { TRPCError } from "@trpc/server";
 import { getAppDataPath } from "appdata-path";
 import fs from "fs";
 import path from "path";
+import { detailWaveform, PWV3_RATE, toPeaks } from "../rekordbox-analysis-parser/anlz-waveform";
 import { RekordboxAnalysisService } from "../rekordbox-analysis-parser/rekordbox-analysis.service";
+import {
+  DEFAULT_FIRST_FRAME,
+  encoderDelayMs,
+  firstFrame,
+  hasEncoderDelay,
+  type FirstFrame
+} from "./encoder-delay";
 import { RekordboxRepository } from "./rekordbox-db.repository";
 import { DjmdContent } from "./table.types";
 
-const getEncoderDelayMs = (mp3: Buffer, content: DjmdContent): number => {
-  // No encoder delay for lossless formats
-  if (content.FileType === 4 || content.FileType === 5) return 0;
+/** `image://` URL for a local file, served by the protocol handler in `src/backend/index.ts`. */
+/** A file as an app protocol URL, each path part encoded (names with %, # or ? stay intact). */
+export const toFileUrl = (scheme: "audio" | "image", filePath: string) =>
+  `${scheme}:///${filePath.split(/[\\/]/).map(encodeURIComponent).join("/")}`;
+const toImageUrl = (filePath: string) => toFileUrl("image", filePath);
 
-  // Use sample rate from DB instead of parsing frame header
-  const sampleRate = content.SampleRate ?? 44100;
-
-  // Check for Info/Xing frame
-  const id3size =
-    ((mp3[6] & 0x7f) << 21) | ((mp3[7] & 0x7f) << 14) | ((mp3[8] & 0x7f) << 7) | (mp3[9] & 0x7f);
-  const audioStart = id3size + 10;
-  const xingOffset = audioStart + 4 + 32;
-  const tag = mp3.slice(xingOffset, xingOffset + 4).toString("ascii");
-  const hasInfoFrame = tag === "Info" || tag === "Xing";
-
-  const infoFrameSamples = hasInfoFrame ? 1152 : 0;
-  const encoderDelaySamples = 576;
-
-  return ((infoFrameSamples + encoderDelaySamples) / sampleRate) * 1000;
+/**
+ * Read only the 4-byte Xing/Info tag slot of the first audio frame, skipping a leading ID3v2 tag.
+ * Avoids loading the whole song (the ID3 tag alone can hold megabytes of artwork).
+ */
+const readXingTag = async (filePath: string): Promise<{ tag: string; frame: FirstFrame }> => {
+  const file = await fs.promises.open(filePath, "r");
+  try {
+    const head = Buffer.alloc(10);
+    await file.read(head, 0, head.length, 0);
+    // tag size (synchsafe) + its 10 byte header, + a 10 byte footer when flagged (ID3v2.4)
+    const audioStart =
+      head.toString("ascii", 0, 3) === "ID3"
+        ? (((head[6] & 0x7f) << 21) |
+            ((head[7] & 0x7f) << 14) |
+            ((head[8] & 0x7f) << 7) |
+            (head[9] & 0x7f)) +
+          10 +
+          (head[3] === 4 && head[5] & 0x10 ? 10 : 0)
+        : 0;
+    // where the tag is depends on the frame: MPEG version, mono / stereo, CRC
+    const header = Buffer.alloc(4);
+    await file.read(header, 0, header.length, audioStart);
+    const frame = firstFrame(header) ?? DEFAULT_FIRST_FRAME;
+    const tag = Buffer.alloc(4);
+    await file.read(tag, 0, tag.length, audioStart + frame.tagOffset);
+    return { tag: tag.toString("ascii"), frame };
+  } finally {
+    await file.close();
+  }
 };
+
+const getEncoderDelayMs = async (filePath: string, content: DjmdContent): Promise<number> => {
+  if (!hasEncoderDelay(filePath, content.FileType)) return 0;
+
+  const { tag, frame } = await readXingTag(filePath);
+  // the sample rate from the DB instead of the frame header
+  return encoderDelayMs(
+    tag === "Info" || tag === "Xing",
+    frame.samplesPerFrame,
+    content.SampleRate ?? 44100
+  );
+};
+
+/**
+ * Hot cue slot (0 = A … 7 = H) of each djmdCue `Kind`. rekordbox skips Kind 4:
+ * A-C are 1-3 and D-H are 5-9 (checked on a rekordbox 7.2 collection).
+ */
+export const HOT_CUE_SLOT_BY_KIND: Record<number, number> = {
+  1: 0,
+  2: 1,
+  3: 2,
+  5: 3,
+  6: 4,
+  7: 5,
+  8: 6,
+  9: 7
+};
+const HOT_CUE_LABELS = "ABCDEFGH";
+
+/** Columns of a preview waveform: sharp on a wide (HiDPI) player, small to send. */
+const WAVEFORM_COLUMNS = 1600;
+/** Waveforms kept in memory (a few KB each): flipping back to a track is instant. */
+const WAVEFORM_CACHE_SIZE = 300;
+
+export interface PreviewWaveform {
+  /** 0-1 per column, evenly over the song. */
+  peaks: number[];
+  /** The song's length (s) as rekordbox analysed it. */
+  durationS: number;
+}
 
 @Injectable()
 export class RekordboxDBService {
+  private waveforms = new Map<string, PreviewWaveform | null>();
+
   constructor(private rekordboxRepository: RekordboxRepository) {}
+
+  /**
+   * rekordbox's own waveform of a track (its .EXT analysis file), so the preview
+   * draws at once instead of decoding the whole song. Null when not analysed.
+   */
+  async getPreviewWaveform(id: DjmdContent["ID"]): Promise<PreviewWaveform | null> {
+    if (this.waveforms.has(id)) {
+      const cached = this.waveforms.get(id)!;
+      this.waveforms.delete(id); // most recently used goes last
+      this.waveforms.set(id, cached);
+      return cached;
+    }
+    const song = await this.rekordboxRepository.getSong(id);
+    if (!song) throw new TRPCError({ code: "NOT_FOUND", message: "Not found" });
+    let waveform: PreviewWaveform | null = null;
+    if (song.AnalysisDataPath) {
+      const extPath = path.join(
+        getAppDataPath(),
+        "Pioneer",
+        "rekordbox",
+        "share",
+        song.AnalysisDataPath.replace(/\.DAT$/i, ".EXT")
+      );
+      try {
+        const heights = detailWaveform(await fs.promises.readFile(extPath));
+        if (heights) {
+          waveform = {
+            peaks: toPeaks(heights, WAVEFORM_COLUMNS),
+            durationS: heights.length / PWV3_RATE
+          };
+        }
+      } catch {
+        // no .EXT (older analysis): the player decodes the audio instead
+      }
+    }
+    this.waveforms.set(id, waveform);
+    if (this.waveforms.size > WAVEFORM_CACHE_SIZE) {
+      this.waveforms.delete(this.waveforms.keys().next().value!);
+    }
+    return waveform;
+  }
 
   async getSongDetails(id: DjmdContent["ID"]) {
     try {
@@ -44,12 +151,6 @@ export class RekordboxDBService {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Not analyzed" });
       }
 
-      const songAudio = fs.readFileSync(song.FolderPath);
-
-      if (!songAudio) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Audio not found" });
-      }
-
       // BEAT GRID
 
       const beatGridDataPath = path.join(
@@ -60,7 +161,7 @@ export class RekordboxDBService {
         song.AnalysisDataPath
       );
 
-      const beatGridFile = fs.readFileSync(beatGridDataPath);
+      const beatGridFile = await fs.promises.readFile(beatGridDataPath);
 
       if (!beatGridFile) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Beat grid not found" });
@@ -72,55 +173,116 @@ export class RekordboxDBService {
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       }
 
-      const encoderDelayMs = getEncoderDelayMs(songAudio, song);
-
-      // PHRASES
-      const phraseDataPath = path.join(
-        getAppDataPath(),
-        "Pioneer",
-        "rekordbox",
-        "share",
-        ...song.AnalysisDataPath.split("/").map((value, index, array) => {
-          if (index === array.length - 1) {
-            return "ANLZ0000.EXT";
-          }
-
-          return value;
-        })
-      );
+      const encoderDelayMs = await getEncoderDelayMs(song.FolderPath, song);
 
       return {
         ...song,
-        url: `audio:///${song.FolderPath.replace(/\\/g, "/")}`,
+        url: toFileUrl("audio", song.FolderPath),
         beatGrid,
-        encoderDelayMs,
-        phrases: RekordboxAnalysisService.extParser(fs.readFileSync(phraseDataPath))
+        encoderDelayMs
       };
     } catch (error) {
-      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      if (error instanceof TRPCError) throw error;
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: (error as Error).message,
+        cause: error
+      });
     }
+  }
+
+  /** Every collection track with names resolved, file and artwork as app URLs. */
+  async getLibrary() {
+    const shareDir = path.join(getAppDataPath(), "Pioneer", "rekordbox", "share");
+    return (await this.rekordboxRepository.getLibraryRows()).map((row) => ({
+      ...row,
+      BPM: row.BPM !== null ? row.BPM / 100 : null,
+      url: toFileUrl("audio", row.FolderPath),
+      imageUrl: row.ImagePath ? toImageUrl(path.join(shareDir, row.ImagePath)) : null
+    }));
+  }
+
+  getPlaylistMembers(names: string[]) {
+    return this.rekordboxRepository.getPlaylistMembers(names);
+  }
+
+  /**
+   * Hot cue times (s, rekordbox's own time: no encoder delay, fine for lengths) of
+   * every track, by track id.
+   */
+  async getAllHotCueTimes(): Promise<Map<string, { kind: number; timeS: number }[]>> {
+    const byTrack = new Map<string, { kind: number; timeS: number }[]>();
+    for (const r of await this.rekordboxRepository.getAllHotCueRows()) {
+      let cues = byTrack.get(r.ContentID);
+      if (!cues) byTrack.set(r.ContentID, (cues = []));
+      cues.push({ kind: r.Kind, timeS: r.InMsec / 1000 });
+    }
+    return byTrack;
+  }
+
+  getXmlTrackRows(ids: string[]) {
+    return this.rekordboxRepository.getXmlTrackRows(ids);
+  }
+
+  getFullCueRows(ids: string[]) {
+    return this.rekordboxRepository.getFullCueRows(ids);
+  }
+
+  /** rekordbox's beat grid of a track (its .DAT analysis, rekordbox's time), null without one. */
+  async getBeatGrid(analysisDataPath: string | null) {
+    if (!analysisDataPath) return null;
+    try {
+      const file = await fs.promises.readFile(
+        path.join(getAppDataPath(), "Pioneer", "rekordbox", "share", analysisDataPath)
+      );
+      return RekordboxAnalysisService.datParser(file);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A track's hot cues A-H on the decoded audio's time: rekordbox counts MP3 time
+   * with the encoder delay, the browser's decoder drops it (same shift as the beat grid).
+   */
+  async getHotCues(id: DjmdContent["ID"]) {
+    const [song, rows] = await Promise.all([
+      this.rekordboxRepository.getSong(id),
+      this.rekordboxRepository.getCueRows(id)
+    ]);
+    if (!song) throw new TRPCError({ code: "NOT_FOUND", message: "Not found" });
+    let delayMs = 0;
+    try {
+      delayMs = await getEncoderDelayMs(song.FolderPath, song);
+    } catch {
+      // file unreadable: the cues stay on rekordbox's time
+    }
+    const bySlot = new Map<
+      number,
+      { slot: number; label: string; timeS: number; comment: string | null }
+    >();
+    for (const row of rows) {
+      const slot = HOT_CUE_SLOT_BY_KIND[row.Kind];
+      if (slot === undefined || bySlot.has(slot)) continue;
+      bySlot.set(slot, {
+        slot,
+        label: HOT_CUE_LABELS[slot],
+        timeS: Math.max(0, (row.InMsec - delayMs) / 1000),
+        comment: row.Comment || null
+      });
+    }
+    return [...bySlot.values()].sort((a, b) => a.slot - b.slot);
   }
 
   async getSongsList() {
     try {
-      return (await this.rekordboxRepository.getSongsList()).map((song) => {
-        let imageData: string | null = null;
-        if (song.ImagePath) {
-          const imagePath = path.join(
-            getAppDataPath(),
-            "Pioneer",
-            "rekordbox",
-            "share",
-            song.ImagePath
-          );
-          if (fs.existsSync(imagePath)) {
-            const ext = path.extname(song.ImagePath).slice(1).toLowerCase();
-            const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : `image/${ext}`;
-            imageData = `data:${mime};base64,${fs.readFileSync(imagePath).toString("base64")}`;
-          }
-        }
-        return { ...song, ImagePath: imageData };
-      });
+      // Artwork is served lazily through the `image://` protocol. Inlining it as base64 here read
+      // every file synchronously (blocking the main process) and made the list payload huge.
+      const shareDir = path.join(getAppDataPath(), "Pioneer", "rekordbox", "share");
+      return (await this.rekordboxRepository.getSongsList()).map((song) => ({
+        ...song,
+        ImagePath: song.ImagePath ? toImageUrl(path.join(shareDir, song.ImagePath)) : null
+      }));
     } catch {
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     }

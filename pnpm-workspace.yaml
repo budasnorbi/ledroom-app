@@ -1,12 +1,22 @@
 packages:
   - 'packages/*'
+  # StemMixer + its deck-state reader (rekordbox-reader), merged from custom-rekordbox
+  - 'rekordbox/node'
+  # party song requests: server module + guest page (Song Requests tab), merged from request-song
+  - 'song-request'
+  - 'song-request/web'
 
 allowBuilds:
   '@journeyapps/sqlcipher': true
   '@nestjs/core': true
   '@swc/core': true
+  better-sqlite3: false
   electron: true
   electron-winstaller: true
   esbuild: true
   protobufjs: false
   rekordbox-reader: true
+
+# node-pre-gyp 1 pulls tar 6 (install-time advisories); 2.x uses the fixed tar 7.
+overrides:
+  "@mapbox/node-pre-gyp": "^2.0.3"

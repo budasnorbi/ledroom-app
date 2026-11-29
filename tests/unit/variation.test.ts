@@ -1,0 +1,60 @@
+import { spreadVariations, withVariation } from "@backend/nest/features/led/variation";
+import { encodeStatePacket, StreamSegment } from "@backend/nest/features/led/wled.stream";
+import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
+import { describe, expect, it } from "vitest";
+
+const segment: StreamSegment = {
+  segId: 1,
+  effect: {
+    ...DEFAULT_WLED_EFFECT,
+    col: [
+      [255, 0, 0],
+      [0, 0, 0],
+      [0, 0, 255]
+    ]
+  },
+  clock: { periodMs: 500, position: 3.25 }
+};
+
+describe("withVariation", () => {
+  it("plays the show as it is without a variation", () => {
+    expect(withVariation(segment, undefined)).toEqual({ ...segment, reverse: false });
+  });
+
+  it("mirrors, shifts the cycles and swaps main and accent", () => {
+    const v = withVariation(segment, { mirror: true, offset: 0.5, swapColors: true });
+    expect(v.reverse).toBe(true);
+    expect(v.clock).toEqual({ periodMs: 500, position: 3.75 });
+    expect(v.effect!.col).toEqual([
+      [0, 0, 255],
+      [0, 0, 0],
+      [255, 0, 0]
+    ]);
+  });
+
+  it("leaves switched-off segments alone", () => {
+    expect(withVariation({ segId: 2 }, { mirror: true, offset: 0.5, swapColors: true })).toEqual({
+      segId: 2
+    });
+  });
+
+  it("sends the reverse option to the strip (bit 3)", () => {
+    const packet = encodeStatePacket(1, false, [
+      withVariation(segment, { mirror: true, offset: 0, swapColors: false })
+    ]);
+    expect(packet[10 + 8] & 0x08).toBe(0x08);
+    expect(encodeStatePacket(1, false, [segment])[10 + 8] & 0x08).toBe(0);
+  });
+});
+
+describe("spreadVariations", () => {
+  it("shifts strips evenly around the booth, every other one mirrored with swapped colors", () => {
+    expect(spreadVariations(4)).toEqual([
+      { mirror: false, offset: 0, swapColors: false },
+      { mirror: true, offset: 0.25, swapColors: true },
+      { mirror: false, offset: 0.5, swapColors: false },
+      { mirror: true, offset: 0.75, swapColors: true }
+    ]);
+    expect(spreadVariations(1)).toEqual([{ mirror: false, offset: 0, swapColors: false }]);
+  });
+});

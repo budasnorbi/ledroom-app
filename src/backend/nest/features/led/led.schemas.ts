@@ -1,0 +1,256 @@
+import { AudioBriSchema } from "./audio-signals";
+import { MAX_REGION_LAYER } from "./led.constants";
+import z from "zod";
+
+const Byte = z.number().int().min(0).max(255);
+
+/** 8-bit RGB triplet, as WLED's JSON API expects in `seg.col`. */
+export const RgbSchema = z.tuple([Byte, Byte, Byte]);
+
+/**
+ * Native WLED effect settings for one segment. Field names mirror the WLED JSON
+ * API (`/json/state` → `seg[]`) so the object can be sent as-is.
+ */
+export const WledEffectSchema = z.object({
+  fx: z.number().int().min(0),
+  /**
+   * App-only: the effect's name on the device when it was picked, so regions find
+   * their effect again when a firmware lays out its effect list differently
+   * (see effect-names.ts).
+   */
+  fxName: z.string().optional(),
+  sx: Byte,
+  ix: Byte,
+  c1: Byte,
+  c2: Byte,
+  c3: Byte,
+  o1: z.boolean(),
+  o2: z.boolean(),
+  o3: z.boolean(),
+  pal: z.number().int().min(0),
+  col: z.tuple([RgbSchema, RgbSchema, RgbSchema]),
+  bri: Byte.optional(),
+  /**
+   * App-only: effect cycle length in beats of the song (1 = one beat, 1/16 = a
+   * sixteenth of a beat). For regular WLED effects `sx` holds the closest speed.
+   * Not part of the WLED API.
+   */
+  period: z.number().positive().max(4096).optional(),
+  /**
+   * App-only: the period follows the region's length: one cycle per
+   * 1/`periodFit` of the region (1 = the whole region), kept when it is resized.
+   */
+  periodFit: z.number().int().min(1).max(64).optional(),
+  /**
+   * App-only: cycle position (0..1) at the region start. Lines the cycles up
+   * with the song's bars when the region starts mid-bar (see alignToBars).
+   */
+  phase: z.number().min(0).max(1).optional(),
+  /**
+   * App-only: effect runs on the device's cycle clock (festival_fx usermod), so
+   * `period` is sent as an exact cycle length instead of being mapped to `sx`.
+   */
+  clock: z.boolean().optional(),
+  /**
+   * App-only: direction and speed share of the cycle clock, -1..1 (1 = forward,
+   * -1 = backward at full speed, 0 = standing still). Set by the direction curve.
+   */
+  dir: z.number().min(-1).max(1).optional(),
+  /**
+   * App-only: the cycles follow the notes of a melody stem instead of the beat:
+   * one cycle per note onset (the region's `notes`).
+   */
+  follow: z.enum(["other", "vocals"]).optional(),
+  /**
+   * App-only: the song's audio driving the brightness (audio-signals.ts), and how
+   * slowly levels fall back after a peak.
+   */
+  audio: z
+    .object({
+      bri: AudioBriSchema.optional(),
+      releaseMs: z.number().min(0).max(1000).optional()
+    })
+    .optional(),
+  /** App-only: beats the region fades in from black at its start / out at its end. */
+  fadeIn: z.number().min(0).max(64).optional(),
+  fadeOut: z.number().min(0).max(64).optional(),
+  /**
+   * App-only: on an upper layer, "darken" multiplies the layers under it instead
+   * of adding light (white = untouched, black = cut); the region's brightness is
+   * how strongly.
+   */
+  blend: z.enum(["darken"]).optional()
+});
+
+/** Automatable region parameters (see automation.ts). */
+export const AutomationParamSchema = z.enum([
+  "period",
+  "sx",
+  "ix",
+  "c1",
+  "c2",
+  "c3",
+  "bri",
+  "dir",
+  "col0",
+  "col1",
+  "col2"
+]);
+
+/** One curve point: ms from the region start, value (number or color), bend to the next point. */
+export const KeyframeSchema = z.object({
+  t: z.number().min(0),
+  v: z.union([z.number(), RgbSchema]),
+  bend: z.number().min(-1).max(1)
+});
+
+/** Keyframes per parameter, sorted by time. */
+export const AutomationSchema = z.partialRecord(AutomationParamSchema, z.array(KeyframeSchema));
+
+/** Where and when a region plays: what every region has, a linked child too. */
+export const RegionPlacementSchema = z.object({
+  id: z.string(),
+  songId: z.string(),
+  startMs: z.number().min(0),
+  endMs: z.number().min(0),
+  deviceId: z.string(),
+  segId: z.number().int().min(0),
+  /** Plays on segment `segId` of every device, not only on `deviceId` (see region-targets.ts). */
+  allStrips: z.boolean().optional(),
+  /**
+   * Layer: 0 (or none) plays on the segment itself; higher layers play on overlay
+   * segments over the same LEDs, blended (screen), so regions on different
+   * layers may overlap.
+   */
+  layer: z.number().int().min(0).max(MAX_REGION_LAYER).optional()
+});
+
+/** A region with its own look: name, effect, curves, followed notes. */
+export const ParentRegionSchema = RegionPlacementSchema.extend({
+  /** Name shown on the waveform; required. */
+  label: z.string().trim().min(1),
+  effect: WledEffectSchema,
+  automation: AutomationSchema.optional(),
+  /** Song times (ms) of the melody note onsets the effect follows (`effect.follow`), sorted. */
+  notes: z.array(z.number().min(0)).max(50000).optional()
+});
+
+/**
+ * A linked copy ("child"): only its own placement and its parent; its look is
+ * the parent's, fitted to its length and bars (resolveChild()). Unknown keys
+ * (a resolved child's look) are stripped.
+ */
+export const ChildRegionSchema = RegionPlacementSchema.extend({ parentId: z.string() });
+
+/** A region as stored and sent to the backend: a child (placement and parent only) or a region with its own look. */
+export const StoredRegionSchema = z.union([ChildRegionSchema, ParentRegionSchema]);
+
+/** Stored region payload accepted from the renderer — id optional (assigned on insert). */
+export const RegionInputSchema = z.union([
+  ChildRegionSchema.extend({ id: z.string().optional() }),
+  ParentRegionSchema.extend({ id: z.string().optional() })
+]);
+
+/** A region as every reader sees it: a child resolved to its parent's look, `parentId` kept. */
+export const RegionSchema = ParentRegionSchema.extend({ parentId: z.string().optional() });
+
+/** Effect/palette/segment metadata read from a WLED device's JSON API. */
+export const WledCatalogSchema = z.object({
+  name: z.string(),
+  ver: z.string(),
+  ledCount: z.number().int().min(0),
+  /** Device frame time (1000 / target fps); some effect timings depend on it. */
+  frameTimeMs: z.number().positive(),
+  /** Device is set up as a 2D matrix (2D-only effects need this). */
+  is2D: z.boolean(),
+  /** `/json/eff` — effect names, index = effect id. */
+  effects: z.array(z.string()),
+  /** `/json/fxdata` — per-effect UI metadata string, index = effect id. */
+  fxdata: z.array(z.string()),
+  /** `/json/pal` — palette names, index = palette id. */
+  palettes: z.array(z.string()),
+  segments: z.array(
+    z.object({ id: z.number(), start: z.number(), stop: z.number(), name: z.string().optional() })
+  ),
+  /** Most segments the device supports (`info.leds.maxseg`). */
+  maxSegments: z.number().int().min(1),
+  /**
+   * `/json/palx` palette definitions by palette id: gradient stops `[pos, r, g, b]`
+   * or color-slot keywords ("c1".."c3", "r"). Empty if the device didn't serve them.
+   */
+  paletteDefs: z.record(z.string(), z.array(z.union([z.array(z.number()), z.string()]))),
+  /** The strip didn't answer: this is the effect list it gave last time (saved on disk). */
+  offline: z.boolean().optional()
+});
+
+/** How a strip varies the show (see variation.ts). */
+export const StripVariationSchema = z.object({
+  /** Plays its segments backwards. */
+  mirror: z.boolean(),
+  /** Cycles shifted by this share of a cycle (0..1). */
+  offset: z.number().min(0).max(1),
+  /** Main and accent color swapped. */
+  swapColors: z.boolean()
+});
+
+export const WledDeviceSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1),
+  host: z.string().min(1),
+  /** WLED MAC (`/json/info` mac): lets discovery update `host` when the device gets a new IP. */
+  mac: z.string().nullable().optional(),
+  /**
+   * Extra lead (ms) on top of the measured delay to the LEDs: effects are sent
+   * this much earlier still (e.g. speakers far away: about 3 ms per metre).
+   */
+  latencyMs: z.number().int().min(0).max(1000),
+  /** What a segment does when no region covers it: switch off, or keep the last effect. */
+  idle: z.enum(["off", "keep"]),
+  /**
+   * Where the device's LED strip hangs on the stage plan (world px, strip center;
+   * null = not placed yet) and its rotation in degrees.
+   */
+  x: z.number().nullable(),
+  y: z.number().nullable(),
+  rotation: z.number(),
+  /** The strip's variation of the show (none = the show as it is). */
+  variation: StripVariationSchema.nullable().optional()
+});
+
+export const WledDeviceInputSchema = WledDeviceSchema.extend({ id: z.string().optional() });
+
+/**
+ * Per-song settings the user keeps: the song's own colors (over the cover's and
+ * the generator's) and where its show is in the review.
+ */
+export const SongSettingsSchema = z.object({
+  songId: z.string(),
+  /** Main and accent color picked for the song; null = chosen automatically. */
+  palette: z.tuple([RgbSchema, RgbSchema]).nullable().optional(),
+  /** Review of the song's show: approved (kept by batch runs), redo (with a note), edited by hand. */
+  review: z.enum(["approved", "redo", "edited"]).nullable().optional(),
+  note: z.string().optional(),
+  /** The approved show's effects were counted as kept (EditStats), once per show. */
+  counted: z.boolean().optional()
+});
+
+/** Effects the user likes (generated more often) or never wants generated, by name. */
+export const EffectTasteSchema = z.object({
+  favorites: z.array(z.string()),
+  bans: z.array(z.string())
+});
+
+/** Calm, build or drop: the music under a region, as the generator sees it. */
+export const SectionKindSchema = z.enum(["calm", "build", "drop"]);
+const EffectCounts = z.record(z.string(), z.number());
+
+/**
+ * What the app learned from the user's edits, per section kind and effect name:
+ * effects kept in approved shows, effects the user replaced, and effects the
+ * user chose instead.
+ */
+export const EditStatsSchema = z.object({
+  kept: z.partialRecord(SectionKindSchema, EffectCounts),
+  replaced: z.partialRecord(SectionKindSchema, EffectCounts),
+  chosen: z.partialRecord(SectionKindSchema, EffectCounts)
+});

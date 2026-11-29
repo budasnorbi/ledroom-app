@@ -1,0 +1,124 @@
+import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
+import { useWavesurferStore } from "../store/wavesurfer.store";
+
+/**
+ * Undo / redo of the loaded song's regions (create, delete, move, resize, effect,
+ * name, curves …). Every change of the regions in the store is recorded, so no
+ * edit path has to report itself; changes in quick succession (a drag, a slider)
+ * become one step once the regions have been still for SETTLE_MS.
+ */
+type Snapshot = Record<string, LedRegion>;
+
+/** Changes closer together than this (ms) form one undo step. */
+const SETTLE_MS = 400;
+/** Undo steps kept. */
+const LIMIT = 100;
+
+let past: Snapshot[] = [];
+let future: Snapshot[] = [];
+/** Regions before the change in progress (null = nothing in progress). */
+let pending: Snapshot | null = null;
+let settleTimer: ReturnType<typeof setTimeout> | undefined;
+/** Recording is off until a song's regions are loaded, and while undo/redo applies. */
+let recording = false;
+/** A step that adds or removes regions is open until the current task ends. */
+let idsStep = false;
+/** Called after each step of the user's own edits (not undo / redo or replaced regions). */
+const editListeners = new Set<() => void>();
+/** Applies a step outside the store: saves it and updates the waveform (set by the player). */
+let applier: ((from: Snapshot, to: Snapshot) => void) | null = null;
+
+useWavesurferStore.subscribe((state, prev) => {
+  if (!recording || state.ledRegions === prev.ledRegions) return;
+  if (!sameIds(state.ledRegions, prev.ledRegions) && !idsStep) {
+    // Regions added or removed (create, delete, paste): a step of their own, never
+    // merged with a drag or edit right before or after it. Everything changed in
+    // the same task (a group delete or paste) still makes one step.
+    commit();
+    idsStep = true;
+    queueMicrotask(() => {
+      idsStep = false;
+      commit();
+    });
+  }
+  pending ??= prev.ledRegions;
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(commit, SETTLE_MS);
+});
+
+function sameIds(a: Snapshot, b: Snapshot): boolean {
+  const ids = Object.keys(a);
+  return ids.length === Object.keys(b).length && ids.every((id) => id in b);
+}
+
+/** Close the change in progress as one undo step. */
+function commit(): void {
+  clearTimeout(settleTimer);
+  if (!pending) return;
+  past.push(pending);
+  if (past.length > LIMIT) past.shift();
+  future = [];
+  pending = null;
+  for (const listener of editListeners) listener();
+}
+
+/** Listen for the user's own edits of the regions; returns the unsubscribe. */
+export function onUserEdit(listener: () => void): () => void {
+  editListeners.add(listener);
+  return () => editListeners.delete(listener);
+}
+
+function apply(to: Snapshot): void {
+  const store = useWavesurferStore.getState();
+  const from = store.ledRegions;
+  recording = false;
+  store.setLedRegions(to);
+  applier?.(from, to);
+  recording = true;
+}
+
+export function undo(): void {
+  commit();
+  const to = past.pop();
+  if (!to) return;
+  future.push(useWavesurferStore.getState().ledRegions);
+  apply(to);
+}
+
+export function redo(): void {
+  commit();
+  const to = future.pop();
+  if (!to) return;
+  past.push(useWavesurferStore.getState().ledRegions);
+  if (past.length > LIMIT) past.shift();
+  apply(to);
+}
+
+/** Replace all regions at once (e.g. a generated show) as one undo step. */
+export function replaceRegions(to: Snapshot): void {
+  commit();
+  past.push(useWavesurferStore.getState().ledRegions);
+  if (past.length > LIMIT) past.shift();
+  future = [];
+  apply(to);
+}
+
+/** Start a fresh history (a song's regions were loaded) and record from now on. */
+export function resetHistory(): void {
+  clearTimeout(settleTimer);
+  past = [];
+  future = [];
+  pending = null;
+  recording = true;
+}
+
+/** Stop recording (the song is being unloaded). */
+export function stopHistory(): void {
+  clearTimeout(settleTimer);
+  recording = false;
+  pending = null;
+}
+
+export function setHistoryApplier(fn: typeof applier): void {
+  applier = fn;
+}

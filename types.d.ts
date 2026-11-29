@@ -5,8 +5,36 @@ type TrpcEvent = {
   data: JsonString;
 };
 
+/** rekordbox decks as pushed to the renderer; times are positions at the moment of sending. */
+type DjDecksPush = {
+  connected: boolean;
+  decks: ({
+    songId: string | null;
+    timeMs: number;
+    bpm: number;
+    playing: boolean;
+    fader: number;
+    /** Playback speed (1 = normal), to move the time on between updates. */
+    rate: number;
+  } | null)[];
+};
+
 interface Window {
   electron: {
     sendTrpcEvent: (payload: TrpcEvent) => Promise<void>;
+    /** Follow the app theme in native UI (Electron nativeTheme.themeSource). */
+    setNativeTheme: (source: "system" | "light" | "dark") => void;
+    /** Drag these audio files out of the app (to rekordbox / Explorer); call from a dragstart. */
+    startFileDrag: (paths: string[]) => void;
+    /** Subscribe to live LED frames of the devices chosen with `wledSetLiveDevices`. Returns an unsubscribe fn. */
+    onWledLive: (
+      cb: (frame: { deviceId: string; width: number; height: number; rgb: Uint8Array }) => void
+    ) => () => void;
+    /** Subscribe to device changes made by the backend (e.g. a new IP). Returns an unsubscribe fn. */
+    onWledDevices: (cb: () => void) => () => void;
+    /** Subscribe to a device's effect list changing (new firmware). Returns an unsubscribe fn. */
+    onWledCatalog: (cb: (deviceId: string) => void) => () => void;
+    /** Subscribe to rekordbox deck updates (DJ mode readout). Returns an unsubscribe fn. */
+    onDjDecks: (cb: (state: DjDecksPush) => void) => () => void;
   };
 }

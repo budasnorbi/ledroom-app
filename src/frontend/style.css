@@ -1,55 +1,212 @@
 @import "tailwindcss";
-@layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 47.4% 11.2%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 47.4% 11.2%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 100% 50%;
-    --destructive-foreground: 210 40% 98%;
-    --ring: 215 20.2% 65.1%;
-    --radius: 0.5rem;
-  }
+@import "tw-animate-css";
 
-  .dark {
-    --background: 224 71% 4%;
-    --foreground: 213 31% 91%;
-    --muted: 223 47% 11%;
-    --muted-foreground: 215.4 16.3% 56.9%;
-    --accent: 216 34% 17%;
-    --accent-foreground: 210 40% 98%;
-    --popover: 224 71% 4%;
-    --popover-foreground: 215 20.2% 65.1%;
-    --border: 216 34% 17%;
-    --input: 216 34% 17%;
-    --card: 224 71% 4%;
-    --card-foreground: 213 31% 91%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 1.2%;
-    --secondary: 222.2 47.4% 11.2%;
-    --secondary-foreground: 210 40% 98%;
-    --destructive: 0 63% 31%;
-    --destructive-foreground: 210 40% 98%;
-    --ring: 216 34% 17%;
+/* `dark:` follows the .dark class on <html> (set by utils/theme.ts), not only the OS. */
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Theme tokens (shadcn/ui v4 style): full color values, mapped to Tailwind colors in
+ * @theme inline below. App tokens (toolbar, waveform, grid, stage…) are also read from
+ * JS via utils/theme.ts readThemeColors() for canvas / wavesurfer / Konva.
+ */
+:root {
+  --radius: 0.5rem;
+
+  --background: #f6f7f9;
+  --foreground: #11151c;
+  --card: #ffffff;
+  --card-foreground: #11151c;
+  --popover: #ffffff;
+  --popover-foreground: #11151c;
+  --primary: #1f6fe5;
+  --primary-foreground: #ffffff;
+  --secondary: #eceff3;
+  --secondary-foreground: #11151c;
+  --muted: #eceff3;
+  --muted-foreground: #5d6675;
+  --accent: #e3ecfb;
+  --accent-foreground: #0f3f8a;
+  --destructive: #dc2626;
+  --border: #dde1e7;
+  --input: #cfd5dd;
+  --ring: #1f6fe5;
+
+  --toolbar: #eef0f3;
+  --toolbar-foreground: #11151c;
+  --warning: #d97706;
+  --success: #16a34a;
+
+  /* waveform: vertical gradient top → bottom; played part is dimmed */
+  --waveform-top: #3b8bff;
+  --waveform-bottom: #1747a6;
+  --waveform-progress-top: #9dc1f5;
+  --waveform-progress-bottom: #7d98c4;
+  --playhead: #0b2f73;
+  --minimap-overlay: rgba(31, 111, 229, 0.18);
+  --minimap-overlay-border: rgba(31, 111, 229, 0.85);
+  /* grid lines stay light so the waveform reads first */
+  --grid-bar: rgba(17, 21, 28, 0.18);
+  --grid-beat: rgba(17, 21, 28, 0.07);
+  --region-ring: rgba(31, 111, 229, 0.95);
+  --stage-bg: #11151c;
+  --led-off: #232935;
+}
+
+.dark {
+  --background: #0b0d12;
+  --foreground: #e6e9ef;
+  --card: #11151c;
+  --card-foreground: #e6e9ef;
+  --popover: #141a23;
+  --popover-foreground: #e6e9ef;
+  --primary: #3b9cff;
+  --primary-foreground: #06111f;
+  --secondary: #1a2029;
+  --secondary-foreground: #e6e9ef;
+  --muted: #1a2029;
+  --muted-foreground: #8b94a3;
+  --accent: #172a45;
+  --accent-foreground: #cfe4ff;
+  --destructive: #f05252;
+  --border: #1f2633;
+  --input: #2a3240;
+  --ring: #3b9cff;
+
+  --toolbar: #0e1117;
+  --toolbar-foreground: #e6e9ef;
+  --warning: #f59e0b;
+  --success: #22c55e;
+
+  --waveform-top: #6cc0ff;
+  --waveform-bottom: #1d5fd1;
+  --waveform-progress-top: #2c4a72;
+  --waveform-progress-bottom: #1b2d4a;
+  --playhead: #e6f2ff;
+  --minimap-overlay: rgba(59, 156, 255, 0.16);
+  --minimap-overlay-border: rgba(59, 156, 255, 0.85);
+  --grid-bar: rgba(230, 233, 239, 0.16);
+  --grid-beat: rgba(230, 233, 239, 0.06);
+  --region-ring: rgba(59, 156, 255, 0.95);
+  --stage-bg: #07090d;
+  --led-off: #1a1f28;
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-toolbar: var(--toolbar);
+  --color-toolbar-foreground: var(--toolbar-foreground);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-stage: var(--stage-bg);
+}
+
+/* loading animations (components/ui/loading.tsx) */
+@theme {
+  --animate-eq: eq 0.9s ease-in-out infinite;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes eq {
+    0%,
+    100% {
+      transform: scaleY(0.25);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 150% 0;
+    }
+    to {
+      background-position: -50% 0;
+    }
   }
 }
 
-@layer utilities {
-  .dropdown-content-width-full {
-    width: var(--radix-dropdown-menu-trigger-width);
-    max-height: var(--radix-dropdown-menu-content-available-height);
+/* energy curve: the playing track pulses on its beat (--beat, components/set-builder/EnergyCurve.tsx) */
+@keyframes energy-ping {
+  from {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+@keyframes energy-breathe {
+  0%,
+  100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.energy-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: energy-ping var(--beat, 0.5s) ease-out infinite;
+}
+.energy-breathe {
+  animation: energy-breathe var(--beat, 0.5s) ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-eq,
+  .animate-shimmer,
+  .energy-ping,
+  .energy-breathe {
+    animation: none;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    overflow: hidden;
+  }
+  /* native checkbox / radio pick up the accent color */
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--primary);
+  }
+  /* number inputs: no spin buttons (values are typed) */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
   }
 }
 
@@ -59,8 +216,4 @@
 
 ::part(scroll)::-webkit-scrollbar {
   display: none !important;
-}
-
-body {
-  overflow-x: hidden;
 }

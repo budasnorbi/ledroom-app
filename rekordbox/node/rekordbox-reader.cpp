@@ -43,6 +43,7 @@ struct Work
     std::condition_variable wake;    // Stop wakes the thread from its sleep
     bool stopped = false;
     bool pending = false;            // a call into JS is queued: later data only replaces `data`
+    bool tsfnGone = false;           // finalized or closing: the thread must not touch tsfn again
     std::atomic<int> refs{2};
     std::vector<unsigned char> data; // latest DeckStateBlock; empty = rekordbox not running
     Napi::ThreadSafeFunction tsfn;
@@ -254,7 +255,12 @@ static bool Publish(Work *work, Tsfn &tsfn, const DeckStateBlock *blk)
     if (!work->pending)
     {
         if (tsfn.NonBlockingCall() != napi_ok)
-            return false; // Node-API is closing the function (environment shutting down)
+        {
+            // napi_closing: the environment is shutting down. Node-API then forbids any
+            // further call on this function, Release included.
+            work->tsfnGone = true;
+            return false;
+        }
         work->pending = true;
     }
     return true;
@@ -303,7 +309,13 @@ static void ReadLoop(Work *work, Tsfn tsfn)
     }
     // Our thread's hold on the function: once released, Node-API finalizes it
     // and the event loop no longer waits on this subscription.
-    tsfn.Release();
+    {
+        // Under the lock: Finalize (environment teardown without a Stop) marks the function
+        // gone first, and then it must not be released again.
+        std::lock_guard<std::mutex> guard(work->lock);
+        if (!work->tsfnGone)
+            tsfn.Release();
+    }
     Release(work);
 }
 
@@ -313,6 +325,7 @@ static void Finalize(Napi::Env, void *, Work *work)
 {
     {
         std::lock_guard<std::mutex> guard(work->lock);
+        work->tsfnGone = true;
         work->stopped = true;
     }
     work->wake.notify_all();

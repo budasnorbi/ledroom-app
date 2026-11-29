@@ -1,0 +1,268 @@
+import { isColorParam, isSteppedParam } from "@backend/nest/features/led/automation";
+import type {
+  Automation,
+  AutomationParam,
+  Region as LedRegion
+} from "@backend/nest/features/led/led.types";
+import { trpc } from "@render/utils/trpc";
+import { FC, useEffect, useRef, useState } from "react";
+import { useWavesurferStore } from "../../store/wavesurfer.store";
+import { useIsPlaying, useRegionCatalogs, useTimelineView } from "../../utils/timeline-view";
+import { previewAnchor } from "../RegionEditor";
+import { ColorPopover, ColorTarget } from "./ColorPopover";
+import { anchored, snapGrid, snapTo, subdivide } from "./curve-keys";
+import { ALL_PARAMS, baseValue, effectParams, formatValue, laneScale } from "./lane-params";
+import { RegionCurve, RegionPart } from "./RegionCurve";
+
+/** Delay before a curve edit is saved, so drags don't flood the backend. */
+const SAVE_DEBOUNCE_MS = 150;
+/** Snap steps per beat (4: quarter beats). */
+const BEAT_PARTS = 4;
+/** Quarter beats closer than this (px) are too dense to aim at: points snap to beats. */
+const MIN_SNAP_SPACING_PX = 8;
+
+/**
+ * Curve lanes ("automation") under the waveform, aligned with its zoom and scroll:
+ * one lane per parameter of the selected region's effect, showing only that
+ * region's curves (edited there, see RegionCurve).
+ */
+export const AutomationLanes: FC = () => {
+  const {
+    regionsPlugin,
+    selectedRegion,
+    setSelectedRegion,
+    ledRegions,
+    setLedRegion,
+    beatTimesMs,
+    barTimesMs
+  } = useWavesurferStore();
+  const upsert = trpc.ledUpsertRegion.useMutation();
+  const preview = trpc.wledPreview.useMutation();
+
+  // catalogs of every device the regions use: effect names, fxdata (parameters)
+  const regions = Object.values(ledRegions).sort((a, b) => a.startMs - b.startMs);
+  const catalogs = useRegionCatalogs(regions);
+  const view = useTimelineView();
+
+  // one pending save per region, so editing several regions quickly loses nothing
+  const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  useEffect(() => () => saveTimers.current.forEach((t) => clearTimeout(t)), []);
+
+  // the clicked curve point (arrow keys move it); a press anywhere else lets it go
+  const [point, setPoint] = useState<SelectedPoint | null>(null);
+  useEffect(() => {
+    if (!point) return;
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target as Element).closest?.("[data-point]")) setPoint(null);
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [point]);
+
+  // hidden while playing (the waveform alone, no lane redraws on every scroll),
+  // except in a focus loop: there the curves are what is being worked on
+  const playing = useIsPlaying();
+  const looping = useWavesurferStore((s) => s.loopRegionId !== null);
+  if (!view || regions.length === 0 || (playing && !looping)) return null;
+  const { ws, width, toX, toSongMs } = view;
+  const selectedId = selectedRegion?.id ?? null;
+
+  const select = (id: string) => {
+    if (id === selectedId) return;
+    const wsRegion = regionsPlugin?.getRegions().find((r) => r.id === id);
+    if (wsRegion) setSelectedRegion(wsRegion);
+  };
+
+  /** Applies an edit at once and saves it (and previews it while paused) shortly after. */
+  const update = (id: string, change: (region: LedRegion) => Partial<LedRegion>) => {
+    select(id);
+    // the region as it is now: delayed edits (color picker) must not bring back older values
+    const current = useWavesurferStore.getState().ledRegions[id];
+    // a linked copy's curves are its original's: edited there (region-links.ts)
+    if (!current || current.parentId) return;
+    const next: LedRegion = { ...current, ...change(current) };
+    if (next.automation && !Object.keys(next.automation).length) next.automation = undefined;
+    setLedRegion(next);
+    const timers = saveTimers.current;
+    clearTimeout(timers.get(id));
+    timers.set(
+      id,
+      setTimeout(() => {
+        timers.delete(id);
+        upsert.mutate(next);
+        // live preview of the edit while paused (the backend owns the strip while playing)
+        const { livePreview } = useWavesurferStore.getState();
+        if (next.deviceId && livePreview && !ws.isPlaying()) {
+          preview.mutate({
+            deviceId: next.deviceId,
+            segId: next.segId,
+            effect: next.effect,
+            anchor: previewAnchor(next),
+            automation: next.automation,
+            allStrips: next.allStrips,
+            layer: next.layer
+          });
+        }
+      }, SAVE_DEBOUNCE_MS)
+    );
+  };
+  /** The region's automation without lane `p`. */
+  const without = (r: LedRegion, p: AutomationParam): Automation => {
+    const automation = { ...r.automation };
+    delete automation[p];
+    return automation;
+  };
+
+  // parameters (and their names) per region
+  const info = new Map(regions.map((r) => [r.id, effectParams(r, catalogs.get(r.deviceId))]));
+  const curvedIn = (r: LedRegion, p: AutomationParam) => !!r.automation?.[p]?.length;
+  const selected = selectedId ? ledRegions[selectedId] : undefined;
+  /**
+   * A region shows in a lane only when its effect has the parameter: a curve left
+   * from an earlier effect (e.g. Speed on a beat-synced one, paced by Period) does
+   * nothing and is not shown.
+   */
+  const shows = (r: LedRegion, p: AutomationParam) => info.get(r.id)!.params.includes(p);
+  if (!selected) {
+    return (
+      <div className="pt-3 pb-1 text-xs text-muted-foreground">
+        Select a region to see and edit its curves.
+      </div>
+    );
+  }
+  const lanes = ALL_PARAMS.filter((p) => shows(selected, p));
+
+  // quarter beats: the snap grid when zoomed in far enough to aim at them, else beats
+  const nearBeats = beatTimesMs.filter(
+    (t) => t >= selected.startMs - 2000 && t <= selected.endMs + 2000
+  );
+  const quarterMs = subdivide(nearBeats, BEAT_PARTS);
+  const snapMs = snapGrid(nearBeats, BEAT_PARTS, toSongMs(MIN_SNAP_SPACING_PX) - toSongMs(0));
+
+  const partOf = (region: LedRegion, p: AutomationParam): RegionPart => {
+    const lengthMs = region.endMs - region.startMs;
+    const curved = curvedIn(region, p);
+    const v = baseValue(region, p);
+    const stepped = isSteppedParam(p);
+    // without a curve: flat at the setting (a staircase: just its first step)
+    const keys = curved
+      ? anchored(region.automation![p]!, lengthMs, stepped)
+      : anchored([{ t: 0, v, bend: 0 }], lengthMs, stepped);
+    const gridXs = (times: number[]) =>
+      times
+        .filter((t) => t >= region.startMs && t <= region.endMs)
+        .map(toX)
+        .filter((x) => x >= 0 && x <= width);
+    const name = info.get(region.id)!.labels[p];
+    const valueText = isColorParam(p)
+      ? ""
+      : curved
+        ? `${formatValue(p, keys[0].v as number)} → ${formatValue(p, keys[keys.length - 1].v as number)}`
+        : formatValue(p, keys[0].v as number);
+    const caption = valueText ? `${name} ${valueText}` : name;
+    return {
+      region,
+      keys,
+      curved,
+      caption: region.parentId ? `${caption} (linked copy: edit the original)` : caption,
+      x0: toX(region.startMs),
+      x1: toX(region.endMs),
+      keyX: (k) => toX(region.startMs + k.t),
+      timeAt: (x, free) => {
+        const songMs = free ? toSongMs(x) : snapTo(toSongMs(x), snapMs);
+        return Math.max(0, Math.min(lengthMs, songMs - region.startMs));
+      },
+      subXs: gridXs(quarterMs),
+      beatXs: gridXs(beatTimesMs),
+      barXs: gridXs(barTimesMs),
+      beatTimes: snapMs
+        .filter((t) => t >= region.startMs && t <= region.endMs)
+        .map((t) => t - region.startMs),
+      onChange: (next) =>
+        update(region.id, (r) => ({ automation: { ...r.automation, [p]: next } })),
+      onRemove: () => update(region.id, (r) => ({ automation: without(r, p) })),
+      setConstant: (rgb) =>
+        update(region.id, (r) => {
+          const col = [...r.effect.col] as LedRegion["effect"]["col"];
+          col[Number(p.slice(3))] = rgb;
+          return { effect: { ...r.effect, col }, automation: without(r, p) };
+        })
+    };
+  };
+
+  return (
+    <div className="flex flex-col gap-1 pt-2">
+      {lanes.map((p) => (
+        <LaneRow
+          key={p}
+          param={p}
+          width={width}
+          parts={[partOf(selected, p)]}
+          selectedId={selectedId}
+          onSelect={select}
+          point={point}
+          onPoint={setPoint}
+        />
+      ))}
+    </div>
+  );
+};
+
+/** A clicked curve point: which lane, which region, which of its points. */
+interface SelectedPoint {
+  param: AutomationParam;
+  regionId: string;
+  index: number;
+}
+
+/** One parameter lane across the song: every region's part of it, the selected one on top. */
+const LaneRow: FC<{
+  param: AutomationParam;
+  width: number;
+  parts: RegionPart[];
+  selectedId: string | null;
+  onSelect: (regionId: string) => void;
+  point: SelectedPoint | null;
+  onPoint: (point: SelectedPoint | null) => void;
+}> = ({ param, width, parts, selectedId, onSelect, point, onPoint }) => {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [colorTarget, setColorTarget] = useState<ColorTarget | null>(null);
+  const scale = laneScale(param);
+  const isSelected = (part: RegionPart) => part.region.id === selectedId;
+
+  return (
+    <div className="relative">
+      {/* points on the lane's edges draw past it (into the card's padding), not cut in half */}
+      <svg ref={svgRef} width={width} height={scale.height} className="block overflow-visible">
+        {[...parts]
+          .sort((a, b) => Number(isSelected(a)) - Number(isSelected(b)))
+          .map((part) => (
+            <RegionCurve
+              key={part.region.id}
+              param={param}
+              part={part}
+              scale={scale}
+              width={width}
+              svgRef={svgRef}
+              selected={isSelected(part)}
+              onSelect={() => onSelect(part.region.id)}
+              onPickColor={setColorTarget}
+              selectedPoint={
+                point?.param === param && point.regionId === part.region.id ? point.index : null
+              }
+              onSelectPoint={(index) =>
+                onPoint(index === null ? null : { param, regionId: part.region.id, index })
+              }
+            />
+          ))}
+      </svg>
+      {colorTarget && (
+        <ColorPopover
+          key={`${colorTarget.x}`}
+          target={colorTarget}
+          onClose={() => setColorTarget(null)}
+        />
+      )}
+    </div>
+  );
+};
