@@ -43,6 +43,11 @@
     .primary { background: #ff3d7f; box-shadow: 0 6px 18px rgba(255,61,127,.35); }
     .secondary { background: rgba(255,255,255,.16); }
     .yt { background: #ff0033; }
+    .sp { background: #1db954; }
+    .sc { background: #ff5500; }
+    .am { background: #fa2d48; }
+    .apps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .apps .btn { padding-left: 4px; padding-right: 4px; font-size: 15px; }
 
     .field { position: relative; }
     input {
@@ -93,19 +98,24 @@
 
     <section class="form" style="display:flex;flex-direction:column;gap:16px">
       <ol class="steps">
-        <li><span class="n">1</span><span>Find the song on YouTube</span></li>
+        <li><span class="n">1</span><span>Find the song on YouTube, Spotify, Apple Music or SoundCloud</span></li>
         <li><span class="n">2</span><span>Tap <b>Share</b> → <b>Copy link</b></span></li>
         <li><span class="n">3</span><span>Come back and paste it below</span></li>
       </ol>
 
-      <a class="btn yt" href="https://m.youtube.com/" target="_blank" rel="noopener">▶ Open YouTube</a>
+      <div class="apps">
+        <a class="btn yt" href="https://m.youtube.com/" target="_blank" rel="noopener">▶ YouTube</a>
+        <a class="btn sp" href="https://open.spotify.com/search" target="_blank" rel="noopener">Spotify</a>
+        <a class="btn am" href="https://music.apple.com/search" target="_blank" rel="noopener">Apple Music</a>
+        <a class="btn sc" href="https://m.soundcloud.com/" target="_blank" rel="noopener">SoundCloud</a>
+      </div>
 
       <button class="primary" id="paste" type="button">📋 Paste link</button>
 
       <div class="field">
         <input id="url" type="text" inputmode="url" enterkeyhint="send"
                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
-               placeholder="…or long-press here and paste" aria-label="YouTube link" />
+               placeholder="…or long-press here and paste" aria-label="Song link" />
         <button class="clear" id="clear" type="button" aria-label="Clear" hidden>✕</button>
       </div>
       <p class="hint" id="hint"></p>
@@ -137,24 +147,17 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const input = $('url');
-    let current = null;   // { url, videoId } of the link being previewed
+    let current = null;   // { link, url } of the link being previewed (url = server's clean link)
     let previewSeq = 0;
 
-    // Same rules as the server: find a YouTube link anywhere in pasted/shared text.
-    function findYouTube(text) {
-      const m = String(text || '').match(/(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be)\/[^\s"'<>]*/i);
-      if (!m) return null;
-      try {
-        const u = new URL(/^https?:\/\//i.test(m[0]) ? m[0] : 'https://' + m[0]);
-        const host = u.hostname.replace(/^(www\.|m\.)/, '');
-        let id = null;
-        if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
-        else if (host === 'youtube.com' || host === 'music.youtube.com') {
-          id = u.pathname === '/watch' ? u.searchParams.get('v')
-             : (u.pathname.match(/^\/(shorts|live|embed)\/([^/]+)/) || [])[2];
-        }
-        return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? { videoId: id, url: 'https://youtu.be/' + id } : null;
-      } catch { return null; }
+    const SOURCE_NAMES = { youtube: 'YouTube video', soundcloud: 'SoundCloud track', spotify: 'Spotify song', apple: 'Apple Music song' };
+
+    // Find a supported link anywhere in pasted/shared text. The server checks it properly
+    // (and opens short links like on.soundcloud.com / spotify.link).
+    function findLink(text) {
+      const m = String(text || '').match(
+        /(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|soundcloud\.com|spotify\.com|spotify\.link|spoti\.fi|music\.apple\.com|itunes\.apple\.com)\/[^\s"'<>]*/i);
+      return m ? m[0] : null;
     }
 
     function setMsg(text, ok) {
@@ -172,23 +175,22 @@
     async function handleText(text, fromPasteButton) {
       setMsg('');
       $('clear').hidden = !input.value;
-      const found = findYouTube(text);
-      if (!found) {
+      const link = findLink(text);
+      if (!link) {
         resetPreview();
         $('hint').textContent = text.trim()
-          ? "That's not a YouTube link. In YouTube tap Share → Copy link."
+          ? "That's not a song link. In your music app tap Share → Copy link."
           : '';
         return;
       }
-      if (current && current.videoId === found.videoId) return;
-      input.value = found.url;           // show the clean link, not the whole shared text
+      if (current && (current.link === link || current.url === link)) return;
+      input.value = link;                // show the link, not the whole shared text
       $('clear').hidden = false;
       $('hint').textContent = '';
-      current = found;
-      $('send').disabled = false;
+      current = { link, url: link };
+      $('send').disabled = true;         // enabled once the server recognizes the link
 
-      // Show the thumbnail right away, fill in title when the server answers.
-      $('thumb').src = 'https://i.ytimg.com/vi/' + found.videoId + '/mqdefault.jpg';
+      $('thumb').removeAttribute('src');
       $('title').textContent = 'Loading…';
       $('author').textContent = '';
       $('note').textContent = '';
@@ -196,20 +198,29 @@
 
       const seq = ++previewSeq;
       try {
-        const r = await fetch('/api/preview?url=' + encodeURIComponent(found.url));
+        const r = await fetch('/api/preview?url=' + encodeURIComponent(link));
         const d = await r.json();
         if (seq !== previewSeq) return;
         if (!r.ok) {
           if (r.status === 403) return setMsg(d.error, false);
-          $('title').textContent = d.error || 'Video not found';
-          $('send').disabled = true;
+          $('title').textContent = d.error || 'Song not found';
           return;
         }
-        $('title').textContent = d.title || 'YouTube video';
+        current.url = d.url;
+        input.value = d.url;
+        if (d.thumb) $('thumb').src = d.thumb;
+        $('title').textContent = d.title || SOURCE_NAMES[d.source] || 'Song';
         $('author').textContent = d.author || '';
+        if (d.tooLong) {
+          $('note').textContent = 'This song is too long for the DJ.';
+          return;
+        }
         $('note').textContent = d.alreadyRequested ? 'Already on the list, no need to send it again.' : '';
+        $('send').disabled = false;
       } catch {
-        if (seq === previewSeq) $('title').textContent = 'YouTube video';
+        if (seq !== previewSeq) return;
+        $('title').textContent = 'Song';    // offline preview: let the server decide on send
+        $('send').disabled = false;
       }
       if (fromPasteButton) $('send').focus();
     }
@@ -230,7 +241,7 @@
           const text = await navigator.clipboard.readText();
           input.value = text;
           if (text.trim()) return handleText(text, true);
-          $('hint').textContent = 'Clipboard is empty. Copy the link in YouTube first.';
+          $('hint').textContent = 'Clipboard is empty. Copy the song link first.';
           return;
         } catch { /* permission denied: fall through to manual paste */ }
       }
@@ -255,7 +266,7 @@
       input.focus();
     };
 
-    // Coming back from the YouTube app: if the browser already allows clipboard reads
+    // Coming back from the music app: if the browser already allows clipboard reads
     // (Android Chrome after the first Paste), pick up the copied link automatically.
     document.addEventListener('visibilitychange', async () => {
       if (document.visibilityState !== 'visible' || input.value || !canReadClipboard) return;
@@ -263,7 +274,7 @@
         const p = await navigator.permissions.query({ name: 'clipboard-read' });
         if (p.state !== 'granted') return;
         const text = await navigator.clipboard.readText();
-        if (findYouTube(text)) { input.value = text; handleText(text); }
+        if (findLink(text)) { input.value = text; handleText(text); }
       } catch { /* not supported (iOS / Firefox): user taps Paste */ }
     });
 
