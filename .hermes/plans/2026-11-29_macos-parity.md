@@ -104,7 +104,21 @@ Check: a tiny script sends `C 97 10 7F` / `C 97 10 00`: deck 1 VOCAL is killed
 browser's selected track.
 
 ### M3 Deck-state publisher (POSIX shared memory)
-- [ ] done
+- [x] done (2026-11-29), commits da74738 (shm, flock, seqlock, stems, deckCount),
+  then one per value group with the arm64 evidence in the message: transport
+  (position/BPM/ratio/playing from DjSyncMasterBehavior via DjPlayerUnit+0x2d8),
+  contentId (UiPlayer+0x580 via MainComponent -> UiManager), mixer (DjMixerUnit's
+  own getters via DjUnitAudioGraph's mixer 0). cfx invalid (as on Windows);
+  decks 3/4 not tried (2-deck layout). `deckstate.h`: `seq` is `int32_t` off
+  Windows (`long` = 8 bytes on macOS); Windows unchanged.
+  **Windows finding (not fixed, untested there):** Windows reads contentId from
+  `PlayHistoryManager+0x2c`; on the Mac the same field is zeroed by
+  `PlayHistoryManager::timerCallback` once the track has played for
+  `SettingIF::getCurrentPlayedTime()` (the play-history count-down), so on
+  Windows contentId probably goes invalid mid-track. The Mac reads
+  `UiPlayer+0x580` (set with it in eventLoadFile, cleared only by
+  unloadSongFile). Check on Windows: play a track past the history time and
+  watch `deckstate.py`.
 Same block as Windows (`src/deckstate.h`, include it unchanged; layout version
 1), published with `shm_open("/StemMixerDeckState", O_CREAT|O_RDWR, 0600)` +
 `ftruncate(4096)` + `mmap`, a 5 ms writer thread, the same seqlock, and **one
