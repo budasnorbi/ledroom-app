@@ -1,6 +1,6 @@
 # AGENTS.md
 
-StemMixer: per-stem volume faders (VOCAL/INST/BASS/DRUMS) for rekordbox 7.2.19 on
+StemMixer: per-stem volume faders (VOCAL/INST/BASS/DRUMS) for rekordbox 7.2.20 on
 Windows x64. A proxy `version.dll` placed next to the (unmodified, code-signed)
 `rekordbox.exe`; it inline-hooks, vtable-hooks, IAT-hooks and byte-patches the
 running process. All addresses are RVAs for that exact exe version.
@@ -37,7 +37,7 @@ powershell .\uninstall.ps1 # removes them
 - `src/stemmixer.cpp` — the entire DLL, one translation unit, everything in an
   anonymous namespace, organized by `// ---- section ----` banners: memory
   access, hooks, STEM waveform, watch folders, UI, in-mixer stem knobs, MIDI.
-- `src/offsets.h` — `namespace rb` (rekordbox 7.2.19 RVAs + expected bytes) and
+- `src/offsets.h` — `namespace rb` (rekordbox 7.2.20 RVAs + expected bytes) and
   `namespace juce_layout` (JUCE 8.0.8 `juce::Component` field offsets). The only
   place addresses belong; the RE notes are in `README.md`.
 - `tools/` — analysis scripts (see below). `work/` — gitignored scratch
@@ -155,7 +155,7 @@ sigport and still need their own evidence. Check the JUCE version string
   chain → mixer box rect at `kMixerBoxRect`). Strips only appear in `DjLayout == 0x12`
   (2-deck horizontal). Trackbars on the floating panel are inverted
   (`kIsoSteps - value`).
-- rekordbox 7.2.19 replaces its first big top-level window a few seconds after
+- rekordbox (7.2.19, 7.2.20) replaces its first big top-level window a few seconds after
   start. `UiThread` subclasses whatever it finds first, so `FollowOwnerWindow`
   (panel timer) re-finds the main window when `g_owner` dies, re-subclasses it
   and re-creates the strips (owned popups only follow their owner's z-order if

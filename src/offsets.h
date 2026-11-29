@@ -1,4 +1,4 @@
-// Offsets for rekordbox 7.2.19 (rekordbox.exe, x64). All values are RVAs
+// Offsets for rekordbox 7.2.20 (rekordbox.exe, x64). All values are RVAs
 // relative to the image base. Recovered by static analysis (see README.md);
 // verify with: py tools/check_offsets.py
 #pragma once
@@ -168,7 +168,7 @@ constexpr char kEnable4StemsKey[] = "Enable4Stems";  // "0" = VOCAL/INST/DRUMS, 
 
 }  // namespace rb
 
-// JUCE 8.0.8 juce::Component layout as compiled into rekordbox 7.2.19 ("JUCE v8.0.8").
+// JUCE 8.0.8 juce::Component layout as compiled into rekordbox 7.2.20 ("JUCE v8.0.8", same as 7.2.19).
 // Unchanged from 7.0.9 up to the child array (getBoundsInParent: bounds +0x38,
 // affine transform +0x50); everything after it moved +0x10 (flags 0xd8 -> 0xe8),
 // and the vtable grew by 4 slots (resized 35 -> 39).

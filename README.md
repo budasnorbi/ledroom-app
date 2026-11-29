@@ -1,7 +1,7 @@
-# StemMixer for rekordbox 7.2.19
+# StemMixer for rekordbox 7.2.20
 
 Per-stem volume faders (VOCAL / INST / BASS / DRUMS) for each of the four decks
-in rekordbox 7.2.19 on Windows.
+in rekordbox 7.2.20 on Windows.
 
 rekordbox.exe is not modified (it is code-signed). StemMixer is a proxy
 `version.dll` placed next to the exe; rekordbox loads it at startup and every
@@ -56,7 +56,7 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   wait.
 - Log: `%LOCALAPPDATA%\StemMixer.log`.
 
-If the exe is not byte-identical to 7.2.19 at the hooked locations, StemMixer
+If the exe is not byte-identical to 7.2.20 at the hooked locations, StemMixer
 logs this and stays inactive, so a rekordbox update cannot crash because of it.
 Do not update rekordbox if you want to keep the knobs; the offsets would have to
 be found again for the new version.
@@ -160,7 +160,7 @@ trackState((state) => console.log(state));       // full block, or null while no
 
 ## How it works (reverse-engineering notes)
 
-All addresses are RVAs in rekordbox.exe 7.2.19 (see `src/offsets.h`; `py tools/check_offsets.py` verifies them statically).
+All addresses are RVAs in rekordbox.exe 7.2.20 (see `src/offsets.h`; `py tools/check_offsets.py` verifies them statically).
 
 | What | Where |
 |---|---|

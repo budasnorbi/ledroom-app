@@ -58,9 +58,9 @@ Each task names the checker lines it must turn green.
       `kRvaLibraryProtected`, `kRvaMainDb`, `kRvaDbQuery`, `kRvaString*`, `kRvaVar*`.
 - [x] 8. MIDI + gain table: `kRvaIatMidiInOpen` (the checker prints the new import
       thunk), `kRvaIsoGainTable`.
-- [ ] 9. Bump version strings (`7.2.19` -> `7.2.20` in `src/`, `tools/`, `install.ps1`,
+- [x] 9. Bump version strings (`7.2.19` -> `7.2.20` in `src/`, `tools/`, `install.ps1`,
       `.env.example`, `README.md`, `AGENTS.md`), header comment of `offsets.h`.
-- [ ] 10. `src\build.bat` builds without warnings; `py tools/check_offsets.py` exits 0.
+- [x] 10. `src\build.bat` builds without warnings; `py tools/check_offsets.py` exits 0.
 
 ## Done when
 
