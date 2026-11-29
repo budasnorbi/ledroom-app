@@ -1,4 +1,4 @@
-// StemMixer - per-stem volume sliders for rekordbox 7.2.20.
+// StemMixer - per-stem volume sliders for rekordbox 7.2.19 / 7.2.20 (offset tables in src/offsets/).
 //
 // Built as a proxy VERSION.dll: rekordbox.exe imports VERSION.dll, so a copy
 // placed next to the exe is loaded at process start. All real version.dll
@@ -1297,7 +1297,7 @@ void LoadMidiIni();
 
 bool InstallHooks() {
   if (memcmp(reinterpret_cast<void*>(g_base + R->kRvaSetPartIso), R->kSetPartIsoBytes.p, R->kSetPartIsoBytes.len) != 0) {
-    Log("unexpected code at setPartIsoValue - not rekordbox 7.2.20? StemMixer disabled");
+    Log("unexpected code at setPartIsoValue - does not match table %s? StemMixer disabled", R->versionName);
     return false;
   }
   if (!InlineHook(g_base + R->kRvaCreateDeckPlayer, R->kCreateDeckPlayerPrologue.p, R->kCreateDeckPlayerPrologue.len,

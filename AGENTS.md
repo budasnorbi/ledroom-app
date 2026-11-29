@@ -1,12 +1,14 @@
 # AGENTS.md
 
-StemMixer: per-stem volume faders (VOCAL/INST/BASS/DRUMS) for rekordbox 7.2.20 on
-Windows x64. A proxy `version.dll` placed next to the (unmodified, code-signed)
-`rekordbox.exe`; it inline-hooks, vtable-hooks, IAT-hooks and byte-patches the
-running process. All addresses are RVAs for that exact exe version.
+StemMixer: per-stem volume faders (VOCAL/INST/BASS/DRUMS) for rekordbox 7.2.19
+and 7.2.20 on Windows x64. A proxy `version.dll` placed next to the (unmodified,
+code-signed) `rekordbox.exe`; it inline-hooks, vtable-hooks, IAT-hooks and
+byte-patches the running process. All addresses are RVAs for an exact exe
+build: one offset table per build, picked at load (unknown build = inactive).
 
 User-facing behavior and the reverse-engineered address table are documented in
-`README.md`; every RVA and expected-byte pattern lives in `src/offsets.h`. This
+`README.md`; every RVA and expected-byte pattern lives in
+`src/offsets/rb_<version>.h`, the field list in `src/offsets.h`. This
 file covers what those don't: build/install mechanics, implicit conventions in
 `src/stemmixer.cpp`, and the analysis tooling.
 
@@ -37,9 +39,15 @@ powershell .\uninstall.ps1 # removes them
 - `src/stemmixer.cpp` — the entire DLL, one translation unit, everything in an
   anonymous namespace, organized by `// ---- section ----` banners: memory
   access, hooks, STEM waveform, watch folders, UI, in-mixer stem knobs, MIDI.
-- `src/offsets.h` — `namespace rb` (rekordbox 7.2.20 RVAs + expected bytes) and
-  `namespace juce_layout` (JUCE 8.0.8 `juce::Component` field offsets). The only
-  place addresses belong; the RE notes are in `README.md`.
+- `src/offsets/rb_<version>.h` — one header per rekordbox build (`rb_7_2_19.h`,
+  `rb_7_2_20.h`): `namespace v<version>` with `kVersionName`, `kBuildStamp`
+  (PE `TimeDateStamp`), `kImageSize` (`SizeOfImage`), `namespace rb` (RVAs +
+  expected bytes, RE notes next to each value) and `namespace juce_layout`
+  (JUCE 8.0.8 `juce::Component` field offsets). The only place addresses belong.
+- `src/offsets.h` — `RB_FIELDS(X)`: every value the cpp reads, once, with its
+  kind (`U32`/`I32`/`BYTES`/`STR`); builds `OffsetTable`, one `kTable_<v>` per
+  header and `kTables`. A header missing a field does not compile; a `U32`
+  not ported for a build is written `kAbsent` (`src/offsets/common.h`).
 - `tools/` — analysis scripts (see below). `work/` — gitignored scratch
   (disassembly dumps, pkl caches, one-off probe scripts, draft `.cpp` excerpts
   that later went into `stemmixer.cpp`). `build/` — build output, gitignored.
@@ -95,9 +103,9 @@ Every patch site is byte-verified before writing; a mismatch logs and leaves the
 exe untouched, so a rekordbox update degrades features instead of crashing:
 
 - `InlineHook(target, prologue, len, hook, orig)` — requires the exact prologue
-  bytes from `offsets.h` and `len >= 14`. The trampoline copies the prologue
+  bytes from the offset table and `len >= 14`. The trampoline copies the prologue
   verbatim, so the chosen prologue must be position-independent (no RIP-relative
-  operands); that constrains which bytes `offsets.h` may pin.
+  operands); that constrains which bytes a table may pin.
 - `PatchVtableSlot(slot, hook, orig, expectRva)` — refuses unless the slot holds
   exactly `g_base + expectRva`. Iso/mute hooks have graceful fallbacks
   (direct-address calls, no mirroring) when this fails.
@@ -114,13 +122,30 @@ exe untouched, so a rekordbox update degrades features instead of crashing:
   read as `[rsp+70h]` inside the read stub); moving a patch
   RVA silently breaks that contract — re-derive it from the disassembly.
 
-Upgrading to a new rekordbox version = re-finding every RVA in `offsets.h` with
-the `tools/` scripts and updating the expected-byte arrays and slot indices
-there, until `py tools/check_offsets.py` exits 0 and every "unexpected
-code"/"disabled" line is gone from the log. Start with `py tools/sigport.py`
-(set `OLD_RB_EXE`): it suggests most new RVAs from the previous exe, and every
-value you commit must not DIFFER from it unless you can show why; quote the
-evidence in commit messages so `py tools/check_evidence.py` can check it.
+Offset tables (`src/offsets.h`): `SelectTable()` runs first in `DllMain`,
+compares the exe's PE header (`TimeDateStamp` + `SizeOfImage`, no file IO and
+no version API: this DLL *is* version.dll and holds the loader lock) with each
+table and points `R` at the match; code reads every rekordbox value as
+`R->kName`, never from a version namespace. No match = log `unknown rekordbox
+build` and install nothing; `[Debug] ForceTable=<version>` overrides (byte
+checks still guard every patch). `kAbsent` values: every reader checks
+`Has(R->kX)`; `LogAbsentValues()` names them at startup. Version quirks
+belong in the table as fields, never `if (version == ...)` in code. No runtime
+signature scanning.
+
+Supporting a new rekordbox build = copy the newest header to `rb_<new>.h`
+(rename the namespace, set `kVersionName`/`kBuildStamp`/`kImageSize` from
+`pefile`), add `kTable_<new>` and its `kTables` entry in `src/offsets.h`, add
+`RB_EXE_<new>` to `.env`, then re-find every value with the `tools/` scripts
+until `py tools/check_offsets.py` (every table against its exe) exits 0 and
+every "unexpected code"/"disabled" line is gone from the log. A value you
+cannot prove yet may be `kAbsent` (U32 only): its feature turns itself off.
+Start with `py tools/sigport.py --old-table <prev> --new-table <new>`: it
+suggests most new RVAs from the previous exe, and every value you commit must
+not DIFFER from it unless you can show why; quote the evidence in commit
+messages so `py tools/check_evidence.py` can check it (write the version,
+e.g. `7.2.19 0x2e2edd4: mov ...`, next to a quote for a non-newest table).
+Dropping a build = delete its header, `kTable_<v>` and `kTables` entry.
 Field offsets, slot indices and expected-byte arrays are not covered by
 sigport and still need their own evidence. Check the JUCE version string
 (`JUCE v…` in the exe) too: 7.2.19 moved to JUCE 8.0.8, which shifted
@@ -138,7 +163,7 @@ sigport and still need their own evidence. Check the JUCE version string
   hand-built `juce::StringArray {data, allocated, used}` struct.
 - All rekordbox function pointers are declared `__fastcall` (MS x64 ABI);
   `operator new` in the exe is `__cdecl`.
-- Struct layouts assumed in the cpp (not in offsets.h): MSVC `std::map` node
+- Struct layouts assumed in the cpp (not in the offset tables): MSVC `std::map` node
   (left +0x00, parent +0x08, right +0x10, isnil +0x19, key +0x20, value +0x28),
   `juce::SpinLock` = one LONG, tile/image refcounts, vtable
   slot indices (PCM read = slot 6, repaint = 5, deleting dtor = 0), and the
@@ -177,7 +202,8 @@ sigport and still need their own evidence. Check the JUCE version string
 - Ini inventory: `[Parts]` stem→PART ids, `[Window] X/Y/ShowPanel`,
   `[Midi] Device, Deck<N>.VOCAL/INST/BASS/DRUMS/Jog, JogSensitivity,
   JogEncoding, ModifierTap, PadLeds, LogOut, LogIn, Replay` (Replay=1: `MidiReplayThread` serves `\\.\pipe\StemMixerMidi`, lines of hex MIDI forwarded straight to rekordbox under `g_midiFwdMx`; `tools/memrec.py session --replay`), `[Import] WatchFolder1..9, Playlist,
-  IntervalSeconds, LastImport` (last one written at runtime, FILETIME decimal).
+  IntervalSeconds, LastImport` (last one written at runtime, FILETIME decimal),
+  `[Debug] ForceTable` (use that offset table on any build; testing only).
   Live settings (`DjLayout`, `Enable4Stems`, `StemWaveformDisplay`) are read
   from rekordbox's own settings store, not the ini.
 
@@ -191,12 +217,13 @@ sigport and still need their own evidence. Check the JUCE version string
 | `jtree.py` | dumps the live JUCE component tree (name/class/bounds); hardcodes the JUCE Component offsets (flags `0xe8`), keep them in sync with `juce_layout` |
 | `gains.py` | prints live per-part gains (graph array → sender +0x50 → core +0x100 → source +0x2c8, hardcoded); parses `graph <hex> registered` lines from the log, so changing that log format breaks it |
 | `pat.py` | byte-pattern search with containing function and caller count |
-| `check_offsets.py` | static port gate: verifies every `offsets.h` constant against `RB_EXE` (pinned bytes, function starts, vtable owners, patched slots, IAT thunk, gain table); exit 0 = green |
-| `sigport.py` | second clue for a port: re-finds every `kRva*` of the previous version (`OLD_RB_EXE`, old values from `src/offsets.h` at `OLD_OFFSETS_REF`, default `main`) in `RB_EXE` by masked byte signature (RIP displacements/branch targets wildcarded; data RVAs via their ported code refs; identical small functions placed by neighbours). AGREE/DIFFER/TODO/UNSURE per name; exit 1 on DIFFER |
+| `check_offsets.py` | static port gate: verifies every table `src/offsets/rb_<v>.h` against its exe (`RB_EXE_<v>`, newest falls back to `RB_EXE`; `--table <v>` for one): pinned bytes, function starts, vtable owners, patched slots, IAT thunks, gain table, `kBuildStamp`/`kImageSize`; `kAbsent` prints ABSENT; exit 0 = green, a table without exe counts as failed |
+| `sigport.py` | second clue for a port: re-finds every `kRva*` of the previous version (`--old-table <v> --new-table <v>`, or `OLD_RB_EXE` with the newest table at `OLD_OFFSETS_REF`, default `main`) in the new exe by masked byte signature (RIP displacements/branch targets wildcarded; data RVAs via their ported code refs; identical small functions placed by neighbours). AGREE/DIFFER/TODO/UNSURE per name (a `kAbsent` value it finds = TODO); exit 1 on DIFFER |
 | `gdec.ps1` + `ghidra/Decomp.java` | Ghidra pseudocode (`gdec.ps1 0x<rva> ...`) or references (`-Xrefs 0x<rva>`) from a pre-analysed project of `RB_EXE` (`GHIDRA_PROJECT`, default `work/port720/ghidra/rb720.gpr`), read-only, ~10 s per call, output in `work/ghidra-out/`. REA cannot reuse an existing Ghidra project on Windows and a fresh import of rekordbox.exe takes ~25 min, so build one project per exe version with `analyzeHeadless` (`GHIDRA_MAXMEM=12G`, `-loader-loadLocalLibraries false`) |
-| `check_evidence.py` | checks commit-message evidence against the exe: `0x<rva>: <insn>`, `<insn> at 0x<rva>`, `0x<rva>: <hex bytes>`, `-> 0x<target>`; fails on a wrong quote or an `offsets.h` commit with nothing checkable (`evidence: <sha>` commits repair the latter). Default range `main..HEAD` |
+| `check_evidence.py` | checks commit-message evidence against the exe: `0x<rva>: <insn>`, `<insn> at 0x<rva>`, `0x<rva>: <hex bytes>`, `-> 0x<target>`; a quote next to a table version (`7.2.19`) is also tried against that table's exe; fails on a wrong quote or a commit touching `src/offsets.h`/`src/offsets/` with nothing checkable (`evidence: <sha>` commits repair the latter). Default range `main..HEAD` |
 | `ui.py` `rclick.py` | synthetic input (physical pixels, DPI-aware): click, rclick, dblclick, drag, wheel, key, focus; screenshots |
-| `live.ps1` | fixed live-test steps against `REKORDBOX_DIR`: `deploy` (close, build with no warnings, install, hash check), `start` (archive the log, launch through `explorer.exe`, wait for StemMixer's startup lines), `gate` (required startup lines, no disabled/failed/unexpected), `stop` (WM_CLOSE, never kills), `cycle`; results in `work/live/` |
+| `offtables.py` | table paths and exes for the tools: `versions()`, `path(v)`, `source(v)`, `exe(v)`, `absent(src)` |
+| `live.ps1` | fixed live-test steps against `REKORDBOX_DIR` (or `-RbDir <folder>`): `deploy` (close, build with no warnings, install, hash check), `start` (archive the log, launch through `explorer.exe`, wait for StemMixer's startup lines), `gate` (required startup lines incl. `-> table <v>`, no disabled/failed/unexpected), `stop` (WM_CLOSE, never kills), `cycle`; results in `work/live/` |
 | `rbwin.py` | rekordbox process/main-window helper: `status`, `wait`, `close`, `rect`, `dialogs`/`dismiss` (rekordbox's `#32770` error boxes; never counted as the main window), `agents` (orphaned rekordboxAgent helpers) |
 | `live_check.py` | live check of StemMixer's deck-state publisher, driven only through the MIDI replay pipe: loads tracks (browse + Load), content IDs vs master.db, play/pause, BPM, every mixer value at MAX/MIN/MID, tempo; `--prepare` / `--stop` for other live tasks; result in `work/live/check-*.txt` |
 | `memrec.py` `memcorr.py` `memdump.py` | guided or MIDI-replayed memory recording, candidate analysis, offline pointer walks in a recording's `final.bin` (plan `2026-11-27_memory-recording.md`) |
@@ -208,7 +235,7 @@ sigport and still need their own evidence. Check the JUCE version string
 
 Analysis workflow: find a string/xref with `rb.py` → identify the class with
 RTTI (`vtables_for`, `glob*.py`) → confirm against the live process with
-`mem.py`/`jtree.py` → pin the RVA + expected bytes in `offsets.h` → hook it
+`mem.py`/`jtree.py` → pin the RVA + expected bytes in every `src/offsets/rb_<v>.h` (field in `RB_FIELDS`) → hook it
 with the `Patch*`/`InlineHook` helpers.
 
 ## Supervising the loop (Hermes or a person)
@@ -261,7 +288,7 @@ A supervising agent (Hermes) or a person only starts, watches and stops it:
   the reverse-engineer-anything skill (REA with Ghidra) alongside the `tools/`
   scripts above: REA/Ghidra for decompilation and cross-references, `rb.py`/`glob*.py`
   for the established xref workflow, `mem.py`/`jtree.py` to confirm against the
-  live process. Never guess offsets: every RVA gets expected bytes in `offsets.h`.
+  live process. Never guess offsets: every RVA gets expected bytes in its table.
 
 ## Evidence rules for offsets (no guessing)
 

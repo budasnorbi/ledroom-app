@@ -1,7 +1,7 @@
-# StemMixer for rekordbox 7.2.20
+# StemMixer for rekordbox 7.2.19 / 7.2.20
 
 Per-stem volume faders (VOCAL / INST / BASS / DRUMS) for each of the four decks
-in rekordbox 7.2.20 on Windows.
+in rekordbox 7.2.19 and 7.2.20 on Windows (one DLL for both).
 
 rekordbox.exe is not modified (it is code-signed). StemMixer is a proxy
 `version.dll` placed next to the exe; rekordbox loads it at startup and every
@@ -56,10 +56,14 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   wait.
 - Log: `%LOCALAPPDATA%\StemMixer.log`.
 
-If the exe is not byte-identical to 7.2.20 at the hooked locations, StemMixer
-logs this and stays inactive, so a rekordbox update cannot crash because of it.
-Do not update rekordbox if you want to keep the knobs; the offsets would have to
-be found again for the new version.
+StemMixer recognises the rekordbox build from the exe's header and uses that
+build's offsets (log: `rekordbox build 7.2.20 (stamp ..., size ...) -> table
+7.2.20`). On any other build it logs `unknown rekordbox build` and stays
+inactive, and every hooked location is byte-checked before it is patched, so a
+rekordbox update cannot crash because of it. Do not update rekordbox if you
+want to keep the knobs; a new build needs its own offset table first.
+`[Debug] ForceTable=7.2.20` in StemMixer.ini uses a table on another build
+(testing only).
 
 ## macOS (mac/)
 
@@ -160,7 +164,7 @@ trackState((state) => console.log(state));       // full block, or null while no
 
 ## How it works (reverse-engineering notes)
 
-All addresses are RVAs in rekordbox.exe 7.2.20 (see `src/offsets.h`; `py tools/check_offsets.py` verifies them statically).
+All addresses below are RVAs in rekordbox.exe 7.2.20 (`src/offsets/rb_7_2_20.h`; the 7.2.19 values are in `src/offsets/rb_7_2_19.h`; `py tools/check_offsets.py` verifies every table statically).
 
 | What | Where |
 |---|---|

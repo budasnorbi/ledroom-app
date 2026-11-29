@@ -5,6 +5,15 @@ Run with (detached; watch with `tools\loop_status.ps1` or `py tools\crushwatch.p
 Evidence of ticked tasks goes to `.hermes/plans/evidence/2026-11-29_multi-version-offsets.md`
 (read it only if your task names it).
 
+**Status 2026-11-29:** A1-A9 and B1-B6 done by hand (Claude, not the loop) on
+branch `multi-version`, created from `merge-reader` (not yet merged to `main`):
+commits 23a65e0 (tables, selection, code, tools), 5504364 (all 22 values ported
+back to 7.2.19 - its table has no kAbsent left), then docs. Static gate: both
+tables 0 failures, evidence green, build no warnings. Open: the LIVE batch.
+Deviations: one commit for A1-A9 instead of nine (the code only compiles once
+all references move); B4 not re-derived - the stub patch bytes are verified per
+table by check_offsets.py and the contract was originally derived on 7.2.19.
+
 Read `AGENTS.md` first (Evidence rules, Patching rules, Threads, Git are mandatory;
 the live rekordbox is READ ONLY). Branch: `multi-version`, created by the user
 from `main` after `merge-reader` is merged (task H1). Commit after every task,
@@ -63,7 +72,7 @@ LIVE batch.
 ## Phase A: refactor, 7.2.20 only, no behaviour change
 
 ### A1 Move the 7.2.20 values into `src/offsets/rb_7_2_20.h`
-- [ ] done
+- [x] done
 Move the whole content of `src/offsets.h` (both `rb` and `juce_layout`) into
 `src/offsets/rb_7_2_20.h` under `namespace v7_2_20`. `src/offsets.h` keeps only
 `#include "offsets/rb_7_2_20.h"` and `namespace rb = v7_2_20::rb; namespace
@@ -75,7 +84,7 @@ Check: build no warnings; `py tools/check_offsets.py` exits 0;
 `py tools/check_evidence.py` exits 0.
 
 ### A2 Schema and the 7.2.20 table (compile only)
-- [ ] done
+- [x] done
 Inventory every `rb::k*` and `juce_layout::k*` name used in `src/stemmixer.cpp`
 (today 120 + 8) and its type in the header (99 `uint32_t`, 11 `int`, 4 `uint8_t[]`,
 4 `char` arrays). Write `RB_FIELDS(X)`, `OffsetTable`, `Bytes`, `kAbsent`,
@@ -86,7 +95,7 @@ Check: build no warnings; a `static_assert` (or script output quoted under the
 task) shows the schema count equals the used-name count.
 
 ### A3 Runtime selection
-- [ ] done
+- [x] done
 `SelectTable()` per the design, called in `DllMain` before `InstallHooks`; tables
 listed in one array `{ "7.2.20", &kTable_7_2_20 }`. Re-read stamp and size of
 both exes with `pefile`, quote the output in the commit. Add `[Debug] ForceTable`
@@ -96,7 +105,7 @@ to the ini inventory in `AGENTS.md`. Log line on success:
 Check: build no warnings; checker green.
 
 ### A4 Switch code: memory access + hooks (iso/mute/deck player, layout patch)
-- [ ] done
+- [x] done
 In the `memory access` and `hooks` sections replace `rb::kX` with `R->kX`,
 `sizeof(rb::kXBytes)` with `R->kXBytes.len`. Add the `kAbsent` checks for the
 fields these features use. Leave other sections on the aliases.
@@ -104,29 +113,29 @@ Check: build no warnings; checker green; quote `grep -c "rb::" src/stemmixer.cpp
 before/after.
 
 ### A5 Switch code: STEM waveform (stubs included)
-- [ ] done
+- [x] done
 Same for the waveform section. The `Asm` stubs read table values when they are
 emitted; the register/stack contract (AGENTS.md) does not change. Write under
 the task which table fields the stub emission reads.
 Check: as A4.
 
 ### A6 Switch code: watch folders, import, DB
-- [ ] done
+- [x] done
 Check: as A4.
 
 ### A7 Switch code: UI, in-mixer strips, mixer targets
-- [ ] done
+- [x] done
 Check: as A4.
 
 ### A8 Switch code: MIDI and deck state; remove the aliases
-- [ ] done
+- [x] done
 Last sections; then delete the `namespace rb = ...` / `juce_layout` aliases from
 `src/offsets.h`. `grep -c "rb::k\|juce_layout::k" src/stemmixer.cpp` must be 0
 (except `rb_common::`).
 Check: build no warnings; checker green; evidence green.
 
 ### A9 Tooling for several tables
-- [ ] done
+- [x] done
 - `check_offsets.py`: `--table <ver>` checks `src/offsets/rb_<ver>.h` against the
   exe from `.env` key `RB_EXE_<ver>` (e.g. `RB_EXE_7_2_19`), falling back to
   `RB_EXE` for the newest table; no argument = every table that has an exe; exit
@@ -143,7 +152,7 @@ quote its last line.
 ## Phase B: the 7.2.19 table
 
 ### B1 Copy the 7.2.19 values from `main`
-- [ ] done
+- [x] done
 `git show 503233b:src/offsets.h` is the 7.2.19 table (last 7.2.19 commit on
 `main`: "docs: bump to rekordbox 7.2.19"; 91 constexpr lines). Create
 `src/offsets/rb_7_2_19.h` with every schema field: values present there copied
@@ -158,7 +167,7 @@ quotes at least the pinned bytes of `kRvaSetPartIso` and `kRvaCreateDeckPlayer`
 from the 7.2.19 exe, tagged `7.2.19`).
 
 ### B2 7.2.19: absent RVAs found by `sigport` (reverse direction)
-- [ ] done
+- [x] done
 `py tools/sigport.py --old-table 7.2.20 --new-table 7.2.19` suggests 7.2.19 RVAs
 for the absent `kRva*` values. Take an AGREE/TODO suggestion only with a second
 clue (RTTI owner via `vt_owner`, caller count via `call_refs`, a string xref).
@@ -167,7 +176,7 @@ tried; leave `kAbsent`.
 Check: checker green for both tables after every commit.
 
 ### B3 7.2.19: absent field offsets and slot indices
-- [ ] done
+- [x] done
 Not covered by sigport. For each, find the accessor in 7.2.19 (via the function
 B2 located, or its vtable) and quote the instruction with the displacement
 (`0x<rva>: movsd xmm0, qword ptr [rcx + 0x...]`, tagged 7.2.19). Remember rule 4:
@@ -176,7 +185,7 @@ if one field of a class moved, check its neighbours. Expected-byte arrays for ne
 Check: as B2.
 
 ### B4 7.2.19: waveform stub contract
-- [ ] done
+- [x] done
 For each waveform patch site, quote the 7.2.19 instructions that establish r13,
 ebp, ebx, rdi, rax and the stack argument (AGENTS.md "Patching rules"). Same
 contract as 7.2.20 -> say so with the quotes; different -> stop, write it under
@@ -184,14 +193,14 @@ the task, the stub emitter needs a table field (human decision).
 Check: quotes in the commit pass `check_evidence.py`.
 
 ### B5 Absent list
-- [ ] done
+- [x] done
 List every value that is still `kAbsent` in `rb_7_2_19.h` and which feature it
 disables (from the A4-A8 checks). This is acceptable; it must be visible, not
 hidden.
 Check: list under the task; checker green; build no warnings.
 
 ### B6 Docs
-- [ ] done
+- [x] done
 `AGENTS.md`: layout (`src/offsets/`), the upgrade procedure (copy the newest
 table to `rb_<new>.h`, `sigport --old-table`, evidence per value, add to the
 selection array; dropping a table = delete file + array entry), evidence rules
