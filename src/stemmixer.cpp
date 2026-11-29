@@ -2346,11 +2346,13 @@ struct MixerTargets {
   char* eq[kDecks];       // EqControlComp: R->kEqHi/Mid/LowValue
   char* fader[kDecks];    // ChannelFaderComp: R->kChannelFaderValue
   char* crossfader;       // CrossFaderComp: R->kCrossfaderValue
+  char* cfx;              // RbxCfxControlBehavior: float per channel at R->kCfxValues
 };
 
 MixerTargets g_mixer = {};
 std::mutex g_mixerMx;
 char* g_mixerPanel = nullptr;  // UI thread only
+char* g_cfxPanel = nullptr;    // UI thread only
 
 uintptr_t Vtbl(const void* p) {
   uintptr_t vt = 0;
@@ -2383,7 +2385,7 @@ char* FindMixerPanel(char* comp, int depth) {
 // order (work/rec/20261127-232537-replay, panel 0x24dc5444980, 21 children):
 // 3 MixerControlComp(688,26) 4 LevelMeter@djplay 5 ChannelFaderComp(694,186)
 // 7 MixerControlComp(740,26) 8 LevelMeter 9 ChannelFaderComp(746,186) ...
-void ResolveMixerTargets(char* panel) {
+MixerTargets ResolveMixerTargets(char* panel) {
   MixerTargets t = {};
   std::vector<char*> kids(512);
   kids.resize(Children(panel, kids.data(), int(kids.size())));
@@ -2410,24 +2412,44 @@ void ResolveMixerTargets(char* panel) {
       t.crossfader = k;
     }
   }
-  std::lock_guard<std::mutex> lk(g_mixerMx);
-  g_mixer = t;
+  return t;
+}
+
+// First component carrying the given class vtable (depth-first).
+char* FindByVtbl(char* comp, uint32_t rva, int depth) {
+  if (!comp || depth > 40) return nullptr;
+  if (VtblIs(comp, rva)) return comp;
+  std::vector<char*> kids(512);
+  kids.resize(Children(comp, kids.data(), int(kids.size())));
+  for (char* k : kids)
+    if (char* p = FindByVtbl(k, rva, depth + 1)) return p;
+  return nullptr;
+}
+
+// The CFX knobs live in the one RbxCfxControlBehavior the COLOR FX panel
+// (CFXPanel) owns at kCfxPanelBehavior, not in the mixer panel.
+char* ResolveCfx(char* top) {
+  if (!Has(R->kRvaCfxPanelVtbl) || !Has(R->kCfxPanelBehavior) || !Has(R->kRvaCfxControlBehaviorVtbl)) return nullptr;
+  if (!VtblIs(g_cfxPanel, R->kRvaCfxPanelVtbl)) g_cfxPanel = FindByVtbl(top, R->kRvaCfxPanelVtbl, 0);
+  char* beh = nullptr;
+  if (!g_cfxPanel || !SafeRead(g_cfxPanel + R->kCfxPanelBehavior, &beh)) return nullptr;
+  return VtblIs(beh, R->kRvaCfxControlBehaviorVtbl) ? beh : nullptr;
 }
 
 void RefreshMixerTargets() {
   if (!g_owner) return;
+  auto peer = reinterpret_cast<char*>(GetWindowLongPtrW(g_owner, R->kPeerFromHwnd));
+  char* top = nullptr;
+  if (!peer || !SafeRead(peer + R->kPeerComponent, &top)) top = nullptr;
+  MixerTargets t = {};
   // mixer values not ported for this build: nothing to resolve, no tree walk every tick
-  if (!Has(R->kRvaMixerControlCompVtbl) || !Has(R->kRvaCrossFaderCompVtbl)) return;
-  if (!VtblIs(g_mixerPanel, R->kRvaMixerPanelVtbl)) {
-    auto peer = reinterpret_cast<char*>(GetWindowLongPtrW(g_owner, R->kPeerFromHwnd));
-    char* top = nullptr;
-    if (!peer || !SafeRead(peer + R->kPeerComponent, &top)) {
-      g_mixerPanel = nullptr;
-      return;
-    }
-    g_mixerPanel = FindMixerPanel(top, 0);
+  if (Has(R->kRvaMixerControlCompVtbl) && Has(R->kRvaCrossFaderCompVtbl)) {
+    if (!VtblIs(g_mixerPanel, R->kRvaMixerPanelVtbl)) g_mixerPanel = top ? FindMixerPanel(top, 0) : nullptr;
+    if (g_mixerPanel) t = ResolveMixerTargets(g_mixerPanel);
   }
-  if (g_mixerPanel) ResolveMixerTargets(g_mixerPanel);
+  if (top) t.cfx = ResolveCfx(top);
+  std::lock_guard<std::mutex> lk(g_mixerMx);
+  g_mixer = t;
 }
 
 volatile LONG g_deckStateStop = 0;
@@ -2480,11 +2502,20 @@ void PublishDeckState() {
           ds.pitchPercent = double(ratio) * 100.0;
           ds.valid |= kDsValidPitch;
         }
+        // playing = audio running: unlike the play button it clears when the
+        // track has played to its end (kBehaviorAudioRunning).
+        uint8_t running = 0;
+        if (Has(R->kBehaviorAudioRunning) && SafeRead(posObj + R->kBehaviorAudioRunning, &running)) {
+          ds.playing = running ? 1u : 0u;
+          ds.valid |= kDsValidPlaying;
+        }
       }
       char* state = nullptr;
       if (Has(R->kIfacePlayerState) && SafeRead(static_cast<char*>(iface) + R->kIfacePlayerState, &state) && state) {
         uint8_t playing = 0;
-        if (Has(R->kPlayerStatePlaying) && SafeRead(state + R->kPlayerStatePlaying, &playing)) {
+        if (!(ds.valid & kDsValidPlaying) && Has(R->kPlayerStatePlaying) &&
+            SafeRead(state + R->kPlayerStatePlaying, &playing)) {
+          // fallback: the play button, for a build without kBehaviorAudioRunning
           ds.playing = playing ? 1u : 0u;
           ds.valid |= kDsValidPlaying;
         }
@@ -2530,10 +2561,14 @@ void PublishDeckState() {
       ds.fader = float(v);
       ds.valid |= kDsValidFader;
     }
-    // cfx stays invalid: RbxCfxControlBehavior has no anchor reachable from the
-    // mixer panel (its only ctor call site 0x175676d stores it into an owner
-    // member at +0x168), so pinning it needs effectGui field offsets that B
-    // never pinned.
+    // CFX: one float per mixer channel; channel d = deck d like the rest of
+    // the mixer values.
+    float cfx = 0;
+    if (VtblIs(mx.cfx, R->kRvaCfxControlBehaviorVtbl) && Has(R->kCfxValues) &&
+        SafeRead(mx.cfx + R->kCfxValues + 4 * d, &cfx)) {
+      ds.cfx = cfx;
+      ds.valid |= kDsValidCfx;
+    }
     for (int s = 0; s < kStems; ++s) ds.stems[s] = float(g_value[d][s]) / float(R->kIsoSteps);
     ds.valid |= kDsValidStems;
   }

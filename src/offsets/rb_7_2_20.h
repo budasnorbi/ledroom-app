@@ -105,6 +105,14 @@ constexpr uint32_t kBehaviorBpm = 0x120;
 // SYNC button (= +2.1454 %), oscillating +0.020846/+0.021454/+0.022050
 // while it fine-locks to the master deck.
 constexpr uint32_t kBehaviorTempoRatio = 0x1a8;
+// Audio actually running (byte), written by the same per-block update right
+// after the position: 0x2f4ed2a: call 0x14112d280 (a transport-state query,
+// r8b = 1) / 0x2f4ed2f: mov byte ptr [rdi + 0x190], al. Unlike the play
+// button (kPlayerStatePlaying) it drops to 0 when the track has played to its
+// end. Live (mem.py, deck 1 via the replay pipe): 1 playing, 0 after pause,
+// together with the play button; ledroom-app's reader reads the same field
+// (7.2.14/7.2.19) and saw it clear at the track's end while +0x160 stays on.
+constexpr uint32_t kBehaviorAudioRunning = 0x190;
 
 // IPlayer -> rbxfrm::DjPlayerState* at +0x120 (transport state object).
 // Static: 0x2ef06d4: mov r8, qword ptr [rcx + 0x120] loads it and 0x2ef070e:
@@ -247,17 +255,30 @@ constexpr uint32_t kEqLowValue = 0x280;  // double 0..1, ctor default 0.5
 constexpr uint32_t kRvaMixerControlCompVtbl = 0x3aa7240;  // rb.vt_owner: .?AVMixerControlComp@@
 constexpr uint32_t kTrimValue = 0x260;  // double 0..1, ctor default 0.5
 
-// RbxCfxControlBehavior: the CFX control. One object serves both decks, so the
-// two decks are two adjacent floats here rather than one offset in two objects.
-// Its constructor (0x1733020) stores the vtable and centres both values:
+// CFX knobs. The COLOR FX panel (CFXPanel, 'cfxUnit' in the JUCE tree) owns the
+// one RbxCfxControlBehavior that keeps every channel's knob. CFXPanel ctor
+// 0x1756640 (one caller) stores its vtable, then creates the behavior and keeps
+// it at +0x168:
+//   0x175668c: lea rax, [rip + 0x22d80dd] -> 0x3a2e770
+//   0x1756693: mov qword ptr [rsi], rax
+//   0x175676d: call 0x141733020                       (behavior ctor, 0x178 bytes)
+//   0x175677e: mov qword ptr [rsi + 0x168], rax
+constexpr uint32_t kRvaCfxPanelVtbl = 0x3a2e770;  // rb.vt_owner: .?AVCFXPanel@effectGui@@
+constexpr uint32_t kCfxPanelBehavior = 0x168;
+// Behavior ctor 0x1733020 stores its vtable and centres the knobs, one float
+// per channel (0xd8 .. 0xe8):
 //   0x1733035: mov rsi, rcx                            (rsi = this)
 //   0x173304c: lea rax, [rip + 0x22f0185] -> 0x3a231d8
 //   0x1733053: mov qword ptr [rsi], rax
-//   0x17332a9: mov dword ptr [rsi + 0xd8], 0x3f000000  (float 0.5, deck 1)
-//   0x17332b3: mov dword ptr [rsi + 0xdc], 0x3f000000  (float 0.5, deck 2)
+//   0x17332a9: mov dword ptr [rsi + 0xd8], 0x3f000000  (float 0.5, channel 1)
+//   0x17332b3: mov dword ptr [rsi + 0xdc], 0x3f000000  (float 0.5, channel 2)
+// and reads them as an array (vtable slot 1, 0x1735850):
+//   0x1735b38: vmovss xmm0, dword ptr [rdi + r14*4 + 0xd8]
+// Live (mem.py, CFXPanel found by jtree.py; DDJ-FLX4 CFXParameterCH1/CH2 sent
+// through the replay pipe): CH1 0.2 -> +0xd8 = 0.2, CH2 0.9 -> +0xdc = 0.9,
+// both 0.5 again after centring; *(panel + 0x168) carries vtable 0x3a231d8.
 constexpr uint32_t kRvaCfxControlBehaviorVtbl = 0x3a231d8;  // rb.vt_owner: .?AVRbxCfxControlBehavior@effectGui@@
-constexpr uint32_t kCfxValueDeck1 = 0xd8;  // float 0..1, ctor default 0.5
-constexpr uint32_t kCfxValueDeck2 = 0xdc;  // float 0..1, ctor default 0.5
+constexpr uint32_t kCfxValues = 0xd8;  // float[channel] 0..1, 0.5 = centre
 
 // CrossFaderComp: the crossfader (a single instance in the mixer). Its
 // constructor (0x18f0740) stores the vtable and centres the value:

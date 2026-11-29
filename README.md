@@ -162,7 +162,7 @@ see AGENTS.md): `sh tools/live.sh cycle` (build, install, start, log gate), then
 (play position, BPM, faders, knobs, song ID) of a running rekordbox through
 `trackChanges` (the legacy 16-value array for decks 1–2) and `trackState` (the
 full published block: `deckCount`, `crossfader`, four decks with stems, trim,
-EQ) and looks up tracks through `getSongByID`. It requires StemMixer to be
+EQ, CFX knob on Windows) and looks up tracks through `getSongByID`. It requires StemMixer to be
 installed first (`install.ps1`, rekordbox closed) in addition to rekordbox
 itself, and reads the deck state StemMixer publishes in the
 `Local\StemMixerDeckState` shared memory (macOS: `/StemMixerDeckState`, only

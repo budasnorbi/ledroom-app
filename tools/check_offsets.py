@@ -76,7 +76,8 @@ OWN_SECTION = {'kRvaIatMidiInOpen', 'kRvaIatMidiOutOpen', 'kRvaIatMidiOutShortMs
 # expected substring of the complete-object class in the vtable's COL
 OWNER = {'kRvaStreamingSenderVtbl': 'DjPlayerStreamingEventSender', 'kRvaPlayerIfaceVtbl': 'DjPlayerUnit',
          'kRvaMixerPanelVtbl': 'MixerControlPanel', 'kRvaWaveDataZoomVtbl': 'WaveDataZoom',
-         'kRvaWaveWidgetCompVtbl': 'WidgetWaveView'}
+         'kRvaWaveWidgetCompVtbl': 'WidgetWaveView', 'kRvaCfxPanelVtbl': 'CFXPanel',
+         'kRvaCfxControlBehaviorVtbl': 'RbxCfxControlBehavior'}
 COL_OFFSET = {'kRvaWaveWidgetCompVtbl': num['kWaveWidgetComp']}  # sub-object offset the cpp relies on
 
 def func_start(rva):

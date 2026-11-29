@@ -51,7 +51,7 @@ struct DeckState {        // one deck
   double bpm;             // current tempo (after pitch)
   double pitchPercent;    // tempo slider, percent
   uint32_t contentId;     // djmdContent.ID of the loaded track, 0 = none/unknown
-  uint32_t playing;       // 1 = playing
+  uint32_t playing;       // 1 = audio running (0 paused or played to the end)
   float fader, trim, eqHi, eqMid, eqLow, cfx;  // 0..1 as rekordbox stores them
   float stems[4];         // StemMixer's levels VOCAL, INST, BASS, DRUMS, 0..1 (128/255 = unity)
   uint32_t valid;         // kDsValid* bits

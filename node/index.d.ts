@@ -54,6 +54,7 @@ export interface DeckStateInfo {
   pitchPercent: number;
   /** djmdContent.ID of the loaded track; 0 = no track / unknown. */
   contentId: number;
+  /** Audio running: false while paused and once the track has played to its end. */
   playing: boolean;
   /** Channel fader 0..1. */
   fader: number;
@@ -62,7 +63,7 @@ export interface DeckStateInfo {
   eqHi: number;
   eqMid: number;
   eqLow: number;
-  /** Color FX 0..1 (not published yet: its valid bit stays clear). */
+  /** Color FX knob 0..1, 0.5 = centre (Windows; macOS leaves its valid bit clear). */
   cfx: number;
   /** StemMixer's stem levels 0..1 (128/255 = 0 dB), order VOCAL, INST, BASS, DRUMS. */
   stems: [vocal: number, inst: number, bass: number, drums: number];

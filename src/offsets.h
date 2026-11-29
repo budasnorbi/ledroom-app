@@ -44,6 +44,7 @@ struct OffsetBytes {  // expected-bytes pattern
   X(U32, rb, kPositionSeconds)           \
   X(U32, rb, kBehaviorBpm)               \
   X(U32, rb, kBehaviorTempoRatio)        \
+  X(U32, rb, kBehaviorAudioRunning)      \
   X(U32, rb, kIfacePlayerState)          \
   X(U32, rb, kPlayerStatePlaying)        \
   X(U32, rb, kPlayerStateUiPlayer)       \
@@ -88,6 +89,10 @@ struct OffsetBytes {  // expected-bytes pattern
   X(U32, rb, kCrossfaderValue)           \
   X(U32, rb, kRvaChannelFaderCompVtbl)   \
   X(U32, rb, kChannelFaderValue)         \
+  X(U32, rb, kRvaCfxPanelVtbl)           \
+  X(U32, rb, kCfxPanelBehavior)          \
+  X(U32, rb, kRvaCfxControlBehaviorVtbl) \
+  X(U32, rb, kCfxValues)                 \
   X(I32, rb, kIsoSteps)                  \
   X(I32, rb, kIsoUnity)                  \
   X(U32, rb, kRvaIsoGainTable)           \

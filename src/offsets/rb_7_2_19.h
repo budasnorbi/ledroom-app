@@ -216,6 +216,9 @@ constexpr uint32_t kIfacePositionObj = 0x168;
 constexpr uint32_t kPositionSeconds = 0x138;
 constexpr uint32_t kBehaviorBpm = 0x120;
 constexpr uint32_t kBehaviorTempoRatio = 0x1a8;
+// Audio running, same update as 7.2.20: 0x2e9c7ca: call 0x14110f660 /
+// 0x2e9c7cf: mov byte ptr [rdi + 0x190], al.
+constexpr uint32_t kBehaviorAudioRunning = 0x190;
 // 0x2e2eef4: mov r8, qword ptr [rcx + 0x120] (IPlayer method, 7.2.20 0x2ef06d4)
 constexpr uint32_t kIfacePlayerState = 0x120;
 // 0x1114b12: cmp byte ptr [rcx + 0x10], 0 and 0x2e0f61e: cmp byte ptr [rcx + 0x10], 0
@@ -257,6 +260,16 @@ constexpr uint32_t kCrossfaderValue = 0x2d8;
 // 0x1868250: mov qword ptr [rdi + 0x238], r14
 constexpr uint32_t kRvaChannelFaderCompVtbl = 0x39f00a0;  // .?AVChannelFaderComp@@
 constexpr uint32_t kChannelFaderValue = 0x238;
+// CFX (see 7.2.20). CFXPanel ctor 0x16ce950 (one caller):
+// 0x16ce99c: lea rax, [rip + 0x22a7ecd] -> 0x3976870 / 0x16ce9a3: mov qword ptr [rsi], rax /
+// 0x16cea7d: call 0x1416ab530 / 0x16cea8e: mov qword ptr [rsi + 0x168], rax.
+constexpr uint32_t kRvaCfxPanelVtbl = 0x3976870;  // .?AVCFXPanel@effectGui@@
+constexpr uint32_t kCfxPanelBehavior = 0x168;
+// RbxCfxControlBehavior ctor 0x16ab530: 0x16ab557: lea rax, [rip + 0x22bf9e2] -> 0x396af40 /
+// 0x16ab55e: mov qword ptr [rsi], rax / 0x16ab617: mov dword ptr [rsi + 0xd8], 0x3f000000;
+// slot 1 0x16adcc0: 0x16adf45: vucomiss xmm0, dword ptr [rdi + r14*4 + 0xd8].
+constexpr uint32_t kRvaCfxControlBehaviorVtbl = 0x396af40;  // .?AVRbxCfxControlBehavior@effectGui@@
+constexpr uint32_t kCfxValues = 0xd8;
 
 
 // ---- Update manager ("Upmgr rekordbox.exe"), ported from 7.2.20 2026-11-29:

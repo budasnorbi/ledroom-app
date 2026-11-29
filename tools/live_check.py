@@ -94,7 +94,9 @@ def main():
                      ('deck%d.trim' % (d + 1), d, 'trim', B['kDsValidTrim'], 'Gain'),
                      ('deck%d.eqHi' % (d + 1), d, 'eqHi', B['kDsValidEqHi'], 'EQHigh'),
                      ('deck%d.eqMid' % (d + 1), d, 'eqMid', B['kDsValidEqMid'], 'EQMid'),
-                     ('deck%d.eqLow' % (d + 1), d, 'eqLow', B['kDsValidEqLow'], 'EQLow')]
+                     ('deck%d.eqLow' % (d + 1), d, 'eqLow', B['kDsValidEqLow'], 'EQLow'),
+                     # one CSV function per channel, not per deck column
+                     ('deck%d.cfx' % (d + 1), d, 'cfx', B['kDsValidCfx'], 'CFXParameterCH%d' % (d + 1))]
     controls.append(('crossfader', None, 'crossfader', B['kDsValidCrossfader'], 'CrossFader'))
     play = memrec.press(*st_cc('PlayPause', 0))
     load = load_buttons(memrec.flx4_csv())
@@ -103,7 +105,7 @@ def main():
         out('load deck 1/2 if empty: %s' % load)
         out('play/pause deck 1: %s' % play)
         for name, d, f, bit, fn in controls:
-            st, cc = st_cc(fn, d or 0)
+            st, cc = io[fn][min(d or 0, len(io[fn]) - 1)]
             out('%-14s %s' % (name, ' / '.join(' | '.join(memrec.hires_msgs(st, cc, v)) for v in (1.0, 0.0, 0.5))))
         for d in range(2):
             st, cc = st_cc('TempoSlider', d)
@@ -181,7 +183,7 @@ def main():
 
     # --- mixer values follow MAX / MIN / MID
     for name, d, field, bit, fn in controls:
-        st, cc = st_cc(fn, d or 0)
+        st, cc = io[fn][min(d or 0, len(io[fn]) - 1)]
         vals = []
         for v in (1.0, 0.0, 0.5):
             send(memrec.hires_msgs(st, cc, v))
