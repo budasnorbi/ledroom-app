@@ -266,6 +266,7 @@ Rebuild and redeploy the real DLL afterwards, `live.ps1 gate` green.
 - H1: merge `merge-reader` into `main` after the review, create `multi-version`.
 - H2: add `RB_EXE_7_2_19` / `RB_EXE_7_2_20` to your `.env` before A9.
 - H3: enable the LIVE batch.
-- H4: try MIDI, the floating panel and the stem waveform by hand on both
-  versions (not covered by `live_check.py`).
+- H4: try the floating panel, the in-mixer knobs and the stem waveform by hand
+  on both versions (MIDI pads + jog are covered by `tools/stem_check.py`). The
+  BASS stem (4-stem mode) is out of scope: the user runs 3-stem mode only.
 - H5: decide when to drop the 7.2.19 table.
