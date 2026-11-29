@@ -104,15 +104,23 @@ export type Changes = [
 ];
 
 /**
+ * Stops a subscription: no callback runs after it returns, its reader thread
+ * ends, and it no longer keeps the process alive. Calling it again does nothing;
+ * it may be called from inside the callback.
+ */
+export type Unsubscribe = () => void;
+
+/**
  * Calls `callback` whenever a published value changes (one call per change,
  * coalesced to the newest values if JS is busy), and once with `[]` when no
- * publisher runs (rekordbox + StemMixer closed). Polls on its own thread for the
- * life of the process; there is no unsubscribe.
+ * publisher runs (rekordbox + StemMixer closed). Polls on its own thread until
+ * the returned function is called; while subscribed it keeps the process alive.
+ * Throws TypeError when `callback` is not a function.
  */
-export declare function trackChanges(callback: (changes: Changes | []) => void): void;
+export declare function trackChanges(callback: (changes: Changes | []) => void): Unsubscribe;
 
 /** Like `trackChanges`, with the whole block; `null` when no publisher runs. */
-export declare function trackState(callback: (state: TrackState | null) => void): void;
+export declare function trackState(callback: (state: TrackState | null) => void): Unsubscribe;
 
 /**
  * Reads one track from rekordbox's encrypted master.db (read-only); `null` when

@@ -196,7 +196,8 @@ yalc add rekordbox-reader # in your project
 const { trackChanges, trackState, getSongByID } = require("rekordbox-reader");
 
 trackChanges((changes) => console.log(changes)); // 16 values, or [] while no publisher
-trackState((state) => console.log(state));       // full block, or null while no publisher
+const stop = trackState((state) => console.log(state)); // full block, or null while no publisher
+stop(); // unsubscribe: no more callbacks, the process may exit
 ```
 
 TypeScript types ship in [node/index.d.ts](node/index.d.ts):
@@ -212,7 +213,8 @@ trackState(async (s: TrackState | null) => {
 
 A value means something only while its `valid` bit is set. The callbacks fire on
 every change (the playhead moves in ~43 ms steps, about 24 callbacks/s per
-playing deck); they poll for the life of the process, there is no unsubscribe.
+playing deck). Each subscription polls on its own thread and keeps the process
+alive until the function it returns is called.
 `getSongByID` opens master.db read-only and resolves `null` for an unknown ID.
 
 ## How it works (reverse-engineering notes)

@@ -5,8 +5,11 @@
 #include <node.h>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -26,14 +29,34 @@ static const auto READ_INTERVAL = std::chrono::milliseconds(2);
 // While no StemMixer publishes the mapping, retry the open once a second.
 static const auto RETRY_OPEN_INTERVAL = std::chrono::seconds(1);
 
+// One subscription. Owned jointly by its reader thread and its uv_async handle
+// (refs = 2): the thread drops its ref when it leaves its loop, the handle in
+// uv_close's callback; the last one deletes. `stopped` is only changed under
+// `lock`, and the thread sends wake-ups under the same lock, so no
+// uv_async_send can land after Stop has closed the handle.
 struct Work
 {
     uv_async_t async;
     std::mutex lock;                 // data is written by the reader thread, read on the JS thread
+    std::condition_variable wake;    // Stop wakes the thread from its sleep
+    bool stopped = false;
+    std::atomic<int> refs{2};
     std::vector<unsigned char> data; // latest DeckStateBlock; empty = rekordbox not running
     Persistent<Function> callback;
-    bool fullState;                  // true: pass the whole block as an object (trackState)
+    bool fullState = false;          // true: pass the whole block as an object (trackState)
 };
+
+static void Release(Work *work)
+{
+    if (--work->refs == 0)
+        delete work;
+}
+
+// Live subscriptions by id. A stop function holds the id, not the pointer, so
+// calling it again after the Work is gone (or once its address is reused) does
+// nothing. JS thread only.
+static std::map<uint64_t, Work *> g_subscriptions;
+static uint64_t g_nextId = 1;
 
 // Seqlock copy (deckstate.h): copy and retry while seq is odd or changed.
 static bool CopyBlock(const volatile DeckStateBlock *blk, DeckStateBlock *out)
@@ -152,6 +175,8 @@ void AsyncCb(uv_async_t *handle)
     std::vector<unsigned char> data;
     {
         std::lock_guard<std::mutex> guard(work->lock);
+        if (work->stopped)
+            return;
         data = work->data;
     }
 
@@ -234,46 +259,85 @@ static bool ReadOnce(DeckStateBlock *blk)
 // Local\StemMixerDeckState (macOS: shm /StemMixerDeckState) and wakes the JS
 // thread on changes.
 // Runs on its own thread (not the libuv pool, which file system and DNS work share).
+// Stores `blk` (null = no publisher) and wakes the JS thread, unless stopped.
+static bool Publish(Work *work, const DeckStateBlock *blk)
+{
+    std::lock_guard<std::mutex> guard(work->lock);
+    if (work->stopped)
+        return false;
+    if (blk)
+        work->data.assign(reinterpret_cast<const unsigned char *>(blk),
+                          reinterpret_cast<const unsigned char *>(blk) + sizeof(*blk));
+    else
+        work->data.clear();
+    uv_async_send(&work->async); // under the lock: Stop cannot close the handle meanwhile
+    return true;
+}
+
+// Sleeps `d`; false once the subscription is stopped.
+template <class D>
+static bool Pause(Work *work, D d)
+{
+    std::unique_lock<std::mutex> lk(work->lock);
+    return !work->wake.wait_for(lk, d, [work] { return work->stopped; });
+}
+
 static void ReadLoop(Work *work)
 {
     DeckStateBlock last{};
     bool haveData = false;
     bool reportedEmpty = false;
-    while (true)
+    for (;;)
     {
         DeckStateBlock blk{};
-        const bool ok = ReadOnce(&blk);
-
-        if (!ok)
+        if (!ReadOnce(&blk))
         {
             // No publisher: report the empty array once, then look again once a second.
             if (haveData || !reportedEmpty)
             {
                 haveData = false;
                 reportedEmpty = true;
-                {
-                    std::lock_guard<std::mutex> guard(work->lock);
-                    work->data.clear();
-                }
-                uv_async_send(&work->async);
+                if (!Publish(work, nullptr))
+                    break;
             }
-            std::this_thread::sleep_for(RETRY_OPEN_INTERVAL);
+            if (!Pause(work, RETRY_OPEN_INTERVAL))
+                break;
             continue;
         }
-
         if (!haveData || !PayloadEqual(blk, last))
         {
             haveData = true;
             last = blk;
-            {
-                std::lock_guard<std::mutex> guard(work->lock);
-                work->data.assign(reinterpret_cast<const unsigned char *>(&blk),
-                                  reinterpret_cast<const unsigned char *>(&blk) + sizeof(blk));
-            }
-            uv_async_send(&work->async);
+            if (!Publish(work, &blk))
+                break;
         }
-        std::this_thread::sleep_for(READ_INTERVAL);
+        if (!Pause(work, READ_INTERVAL))
+            break;
     }
+    Release(work);
+}
+
+static void OnClosed(uv_handle_t *handle)
+{
+    Release(static_cast<Work *>(handle->data));
+}
+
+// The function trackChanges/trackState return. Idempotent.
+static void Stop(const FunctionCallbackInfo<Value> &args)
+{
+    const auto id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(args.Data().As<External>()->Value()));
+    auto it = g_subscriptions.find(id);
+    if (it == g_subscriptions.end())
+        return;
+    Work *work = it->second;
+    g_subscriptions.erase(it);
+    {
+        std::lock_guard<std::mutex> guard(work->lock);
+        work->stopped = true;
+    }
+    work->wake.notify_all();
+    work->callback.Reset();
+    uv_close(reinterpret_cast<uv_handle_t *>(&work->async), OnClosed); // the loop no longer waits on us
 }
 
 static void StartPolling(const FunctionCallbackInfo<Value> &args, bool fullState)
@@ -286,13 +350,21 @@ static void StartPolling(const FunctionCallbackInfo<Value> &args, bool fullState
         return;
     }
     Local<Function> callback = Local<Function>::Cast(args[0]);
+    Local<Context> ctx = isolate->GetCurrentContext();
+
+    const uint64_t id = g_nextId++;
+    Local<Function> stop;
+    if (!Function::New(ctx, Stop, External::New(isolate, reinterpret_cast<void *>(static_cast<uintptr_t>(id)))).ToLocal(&stop))
+        return; // exception pending
 
     Work *work = new Work();
     work->fullState = fullState;
     work->callback.Reset(isolate, callback);
     uv_async_init(node::GetCurrentEventLoop(isolate), &work->async, AsyncCb);
     work->async.data = work;
+    g_subscriptions[id] = work;
     std::thread(ReadLoop, work).detach();
+    args.GetReturnValue().Set(stop);
 }
 
 void trackChanges(const FunctionCallbackInfo<Value> &args)
