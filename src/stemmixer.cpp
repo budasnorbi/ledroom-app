@@ -1295,6 +1295,30 @@ void PollWaveRefresh() {
 bool InstallMidiHook();
 void LoadMidiIni();
 
+// ---- update popup: at startup rekordbox runs "Upmgr rekordbox.exe -ua" (its
+// update manager, a separate JUCE app that shows the "new version" window). With
+// [Update] BlockAutoCheck=1 (default) that one call is replaced by a 5-byte NOP,
+// so the automatic check never starts; the manual "-u" launch is not touched.
+// The patch is byte-verified: the site must still be "call <launcher>".
+void InstallUpdateBlock() {
+  if (!GetPrivateProfileIntW(L"Update", L"BlockAutoCheck", 1, g_iniPath)) {
+    Log("update check: automatic Upmgr launch allowed ([Update] BlockAutoCheck=0)");
+    return;
+  }
+  if (!Has(R->kRvaUpdaterAutoCall) || !Has(R->kRvaUpdaterLaunch)) {
+    Log("update check: block not ported for rekordbox %s", R->versionName);
+    return;
+  }
+  uint8_t expect[5] = {0xe8};  // call rel32 -> the Upmgr launcher
+  const int32_t rel = int32_t(R->kRvaUpdaterLaunch - (R->kRvaUpdaterAutoCall + 5));
+  memcpy(expect + 1, &rel, 4);
+  const uint8_t nop5[5] = {0x0f, 0x1f, 0x44, 0x00, 0x00};
+  if (PatchCode(g_base + R->kRvaUpdaterAutoCall, expect, nop5, sizeof(nop5)))
+    Log("update check: automatic Upmgr launch blocked ([Update] BlockAutoCheck=1)");
+  else
+    Log("update check: unexpected code at the Upmgr launch - not blocked");
+}
+
 bool InstallHooks() {
   if (memcmp(reinterpret_cast<void*>(g_base + R->kRvaSetPartIso), R->kSetPartIsoBytes.p, R->kSetPartIsoBytes.len) != 0) {
     Log("unexpected code at setPartIsoValue - does not match table %s? StemMixer disabled", R->versionName);
@@ -1316,6 +1340,7 @@ bool InstallHooks() {
   if (!InstallWaveformPatch()) Log("waveform patch failed - STEM waveform ignores the stem knobs");
   LoadMidiIni();
   if (!InstallMidiHook()) Log("midiInOpen hook failed - MIDI pad + jog control disabled");
+  InstallUpdateBlock();
   return true;
 }
 

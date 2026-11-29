@@ -111,7 +111,7 @@ exe untouched, so a rekordbox update degrades features instead of crashing:
   (direct-address calls, no mirroring) when this fails.
 - `PatchCode(addr, expect, data, len)` — memcmp-then-patch for direct byte
   rewrites (the `mov ecx, 0x70` mixer-gap immediate, the two waveform stub
-  `call5` sites).
+  `call5` sites, the NOPed updater call `kRvaUpdaterAutoCall`).
 - `InstallMidiHook` — IAT write at `kRvaIatMidiInOpen`, only after verifying the
   slot equals the live `winmm!midiInOpen` pointer.
 - Hand-written stubs are emitted by `struct Asm` into `AllocNear()` memory
@@ -206,7 +206,8 @@ sigport and still need their own evidence. Check the JUCE version string
   `[Midi] Device, Deck<N>.VOCAL/INST/BASS/DRUMS/Jog, JogSensitivity,
   JogEncoding, ModifierTap, PadLeds, LogOut, LogIn, Replay` (Replay=1: `MidiReplayThread` serves `\\.\pipe\StemMixerMidi`, lines of hex MIDI forwarded straight to rekordbox under `g_midiFwdMx`, or with a `C ` prefix through `HandleMidi` first like the real controller (stem pads, jog, taps); `tools/memrec.py session --replay`), `[Import] WatchFolder1..9, Playlist,
   IntervalSeconds, LastImport` (last one written at runtime, FILETIME decimal),
-  `[Debug] ForceTable` (use that offset table on any build; testing only).
+  `[Debug] ForceTable` (use that offset table on any build; testing only),
+  `[Update] BlockAutoCheck` (default 1: NOP the startup `Upmgr rekordbox.exe -ua` call, `InstallUpdateBlock`).
   Live settings (`DjLayout`, `Enable4Stems`, `StemWaveformDisplay`) are read
   from rekordbox's own settings store, not the ini.
 

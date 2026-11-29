@@ -375,6 +375,22 @@ constexpr uint32_t kRvaVarInit = 0x2b2b3a0, kRvaVarDtor = 0x2b2b380, kRvaVarCoun
 constexpr uint32_t kRvaVarIndex = 0x2b2a280, kRvaVarProperty = 0x2b2a460, kRvaVarToString = 0x2b2ad50;
 constexpr uint32_t kRvaStringToInt = 0x2b36c00;  // juce::String::getIntValue
 
+
+// ---- Update manager ("Upmgr rekordbox.exe", the separate JUCE app "rekordbox
+// update manager x64" that shows the new-version window).
+// Launcher: void (const juce::String& args). It builds <exe folder> + the global
+// String 0x61e89c0, which the static init 0xbca830 fills from the UTF-16 text
+// "Upmgr rekordbox.exe" (0xbca834: lea rdx, [rip + 0x31190a5] -> 0x3ce38e0,
+// 0xbca842: call 0x2b3cec0 = kRvaStringFromWide), and starts it with args:
+// 0x1ecc3ad: lea rdx, [rip + 0x431c60c] -> 0x61e89c0. Two callers
+// (rb.call_refs): 0x18ad7cc with "-u" and 0x1acff98 with "-ua".
+constexpr uint32_t kRvaUpdaterLaunch = 0x1ecc380;  // 48 89 5C 24 08 57 48 83 EC 30 48 8B F9
+// The automatic check at startup (in 0x1acfbb0):
+// 0x1acff81: lea rdx, [rip + 0x206ec2c] -> 0x3b3ebb4 "-ua"
+// 0x1acff8d: call 0x2b3cf00 (String from UTF-8) / 0x1acff98: call 0x1ecc380
+// InstallUpdateBlock NOPs this call ([Update] BlockAutoCheck=1).
+constexpr uint32_t kRvaUpdaterAutoCall = 0x1acff98;
+
 }  // namespace rb
 
 }  // namespace v7_2_20

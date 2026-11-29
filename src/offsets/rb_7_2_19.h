@@ -258,6 +258,17 @@ constexpr uint32_t kCrossfaderValue = 0x2d8;
 constexpr uint32_t kRvaChannelFaderCompVtbl = 0x39f00a0;  // .?AVChannelFaderComp@@
 constexpr uint32_t kChannelFaderValue = 0x238;
 
+
+// ---- Update manager ("Upmgr rekordbox.exe"), ported from 7.2.20 2026-11-29:
+// launcher by signature (sigport port_code 0x1ecc380 -> unique 34 B window,
+// function 100 % same), same prologue: 0x1e411c0: mov qword ptr [rsp + 8], rbx /
+// 0x1e411ca: mov rdi, rcx. Its caller 0x1acfbb0 ported to 0x1a48170 (99 % same),
+// where the automatic check reads:
+// 0x1a48541: lea rdx, [rip + 0x2041514] -> 0x3a89a5c "-ua"
+// 0x1a48558: call 0x1e411c0
+constexpr uint32_t kRvaUpdaterLaunch = 0x1e411c0;
+constexpr uint32_t kRvaUpdaterAutoCall = 0x1a48558;
+
 }  // namespace rb
 
 }  // namespace v7_2_19

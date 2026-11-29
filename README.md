@@ -45,6 +45,9 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   Stretches whose stems are not separated yet (ahead of the play position) show
   the normal waveform and switch over as playback separates them. The overview
   waveform is not changed.
+- Update popup: with `[Update] BlockAutoCheck=1` (default) rekordbox no longer
+  starts its update manager (`Upmgr rekordbox.exe -ua`) at launch, so the
+  "new version available" window does not appear. `0` restores it.
 - Watch folders: list folders as `WatchFolder1=...` (up to 9) in the `[Import]`
   section of `StemMixer.ini`. New audio files that appear there, subfolders
   included, are added to the collection the way File > Import > Import Folder

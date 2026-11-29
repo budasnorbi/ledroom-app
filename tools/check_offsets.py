@@ -69,7 +69,7 @@ check(gate + 10 + struct.unpack_from('<i', img, gate + 6)[0] == rv['kRvaZoomFull
       'kRvaZoomFullMixPath == je target of the stem gate')
 
 # 2) every kRva* has the right shape
-MIDFUNC = {'kRvaZoomStemGate', 'kRvaZoomPartRead', 'kRvaZoomFullMixPath', 'kRvaMixerGapImm'}
+MIDFUNC = {'kRvaZoomStemGate', 'kRvaZoomPartRead', 'kRvaZoomFullMixPath', 'kRvaMixerGapImm', 'kRvaUpdaterAutoCall'}
 GLOBALS = {'kRvaSettingsInstance', 'kRvaMainDb'}
 OWN_SECTION = {'kRvaIatMidiInOpen', 'kRvaIatMidiOutOpen', 'kRvaIatMidiOutShortMsg', 'kRvaIatMidiOutClose',
                'kRvaIsoGainTable'}  # checked in 4) and 5)
@@ -138,7 +138,35 @@ elif gt and inside(gt, DATA):
 else:
     check(False, 'kRvaIsoGainTable = %s' % h(gt), 'no signature, not a referenced .data table')
 
-# 6) build identity the DLL selects this table by (SelectTable in stemmixer.cpp)
+# 6) update manager: the auto-check site is "call <launcher>" with "-ua" loaded just before
+#    it, and the launcher uses the global String built from UTF-16 "Upmgr rekordbox.exe"
+import capstone
+_md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+def rip_leas(start, n):
+    out = []
+    for i in _md.disasm(bytes(img[start:start + n]), start):
+        m = re.search(r'\[rip \+ (0x[0-9a-f]+)\]', i.op_str)
+        if i.mnemonic == 'lea' and m: out.append((i.address, i.op_str.split(',')[0], i.address + i.size + int(m.group(1), 16)))
+    return out
+site, launch = rv.get('kRvaUpdaterAutoCall'), rv.get('kRvaUpdaterLaunch')
+if site is not None and launch is not None:
+    call_ok = img[site] == 0xe8 and site + 5 + struct.unpack_from('<i', img, site + 1)[0] == launch
+    ua = [t for a, r, t in rip_leas(site - 0x20, 0x20) if r == 'rdx' and img[t:t + 4] == b'-ua\0']
+    check(call_ok and bool(ua), 'kRvaUpdaterAutoCall = %s' % hex(site), 'call launcher %s, "-ua" at %s' % (call_ok, ua and hex(ua[0])),
+          uses=('kRvaUpdaterAutoCall', 'kRvaUpdaterLaunch'))
+    want = 'Upmgr rekordbox.exe'.encode('utf-16le') + b'\0\0'
+    named = False
+    for _, _, g in rip_leas(launch, 0x40):
+        for r in xrefs(g):
+            f = func_of(r)
+            if f and any(img[t:t + len(want)] == want for _, reg, t in rip_leas(f[0], f[1] - f[0]) if reg == 'rdx'):
+                named = True
+    check(named, 'kRvaUpdaterLaunch = %s uses "Upmgr rekordbox.exe"' % hex(launch), 'global String set from the UTF-16 name',
+          uses=('kRvaUpdaterLaunch',))
+else:
+    check(False, 'kRvaUpdaterAutoCall/kRvaUpdaterLaunch', 'missing', uses=('kRvaUpdaterAutoCall', 'kRvaUpdaterLaunch'))
+
+# 7) build identity the DLL selects this table by (SelectTable in stemmixer.cpp)
 check(pe.FILE_HEADER.TimeDateStamp == num.get('kBuildStamp'), 'kBuildStamp = %s' % h(num.get('kBuildStamp')),
       'exe TimeDateStamp %#x' % pe.FILE_HEADER.TimeDateStamp)
 check(pe.OPTIONAL_HEADER.SizeOfImage == num.get('kImageSize'), 'kImageSize = %s' % h(num.get('kImageSize')),

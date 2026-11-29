@@ -219,7 +219,10 @@ rekordbox is started/stopped only with `tools/live.ps1`; controls go through
 `tools/live_check.py`. Only one rekordbox at a time.
 
 ### L1 7.2.20 unchanged
-- [ ] done
+- [x] done
+2026-11-29 11:57 (Claude): `live.ps1 cycle` (7.2.20) OK, gate shows `-> table 7.2.20`;
+`live_check.py` 20 PASS (`work/live/check-20261129-115736.txt`), `stem_check.py`
+53 PASS (`work/live/stem-20261129-115711.txt`).
 `tools/live.ps1 cycle` against `D:\Apps\rekordbox 7.2.20` (the `.env` default),
 then `py tools/live_check.py`. Gate must show the `-> table 7.2.20` line and no
 `unexpected`/`disabled`/`failed` lines. Result file path under the task.
