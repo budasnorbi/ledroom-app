@@ -24,27 +24,41 @@ def _paths():
                          capture_output=True, text=True).stdout.strip() or 'unknown'
     d = os.path.join(ROOT, 'work', 'mac')
     os.makedirs(d, exist_ok=True)
-    return exe, os.path.join(d, 'rb%s_arm64' % ver), os.path.join(d, 'nm%s_dem.txt' % ver)
+    return exe, os.path.join(d, 'rb%s_arm64' % ver), os.path.join(d, 'nm%s_dem.txt' % ver), ver
 
 
-def _load():
-    exe, thin, nmfile = _paths()
+def available():
+    """True when the macOS rekordbox binary is on this machine."""
+    return sys.platform == 'darwin' and os.path.exists(_paths()[0])
+
+
+def load():
+    """(syms, code, text_va, version): syms = sorted [(va, demangled, mangled)] of
+    the code symbols, code = the arm64 __text bytes starting at text_va."""
+    exe, thin, nmfile, ver = _paths()
+    rawfile = nmfile.replace('_dem.txt', '_raw.txt')
     if not os.path.exists(thin):
         subprocess.run(['lipo', exe, '-thin', 'arm64', '-output', thin], check=True)
-    if not os.path.exists(nmfile):
-        with open(nmfile, 'w') as f:
-            nm = subprocess.Popen(['nm', thin], stdout=subprocess.PIPE)
-            subprocess.run(['c++filt'], stdin=nm.stdout, stdout=f, check=True)
-            nm.wait()
+    if not os.path.exists(rawfile):
+        with open(rawfile, 'w') as f:
+            subprocess.run(['nm', thin], stdout=f, check=True)
+    if not os.path.exists(nmfile) or os.path.getmtime(nmfile) < os.path.getmtime(rawfile):
+        with open(rawfile) as src, open(nmfile, 'w') as f:  # line for line, so both files stay aligned
+            subprocess.run(['c++filt'], stdin=src, stdout=f, check=True)
     syms = []
-    for line in open(nmfile, errors='replace'):
-        parts = line.rstrip('\n').split(' ', 2)
-        if len(parts) == 3 and parts[0] and parts[1] in 'tT':
-            syms.append((int(parts[0], 16), parts[2]))
+    for raw, dem in zip(open(rawfile, errors='replace'), open(nmfile, errors='replace')):
+        r, d = raw.rstrip('\n').split(' ', 2), dem.rstrip('\n').split(' ', 2)
+        if len(r) == 3 and len(d) == 3 and r[0] and r[1] in 'tT':
+            syms.append((int(r[0], 16), d[2], r[2]))
     syms.sort()
     import lief
     text = lief.parse(thin).get_section('__text')
-    return syms, bytes(text.content), text.virtual_address
+    return syms, bytes(text.content), text.virtual_address, ver
+
+
+def _load():
+    syms, code, base, _ = load()
+    return [(a, d) for a, d, _m in syms], code, base
 
 
 def main():

@@ -171,9 +171,11 @@ work/venv/bin/python tools/live_check.py ; work/venv/bin/python tools/stem_check
 - No offset tables: functions, vtables and globals are resolved by mangled
   symbol at load. Field offsets are constants in the .mm with their arm64
   evidence in the comment above each (`<symbol>+0x<off>: <insn>`), found with
-  `tools/rbmac.py`; the Evidence rules below apply, but `check_offsets.py` /
-  `sigport.py` / `check_evidence.py` are PE-only, so Mac quotes are checked by
-  hand. Prefer rekordbox's own symbolized getters (e.g. `DjMixerUnit::get*Position`)
+  `tools/rbmac.py`; the Evidence rules below apply. `check_offsets.py` /
+  `sigport.py` are PE-only; `check_evidence.py` checks Mac quotes too when run
+  on the Mac (`tools/evidence_mac.py`: `0x1xxxxxxxx: <insn>`,
+  `<symbol>+0x<off>: <insn>`, `+0x<off>: <insn>` after a named function or
+  address, `bl <target name>`), so write Mac evidence in those shapes. Prefer rekordbox's own symbolized getters (e.g. `DjMixerUnit::get*Position`)
   over chasing fields, and check a vtable / rekordbox's `RefCountedObjEx` magic
   before reading through a pointer (see `LiveObject`).
 - Code patches (`PatchCode`: mixer gap, update block) need the
@@ -258,7 +260,7 @@ work/venv/bin/python tools/live_check.py ; work/venv/bin/python tools/stem_check
 | `check_offsets.py` | static port gate: verifies every table `src/offsets/rb_<v>.h` against its exe (`RB_EXE_<v>`, newest falls back to `RB_EXE`; `--table <v>` for one): pinned bytes, function starts, vtable owners, patched slots, IAT thunks, gain table, `kBuildStamp`/`kImageSize`; `kAbsent` prints ABSENT; exit 0 = green, a table without exe counts as failed |
 | `sigport.py` | second clue for a port: re-finds every `kRva*` of the previous version (`--old-table <v> --new-table <v>`, or `OLD_RB_EXE` with the newest table at `OLD_OFFSETS_REF`, default `main`) in the new exe by masked byte signature (RIP displacements/branch targets wildcarded; data RVAs via their ported code refs; identical small functions placed by neighbours). AGREE/DIFFER/TODO/UNSURE per name (a `kAbsent` value it finds = TODO); exit 1 on DIFFER |
 | `gdec.ps1` + `ghidra/Decomp.java` | Ghidra pseudocode (`gdec.ps1 0x<rva> ...`) or references (`-Xrefs 0x<rva>`) from a pre-analysed project of `RB_EXE` (`GHIDRA_PROJECT`, default `work/port720/ghidra/rb720.gpr`), read-only, ~10 s per call, output in `work/ghidra-out/`. REA cannot reuse an existing Ghidra project on Windows and a fresh import of rekordbox.exe takes ~25 min, so build one project per exe version with `analyzeHeadless` (`GHIDRA_MAXMEM=12G`, `-loader-loadLocalLibraries false`) |
-| `check_evidence.py` | checks commit-message evidence against the exe: `0x<rva>: <insn>`, `<insn> at 0x<rva>`, `0x<rva>: <hex bytes>`, `-> 0x<target>`; a quote next to a table version (`7.2.19`) is also tried against that table's exe; fails on a wrong quote or a commit touching `src/offsets.h`/`src/offsets/` with nothing checkable (`evidence: <sha>` commits repair the latter). Default range `main..HEAD` |
+| `check_evidence.py` | checks commit-message evidence against the exe: `0x<rva>: <insn>`, `<insn> at 0x<rva>`, `0x<rva>: <hex bytes>`, `-> 0x<target>`; a quote next to a table version (`7.2.19`) is also tried against that table's exe; fails on a wrong quote or a commit touching `src/offsets.h`/`src/offsets/` with nothing checkable (`evidence: <sha>` commits repair the latter). Default range `main..HEAD`. macOS quotes via `evidence_mac.py` against the arm64 binary (skipped where it is absent; claims for a binary not on the machine make a commit SKIP, not FAIL) |
 | `ui.py` `rclick.py` | synthetic input (physical pixels, DPI-aware): click, rclick, dblclick, drag, wheel, key, focus; screenshots |
 | `offtables.py` | table paths and exes for the tools: `versions()`, `path(v)`, `source(v)`, `exe(v)`, `absent(src)` |
 | `live.ps1` | fixed live-test steps against `REKORDBOX_DIR` (or `-RbDir <folder>`): `deploy` (close, build with no warnings, install, hash check), `start` (archive the log, launch through `explorer.exe`, wait for StemMixer's startup lines), `gate` (required startup lines incl. `-> table <v>`, no disabled/failed/unexpected), `stop` (WM_CLOSE, never kills), `cycle`; results in `work/live/` |

@@ -193,7 +193,11 @@ README macOS section (replay, deck state, Node on mac, update block), AGENTS.md
 (Mac tools, live.sh, evidence on Mac), StemMixer.ini comments.
 
 ### M8 Optional: Mach-O support in the evidence checker
-- [ ] done
+- [x] done (2026-11-29, user asked for it): `tools/evidence_mac.py` +
+  `check_evidence.py` wiring; `rbmac.load()` caches mangled + demangled names.
+  On the Mac `check_evidence.py` over main..HEAD exits 0: the Mac commits' 27
+  claims OK, Windows claims SKIP (no exe here). Negative test: wrong register /
+  offset / mnemonic / symbol offset / branch target / relative offset all BAD.
 Only if the user wants it: `tools/check_evidence.py` reading a Mach-O arm64 binary
 (LIEF + capstone ARM64) so Mac commit quotes are checked like Windows ones.
 

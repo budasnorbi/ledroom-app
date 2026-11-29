@@ -17,6 +17,11 @@
 # numbers compare by value, VA == RVA + image base; "30h" == 0x30).
 # "... -> 0xT" after a RIP-relative or branch instruction also checks its target.
 #
+# macOS claims (arm64 addresses 0x100000000.., "<symbol>+0x<off>: <insn>",
+# "+0x<off>: <insn>" after a named function) are checked against the macOS
+# binary by tools/evidence_mac.py (see there); without it they are skipped,
+# and on macOS without the Windows exe the Windows claims are skipped.
+#
 # Exit 1 if any claim is wrong, or a commit that changes src/offsets.h has no
 # checkable claim at all; else 0. A missing-evidence commit is repaired by a
 # later commit titled "evidence: <sha>" whose message quotes checkable claims
@@ -28,6 +33,7 @@ import capstone
 from dotenv_lite import env
 from exeimg import Img
 import offtables
+import evidence_mac
 
 HEX = r'(?:0x[0-9a-fA-F]+|[0-9a-fA-F]*\d[0-9a-fA-F]*h\b|\d+)'
 ADDR = r'(?<![\w.+\[])(0x[0-9a-fA-F]{5,9}|14[0-9a-fA-F]{7})(?![\w\]])'
@@ -142,9 +148,13 @@ def claims(msg):
 
 def main():
     rng = sys.argv[1] if len(sys.argv) > 1 else 'main..HEAD'
-    new = Img(env('RB_EXE') or (env('REKORDBOX_DIR', '.') + '\\rekordbox.exe'))
-    old = Img(env('OLD_RB_EXE')) if env('OLD_RB_EXE') else None
     import os
+    exe = env('RB_EXE') or (env('REKORDBOX_DIR', '.') + '\\rekordbox.exe')
+    # macOS (no Windows exe): Windows claims are skipped; on Windows a missing exe stays an error
+    new = Img(exe) if os.path.exists(exe) or sys.platform != 'darwin' else None
+    old = Img(env('OLD_RB_EXE')) if env('OLD_RB_EXE') and new else None
+    import rbmac
+    mac = evidence_mac.MacImg() if rbmac.available() else None
     tables = {v: Img(offtables.exe(v)) for v in offtables.versions()
               if offtables.exe(v) and os.path.exists(offtables.exe(v))}
     log = subprocess.run(['git', 'log', '--reverse', '--format=%H%x00%B%x01', rng], capture_output=True,
@@ -156,10 +166,30 @@ def main():
                                capture_output=True, text=True, check=True).stdout.split()
         title = msg.strip().splitlines()[0] if msg.strip() else ''
         msg = re.sub(r'\s+', ' ', msg)  # instructions are often wrapped across lines
-        ok = wrong = 0
+        ok = wrong = skipped = 0
         lines = []
         seen = set()
+        for pos, label, addr, mnem, rest, why in evidence_mac.claims(msg, mac, evidence_mac.mnemonic_ok):
+            if why:
+                lines.append('  ? %s: %s %s' % (label, mnem, why))
+                continue
+            if not mac:
+                skipped += 1
+                continue
+            if (addr, 'mac') in seen: continue
+            seen.add((addr, 'mac'))
+            e = CLAUSE_END.search(rest)
+            ops = rest[:e.start() if e else len(rest)]
+            st, info = evidence_mac.check(mac, addr, mnem, ops, tokens, match_ops)
+            if st == 'OK': ok += 1
+            else:
+                wrong += 1
+                lines.append('  WRONG %s (%#x): %s %s [mac %s] -> %s' % (label, addr, mnem, ops.strip()[:50], mac.version, info))
         for pos, addr, kind, payload in sorted(claims(msg), key=lambda c: c[0]):
+            if evidence_mac.is_mac_addr(addr): continue  # the Mac binary's addresses: checked above
+            if new is None:
+                skipped += 1
+                continue
             if (addr, kind) in seen: continue
             seen.add((addr, kind))
             near = msg[max(0, pos - 100):pos + 100]
@@ -179,17 +209,21 @@ def main():
             else:
                 wrong += 1
                 lines.append('  WRONG %#x: %s%s -> %s' % (addr, what, tag, info))
-        results.append([sha, title, offtables.touches_tables(files), ok, wrong, lines])
+        if skipped:
+            lines.append('  (%d claim(s) skipped: %s binary not here)' % (skipped, 'Windows' if new is None else 'macOS'))
+        results.append([sha, title, offtables.touches_tables(files), ok, wrong, lines, skipped])
     # a later commit titled "evidence: <sha>" supplies the checkable evidence an earlier one lacked
     for r in results:
         m = re.match(r'evidence:\s*([0-9a-f]{7,40})', r[1])
-        if m and r[3] and not r[4]:
+        if m and (r[3] or r[6]) and not r[4]:  # r[6]: its claims were skipped here (binary not on this machine)
             for t in results:
-                if t[0].startswith(m.group(1)): t[3] += r[3]; t[1] += '  (+evidence %s)' % r[0][:7]
+                if t[0].startswith(m.group(1)): t[3] += r[3]; t[6] += r[6]; t[1] += '  (+evidence %s)' % r[0][:7]
     bad = 0
-    for sha, title, touches, ok, wrong, lines in results:
-        no_ev = touches and ok == 0
-        print('%s %s  %s  (%d ok, %d wrong%s)' % ('FAIL' if wrong or no_ev else 'PASS', sha[:7], title[:80],
+    for sha, title, touches, ok, wrong, lines, skipped in results:
+        # claims skipped for a binary that is not on this machine: unchecked here, not missing
+        no_ev = touches and ok == 0 and not skipped
+        status = 'FAIL' if wrong or no_ev else 'SKIP' if skipped and not ok else 'PASS'
+        print('%s %s  %s  (%d ok, %d wrong%s)' % (status, sha[:7], title[:80],
                                                ok, wrong, ', changes offsets.h without checkable evidence' if no_ev else ''))
         for l in lines: print(l)
         bad += bool(wrong or no_ev)
