@@ -57,7 +57,7 @@
           const time = new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           return `<tr class="${isNew ? 'new' : ''}">
             <td>${r.id}</td>
-            <td><div class="title">${esc(r.title || r.videoId)}</div>
+            <td><div class="title">${esc(r.title || r.url)}${r.source && r.source !== 'youtube' ? ` <span class="file">(${esc({ spotify: 'from Spotify', apple: 'from Apple Music', soundcloud: 'SoundCloud' }[r.source] || r.source)})</span>` : ''}</div>
                 <div class="file">${r.file ? esc(r.file) : `<a href="${esc(r.url)}" target="_blank">${esc(r.url)}</a>`}</div></td>
             <td>${time}</td>
             <td class="st ${r.status}">${r.status}${r.skipped ? '<div class="file">already in folder</div>' : ''}${r.error ? `<div class="file">${esc(r.error)}</div>` : ''}</td>
