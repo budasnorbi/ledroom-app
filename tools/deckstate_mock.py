@@ -8,13 +8,20 @@
 # Deck 1 plays (position grows 1 s/s, BPM 124, Marianela's content ID 242355937),
 # deck 2 is paused (Control, 122197998, BPM 130); the faders/EQ sweep slowly so a
 # reader sees changes. Must not run while rekordbox + StemMixer run (same name).
-import ctypes, ctypes.wintypes as w, math, os, re, sys, time
+# macOS: the same block as POSIX shared memory /StemMixerDeckState (Python 3.13+).
+import ctypes, math, os, re, sys, time
+
+IS_WIN = sys.platform == 'win32'
+if IS_WIN:
+    import ctypes.wintypes as w
+SHM_NAME = 'StemMixerDeckState'  # POSIX: kDeckStateShmName without the leading '/'
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class DeckState(ctypes.Structure):
     _pack_ = 8
+    _layout_ = 'ms'  # the MSVC layout deckstate.h describes (same bytes with clang here)
     _fields_ = [('positionSec', ctypes.c_double), ('bpm', ctypes.c_double), ('pitchPercent', ctypes.c_double),
                 ('contentId', ctypes.c_uint32), ('playing', ctypes.c_uint32),
                 ('fader', ctypes.c_float), ('trim', ctypes.c_float), ('eqHi', ctypes.c_float),
@@ -24,7 +31,8 @@ class DeckState(ctypes.Structure):
 
 class DeckStateBlock(ctypes.Structure):
     _pack_ = 8
-    _fields_ = [('magic', ctypes.c_uint32), ('version', ctypes.c_uint32), ('seq', ctypes.c_long),
+    _layout_ = 'ms'  # the MSVC layout deckstate.h describes (same bytes with clang here)
+    _fields_ = [('magic', ctypes.c_uint32), ('version', ctypes.c_uint32), ('seq', ctypes.c_int32),
                 ('deckCount', ctypes.c_uint32), ('crossfader', ctypes.c_float), ('validGlobal', ctypes.c_uint32),
                 ('deck', DeckState * 4)]
 
@@ -48,13 +56,21 @@ def check():
     return ok, magic, ver, bits
 
 
-def main():
-    ok, magic, ver, bits = check()
-    if not ok:
-        return 1
-    if '--check' in sys.argv:
-        return 0
-    secs = float(next((a for a in sys.argv[1:] if not a.startswith('-')), 60))
+def posix_shm(create):
+    """macOS: the segment as a SharedMemory (never unlinked by Python: track=False)."""
+    from multiprocessing import shared_memory
+    return shared_memory.SharedMemory(name=SHM_NAME, create=create, size=4096 if create else 0, track=False)
+
+
+def create_view():
+    """(address, keepalive) of a new 4096-byte block, or (None, message)."""
+    if not IS_WIN:
+        try:
+            shm = posix_shm(True)
+        except FileExistsError:
+            return None, '/%s already exists (rekordbox with StemMixer running?): not overwriting it' % SHM_NAME
+        blk = DeckStateBlock.from_buffer(shm.buf)
+        return ctypes.addressof(blk), [shm, blk]
     k32 = ctypes.WinDLL('kernel32', use_last_error=True)
     k32.CreateFileMappingW.restype = w.HANDLE
     k32.CreateFileMappingW.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD, w.DWORD, w.DWORD, w.LPCWSTR]
@@ -62,12 +78,23 @@ def main():
     k32.MapViewOfFile.argtypes = [w.HANDLE, w.DWORD, w.DWORD, w.DWORD, ctypes.c_size_t]
     h = k32.CreateFileMappingW(w.HANDLE(-1), None, 0x04, 0, 4096, 'Local\\StemMixerDeckState')
     if not h:
-        print('CreateFileMapping failed', ctypes.get_last_error())
-        return 1
+        return None, 'CreateFileMapping failed %d' % ctypes.get_last_error()
     if ctypes.get_last_error() == 183:
-        print('Local\\StemMixerDeckState already exists (rekordbox with StemMixer running?): not overwriting it')
+        return None, 'Local\\StemMixerDeckState already exists (rekordbox with StemMixer running?): not overwriting it'
+    return k32.MapViewOfFile(h, 0x0002, 0, 0, 4096), h
+
+
+def main():
+    ok, magic, ver, bits = check()
+    if not ok:
         return 1
-    view = k32.MapViewOfFile(h, 0x0002, 0, 0, 4096)
+    if '--check' in sys.argv:
+        return 0
+    secs = float(next((a for a in sys.argv[1:] if not a.startswith('-')), 60))
+    view, keep = create_view()
+    if view is None:
+        print(keep)
+        return 1
     blk = DeckStateBlock.from_address(view)
     blk.magic, blk.version, blk.deckCount = magic, ver, 2
     deck_bits = sum(v for k, v in bits.items() if k != 'kDsValidCrossfader')
@@ -91,6 +118,11 @@ def main():
             time.sleep(0.005)
     except KeyboardInterrupt:
         pass
+    if not IS_WIN:  # the mock owns its segment: remove it so StemMixer creates a fresh one
+        del blk
+        keep.pop()  # the ctypes view first: close() refuses while it exists
+        keep[0].close()
+        keep[0].unlink()
     return 0
 
 

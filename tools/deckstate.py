@@ -12,16 +12,32 @@
 # Offline check (no rekordbox needed): py tools/deckstate_mock.py 10 in one
 # shell and this in another - deck 1's position grows 1 s/s, content IDs are
 # 242355937 (Marianela) and 122197998 (Control).
-import ctypes, ctypes.wintypes as w, os, re, sys, time
+#
+# macOS: POSIX shared memory /StemMixerDeckState (kDeckStateShmName), Python 3.13+.
+import ctypes, os, re, sys, time
 sys.path.insert(0, 'tools')
-from deckstate_mock import ROOT, DeckState, DeckStateBlock, header
+from deckstate_mock import ROOT, DeckState, DeckStateBlock, header, IS_WIN, posix_shm
 
 FILE_MAP_READ = 0x0004
-k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-k32.OpenFileMappingW.restype = w.HANDLE
-k32.OpenFileMappingW.argtypes = [w.DWORD, w.BOOL, w.LPCWSTR]
-k32.MapViewOfFile.restype = ctypes.c_void_p
-k32.MapViewOfFile.argtypes = [w.HANDLE, w.DWORD, w.DWORD, w.DWORD, ctypes.c_size_t]
+if IS_WIN:
+    import ctypes.wintypes as w
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.OpenFileMappingW.restype = w.HANDLE
+    k32.OpenFileMappingW.argtypes = [w.DWORD, w.BOOL, w.LPCWSTR]
+    k32.MapViewOfFile.restype = ctypes.c_void_p
+    k32.MapViewOfFile.argtypes = [w.HANDLE, w.DWORD, w.DWORD, w.DWORD, ctypes.c_size_t]
+_keep = []  # macOS: [SharedMemory, ctypes view] per open view
+
+
+def _close_views():
+    while _keep:
+        shm_blk = _keep.pop()
+        shm_blk.pop()  # the ctypes view first: close() refuses while it exists
+        shm_blk[0].close()
+
+
+import atexit
+atexit.register(_close_views)
 
 
 NAME = None
@@ -30,6 +46,8 @@ NAME = None
 def mapping_name():
     """The mapping name from src/deckstate.h, C escapes resolved."""
     global NAME
+    if not IS_WIN:
+        return '/StemMixerDeckState'
     if NAME is None:
         src = open(os.path.join(ROOT, 'src', 'deckstate.h'), encoding='utf-8').read()
         raw = re.search(r'kDeckStateMappingName\[\] = L"((?:[^"\\]|\\.)+)"', src).group(1)
@@ -39,6 +57,14 @@ def mapping_name():
 
 def open_view():
     """(view, error); view is the mapped DeckStateBlock, None when no publisher runs."""
+    if not IS_WIN:
+        try:
+            shm = posix_shm(False)
+        except FileNotFoundError:
+            return None, 2
+        blk = DeckStateBlock.from_buffer(shm.buf)
+        _keep.append([shm, blk])
+        return ctypes.addressof(blk), 0
     h = k32.OpenFileMappingW(FILE_MAP_READ, False, mapping_name())
     if not h:
         return None, ctypes.get_last_error()
@@ -50,7 +76,7 @@ def open_view():
 
 def read_block(view):
     """Seqlock copy (deckstate.h): retry while seq is odd or changed during the copy."""
-    seq = ctypes.c_long.from_address(view + DeckStateBlock.seq.offset)
+    seq = ctypes.c_int32.from_address(view + DeckStateBlock.seq.offset)
     snap = DeckStateBlock()
     for _ in range(1000):
         s1 = seq.value

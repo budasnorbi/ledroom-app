@@ -4,16 +4,23 @@
 // (tools/deckstate_mock.py checks its ctypes copy against kDeckStateBlockSize).
 //
 // Mapping: CreateFileMappingW(INVALID_HANDLE_VALUE, ..., kDeckStateMappingName),
-// kDeckStateMappingSize bytes, written by StemMixer only.
+// kDeckStateMappingSize bytes, written by StemMixer only. macOS: POSIX shared
+// memory shm_open(kDeckStateShmName), same size and layout; the one writer holds
+// flock() on kDeckStateLockFile in StemMixer's support folder.
 // Seqlock: the writer increments seq (odd = writing), writes, increments again
 // (even). A reader copies the block and retries while seq is odd or changed.
 #pragma once
 #include <cstdint>
 
+#ifdef _WIN32
 constexpr wchar_t kDeckStateMappingName[] = L"Local\\StemMixerDeckState";
-constexpr uint32_t kDeckStateMappingSize = 4096;
 // Held by the one StemMixer that writes the block (readers never touch it).
 constexpr wchar_t kDeckStateWriterMutexName[] = L"Local\\StemMixerDeckStateWriter";
+#else
+constexpr char kDeckStateShmName[] = "/StemMixerDeckState";
+constexpr char kDeckStateLockFile[] = "deckstate.lock";  // in ~/Library/Application Support/StemMixer
+#endif
+constexpr uint32_t kDeckStateMappingSize = 4096;
 constexpr uint32_t kDeckStateMagic = 0x53444d53;  // 'SMDS' little-endian
 constexpr uint32_t kDeckStateVersion = 1;
 constexpr int kDeckStateDecks = 4;
@@ -50,7 +57,11 @@ struct DeckState {        // one deck
 struct DeckStateBlock {
   uint32_t magic;         // kDeckStateMagic
   uint32_t version;       // kDeckStateVersion
-  volatile long seq;      // seqlock, see above
+#ifdef _WIN32
+  volatile long seq;      // seqlock, see above (long: Interlocked*)
+#else
+  volatile int32_t seq;   // same 4 bytes (long is 8 on macOS)
+#endif
   uint32_t deckCount;     // decks in the current layout (2 or 4)
   float crossfader;       // 0..1
   uint32_t validGlobal;   // kDsValidCrossfader

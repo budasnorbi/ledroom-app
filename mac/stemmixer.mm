@@ -43,6 +43,9 @@
 #include <dirent.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/file.h>
+#include <cstddef>
+#include "../src/deckstate.h"
 #include <thread>
 
 namespace {
@@ -1564,6 +1567,107 @@ bool FourStems() {
 
 }  // namespace
 
+// ---------------------------------------------------------------- deck state
+//
+// Shared memory for the Node package (node/) and tools/deckstate.py: same block
+// and seqlock as Windows (src/deckstate.h), as POSIX shared memory. One writer per
+// user session: flock() on deckstate.lock in the support folder (a second
+// rekordbox process must never zero the live block). A segment kept alive by a
+// reader is not zeroed, only its seq made even. A value without Mac evidence keeps
+// its kDsValid* bit clear.
+
+DeckStateBlock* g_deckState = nullptr;
+std::atomic<int> g_layoutDecks{0};  // set by the panel timer (main thread), 0 = unknown
+
+bool CreateDeckStateShm() {
+  std::string lockPath = g_iniPath;
+  lockPath = lockPath.substr(0, lockPath.rfind('/') + 1) + kDeckStateLockFile;
+  int lock = open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
+    Log("deck state: another StemMixer already publishes - this instance stays read-only");
+    if (lock >= 0) close(lock);
+    return false;
+  }  // the lock fd stays open (and locked) for the life of the process
+  bool existed = false;
+  int fd = shm_open(kDeckStateShmName, O_RDWR | O_CREAT | O_EXCL, 0600);
+  if (fd < 0 && errno == EEXIST) {
+    existed = true;
+    fd = shm_open(kDeckStateShmName, O_RDWR, 0600);
+  }
+  struct stat st {};
+  if (fd < 0 || fstat(fd, &st) != 0) {
+    Log("deck state: shm_open failed (errno %d)", errno);
+    if (fd >= 0) close(fd);
+    return false;
+  }
+  // macOS sets a segment's size once; an existing one keeps its size
+  if (st.st_size < off_t(kDeckStateMappingSize) && ftruncate(fd, kDeckStateMappingSize) != 0) {
+    Log("deck state: ftruncate failed (errno %d, size %lld)", errno, (long long)st.st_size);
+    close(fd);
+    return false;
+  }
+  void* m = mmap(nullptr, kDeckStateMappingSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  close(fd);
+  if (m == MAP_FAILED) {
+    Log("deck state: mmap failed (errno %d)", errno);
+    return false;
+  }
+  g_deckState = static_cast<DeckStateBlock*>(m);
+  if (existed) {
+    if (g_deckState->seq & 1) __atomic_fetch_add(&g_deckState->seq, 1, __ATOMIC_SEQ_CST);
+  } else {
+    memset(g_deckState, 0, kDeckStateMappingSize);
+  }
+  g_deckState->magic = kDeckStateMagic;
+  g_deckState->version = kDeckStateVersion;
+  Log("deck state: shared memory ready%s", existed ? " (segment already open by a reader)" : "");
+  return true;
+}
+
+// Block order VOCAL, INST, BASS, DRUMS (deckstate.h) -> index into kStemNames.
+int StemOfBlockSlot(int slot) {
+  static const char* order[4] = {"VOCAL", "INST", "BASS", "DRUMS"};
+  for (int s = 0; s < kStems; ++s)
+    if (!strcmp(kStemNames[s], order[slot])) return s;
+  return -1;
+}
+
+void PublishDeckState() {
+  DeckStateBlock blk = {};
+  blk.magic = kDeckStateMagic;
+  blk.version = kDeckStateVersion;
+  blk.deckCount = uint32_t(g_layoutDecks.load());
+  for (int d = 0; d < kDecks && d < kDeckStateDecks; ++d) {
+    DeckState& ds = blk.deck[d];
+    for (int slot = 0; slot < 4; ++slot) {
+      int s = StemOfBlockSlot(slot);
+      ds.stems[slot] = s >= 0 ? float(g_value[d][s]) / float(kIsoSteps) : 0.f;
+    }
+    ds.valid |= kDsValidStems;
+  }
+  __atomic_fetch_add(&g_deckState->seq, 1, __ATOMIC_SEQ_CST);  // odd: writing
+  std::atomic_thread_fence(std::memory_order_seq_cst);
+  // everything except seq itself: magic + version before it, deckCount .. end after it
+  static_assert(offsetof(DeckStateBlock, seq) + sizeof(int32_t) == offsetof(DeckStateBlock, deckCount), "seq sits right before deckCount");
+  memcpy(g_deckState, &blk, offsetof(DeckStateBlock, seq));
+  memcpy(reinterpret_cast<char*>(g_deckState) + offsetof(DeckStateBlock, deckCount),
+         reinterpret_cast<const char*>(&blk) + offsetof(DeckStateBlock, deckCount),
+         sizeof(DeckStateBlock) - offsetof(DeckStateBlock, deckCount));
+  std::atomic_thread_fence(std::memory_order_seq_cst);
+  __atomic_fetch_add(&g_deckState->seq, 1, __ATOMIC_SEQ_CST);  // even: stable
+}
+
+void StartDeckState() {
+  if (!CreateDeckStateShm()) return;
+  std::thread([] {
+    Log("deck state: writer thread running");
+    for (;;) {
+      PublishDeckState();
+      usleep(5000);
+    }
+  }).detach();
+}
+
 // ---------------------------------------------------------------- UI
 
 
@@ -1923,6 +2027,7 @@ int LayoutDeckCount() {
 
 // Shows the first n deck columns and sizes the panel to fit them.
 void SetShownDecks(int n) {
+  g_layoutDecks = n;
   if (n == g_shownDecks) return;
   g_shownDecks = n;
   for (int d = 0; d < kDecks; ++d)
@@ -2054,6 +2159,7 @@ void StemMixerInit() {
   else
     StartMidiReplay();
   if (!InstallLayoutPatch()) Log("mixer layout patch not installed - in-mixer stem knobs disabled");
+  StartDeckState();
   dispatch_async(dispatch_get_main_queue(), ^{ WaitForMainWindow(); });
 }
 
