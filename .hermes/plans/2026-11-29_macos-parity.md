@@ -59,14 +59,22 @@ memory does not travel with the repo.
 ## Tasks
 
 ### M0 Set up and record the baseline
-- [ ] done
+- [x] done (2026-11-29): rekordbox 7.2.20.0354, universal binary (x86_64 + arm64),
+  macOS 15.7.4 (24G517), DDJ-FLX4 on USB. System Python is externally managed
+  (PEP 668): analysis deps live in `work/venv` (`python3 -m venv work/venv`,
+  `work/venv/bin/pip install capstone lief numpy`). `.env` here has no Mac keys;
+  `mac/env.sh` defaults are right for this machine.
 Pull `multi-version`; `.env` with `REKORDBOX_APP` / `STEMMIXER_APP` (see
 `mac/env.sh`). Write under this task: rekordbox version
 (`defaults read "<app>/Contents/Info" CFBundleShortVersionString`), `file` of the
 binary (arm64 / universal), macOS version, which controller is plugged in.
 
 ### M1 Build, install, check the jog change
-- [ ] done
+- [x] done (2026-11-29): builds clean (also with `-Wall -Wextra`), startup log has
+  no disabled/failed/unexpected. Through M2's controller path at
+  `JogSensitivity=0.1`: hold VOCAL + 100 x `B0 21 3F` -> `deck 1: VOCAL level 118
+  after jog`, then hold + 100 x `B0 21 41` -> `level 128` (exactly 10 each way).
+  Added that log line (on release after a jog).
 `mac/build.sh`, close rekordbox, `mac/install.sh`, start the StemMixer copy,
 check the log: no "disabled"/"unexpected"/"failed" lines. Have the user (or M3's
 tool, once it exists) turn a stem down with pad + 100 jog ticks at
@@ -74,7 +82,11 @@ tool, once it exists) turn a stem down with pad + 100 jog ticks at
 other direction right after must also move exactly 10. Commit only fixes.
 
 ### M2 MIDI replay channel (`[Midi] Replay=1`)
-- [ ] done
+- [x] done (2026-11-29): `MidiReplayThread`/`ReplayOne` in `mac/stemmixer.mm`;
+  `g_midiFwdMx` now wraps the controller port's FilterEvents too. Live:
+  `C 97 10 7F`/`00` -> `deck 1: VOCAL killed by pad tap` (and back on), `B6 40 01`
+  (browse) + `96 46 7F`/`00` -> `deck 1: track loaded, stem levels reset`. Socket
+  is `srw-------`. Test it with `nc -U ".../midi.sock"`.
 Same line protocol as Windows (`src/stemmixer.cpp` `MidiReplayThread`): one
 message per line in hex; `B0 13 7F` goes straight to rekordbox's input, `C 97 10
 7F` goes through `HandleMidi` first (what StemMixer swallows never reaches

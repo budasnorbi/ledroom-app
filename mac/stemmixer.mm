@@ -21,6 +21,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/nlist.h>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <mach/mach_vm.h>
 #include <sys/mman.h>
 #include <fcntl.h>
@@ -40,6 +41,8 @@
 #include <sqlite3.h>  // types and constants only; the functions come from rekordbox's libsqlcipher
 #include <sys/stat.h>
 #include <dirent.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <thread>
 
 namespace {
@@ -433,6 +436,8 @@ int g_modifierTap = 1;  // tap: 0 = swallowed, 1 = reaches rekordbox, 2 = toggle
 char g_midiDevice[64] = "DDJ-FLX4";  // MIDI input name (substring); empty = every controller
 bool g_logMidiOut = false;  // [Midi] LogOut=1: log rekordbox's note messages to the controller
 bool g_padLeds = true;      // [Midi] PadLeds=0: no pad LED feedback
+bool g_midiReplay = false;  // [Midi] Replay=1: midi.sock feeds rekordbox (see MidiReplayThread)
+bool g_logMidiIn = false;   // [Midi] LogIn=1: log replayed messages
 
 // learn wizard: steps 0..kStems-1 = modifiers, kStems = jog
 int g_learnDeck = -1, g_learnStep = 0;
@@ -504,6 +509,8 @@ void LoadMidiIni() {
   g_modifierTap = IniInt("Midi", "ModifierTap", 1);
   g_logMidiOut = IniInt("Midi", "LogOut", 0) != 0;
   g_padLeds = IniInt("Midi", "PadLeds", 1) != 0;
+  g_midiReplay = IniInt("Midi", "Replay", 0) != 0;
+  g_logMidiIn = IniInt("Midi", "LogIn", 0) != 0;
   if (IniGet("Midi", "Device", &v)) strlcpy(g_midiDevice, v.c_str(), sizeof(g_midiDevice));
 }
 
@@ -632,6 +639,7 @@ bool HandleMidi(uint32_t word, uint32_t* replay) {
         if (!hm.down) return g_modifierTap != 1;
         hm.down = false;
         LogJogStats(d);
+        if (hm.usedJog) Log("deck %d: %s level %d after jog", d + 1, kStemNames[s], g_value[d][s].load());
         if (hm.usedJog || g_modifierTap == 0) return true;
         if (g_modifierTap == 2) {
           dispatch_async(dispatch_get_main_queue(), ^{ PadTapStem(d, s); });
@@ -706,10 +714,16 @@ void FilterEvents(const MIDIEventList* list, void* ref, MIDIReceiveBlock next) {
 struct PortCtx {
   MIDIPortRef port = 0;
   MIDIProtocolID protocol;
+  MIDIReceiveBlock block = nil;  // rekordbox's (JUCE's) own receive block
   std::atomic<bool> ours{false};
+  std::atomic<void*> connRef{nullptr};  // MIDIPortConnectSource refcon of the controller, for replay
 };
 std::mutex g_portMx;
 std::vector<PortCtx*> g_ports;  // shortcut: never freed; rekordbox opens a few ports per session
+// Serializes calls into rekordbox's block for the controller's port: the CoreMIDI
+// thread and the replay socket (JUCE's UMP -> bytestream state is per port, unlocked).
+std::mutex g_midiFwdMx;
+std::atomic<PortCtx*> g_replayCtx{nullptr};  // the controller's port, once rekordbox connected it
 
 using PortCreateFn = OSStatus (*)(MIDIClientRef, CFStringRef, MIDIProtocolID, MIDIPortRef*, MIDIReceiveBlock);
 using ConnectFn = OSStatus (*)(MIDIPortRef, MIDIEndpointRef, void*);
@@ -720,11 +734,14 @@ OSStatus HookPortCreate(MIDIClientRef client, CFStringRef name, MIDIProtocolID p
                         MIDIReceiveBlock block) {
   auto ctx = new PortCtx;
   ctx->protocol = protocol;
+  ctx->block = block;
   MIDIReceiveBlock wrapped = ^(const MIDIEventList* list, void* ref) {
-    if (ctx->ours)
+    if (ctx->ours) {
+      std::lock_guard<std::mutex> lk(g_midiFwdMx);
       FilterEvents(list, ref, block);
-    else
+    } else {
       block(list, ref);
+    }
   };
   OSStatus r = g_origPortCreate(client, name, protocol, outPort, wrapped);
   if (r == noErr && outPort) {
@@ -749,7 +766,11 @@ OSStatus HookConnect(MIDIPortRef port, MIDIEndpointRef source, void* ref) {
       if (c->port == port) ctx = c;
   }
   bool ours = ctx && ctx->protocol == kMIDIProtocol_1_0 && (!g_midiDevice[0] || strstr(name, g_midiDevice));
-  if (ours) ctx->ours = true;
+  if (ours) {
+    ctx->connRef = ref;
+    ctx->ours = true;
+    g_replayCtx = ctx;
+  }
   Log("MIDI input '%s' connected%s", name,
       ours ? " (pad + jog control active)" : ctx ? " (not handled)" : " (port not created through the hook)");
   return g_origConnect(port, source, ref);
@@ -777,6 +798,92 @@ bool PatchImport(const char* symbol, void* hook, void** orig) {
   }
   if (patched) *orig = real;
   return patched > 0;
+}
+
+// ---- MIDI replay: [Midi] Replay=1 lets a local process (tools/memrec.py --replay,
+// tools/stem_check.py) play controller messages into rekordbox as if the controller
+// had sent them; same line protocol as Windows. One message per line, hex bytes:
+// "B0 13 7F" goes straight to rekordbox's receive block, past HandleMidi; "C 97 10 7F"
+// takes the controller's own path through HandleMidi first (stem pads, jog while a
+// pad is held, taps; what StemMixer swallows never reaches rekordbox). Transport: a
+// Unix socket in the support folder, mode 0600 (same user only), only while Replay=1.
+// Nothing is replayed until rekordbox has connected the controller.
+void ReplayOne(PortCtx* ctx, bool viaHandler, const unsigned b[3]) {
+  // MIDI 1.0 channel voice message as a UMP word: type 2, group 0
+  uint32_t word = 0x20000000u | (b[0] << 16) | (b[1] << 8) | b[2];
+  alignas(8) uint8_t buf[sizeof(MIDIEventList) + 16];
+  auto list = reinterpret_cast<MIDIEventList*>(buf);
+  MIDIEventPacket* cur = MIDIEventListInit(list, kMIDIProtocol_1_0);
+  if (!MIDIEventListAdd(list, sizeof(buf), cur, mach_absolute_time(), 1, &word)) return;
+  if (g_logMidiIn) Log("MIDI replay%s: %02X %02X %02X", viaHandler ? " (controller path)" : "", b[0], b[1], b[2]);
+  std::lock_guard<std::mutex> lk(g_midiFwdMx);  // same lock as the CoreMIDI thread path
+  if (viaHandler)
+    FilterEvents(list, ctx->connRef, ctx->block);
+  else
+    ctx->block(list, ctx->connRef);
+}
+
+void MidiReplayThread(std::string path) {
+  sockaddr_un addr{};
+  addr.sun_family = AF_UNIX;
+  if (path.size() >= sizeof(addr.sun_path)) {
+    Log("MIDI replay: socket path too long (%s), replay disabled", path.c_str());
+    return;
+  }
+  strlcpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path));
+  int srv = socket(AF_UNIX, SOCK_STREAM, 0);
+  unlink(path.c_str());  // a stale socket from the last run
+  mode_t old = umask(0077);  // created 0600: only this user can connect
+  bool ok = srv >= 0 && bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+  umask(old);
+  if (!ok || listen(srv, 1) != 0) {
+    Log("MIDI replay: cannot listen on %s (errno %d), replay disabled", path.c_str(), errno);
+    if (srv >= 0) close(srv);
+    return;
+  }
+  chmod(path.c_str(), 0600);
+  Log("MIDI replay: socket ready (%s)", path.c_str());
+  for (;;) {
+    int c = accept(srv, nullptr, nullptr);
+    if (c < 0) {
+      if (errno == EINTR) continue;
+      Log("MIDI replay: accept failed (errno %d), replay disabled", errno);
+      break;
+    }
+    std::string line;
+    char buf[512];
+    unsigned long sent = 0, dropped = 0;
+    ssize_t got;
+    while ((got = read(c, buf, sizeof(buf))) > 0)
+      for (ssize_t i = 0; i < got; ++i) {
+        if (buf[i] != '\n') {
+          if (buf[i] != '\r' && line.size() < 64) line += buf[i];
+          continue;
+        }
+        unsigned b[3] = {};
+        const bool viaHandler = line.size() > 2 && (line[0] == 'C' || line[0] == 'c') && line[1] == ' ';
+        int n = sscanf(line.c_str() + (viaHandler ? 2 : 0), "%x %x %x", &b[0], &b[1], &b[2]);
+        line.clear();
+        PortCtx* ctx = g_replayCtx;
+        if (n < 2 || b[0] < 0x80 || b[0] > 0xef || b[1] > 0x7f || b[2] > 0x7f || !ctx) {
+          ++dropped;
+          continue;
+        }
+        ReplayOne(ctx, viaHandler, b);
+        ++sent;
+      }
+    close(c);
+    Log("MIDI replay: client done, %lu message(s) sent, %lu dropped%s", sent, dropped,
+        g_replayCtx ? "" : " (controller input not connected)");
+  }
+  close(srv);
+}
+
+void StartMidiReplay() {
+  if (!g_midiReplay) return;
+  std::string path = g_iniPath;
+  path = path.substr(0, path.rfind('/') + 1) + "midi.sock";
+  std::thread(MidiReplayThread, path).detach();
 }
 
 // ---- pad LEDs: a stem modifier pad is lit while its stem is IN (see g_out)
@@ -1942,7 +2049,10 @@ void StemMixerInit() {
   if (!InstallHooks()) return;
   Log("hooks installed");
   LoadMidiIni();
-  if (!InstallMidiHook()) Log("CoreMIDI hook failed - MIDI pad + jog control disabled");
+  if (!InstallMidiHook())
+    Log("CoreMIDI hook failed - MIDI pad + jog control disabled");
+  else
+    StartMidiReplay();
   if (!InstallLayoutPatch()) Log("mixer layout patch not installed - in-mixer stem knobs disabled");
   dispatch_async(dispatch_get_main_queue(), ^{ WaitForMainWindow(); });
 }
