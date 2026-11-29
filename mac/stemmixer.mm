@@ -1566,6 +1566,75 @@ bool InstallLayoutPatch() {
   return WritePointer(reinterpret_cast<uintptr_t*>(slot), reinterpret_cast<uintptr_t>(&HookMixerResized));
 }
 
+// ---- update popup ([Update] BlockAutoCheck, default 1). rekordbox starts its
+// update manager ("Upmgr rekordbox.app" in Contents/MacOS, which shows the
+// new-version window) through launchUpmgr(const juce::String& args) from two
+// places (every bl to it in the binary): MainAppWindow::onUiInitialized()+0x1d4
+// with "-ua" at startup (skipped only under a debugger:
+// +0x1b8: bl juce::Process::isRunningUnderDebugger() / tbnz w0, #0, ...) and the
+// menu command in MainComponent::perform with "-u". Only the automatic one is
+// NOPed, after checking that its argument is the "-ua" string:
+//   +0x1c0: adrp x1, ... / +0x1c4: add x1, x1, #0x373 (-> "-ua") /
+//   +0x1cc: bl juce::String::String(char const*) / +0x1d4: bl launchUpmgr
+// The original rekordbox.app keeps updating normally; only this copy is patched.
+constexpr uint32_t kArm64Nop = 0xd503201f;
+
+uintptr_t BlTarget(uintptr_t p, uint32_t w) {  // 0 unless w is "bl imm26"
+  if ((w & 0xfc000000) != 0x94000000) return 0;
+  int64_t imm = w & 0x03ffffff;
+  if (imm & 0x02000000) imm -= 0x04000000;
+  return p + imm * 4;
+}
+
+// The C string an "adrp x1 / add x1, x1, #imm" pair just before p builds, or null.
+const char* X1StringBefore(uintptr_t p) {
+  for (uintptr_t q = p - 4; q >= p - 0x20; q -= 4) {
+    uint32_t adrp = 0, add = 0;
+    if (!SafeRead(q, &adrp) || !SafeRead(q + 4, &add)) return nullptr;
+    if ((adrp & 0x9f00001f) != 0x90000001 || (add & 0xffc003ff) != 0x91000021) continue;  // adrp x1 / add x1, x1, #imm12
+    int64_t imm = (int64_t((adrp >> 5) & 0x7ffff) << 2) | ((adrp >> 29) & 3);
+    if (imm & (int64_t(1) << 20)) imm -= int64_t(1) << 21;
+    return reinterpret_cast<const char*>((q & ~uintptr_t(0xfff)) + (imm << 12) + ((add >> 10) & 0xfff));
+  }
+  return nullptr;
+}
+
+void InstallUpdateBlock() {
+  if (!IniInt("Update", "BlockAutoCheck", 1)) {
+    Log("update check: automatic Upmgr launch allowed ([Update] BlockAutoCheck=0)");
+    return;
+  }
+#if !defined(__aarch64__)
+  Log("update check: the block decodes arm64 code only - not blocked on this architecture");
+  return;
+#endif
+  if (!HasEntitlement(CFSTR("com.apple.security.cs.disable-executable-page-protection"))) {
+    Log("update check: entitlement disable-executable-page-protection missing (re-run mac/install.sh) - not blocked");
+    return;
+  }
+  std::map<std::string, uintptr_t> s = {{"__ZN13MainAppWindow15onUiInitializedEv", 0}, {"__Z11launchUpmgrRKN4juce6StringE", 0}};
+  ResolveSymbols(&s);
+  uintptr_t fn = s["__ZN13MainAppWindow15onUiInitializedEv"], launch = s["__Z11launchUpmgrRKN4juce6StringE"];
+  if (!fn || !launch) {
+    Log("update check: onUiInitialized / launchUpmgr symbols not found - not blocked");
+    return;
+  }
+  std::vector<uintptr_t> hits;
+  uint32_t word = 0;
+  for (uintptr_t p = fn; p < fn + 0x1000; p += 4) {
+    uint32_t w = 0;
+    if (!SafeRead(p, &w) || BlTarget(p, w) != launch) continue;
+    char arg[4] = {};
+    const char* str = X1StringBefore(p);
+    if (str && SafeRead(reinterpret_cast<uintptr_t>(str), &arg) && !memcmp(arg, "-ua", 4)) hits.push_back(p), word = w;
+  }
+  if (hits.size() != 1 || !PatchCode(hits[0], word, kArm64Nop)) {
+    Log("update check: unexpected code at the Upmgr launch (%zu matches) - not blocked", hits.size());
+    return;
+  }
+  Log("update check: automatic Upmgr launch blocked ([Update] BlockAutoCheck=1, onUiInitialized+0x%lx)", hits[0] - fn);
+}
+
 bool FourStems() {
   void* st = g_settingsInstance ? g_settingsInstance() : nullptr;
   return st && g_is4Stems(st);
@@ -2394,6 +2463,7 @@ void StemMixerInit() {
   else
     StartMidiReplay();
   if (!InstallLayoutPatch()) Log("mixer layout patch not installed - in-mixer stem knobs disabled");
+  InstallUpdateBlock();
   StartDeckState();
   dispatch_async(dispatch_get_main_queue(), ^{ WaitForMainWindow(); });
 }

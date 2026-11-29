@@ -143,7 +143,10 @@ unchanged. (`legacy/6.6/reader-dylib` is the old Mac reader, reference only.)
 Check: `node node/test.js` prints changing values while a deck plays.
 
 ### M5 Live test tools on macOS
-- [ ] done
+- [x] done (2026-11-29, commit 28be25e): `tools/replay.py` (shared MIDI helpers +
+  pipe/socket), `tools/live.sh`, live_check / stem_check on macOS. Run them with
+  `work/venv/bin/python` (pyrekordbox). Live: live.sh cycle PASS, live_check 20/0,
+  stem_check 53/0 (BASS skipped, 3-stem mode).
 - `tools/deckstate.py`: POSIX shm via ctypes `shm_open` + `mmap` on macOS.
 - Replay transport in `tools/memrec.py` `PipeMover` (and `stem_check.py`): Unix
   socket on macOS, named pipe on Windows.
@@ -158,7 +161,17 @@ Check: `live_check.py` and `stem_check.py` pass against the StemMixer copy with 
 FLX4 plugged in (no BASS: 3-stem mode).
 
 ### M6 Update popup on macOS (evidence first)
-- [ ] done
+- [x] done (2026-11-29). Findings: no Sparkle (no `SUFeedURL`, no
+  Sparkle.framework); the bundle ships `Contents/MacOS/Upmgr rekordbox.app`, the
+  same update manager as Windows. `launchUpmgr(juce::String const&)` (0x100d51bf0)
+  has exactly two callers (every `bl` in __text): `MainAppWindow::onUiInitialized()+0x1d4`
+  (0x10235c51c) with "-ua" (0x105016373), skipped only under a debugger, and
+  `MainComponent::perform` (0x10097a4a0) with "-u" (0x104fc088b, the menu).
+  `InstallUpdateBlock` finds the `bl launchUpmgr` in onUiInitialized whose x1 is
+  the "-ua" string and NOPs it. A/B with the StemMixer copy: BlockAutoCheck=0 ->
+  `Upmgr rekordbox -ua` started ~40 s after launch (exited by itself, no newer
+  version today); =1 -> log "blocked (... onUiInitialized+0x1d4)", no Upmgr in
+  90 s, gate green. Manual "-u" from the menu not tried.
 Find how the Mac rekordbox checks for updates before deciding anything: an
 `Upmgr`-like helper in the bundle (`ls Contents/MacOS Contents/Helpers`),
 Sparkle (`SUFeedURL` in Info.plist, `Sparkle.framework`), or in-app code (symbols
