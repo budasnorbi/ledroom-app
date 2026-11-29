@@ -65,6 +65,9 @@ Settings and the secret QR key live in `.env`, which is git-ignored. `.env.examp
 | `RATE_MAX` | `5` new songs per guest per 10 min |
 | `RATE_ATTEMPTS` | `15` submits of any kind per guest per 10 min |
 | `RATE_GLOBAL` | `40` new songs for the whole party per 10 min |
+| `RATE_PREVIEW` | `40` link previews per guest per 10 min |
+| `RATE_PREVIEW_GLOBAL` | `200` previews for the whole party per 10 min |
+| `DOWNLOAD_TIMEOUT_SEC` | `300` kill a single download if it hangs this long |
 | `MAX_QUEUED` | `20` songs waiting to download |
 
 ## Notes

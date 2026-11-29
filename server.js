@@ -24,11 +24,15 @@ const OUT_DIR = (process.env.OUT_DIR || 'D:\\Music\\PartyRequests').replace(/^~(
 if (process.platform === 'darwin') process.env.PATH = `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`;
 const YTDLP = process.env.YTDLP || 'yt-dlp';
 const MAX_DURATION_SEC = Number(process.env.MAX_DURATION_SEC || 600);
+// A hung download (stalled network, yt-dlp waiting) would otherwise freeze the serial queue forever.
+const DOWNLOAD_TIMEOUT_MS = Number(process.env.DOWNLOAD_TIMEOUT_SEC || 300) * 1000;
 const RATE_LIMIT = {
   windowMs: 10 * 60 * 1000,
   max: Number(process.env.RATE_MAX || 5),               // new songs per guest per window
   maxAttempts: Number(process.env.RATE_ATTEMPTS || 15), // any submit per guest per window
   globalMax: Number(process.env.RATE_GLOBAL || 40),     // new songs for the whole party per window
+  previewMax: Number(process.env.RATE_PREVIEW || 40),   // previews per guest per window
+  previewGlobalMax: Number(process.env.RATE_PREVIEW_GLOBAL || 200), // previews for the whole party
 };
 const MAX_QUEUED = Number(process.env.MAX_QUEUED || 20);
 const DB_FILE = path.join(__dirname, 'requests.json');
@@ -142,6 +146,7 @@ function downloadArgs(job) {
     '-x', '--audio-format', 'm4a',
     '--embed-metadata',
     '--max-filesize', '40M',
+    '--socket-timeout', '30',
     '--windows-filenames',
     '--print', 'before_dl:TITLE %(title)s',
     '--print', 'after_move:FILE %(filepath)s',
@@ -204,6 +209,11 @@ function processQueue() {
   save();
 
   const proc = spawn(YTDLP, downloadArgs(job), { windowsHide: true });
+  const killTimer = setTimeout(() => {
+    proc.kill();                                  // SIGKILL on Windows; 'close' then runs finish()
+    setTimeout(() => proc.kill('SIGKILL'), 3000); // in case it ignores the first signal
+    finish('download timed out');
+  }, DOWNLOAD_TIMEOUT_MS);
   let stdout = '';
   let stderr = '';
   proc.stdout.on('data', (d) => {
@@ -220,6 +230,7 @@ function processQueue() {
   const finish = (err) => {
     if (finished) return;
     finished = true;
+    clearTimeout(killTimer);
     const f = stdout.match(/^FILE (.+)$/m);
     if (!err && f) {
       job.status = 'done';
@@ -277,6 +288,8 @@ guest.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }
 
 const hits = new Map(); // ip -> timestamps of attempts
 let globalHits = [];      // timestamps of all accepted requests
+const previewHits = new Map(); // ip -> timestamps of previews
+let previewGlobalHits = [];      // timestamps of all previews
 
 function socketIp(req) {
   return (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
@@ -310,6 +323,19 @@ function activeRequest(tag) {
 
 // Preview (title + thumbnail) before sending, via oEmbed / Spotify embed data / iTunes lookup. Cached, no download.
 guest.get('/api/preview', async (req, res) => {
+  // Each preview can trigger an outbound lookup, so cap it like requests: a guest with the key can't
+  // loop it to hammer YouTube/Spotify/etc from this laptop's IP.
+  const ip = clientIp(req);
+  const now = Date.now();
+  const mine = prune(previewHits.get(ip) || [], now, RATE_LIMIT.windowMs);
+  mine.push(now);
+  previewHits.set(ip, mine);
+  previewGlobalHits = prune(previewGlobalHits, now, RATE_LIMIT.windowMs);
+  if (mine.length > RATE_LIMIT.previewMax || previewGlobalHits.length >= RATE_LIMIT.previewGlobalMax) {
+    return res.status(429).json({ error: 'Slow down a moment, then try again.' });
+  }
+  previewGlobalHits.push(now);
+
   const song = await parseInput(req.query.url);
   if (song.error) return res.status(400).json({ error: song.error });
   const meta = await getMeta(song);
