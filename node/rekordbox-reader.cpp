@@ -279,6 +279,12 @@ static void ReadLoop(Work *work)
 static void StartPolling(const FunctionCallbackInfo<Value> &args, bool fullState)
 {
     Isolate *isolate = args.GetIsolate();
+    if (args.Length() < 1 || !args[0]->IsFunction())
+    {
+        isolate->ThrowException(Exception::TypeError(
+            String::NewFromUtf8(isolate, "rekordbox-reader: expected a callback function").ToLocalChecked()));
+        return;
+    }
     Local<Function> callback = Local<Function>::Cast(args[0]);
 
     Work *work = new Work();

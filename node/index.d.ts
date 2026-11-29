@@ -1,4 +1,9 @@
-export enum ChangeIndexes {
+// Types for rekordbox-reader (index.js + build/Release/rekordbox-reader.node).
+// The deck values come from StemMixer's shared-memory block (src/deckstate.h);
+// a value only means something while its valid bit is set.
+
+/** Positions in the `Changes` tuple passed to `trackChanges`. */
+export declare enum ChangeIndexes {
   d1ChannelFader = 0,
   d1Time = 1,
   d1Tempo = 2,
@@ -18,8 +23,8 @@ export enum ChangeIndexes {
   d2HighKnob = 15,
 }
 
-// Bits of DeckStateInfo.valid: a field only means something while its bit is set.
-export enum DeckStateValid {
+/** Bits of `DeckStateInfo.valid` (deckstate.h kDsValid*). */
+export declare enum DeckStateValid {
   position = 1 << 0,
   bpm = 1 << 1,
   pitch = 1 << 2,
@@ -34,41 +39,55 @@ export enum DeckStateValid {
   stems = 1 << 11,
 }
 
-// Bits of TrackState.validGlobal.
-export enum DeckStateGlobalValid {
+/** Bits of `TrackState.validGlobal`. */
+export declare enum DeckStateGlobalValid {
   crossfader = 1 << 0,
 }
 
-// One deck, fields as StemMixer publishes them (src/deckstate.h DeckState).
+/** One deck as StemMixer publishes it (deckstate.h DeckState). */
 export interface DeckStateInfo {
-  positionSec: number; // playhead, seconds
-  bpm: number; // current tempo (after pitch)
-  pitchPercent: number; // tempo slider, percent
-  contentId: number; // djmdContent.ID of the loaded track, 0 = none/unknown
+  /** Playhead in seconds. rekordbox moves it in ~43 ms steps while playing. */
+  positionSec: number;
+  /** Current tempo (after pitch). */
+  bpm: number;
+  /** Tempo slider in percent. */
+  pitchPercent: number;
+  /** djmdContent.ID of the loaded track; 0 = no track / unknown. */
+  contentId: number;
   playing: boolean;
-  fader: number; // 0..1
-  trim: number; // 0..1
-  eqHi: number; // 0..1
-  eqMid: number; // 0..1
-  eqLow: number; // 0..1
-  cfx: number; // 0..1
-  stems: [vocal: number, inst: number, bass: number, drums: number]; // 0..1, 128/255 = unity
-  valid: number; // DeckStateValid bits
+  /** Channel fader 0..1. */
+  fader: number;
+  /** Trim 0..1. */
+  trim: number;
+  eqHi: number;
+  eqMid: number;
+  eqLow: number;
+  /** Color FX 0..1 (not published yet: its valid bit stays clear). */
+  cfx: number;
+  /** StemMixer's stem levels 0..1 (128/255 = 0 dB), order VOCAL, INST, BASS, DRUMS. */
+  stems: [vocal: number, inst: number, bass: number, drums: number];
+  /** `DeckStateValid` bits. */
+  valid: number;
 }
 
-// The full deck-state block (src/deckstate.h DeckStateBlock).
+/** The whole block (deckstate.h DeckStateBlock). */
 export interface TrackState {
-  deckCount: number; // decks in the current layout (2 or 4)
-  crossfader: number; // 0..1, meaningful while validGlobal & DeckStateGlobalValid.crossfader
-  validGlobal: number; // DeckStateGlobalValid bits
-  decks: DeckStateInfo[]; // always 4 entries, also for decks beyond deckCount
+  /** Decks in the current layout (2 or 4). */
+  deckCount: number;
+  /** 0..1, meaningful while `validGlobal & DeckStateGlobalValid.crossfader`. */
+  crossfader: number;
+  /** `DeckStateGlobalValid` bits. */
+  validGlobal: number;
+  /** Always 4 entries, also for decks beyond `deckCount`. */
+  decks: [DeckStateInfo, DeckStateInfo, DeckStateInfo, DeckStateInfo];
 }
 
+/** Decks 1 and 2 as a flat tuple (the old reader's format). Invalid values read 0. */
 export type Changes = [
   d1ChannelFader: number,
   d1Time: number,
   d1Tempo: number,
-  d1IsPlaying: number,
+  d1IsPlaying: boolean,
   d1SongId: number,
   d1LowKnob: number,
   d1MidKnob: number,
@@ -77,13 +96,32 @@ export type Changes = [
   d2ChannelFader: number,
   d2Time: number,
   d2Tempo: number,
-  d2IsPlaying: number,
+  d2IsPlaying: boolean,
   d2SongId: number,
   d2LowKnob: number,
   d2MidKnob: number,
   d2HighKnob: number
 ];
 
+/**
+ * Calls `callback` whenever a published value changes (one call per change,
+ * coalesced to the newest values if JS is busy), and once with `[]` when no
+ * publisher runs (rekordbox + StemMixer closed). Polls on its own thread for the
+ * life of the process; there is no unsubscribe.
+ */
+export declare function trackChanges(callback: (changes: Changes | []) => void): void;
+
+/** Like `trackChanges`, with the whole block; `null` when no publisher runs. */
+export declare function trackState(callback: (state: TrackState | null) => void): void;
+
+/**
+ * Reads one track from rekordbox's encrypted master.db (read-only); `null` when
+ * no row has that ID. Default path: %APPDATA%\Pioneer\rekordbox\master.db on
+ * Windows, ~/Library/Pioneer/rekordbox/master.db on macOS.
+ */
+export declare function getSongByID(songId: number | string, masterDBPath?: string): Promise<djmdContent | null>;
+
+/** A djmdContent row as sqlite returns it. */
 export interface djmdContent {
   ID: string;
   FolderPath: string;
@@ -163,15 +201,4 @@ export interface djmdContent {
   rb_local_usn: number;
   created_at: number;
   updated_at: number;
-}
-
-declare module "rekordbox-reader" {
-  export function trackChanges(callback: (changes: Changes) => void): void;
-  export function trackState(
-    callback: (state: TrackState | null) => void
-  ): void;
-  export function getSongByID(
-    songId: number | string,
-    masterDBPath?: string
-  ): Promise<djmdContent>;
 }

@@ -199,6 +199,22 @@ trackChanges((changes) => console.log(changes)); // 16 values, or [] while no pu
 trackState((state) => console.log(state));       // full block, or null while no publisher
 ```
 
+TypeScript types ship in [node/index.d.ts](node/index.d.ts):
+
+```ts
+import { trackState, getSongByID, DeckStateValid, TrackState } from "rekordbox-reader";
+
+trackState(async (s: TrackState | null) => {
+  const d = s?.decks[0];
+  if (d && d.valid & DeckStateValid.contentId) console.log((await getSongByID(d.contentId))?.Title);
+});
+```
+
+A value means something only while its `valid` bit is set. The callbacks fire on
+every change (the playhead moves in ~43 ms steps, about 24 callbacks/s per
+playing deck); they poll for the life of the process, there is no unsubscribe.
+`getSongByID` opens master.db read-only and resolves `null` for an unknown ID.
+
 ## How it works (reverse-engineering notes)
 
 All addresses below are RVAs in rekordbox.exe 7.2.20 (`src/offsets/rb_7_2_20.h`; the 7.2.19 values are in `src/offsets/rb_7_2_19.h`; `py tools/check_offsets.py` verifies every table statically).
