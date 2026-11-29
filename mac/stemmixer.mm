@@ -1634,6 +1634,23 @@ constexpr uint32_t kMainUiManager = 0x568, kUiManagerPlayers = 0x50;
 constexpr uint32_t kUiPlayerContentId = 0x580;
 uintptr_t g_uiPlayerVtbl = 0;
 
+// Mixer values through DjMixerUnit's own const getters (0..1: trim / EQ raw / 255,
+// faders raw / 1023, e.g. InputChannelGraph::getTrimPosition() const: fmul by
+// 0x3b808081 = 1/255; getChannelFaderPosition(): 0x3a802008 = 1/1023).
+// The unit as rbxfrm::DjUnitAudioGraph::getMixerState(int) const finds it:
+//   +0x10: ldr w8, [x0, #0x474] (count) / +0x1c: ldr x8, [x0, #0x468] /
+//   +0x20: ldr x8, [x8, w1, sxtw #3] / +0x24: add x9, x8, #0x188 (IDjMixerState)
+// and djengine::DjEngineIF::getEqualizer uses mixer 0: mov w1, #0 / bl getMixerState,
+// then calls slot +0xa0 = the IDjMixerState thunk of DjMixerUnit::getEqPosition
+// (checked at runtime before any call). The thunks (__ZThn392_ = this - 0x188):
+constexpr uint32_t kGraphMixersData = 0x468, kGraphMixersCount = 0x474, kMixerStateInUnit = 0x188;
+constexpr uint32_t kMixerStateSlotEq = 0xa0;
+// Channel graphs: std::vector begin / end in the unit; the getters bounds-check
+// against it and answer 1.0 / -1.0 out of range, so we check first ourselves.
+//   DjMixerUnit::getTrimPosition(EMixerChannelLine_t) const+0x4: ldr x10, [x0, #0x2e0] /
+//   ldr x9, [x0, #0x2d8] / sub x10, x10, x9 / cmp x8, x10, asr #3 / b.hs -> -1.0
+constexpr uint32_t kUnitChannelsBegin = 0x2d8, kUnitChannelsEnd = 0x2e0;
+
 bool CreateDeckStateShm() {
   std::string lockPath = g_iniPath;
   lockPath = lockPath.substr(0, lockPath.rfind('/') + 1) + kDeckStateLockFile;
@@ -1763,6 +1780,74 @@ void ReadContentId(int deck, DeckState& ds) {
     ds.contentId = id, ds.valid |= kDsValidContentId;  // 0 = no track: bit stays clear, as on Windows
 }
 
+// EEq_Iso_Band_t per block field, and the mixer channel per deck. Live (FLX4 via
+// the replay socket, one control at a time MAX / MIN / MID): deck 1 EQ HIGH (B0 07)
+// moves only band 0, MID (B0 0B) band 1, LOW (B0 0F) band 2; deck 1 fader / gain /
+// EQ move channel 0 only, deck 2's channel 1 only. cfx stays invalid, as on Windows.
+constexpr int kBandHi = 0, kBandMid = 1, kBandLow = 2;
+
+void ReadMixer(DeckStateBlock& blk) {
+  using GetCh = float (*)(uintptr_t, int);
+  using GetEq = float (*)(uintptr_t, int, int);
+  using GetX = float (*)(uintptr_t);
+  static GetCh fader = nullptr, trim = nullptr;
+  static GetEq eq = nullptr;
+  static GetX xf = nullptr;
+  static uintptr_t unitSym = 0, unitVtbl = 0;
+  static bool resolved = false, logged = false;
+  if (!resolved) {
+    resolved = true;
+    std::map<std::string, uintptr_t> s = {
+        {"__ZThn392_NK11DjMixerUnit23getChannelFaderPositionE19EMixerChannelLine_t", 0},
+        {"__ZThn392_NK11DjMixerUnit15getTrimPositionE19EMixerChannelLine_t", 0},
+        {"__ZThn392_NK11DjMixerUnit13getEqPositionE19EMixerChannelLine_t14EEq_Iso_Band_t", 0},
+        {"__ZThn392_NK11DjMixerUnit21getCrossFaderPositionEv", 0},
+        {"__ZTV11DjMixerUnit", 0},
+    };
+    ResolveSymbols(&s);
+    fader = reinterpret_cast<GetCh>(s["__ZThn392_NK11DjMixerUnit23getChannelFaderPositionE19EMixerChannelLine_t"]);
+    trim = reinterpret_cast<GetCh>(s["__ZThn392_NK11DjMixerUnit15getTrimPositionE19EMixerChannelLine_t"]);
+    eq = reinterpret_cast<GetEq>(s["__ZThn392_NK11DjMixerUnit13getEqPositionE19EMixerChannelLine_t14EEq_Iso_Band_t"]);
+    xf = reinterpret_cast<GetX>(s["__ZThn392_NK11DjMixerUnit21getCrossFaderPositionEv"]);
+    unitSym = s["__ZTV11DjMixerUnit"];
+    if (!fader || !trim || !eq || !xf || !unitSym) Log("deck state: DjMixerUnit symbols not found - mixer fields disabled");
+  }
+  if (!fader || !trim || !eq || !xf || !unitSym) return;
+  uintptr_t graph = 0, mixers = 0, unit = 0, vt = 0, slot = 0;
+  uint32_t count = 0;
+  if (!SafeRead(reinterpret_cast<uintptr_t>(Engine()) + kEngineGraph, &graph) || !graph ||
+      !SafeRead(graph + kGraphMixersCount, &count) || count < 1 || count > 8 || !SafeRead(graph + kGraphMixersData, &mixers) ||
+      !mixers || !SafeRead(mixers, &unit) || !unit)
+    return;
+  if (!unitVtbl) unitVtbl = AddressPointOf(unitSym, unit);
+  uintptr_t state = unit + kMixerStateInUnit;
+  // the unit is a DjMixerUnit and its IDjMixerState dispatches getEqPosition to that thunk
+  if (!unitVtbl || !SafeRead(unit, &vt) || vt != unitVtbl || !SafeRead(state, &vt) ||
+      !SafeRead(vt + kMixerStateSlotEq, &slot) || slot != reinterpret_cast<uintptr_t>(eq))
+    return;
+  if (!logged) {
+    logged = true;
+    Log("deck state: DjMixerUnit vtable +0x%lx, IDjMixerState slot 0x%x = getEqPosition", unitVtbl - unitSym, kMixerStateSlotEq);
+  }
+  uintptr_t begin = 0, end = 0;
+  if (!SafeRead(unit + kUnitChannelsBegin, &begin) || !SafeRead(unit + kUnitChannelsEnd, &end) || end < begin) return;
+  const int channels = int((end - begin) / 8);
+  auto put = [](float v, float* out, uint32_t bit, uint32_t* valid) {
+    if (v >= 0.f && v <= 1.f) *out = v, *valid |= bit;  // the getters answer -1 for a missing channel graph
+  };
+  for (int d = 0; d < kDeckStateDecks; ++d) {
+    DeckState& ds = blk.deck[d];
+    int ch = d;
+    if (ch >= channels) continue;
+    put(fader(state, ch), &ds.fader, kDsValidFader, &ds.valid);
+    put(trim(state, ch), &ds.trim, kDsValidTrim, &ds.valid);
+    put(eq(state, ch, kBandHi), &ds.eqHi, kDsValidEqHi, &ds.valid);
+    put(eq(state, ch, kBandMid), &ds.eqMid, kDsValidEqMid, &ds.valid);
+    put(eq(state, ch, kBandLow), &ds.eqLow, kDsValidEqLow, &ds.valid);
+  }
+  if (channels > 0) put(xf(state), &blk.crossfader, kDsValidCrossfader, &blk.validGlobal);
+}
+
 void PublishDeckState() {
   DeckStateBlock blk = {};
   blk.magic = kDeckStateMagic;
@@ -1780,6 +1865,7 @@ void PublishDeckState() {
     }
     ds.valid |= kDsValidStems;
   }
+  ReadMixer(blk);
   __atomic_fetch_add(&g_deckState->seq, 1, __ATOMIC_SEQ_CST);  // odd: writing
   std::atomic_thread_fence(std::memory_order_seq_cst);
   // everything except seq itself: magic + version before it, deckCount .. end after it
