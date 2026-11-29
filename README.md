@@ -74,6 +74,13 @@ The Windows build above is unchanged; `mac/` is a separate port for rekordbox 7
 on macOS (built against 7.2.20, Apple Silicon; 7.2.19 also worked).
 
 - `mac/build.sh` builds `build/mac/libcld.0.dylib` (Xcode command line tools).
+- Once: `mac/make-signing-cert.sh` creates a local code-signing certificate
+  ("StemMixer Local Signing", self-signed, login keychain; macOS asks once to
+  let codesign use it: Always Allow). `install.sh` signs the copy with it, so
+  macOS keeps the copy's microphone / camera permission across reinstalls; its
+  signing requirement accepts Pioneer's signature or this certificate, so the
+  same permission also fits the original app. Without it the copy is signed ad
+  hoc and macOS asks again after every install.
 - Close rekordbox, then run `mac/install.sh` (no sudo). It makes
   `~/Applications/rekordbox StemMixer.app`: a copy of rekordbox whose
   `libcld.0.dylib` is StemMixer (it re-exports the original, shipped as

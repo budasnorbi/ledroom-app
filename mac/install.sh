@@ -48,7 +48,25 @@ macos="$STEMMIXER_APP/Contents/MacOS"
 cp build/mac/libcld.0.orig.dylib "$macos/libcld.0.orig.dylib"
 cp build/mac/libcld.0.dylib "$macos/libcld.0.dylib"
 # Only the outer bundle is re-signed; helpers and frameworks keep Pioneer's signatures.
-codesign -f -s - --options runtime --entitlements "$ent" "$STEMMIXER_APP"
+# With the local identity (mac/make-signing-cert.sh, once) the copy keeps one code
+# identity across reinstalls, so macOS keeps its microphone / camera permission.
+# Its designated requirement accepts Pioneer's original signature OR this
+# certificate: the copy shares rekordbox's bundle ID, so the one permission entry
+# then fits both apps and switching between them does not ask again either.
+ident=$(envval MAC_SIGN_IDENTITY)
+ident=${ident:-StemMixer Local Signing}
+leaf=$(security find-certificate -c "$ident" -Z 2>/dev/null | awk '/SHA-1/ {print $NF}')
+if [ -n "$leaf" ]; then
+  bundle_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$STEMMIXER_APP/Contents/Info.plist")
+  orig_req=$(codesign -d -r- "$REKORDBOX_APP" 2>&1 | sed -n 's/^designated => //p')
+  [ -n "$orig_req" ] || { echo "cannot read rekordbox's designated requirement" >&2; exit 1; }
+  req="designated => ($orig_req) or (identifier \"$bundle_id\" and certificate leaf = H\"$leaf\")"
+  codesign -f -s "$ident" --options runtime --entitlements "$ent" -r="$req" "$STEMMIXER_APP"
+else
+  echo "No \"$ident\" signing identity: signing ad hoc. macOS will ask for the microphone" >&2
+  echo "permission again after every install; run mac/make-signing-cert.sh once to fix that." >&2
+  codesign -f -s - --options runtime --entitlements "$ent" "$STEMMIXER_APP"
+fi
 codesign --verify --strict "$STEMMIXER_APP"
 echo "Installed: $STEMMIXER_APP"
 echo "Settings: $SUPPORT_DIR/StemMixer.ini  Log: ~/Library/Logs/StemMixer.log"

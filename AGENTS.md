@@ -165,6 +165,12 @@ python3 -m venv work/venv && work/venv/bin/pip install capstone lief numpy pyrek
 work/venv/bin/python tools/live_check.py ; work/venv/bin/python tools/stem_check.py      # needs [Midi] Replay=1
 ```
 
+- Signing: `install.sh` signs the copy with the local identity from
+  `mac/make-signing-cert.sh` (`MAC_SIGN_IDENTITY`, default "StemMixer Local
+  Signing") and the requirement "(Pioneer's designated requirement) or
+  (identifier + certificate leaf hash)". Do not go back to ad hoc: macOS keys the
+  microphone permission on the code identity and asks the user again after every
+  install. Never sign with any other identity found in the keychain.
 - Ini `~/Library/Application Support/StemMixer/StemMixer.ini`, log
   `~/Library/Logs/StemMixer.log` (appends; a session starts at `StemMixer loaded`),
   replay socket `midi.sock` and writer lock `deckstate.lock` next to the ini.
