@@ -1579,6 +1579,42 @@ bool FourStems() {
 DeckStateBlock* g_deckState = nullptr;
 std::atomic<int> g_layoutDecks{0};  // set by the panel timer (main thread), 0 = unknown
 
+// rekordbox 7.2.20 arm64, evidence quoted from the symbolized binary:
+// DjPlayerUnit -> its DjSyncMasterBehavior. operator ISyncMaster*() loads it and
+// returns the ISyncMaster base inside it:
+//   __ZN6rbxfrm12DjPlayerUnitcvPNS_11ISyncMasterEEv+0x14: ldr x8, [x0, #0x2d8]
+//   ...+0xdc: add x9, x8, #0xc0
+// and that base sits at +0xc0 of the complete behavior (non-virtual thunk to
+// DjSyncMasterBehavior::updatePlayHead(int): sub x0, x0, #0xc0).
+constexpr uint32_t kUnitSyncMaster = 0x2d8;
+// DjSyncMasterBehavior::updatePlayHead(int) fills the PlayHead at +0x108 that
+// ISyncMaster::getPlayHead() returns (thunk: ldr x0, [x0, #0xe8] = +0x1a8;
+// updatePlayHead+0x440: add x8, x19, #0x108 / +0x450: str x8, [x19, #0x1a8]).
+// Windows (rb_7_2_20.h) has the same fields 0x10 higher.
+//   tempo ratio, float (slider percent / 100), copied from the tempo control:
+//     +0x44: ldr s0, [x8, #0xe4] / +0x48: str s0, [x19, #0x190]
+//   BPM, double = grid BPM * (1 + ratio + nudge):
+//     +0xd0: fcvt d0, s8 (s8 = [x19 + 0x190]) / +0xd8: fadd d8, d0, d1 (1.0) /
+//     +0x118: fadd d8, d8, d1 (nudge [x8 + 0xe8]) / +0x11c: fmul d0, d0, d8 /
+//     +0x120: str d0, [x19, #0x110]
+//   playhead seconds, double = samples / source sample rate:
+//     +0x45c: scvtf d0, w20 / +0x464: ldr s1, [x8, #0x1f0] / +0x470: fdiv d0, d0, d1 /
+//     +0x474: str d0, [x19, #0x128]
+constexpr uint32_t kBehTempoRatio = 0x190, kBehBpm = 0x110, kBehSeconds = 0x128;
+// The player state (AudioPlayerState / DjPlayerState) behind *(beh + 0x40): its
+// playing flag is the byte at +8.
+//   updatePlayHead+0x478: ldr x8, [x19, #0x40] / +0x47c: ldr x0, [x8] /
+//   +0x480: ldrb w8, [x0, #8] / +0x484: strb w8, [x19, #0x150]
+//   AudioPlayerState::isPlayingNormaly() const+0xc: ldrb w8, [x0, #8] / cbz -> false
+constexpr uint32_t kBehStateRef = 0x40, kStatePlaying = 0x8;
+// rekordbox's own liveness check before it uses such a pointer (same 3 lines in
+// operator ISyncMaster*, refDjPlayerState, getPlayingPos): the virtual base
+// (RefCountedObjEx) found through the vtable's vbase offset at -0x18 starts with
+// this magic. ...+0x28: ldur x9, [x9, #-0x18] / ldr w9, [x8, x9] /
+// mov w10, #0x5e28 / movk w10, #0x5e71, lsl #16 / cmp w9, w10
+constexpr uint32_t kRefCountedMagic = 0x5e715e28;
+uintptr_t g_unitVtbl = 0, g_behVtbl = 0;  // vtable address points, found at start
+
 bool CreateDeckStateShm() {
   std::string lockPath = g_iniPath;
   lockPath = lockPath.substr(0, lockPath.rfind('/') + 1) + kDeckStateLockFile;
@@ -1632,13 +1668,66 @@ int StemOfBlockSlot(int slot) {
   return -1;
 }
 
+// The live object's vtable is `vt` and its RefCountedObjEx virtual base carries the magic.
+bool LiveObject(uintptr_t p, uintptr_t vt) {
+  uintptr_t v = 0;
+  intptr_t vbase = 0;
+  uint32_t magic = 0;
+  return p && !(p & 7) && vt && SafeRead(p, &v) && v == vt && SafeRead(v - 0x18, &vbase) &&
+         SafeRead(p + vbase, &magic) && magic == kRefCountedMagic;
+}
+
+// Finds the address point of a class vtable from a live object: the first
+// pointer-sized slot after offset-to-top / typeinfo / vbase offsets that `obj` uses.
+uintptr_t AddressPointOf(uintptr_t vtSym, uintptr_t obj) {
+  uintptr_t v = 0;
+  if (!vtSym || !SafeRead(obj, &v)) return 0;
+  return v >= vtSym + 0x10 && v <= vtSym + 0x40 ? v : 0;
+}
+
+void ReadPlayer(uintptr_t player, DeckState& ds) {
+  static uintptr_t unitSym = 0, behSym = 0;
+  static bool resolved = false, logged = false;
+  if (!resolved) {
+    resolved = true;
+    std::map<std::string, uintptr_t> s = {{"__ZTVN6rbxfrm12DjPlayerUnitE", 0}, {"__ZTVN6rbxfrm20DjSyncMasterBehaviorE", 0}};
+    ResolveSymbols(&s);
+    unitSym = s["__ZTVN6rbxfrm12DjPlayerUnitE"];
+    behSym = s["__ZTVN6rbxfrm20DjSyncMasterBehaviorE"];
+    if (!unitSym || !behSym) Log("deck state: DjPlayerUnit / DjSyncMasterBehavior vtables not found - transport fields disabled");
+  }
+  uintptr_t inner = Inner(player);
+  if (!inner) return;
+  uintptr_t unit = inner - kIfaceInDjPlayerUnit, beh = 0;
+  if (!g_unitVtbl) g_unitVtbl = AddressPointOf(unitSym, unit);
+  if (!g_unitVtbl || !SafeRead(unit + kUnitSyncMaster, &beh)) return;
+  if (!g_behVtbl && beh) g_behVtbl = AddressPointOf(behSym, beh);
+  if (!logged && g_unitVtbl && g_behVtbl) {
+    logged = true;
+    Log("deck state: DjPlayerUnit vtable +0x%lx, DjSyncMasterBehavior vtable +0x%lx", g_unitVtbl - unitSym, g_behVtbl - behSym);
+  }
+  if (!LiveObject(unit, g_unitVtbl) || !LiveObject(beh, g_behVtbl)) return;
+  double sec = 0, bpm = 0;
+  float ratio = 0;
+  if (SafeRead(beh + kBehSeconds, &sec)) ds.positionSec = sec, ds.valid |= kDsValidPosition;
+  if (SafeRead(beh + kBehBpm, &bpm)) ds.bpm = bpm, ds.valid |= kDsValidBpm;
+  if (SafeRead(beh + kBehTempoRatio, &ratio)) ds.pitchPercent = double(ratio) * 100.0, ds.valid |= kDsValidPitch;
+  uintptr_t ref = 0, state = 0;
+  uint8_t playing = 0;
+  if (SafeRead(beh + kBehStateRef, &ref) && ref && SafeRead(ref, &state) && state && SafeRead(state + kStatePlaying, &playing))
+    ds.playing = playing ? 1u : 0u, ds.valid |= kDsValidPlaying;
+}
+
 void PublishDeckState() {
   DeckStateBlock blk = {};
   blk.magic = kDeckStateMagic;
   blk.version = kDeckStateVersion;
   blk.deckCount = uint32_t(g_layoutDecks.load());
+  uintptr_t players[kDecks] = {};
+  int np = Players(players, kDecks);
   for (int d = 0; d < kDecks && d < kDeckStateDecks; ++d) {
     DeckState& ds = blk.deck[d];
+    if (d < np && players[d]) ReadPlayer(players[d], ds);
     for (int slot = 0; slot < 4; ++slot) {
       int s = StemOfBlockSlot(slot);
       ds.stems[slot] = s >= 0 ? float(g_value[d][s]) / float(kIsoSteps) : 0.f;
