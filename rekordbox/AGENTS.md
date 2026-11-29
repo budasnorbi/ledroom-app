@@ -25,7 +25,8 @@ powershell .\install.ps1   # copies version.dll + StemMixer.ini into REKORDBOX_D
 powershell .\uninstall.ps1 # removes them
 ```
 
-- Machine-specific paths come from `.env` (copy `.env.example`; it is gitignored):
+- Machine-specific paths come from the ledroom-app root `.env` (copy the root
+  `.env.sample`, StemMixer section; it is gitignored; a `rekordbox/.env` would win):
   `REKORDBOX_DIR`, `RB_EXE`, `VCVARS64`, `WATCH_FOLDER_1..9`, `IMPORT_PLAYLIST`.
   `install.ps1` writes the watch folders into the *installed* ini via
   `Set-IniValue` in `env.ps1`.

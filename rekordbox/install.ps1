@@ -1,5 +1,5 @@
 # Installs StemMixer (proxy version.dll) into a rekordbox 7.2.19 or 7.2.20 folder (one DLL for both).
-# Settings come from .env (see .env.example); -RekordboxDir overrides REKORDBOX_DIR.
+# Settings come from the ledroom-app root .env (see its .env.sample); -RekordboxDir overrides REKORDBOX_DIR.
 param([string]$RekordboxDir)
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\env.ps1"

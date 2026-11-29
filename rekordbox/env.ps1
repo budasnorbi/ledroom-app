@@ -1,10 +1,14 @@
-# Loads KEY=VALUE lines from .env (next to this script) into a hashtable.
+# Loads KEY=VALUE lines into a hashtable: rekordbox\.env next to this script (optional,
+# wins), then the ledroom-app root .env one folder up. Empty values don't count.
 function Get-DotEnv {
   $vars = @{}
-  $path = Join-Path $PSScriptRoot ".env"
-  if (-not (Test-Path $path)) { return $vars }
-  foreach ($line in Get-Content $path) {
-    if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') { $vars[$Matches[1]] = $Matches[2] }
+  foreach ($path in @((Join-Path $PSScriptRoot ".env"), (Join-Path (Split-Path $PSScriptRoot -Parent) ".env"))) {
+    if (-not (Test-Path $path)) { continue }
+    foreach ($line in Get-Content $path) {
+      if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$' -and $Matches[2] -and -not $vars.ContainsKey($Matches[1])) {
+        $vars[$Matches[1]] = $Matches[2]
+      }
+    }
   }
   return $vars
 }

@@ -31,7 +31,7 @@ while [ $i -le 9 ]; do
   [ -z "$dir" ] || set_ini Import "WatchFolder$i" "$dir"
   i=$((i + 1))
 done
-if grep -q '^IMPORT_PLAYLIST=' .env 2>/dev/null; then set_ini Import Playlist "$(envval IMPORT_PLAYLIST)"; fi
+if grep -q '^IMPORT_PLAYLIST=' .env ../.env 2>/dev/null; then set_ini Import Playlist "$(envval IMPORT_PLAYLIST)"; fi
 
 ent="$SUPPORT_DIR/entitlements.plist"
 codesign -d --entitlements - --xml "$REKORDBOX_APP" > "$ent" 2>/dev/null

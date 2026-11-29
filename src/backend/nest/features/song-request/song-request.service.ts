@@ -143,35 +143,50 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * First run: take the settings, QR key and request list of the old standalone
-   * server (song-request/.env and requests.json, both git-ignored) if they are there.
+   * First run (no song-request.json yet): start from the old standalone server's
+   * song-request/.env and requests.json (both git-ignored), then the `SONG_REQUEST_*`
+   * values of LEDroom's own .env (see .env.sample), which win. After that the tab
+   * owns the settings.
    */
   private importLegacy(): Stored {
     const stored: Stored = { settings: { ...DEFAULT_SETTINGS }, partyKey: "", autoStart: false };
-    let legacyDir: string;
+    let appDir: string;
     try {
-      legacyDir = path.join(app.getAppPath(), "song-request");
+      appDir = app.getAppPath();
     } catch {
       return stored;
     }
-    try {
-      const env = fs.readFileSync(path.join(legacyDir, ".env"), "utf8");
+    const legacyDir = path.join(appDir, "song-request");
+    const sources = [
+      { file: path.join(legacyDir, ".env"), prefix: "" },
+      { file: path.join(appDir, ".env"), prefix: "SONG_REQUEST_" }
+    ];
+    let imported = false;
+    for (const { file, prefix } of sources) {
+      let env: string;
+      try {
+        env = fs.readFileSync(file, "utf8");
+      } catch {
+        continue; // no such .env
+      }
       for (const line of env.split(/\r?\n/)) {
         const m = /^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line);
-        if (!m || !m[2]) continue;
-        if (m[1] === "PARTY_KEY") stored.partyKey = m[2];
-        const key = LEGACY_ENV[m[1]];
+        if (!m || !m[2] || !m[1].startsWith(prefix)) continue;
+        const name = m[1].slice(prefix.length);
+        if (name === "PARTY_KEY") stored.partyKey = m[2];
+        const key = LEGACY_ENV[name];
         if (!key) continue;
         const def = DEFAULT_SETTINGS[key];
         (stored.settings as unknown as Record<string, unknown>)[key] =
           typeof def === "number" ? Number(m[2]) || def : m[2];
+        imported = true;
       }
+    }
+    if (imported || stored.partyKey) {
       if (stored.settings.tunnel !== "none") stored.settings.tunnel = "tailscale";
       // start.ps1 filled PUBLIC_URL from Tailscale at every start; LEDroom does that itself now
       if (stored.settings.tunnel === "tailscale") stored.settings.publicUrl = "";
-      this.logger.log("imported the settings of the old song request server (song-request/.env)");
-    } catch {
-      // no old .env
+      this.logger.log("took the first song request settings from .env");
     }
     try {
       if (!fs.existsSync(this.dataFile)) {

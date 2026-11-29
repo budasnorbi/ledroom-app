@@ -9,7 +9,8 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
 
 ## Use
 
-- Copy `.env.example` to `.env` and fill in the paths: rekordbox folder,
+- Copy the ledroom-app root `.env.sample` to `.env` (one level up) and fill in the
+  StemMixer section: rekordbox folder,
   MSVC `vcvars64.bat`, watch folders, import playlist. `.env` is not committed.
 - `src\build.bat` builds `build\version.dll` (MSVC 2022, x64).
 - `install.ps1` copies the DLL and `StemMixer.ini` into the rekordbox folder;

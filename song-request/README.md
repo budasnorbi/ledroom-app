@@ -17,7 +17,7 @@ The server runs inside LEDroom: open the **Song Requests** tab (next to Set Buil
 - **Requests**: live list with status, Retry for failed downloads, hide, open the download folder.
 - **Settings**: download folder, public address (Tailscale, none, or another tunnel's https address such as a Cloudflare Tunnel pointed at the guest port), guest port, WiFi IP, every limit (songs / submits / previews per guest and per party per 10 min, queue size, longest song, download timeout) and the yt-dlp command; "Start with LEDroom". Saving restarts a running server.
 
-Settings, the QR key and the request list live in LEDroom's user data (`song-request.json`, `song-requests.json`). The first start imported the old standalone server's `.env` and `requests.json` from this folder.
+Settings, the QR key and the request list live in LEDroom's user data (`song-request.json`, `song-requests.json`). On a machine's first start they come from the `SONG_REQUEST_*` values in LEDroom's root `.env` (see `.env.sample`) and, if still there, the old standalone server's `song-request/.env` and `requests.json`; after that the tab owns them.
 
 Tools: yt-dlp (`python -m pip install --user -U yt-dlp`, no admin needed; the tab shows its version and updates it) and ffmpeg on PATH. Tailscale is optional.
 

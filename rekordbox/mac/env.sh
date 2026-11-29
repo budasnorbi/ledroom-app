@@ -1,6 +1,12 @@
 # Shared settings for the macOS scripts (sourced, not run).
 # REKORDBOX_APP / STEMMIXER_APP come from .env; defaults below.
-envval() { (grep -E "^$1=" .env 2>/dev/null || true) | tail -1 | cut -d= -f2-; }
+# rekordbox/.env (optional, wins), then the ledroom-app root .env; scripts run from rekordbox/.
+envval() {
+  for f in .env ../.env; do
+    v=$( (grep -E "^$1=" "$f" 2>/dev/null || true) | tail -1 | cut -d= -f2-)
+    if [ -n "$v" ]; then printf '%s\n' "$v"; return; fi
+  done
+}
 REKORDBOX_APP=$(envval REKORDBOX_APP)
 REKORDBOX_APP=${REKORDBOX_APP:-/Applications/rekordbox 7/rekordbox.app}
 # The modded copy. The original app is never changed: macOS checks its signature
