@@ -7,7 +7,8 @@
 #
 # Deck 1 plays (position grows 1 s/s, BPM 124, Marianela's content ID 242355937),
 # deck 2 is paused (Control, 122197998, BPM 130); the faders/EQ sweep slowly so a
-# reader sees changes. Must not run while rekordbox + StemMixer run (same name).
+# reader sees changes. Refuses while rekordbox + StemMixer publish (the writer
+# mutex / lock is held); a StemMixer started while the mock runs stays read-only.
 # macOS: the same block as POSIX shared memory /StemMixerDeckState (Python 3.13+).
 import ctypes, math, os, re, sys, time
 
@@ -81,16 +82,36 @@ def create_view():
         blk = DeckStateBlock.from_buffer(shm.buf)
         return ctypes.addressof(blk), [shm, blk, lock]
     k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.CreateMutexW.restype = w.HANDLE
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, w.BOOL, w.LPCWSTR]
+    k32.WaitForSingleObject.restype = w.DWORD
+    k32.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+    k32.CloseHandle.argtypes = [w.HANDLE]
     k32.CreateFileMappingW.restype = w.HANDLE
     k32.CreateFileMappingW.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD, w.DWORD, w.DWORD, w.LPCWSTR]
     k32.MapViewOfFile.restype = ctypes.c_void_p
     k32.MapViewOfFile.argtypes = [w.HANDLE, w.DWORD, w.DWORD, w.DWORD, ctypes.c_size_t]
+    # The writer mutex first, as StemMixer does (deckstate.h): one writer per block.
+    # Held until this process exits; a StemMixer starting meanwhile stays read-only,
+    # and after we exit it takes the (then abandoned) mutex over.
+    m = k32.CreateMutexW(None, False, 'Local\\StemMixerDeckStateWriter')
+    if not m:
+        return None, 'CreateMutex failed %d' % ctypes.get_last_error()
+    if k32.WaitForSingleObject(m, 0) not in (0, 0x80):  # WAIT_OBJECT_0, WAIT_ABANDONED
+        k32.CloseHandle(m)
+        return None, 'Local\\StemMixerDeckStateWriter is held (rekordbox with StemMixer running?): not publishing'
+    # An existing mapping without a writer is kept alive by a reader: reuse it
+    # (main() makes seq even), like StemMixer does.
     h = k32.CreateFileMappingW(w.HANDLE(-1), None, 0x04, 0, 4096, 'Local\\StemMixerDeckState')
     if not h:
+        k32.CloseHandle(m)
         return None, 'CreateFileMapping failed %d' % ctypes.get_last_error()
-    if ctypes.get_last_error() == 183:
-        return None, 'Local\\StemMixerDeckState already exists (rekordbox with StemMixer running?): not overwriting it'
-    return k32.MapViewOfFile(h, 0x0002, 0, 0, 4096), h
+    view = k32.MapViewOfFile(h, 0x0002, 0, 0, 4096)
+    if not view:
+        k32.CloseHandle(h)
+        k32.CloseHandle(m)
+        return None, 'MapViewOfFile failed %d' % ctypes.get_last_error()
+    return view, [h, m]
 
 
 def main():
@@ -105,7 +126,7 @@ def main():
         print(keep)
         return 1
     blk = DeckStateBlock.from_address(view)
-    if blk.seq & 1:  # a reused segment whose writer died mid-publish (macOS)
+    if blk.seq & 1:  # a reused block whose writer died mid-publish
         blk.seq += 1
     blk.magic, blk.version, blk.deckCount = magic, ver, 2
     deck_bits = sum(v for k, v in bits.items() if k != 'kDsValidCrossfader')
