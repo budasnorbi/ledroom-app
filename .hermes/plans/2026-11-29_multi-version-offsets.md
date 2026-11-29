@@ -9,7 +9,7 @@ Evidence of ticked tasks goes to `.hermes/plans/evidence/2026-11-29_multi-versio
 branch `multi-version`, created from `merge-reader` (not yet merged to `main`):
 commits 23a65e0 (tables, selection, code, tools), 5504364 (all 22 values ported
 back to 7.2.19 - its table has no kAbsent left), then docs. Static gate: both
-tables 0 failures, evidence green, build no warnings. Open: the LIVE batch.
+tables 0 failures, evidence green, build no warnings. LIVE batch L1-L3 done the same day.
 Deviations: one commit for A1-A9 instead of nine (the code only compiles once
 all references move); B4 not re-derived - the stub patch bytes are verified per
 table by check_offsets.py and the contract was originally derived on 7.2.19.
@@ -248,7 +248,14 @@ not ported` lines only for the B5 list, nothing else disabled/failed. Then
 End with `live.ps1 stop -RbDir ...`.
 
 ### L3 Unknown build stays inactive
-- [ ] done
+- [x] done
+2026-11-29 12:09 (Claude): local build with SelectTable comparing `stamp + 1`
+(never committed), deployed to 7.2.20 and started: the whole StemMixer.log is
+`unknown rekordbox build stamp=0x6afc1795 size=0x66aa000 - StemMixer inactive`;
+rekordbox reached its main window, no error dialog; the proxy VERSION.dll is
+loaded next to System32 version.dll (forwarding works); no deck-state mapping
+(`deckstate.py`: not mapped, error 2), no replay pipe. Reverted (`git checkout`),
+real DLL redeployed, `live.ps1 cycle` OK (gate green).
 Static only (no third exe): temporarily point the selection array at no table
 (local build, not committed), deploy to 7.2.20, start: log must show
 `unknown rekordbox build ... StemMixer inactive` and rekordbox runs normally.
