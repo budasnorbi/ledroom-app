@@ -240,6 +240,10 @@ tempo +-6 %. BPM 72.508 / 78.921 = master.db 72.50 / 78.91 (half-time grids).
 `tools/gains.py`: all four decks' part gains 1.0 at unity (iso chain readable).
 Not tried: stem pads + jog (the replay pipe bypasses StemMixer's pad handler),
 floating panel, in-mixer knobs, stem waveform - by hand (H4).
+Re-run 2026-11-29 15:48 at c3dcb86 (after kUiPlayerContentId): deploy/start/gate
+OK, `-> table 7.2.19`; deck 1 id 4539488 still valid at 76.8 s of play;
+`live_check.py` 20/0, `stem_check.py --rbdir ...7.2.19` 53/0 (stem pads + jog
+now covered through the replay pipe's controller path).
 Add `-RbDir <folder>` to `tools/live.ps1` (default `REKORDBOX_DIR`), commit,
 then `live.ps1 stop` (7.2.20), `live.ps1 deploy -RbDir "D:\Apps\rekordbox 7.2.19"`,
 `start`/`gate` with the same `-RbDir`. Expected: `-> table 7.2.19`; `disabled:
