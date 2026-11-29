@@ -1,8 +1,8 @@
 // Offsets for rekordbox 7.2.19 (rekordbox.exe, x64). All values are RVAs
 // relative to the image base. Recovered by static analysis (see README.md);
 // verify with: py tools/check_offsets.py --table 7.2.19
-// Values as last pinned on main (503233b, the 7.2.19 port); fields added later
-// for 7.2.20 are kAbsent at the end until ported with evidence.
+// Values as last pinned on main (503233b, the 7.2.19 port), plus the fields
+// added for 7.2.20, ported back at the end of the rb namespace.
 #pragma once
 #include "common.h"
 
@@ -193,30 +193,70 @@ constexpr uint32_t kRvaVarInit = 0x2a5c950, kRvaVarDtor = 0x2a5c930, kRvaVarCoun
 constexpr uint32_t kRvaVarIndex = 0x2a5b830, kRvaVarProperty = 0x2a5ba10, kRvaVarToString = 0x2a5c300;
 constexpr uint32_t kRvaStringToInt = 0x2a68120;  // juce::String::getIntValue
 
-// ---- Not ported to 7.2.19 yet (added for 7.2.20 after the 7.2.19 port).
-// Features that need them log "disabled: not ported" on this build.
-constexpr uint32_t kIfacePositionObj = kAbsent;
-constexpr uint32_t kPositionSeconds = kAbsent;
-constexpr uint32_t kBehaviorBpm = kAbsent;
-constexpr uint32_t kBehaviorTempoRatio = kAbsent;
-constexpr uint32_t kIfacePlayerState = kAbsent;
-constexpr uint32_t kPlayerStatePlaying = kAbsent;
-constexpr uint32_t kPlayerStateUiPlayer = kAbsent;
-constexpr uint32_t kUiPlayerPlayHistory = kAbsent;
-constexpr uint32_t kPlayHistoryContentId = kAbsent;
-constexpr uint32_t kRvaIatMidiOutOpen = kAbsent;
-constexpr uint32_t kRvaIatMidiOutShortMsg = kAbsent;
-constexpr uint32_t kRvaIatMidiOutClose = kAbsent;
-constexpr uint32_t kRvaEqControlCompVtbl = kAbsent;
-constexpr uint32_t kEqHiValue = kAbsent;
-constexpr uint32_t kEqMidValue = kAbsent;
-constexpr uint32_t kEqLowValue = kAbsent;
-constexpr uint32_t kRvaMixerControlCompVtbl = kAbsent;
-constexpr uint32_t kTrimValue = kAbsent;
-constexpr uint32_t kRvaCrossFaderCompVtbl = kAbsent;
-constexpr uint32_t kCrossfaderValue = kAbsent;
-constexpr uint32_t kRvaChannelFaderCompVtbl = kAbsent;
-constexpr uint32_t kChannelFaderValue = kAbsent;
+// ---- Ported back from 7.2.20 (added there after the 7.2.19 port), 2026-11-29.
+// Method: each 7.2.20 anchor function (comments in rb_7_2_20.h) re-found in
+// this exe by masked signature (tools/sigport.py port_code, 99-100 % same),
+// the same instruction quoted at its 7.2.19 address, and a second clue from
+// RTTI (vtable slot / owner) or the import directory. All field offsets are
+// unchanged from 7.2.20; only RVAs moved. Scripts: work/port7219_*.py.
+
+// MIDI out import slots (check_offsets.py: == winmm import thunks; sigport
+// 1/1, 1/1, 4/4 code refs agree).
+constexpr uint32_t kRvaIatMidiOutOpen = 0x3514de0;
+constexpr uint32_t kRvaIatMidiOutShortMsg = 0x3514d90;
+constexpr uint32_t kRvaIatMidiOutClose = 0x3514e38;
+
+// Player side. IPlayer vtable 0x57e92d8 slot 37 = 0x2e2edd0:
+// 0x2e2edd4: mov rcx, qword ptr [rcx + 0x168]
+constexpr uint32_t kIfacePositionObj = 0x168;
+// DjSyncMasterBehavior vtable 0x57ee8c8 (RTTI) slot 4 = 0x2e9c210, the per-tick
+// update: 0x2e9c720: vmovsd qword ptr [rdi + 0x138], xmm1 (seconds),
+// 0x2e9c39c: vmovsd qword ptr [rdi + 0x120], xmm1 (BPM),
+// 0x2e9c2b6: mov dword ptr [rdi + 0x1a8], ecx (tempo ratio).
+constexpr uint32_t kPositionSeconds = 0x138;
+constexpr uint32_t kBehaviorBpm = 0x120;
+constexpr uint32_t kBehaviorTempoRatio = 0x1a8;
+// 0x2e2eef4: mov r8, qword ptr [rcx + 0x120] (IPlayer method, 7.2.20 0x2ef06d4)
+constexpr uint32_t kIfacePlayerState = 0x120;
+// 0x1114b12: cmp byte ptr [rcx + 0x10], 0 and 0x2e0f61e: cmp byte ptr [rcx + 0x10], 0
+constexpr uint32_t kPlayerStatePlaying = 0x10;
+// DjPlayerState vtable 0x57e6d10 (RTTI) slot 2 = 0x2e0f660, the method that
+// loads [rcx + 0x30] in both builds (7.2.20: slot 2 = 0x2ed0960, same body).
+// The UiPlayer sub-object behind it keeps COL offset 0x3f0: UiPlayer vtable
+// 0x3ddb348 slot 0 = 0x256bbc0: sub rcx, 0x3f0.
+constexpr uint32_t kPlayerStateUiPlayer = 0x30;
+// UiPlayer code: 0x254defb: mov qword ptr [rdi + 0x5c8], rax (= 0x3f0 + 0x1d8)
+constexpr uint32_t kUiPlayerPlayHistory = 0x1d8;
+// PlayHistoryManager vtable 0x3de83b8 (RTTI) slot 1 = 0x25a2130:
+// 0x25a216f: mov edx, dword ptr [rbx + 0x2c]; its ctor 0x25a2070:
+// 0x25a2098: mov qword ptr [rdi + 0x2c], rax
+constexpr uint32_t kPlayHistoryContentId = 0x2c;
+
+// Mixer widgets (vtables: sigport code refs agree, rb.vt_owner names the class;
+// each class's ctor stores that vtable and initialises the value field).
+// EqControlComp ctor 0x1863fc0: 0x1864001: mov rsi, rcx /
+// 0x1864062: lea rcx, [rip + 0x218b9b7] -> 0x39efa20 / 0x1864069: mov qword ptr [rsi], rcx /
+// 0x1864956: movabs rax, 0x3fe0000000000000 / 0x1864960: mov qword ptr [rsi + 0x270], rax /
+// 0x1864967: mov qword ptr [rsi + 0x278], rax / 0x186496e: mov qword ptr [rsi + 0x280], rax
+constexpr uint32_t kRvaEqControlCompVtbl = 0x39efa20;  // .?AVEqControlComp@@
+constexpr uint32_t kEqHiValue = 0x270;
+constexpr uint32_t kEqMidValue = 0x278;
+constexpr uint32_t kEqLowValue = 0x280;
+// MixerControlComp ctor 0x1865ae0: 0x1865b16: mov rdi, rcx /
+// 0x1865b8d: lea rax, [rip + 0x218a11c] -> 0x39efcb0 / 0x1865b94: mov qword ptr [rdi], rax /
+// 0x1865c46: movabs rax, 0x3fe0000000000000 / 0x1865c50: mov qword ptr [rdi + 0x260], rax
+constexpr uint32_t kRvaMixerControlCompVtbl = 0x39efcb0;  // .?AVMixerControlComp@@
+constexpr uint32_t kTrimValue = 0x260;
+// CrossFaderComp ctor 0x1869400: 0x1869428: mov r12, rcx /
+// 0x1869494: lea rax, [rip + 0x218707d] -> 0x39f0518 / 0x186949b: mov qword ptr [r12], rax /
+// 0x1869588: movabs rax, 0x3fe0000000000000 / 0x1869592: mov qword ptr [r12 + 0x2d8], rax
+constexpr uint32_t kRvaCrossFaderCompVtbl = 0x39f0518;  // .?AVCrossFaderComp@@
+constexpr uint32_t kCrossfaderValue = 0x2d8;
+// ChannelFaderComp ctor 0x1868150: 0x1868172: mov rdi, rcx / 0x1868175: xor r14d, r14d /
+// 0x18681ef: lea rcx, [rip + 0x2187eaa] -> 0x39f00a0 / 0x18681f6: mov qword ptr [rdi], rcx /
+// 0x1868250: mov qword ptr [rdi + 0x238], r14
+constexpr uint32_t kRvaChannelFaderCompVtbl = 0x39f00a0;  // .?AVChannelFaderComp@@
+constexpr uint32_t kChannelFaderValue = 0x238;
 
 }  // namespace rb
 
