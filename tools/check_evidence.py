@@ -171,6 +171,10 @@ def main():
         lines = []
         seen = set()
         for pos, label, addr, mnem, rest, why in evidence_mac.claims(msg, mac, evidence_mac.mnemonic_ok):
+            e = CLAUSE_END.search(rest)
+            ops = rest[:e.start() if e else len(rest)]
+            if not label.startswith('0x') and evidence_mac.is_x86_quote(ops):
+                continue  # a Windows quote shaped like "Foo+0x12: mov eax, ..."
             if why:
                 lines.append('  ? %s: %s %s' % (label, mnem, why))
                 continue
@@ -179,8 +183,6 @@ def main():
                 continue
             if (addr, 'mac') in seen: continue
             seen.add((addr, 'mac'))
-            e = CLAUSE_END.search(rest)
-            ops = rest[:e.start() if e else len(rest)]
             st, info = evidence_mac.check(mac, addr, mnem, ops, tokens, match_ops)
             if st == 'OK': ok += 1
             else:

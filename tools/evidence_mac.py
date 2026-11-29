@@ -12,7 +12,8 @@
 #   0x10235c51c: bl launchUpmgr                       a branch may name its target symbol
 #
 # Operands match like on Windows (the real tokens are a prefix of the claim;
-# numbers by value; '#' ignored). A name that resolves to no or several symbols,
+# numbers by value; '#' ignored). "name+0x..:" / "+0x..:" text with x86-only
+# operands is a Windows quote and ignored here. A name that resolves to no or several symbols,
 # or a bare offset with no function before it, is UNRESOLVED (reported, not
 # wrong). Without the Mac binary (e.g. on Windows) Mac claims are SKIPPED.
 import bisect, re
@@ -30,6 +31,23 @@ def _arm64_mnemonics():
 
 
 ARM64_MNEMONICS = _arm64_mnemonics()
+
+
+def _x86_registers():
+    import capstone
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    return {md.reg_name(i) for i in range(1, 300) if md.reg_name(i)}
+
+
+X86_REGISTERS = _x86_registers()
+ARM64_REG = re.compile(r'^(?:[xwbhsdqv](?:[0-9]|[12][0-9]|3[01])|sp|wsp|xzr|wzr|lr|fp)$')
+
+
+def is_x86_quote(ops):
+    """Operands of a Windows quote: an x86 register and no arm64 register ("mov eax,
+    [rcx+0x10]"). Such text in a "name+0x..:" / "+0x..:" claim is not Mac evidence."""
+    words = {w.lower() for w in re.findall(r'(?<![\w])[A-Za-z_]\w*', ops)}  # not the x10 in 0x10
+    return any(w in X86_REGISTERS for w in words) and not any(ARM64_REG.match(w) for w in words)
 
 
 def mnemonic_ok(m):

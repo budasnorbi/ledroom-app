@@ -850,11 +850,21 @@ void MidiReplayThread(std::string path) {
     return;
   }
   strlcpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path));
+  // A socket file that still accepts connections belongs to another running
+  // StemMixer: leave it alone. One that refuses is a stale leftover: remove it.
+  int probe = socket(AF_UNIX, SOCK_STREAM, 0);
+  bool live = probe >= 0 && connect(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+  if (probe >= 0) close(probe);
+  if (live) {
+    Log("MIDI replay: another StemMixer serves %s - replay disabled here", path.c_str());
+    return;
+  }
+  unlink(path.c_str());
+  // No umask change (it is process-wide and rekordbox's threads run): connecting
+  // needs write permission on the socket file, which the default umask gives only
+  // its owner; chmod below narrows it to 0600.
   int srv = socket(AF_UNIX, SOCK_STREAM, 0);
-  unlink(path.c_str());  // a stale socket from the last run
-  mode_t old = umask(0077);  // created 0600: only this user can connect
   bool ok = srv >= 0 && bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
-  umask(old);
   if (!ok || listen(srv, 1) != 0) {
     Log("MIDI replay: cannot listen on %s (errno %d), replay disabled", path.c_str(), errno);
     if (srv >= 0) close(srv);
@@ -1693,7 +1703,14 @@ constexpr uint32_t kBehTempoRatio = 0x190, kBehBpm = 0x110, kBehSeconds = 0x128;
 //   updatePlayHead+0x478: ldr x8, [x19, #0x40] / +0x47c: ldr x0, [x8] /
 //   +0x480: ldrb w8, [x0, #8] / +0x484: strb w8, [x19, #0x150]
 //   AudioPlayerState::isPlayingNormaly() const+0xc: ldrb w8, [x0, #8] / cbz -> false
+// *(beh + 0x40) points at the DjPlayerCore's DjPlayerState* member:
+//   DjSyncMasterBehavior::DjSyncMasterBehavior(DjPlayerCore&)+0x48: add x8, x1, #0x2c8 /
+//   +0x4c: stp x1, x8, [x0, #0x38]   (beh+0x38 = core, beh+0x40 = &core+0x2c8)
+//   DjPlayerCore::DjPlayerCore(DjPlayerConfig const&, DjPlayerState*): mov x21, x2 /
+//   str x21, [x19, #0x2c8]
+// so the state's vtable is checked against DjPlayerState's before the read.
 constexpr uint32_t kBehStateRef = 0x40, kStatePlaying = 0x8;
+uintptr_t g_stateVtbl = 0;
 // rekordbox's own liveness check before it uses such a pointer (same 3 lines in
 // operator ISyncMaster*, refDjPlayerState, getPlayingPos): the virtual base
 // (RefCountedObjEx) found through the vtable's vbase offset at -0x18 starts with
@@ -1820,14 +1837,18 @@ uintptr_t AddressPointOf(uintptr_t vtSym, uintptr_t obj) {
 }
 
 void ReadPlayer(uintptr_t player, DeckState& ds) {
-  static uintptr_t unitSym = 0, behSym = 0;
-  static bool resolved = false, logged = false;
+  static uintptr_t unitSym = 0, behSym = 0, stateSym = 0;
+  static bool resolved = false, logged = false, loggedState = false;
   if (!resolved) {
     resolved = true;
-    std::map<std::string, uintptr_t> s = {{"__ZTVN6rbxfrm12DjPlayerUnitE", 0}, {"__ZTVN6rbxfrm20DjSyncMasterBehaviorE", 0}};
+    std::map<std::string, uintptr_t> s = {{"__ZTVN6rbxfrm12DjPlayerUnitE", 0},
+                                          {"__ZTVN6rbxfrm20DjSyncMasterBehaviorE", 0},
+                                          {"__ZTVN6rbxfrm13DjPlayerStateE", 0}};
     ResolveSymbols(&s);
     unitSym = s["__ZTVN6rbxfrm12DjPlayerUnitE"];
     behSym = s["__ZTVN6rbxfrm20DjSyncMasterBehaviorE"];
+    stateSym = s["__ZTVN6rbxfrm13DjPlayerStateE"];
+    if (!stateSym) Log("deck state: DjPlayerState vtable not found - playing flag disabled");
     if (!unitSym || !behSym) Log("deck state: DjPlayerUnit / DjSyncMasterBehavior vtables not found - transport fields disabled");
   }
   uintptr_t inner = Inner(player);
@@ -1846,9 +1867,16 @@ void ReadPlayer(uintptr_t player, DeckState& ds) {
   if (SafeRead(beh + kBehSeconds, &sec)) ds.positionSec = sec, ds.valid |= kDsValidPosition;
   if (SafeRead(beh + kBehBpm, &bpm)) ds.bpm = bpm, ds.valid |= kDsValidBpm;
   if (SafeRead(beh + kBehTempoRatio, &ratio)) ds.pitchPercent = double(ratio) * 100.0, ds.valid |= kDsValidPitch;
-  uintptr_t ref = 0, state = 0;
+  uintptr_t ref = 0, state = 0, vt = 0;
   uint8_t playing = 0;
-  if (SafeRead(beh + kBehStateRef, &ref) && ref && SafeRead(ref, &state) && state && SafeRead(state + kStatePlaying, &playing))
+  if (!SafeRead(beh + kBehStateRef, &ref) || !ref || !SafeRead(ref, &state) || !state) return;
+  if (!g_stateVtbl) g_stateVtbl = AddressPointOf(stateSym, state);
+  if (!loggedState && g_stateVtbl) {
+    loggedState = true;
+    Log("deck state: DjPlayerState vtable +0x%lx", g_stateVtbl - stateSym);
+  }
+  // only a DjPlayerState (the type the reference holds, see kBehStateRef) is read
+  if (g_stateVtbl && SafeRead(state, &vt) && vt == g_stateVtbl && SafeRead(state + kStatePlaying, &playing))
     ds.playing = playing ? 1u : 0u, ds.valid |= kDsValidPlaying;
 }
 
@@ -1893,6 +1921,21 @@ std::mutex g_mixerSnapMx;
 DeckStateBlock g_mixerSnap = {};
 
 void ReadMixer(DeckStateBlock& blk);
+
+std::atomic<bool> g_deckStateUp{false};
+
+// Mixer reads begin only once rekordbox's main window is up (WaitForMainWindow):
+// during rekordbox's own startup the mixer is still being built and nothing
+// reads the values yet. Main-queue timer: served in every run loop mode, also
+// while a menu is open or a window is dragged.
+void MixerSnapshotTick();
+void StartMixerSnapshots() {
+  if (!g_deckStateUp) return;
+  static dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), 10 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
+  dispatch_source_set_event_handler(timer, ^{ MixerSnapshotTick(); });
+  dispatch_resume(timer);
+}
 
 void MixerSnapshotTick() {
   DeckStateBlock snap = {};
@@ -2006,12 +2049,7 @@ void PublishDeckState() {
 
 void StartDeckState() {
   if (!CreateDeckStateShm()) return;
-  // main-queue timer (the main queue is served in every run loop mode, also
-  // while a menu is open or a window is dragged)
-  static dispatch_source_t mixerTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-  dispatch_source_set_timer(mixerTimer, dispatch_time(DISPATCH_TIME_NOW, 0), 10 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
-  dispatch_source_set_event_handler(mixerTimer, ^{ MixerSnapshotTick(); });
-  dispatch_resume(mixerTimer);
+  g_deckStateUp = true;  // StartMixerSnapshots (main window up) starts the mixer reads
   std::thread([] {
     Log("deck state: writer thread running");
     for (;;) {
@@ -2489,6 +2527,7 @@ void WaitForMainWindow() {
       }());
       StartWatchFolders();
       CreatePanel();
+      StartMixerSnapshots();
       return;
     }
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ WaitForMainWindow(); });
