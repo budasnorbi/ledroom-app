@@ -1,0 +1,160 @@
+# macOS parity: replay testing, deck state, Node reader, update popup
+
+For a Claude Code session **on the MacBook** (Apple Silicon), executed by Claude
+directly, not by the Crush loop. Written 2026-11-29 on Windows after the
+multi-version work; this file is the hand-over, because the Windows session's
+memory does not travel with the repo.
+
+## Context for a fresh session (read first)
+
+- Read `AGENTS.md` (Evidence rules, Patching rules, Git) and the macOS section of
+  `README.md`. AGENTS.md is Windows-centric; where it says PE/winmm/offsets.h,
+  the Mac equivalents are below.
+- **Branch:** `multi-version` (the user pushes it from Windows, then
+  `git fetch && git switch multi-version` here). It contains `merge-reader`; not
+  merged to `main` yet. Commit per task, explicit paths, never push.
+- **The user:** preps and practises on Windows, **plays live with this MacBook**
+  (DDJ-FLX4, also an XDJ-RX3). Never leave the Mac setup broken: work only in the
+  StemMixer copy of rekordbox, keep the original `rekordbox.app` untouched, and
+  finish every task with a working install. Runs **3-stem mode only** (VOCAL /
+  INST / DRUMS): BASS / 4-stem needs no work or tests.
+- **How the Mac build differs from Windows:** `mac/stemmixer.mm` is a stand-in for
+  rekordbox's bundled `libcld.0.dylib` (re-exports the original); `mac/install.sh`
+  makes `~/Applications/rekordbox StemMixer.app`, an ad-hoc re-signed copy. The
+  Mac binary keeps its **symbol table**, so functions/vtables are looked up by
+  mangled name at load (no RVA tables, no multi-version work needed: a renamed
+  symbol logs and disables). Log `~/Library/Logs/StemMixer.log` (or
+  `$STEMMIXER_LOG`), ini `~/Library/Application Support/StemMixer/StemMixer.ini`.
+- **What Windows has that the Mac lacks** (this plan): the MIDI replay channel
+  incl. the `C ` controller path, the deck-state publisher (`src/deckstate.h`),
+  the Node reader, the live test tools (`live_check.py`, `stem_check.py`,
+  `live.ps1`), the update-popup block. Mac already has: stem levels, floating
+  panel, MIDI pads + jog, pad LEDs, IN/OUT tap rule, watch folders, in-mixer
+  knobs. Not ported: STEM waveform scaling (out of scope here, ask the user).
+- **Untested on Mac:** commit `1045665` changed the jog fraction handling in
+  `mac/stemmixer.mm` (reset on a new hold, epsilon on truncation); it was not
+  built on Windows. M1 builds and checks it.
+- **Rules that still hold:** evidence for every field offset (quote the arm64
+  disassembly with symbol + offset, e.g. `__ZN6rbxfrm...+0x24: ldr d0, [x19, #0x138]`);
+  two clues per value (symbol name is one, disassembly/RTTI/live behaviour
+  another); the running rekordbox is **read-only** - no lldb attach, no
+  `task_for_pid`, no memory writes (macOS blocks most of it anyway). Field
+  offsets may differ from Windows (clang/Itanium vs MSVC layout): re-derive,
+  never copy the Windows numbers. `check_offsets.py` / `sigport.py` /
+  `check_evidence.py` are PE-only; Mac evidence is quoted in commits but checked
+  by hand (or extend a tool, M8).
+
+## Tools on the Mac
+
+- Xcode command line tools (`xcode-select --install`): clang, `otool -tV`,
+  `nm -m`, `codesign`, `install_name_tool`.
+- Python 3 with `capstone lief numpy pyrekordbox` (`pip3 install ...`).
+  capstone does arm64 (`CS_ARCH_ARM64`), LIEF reads Mach-O (sections, symbols,
+  `LC_FUNCTION_STARTS`).
+- Ghidra (optional, needs a JDK 21): import only the arm64 slice of
+  `rekordbox.app/Contents/MacOS/rekordbox`; symbols make it far easier than on
+  Windows. One project per rekordbox version, read-only use.
+- Node.js (for M4) with Xcode tools for node-gyp.
+
+## Tasks
+
+### M0 Set up and record the baseline
+- [ ] done
+Pull `multi-version`; `.env` with `REKORDBOX_APP` / `STEMMIXER_APP` (see
+`mac/env.sh`). Write under this task: rekordbox version
+(`defaults read "<app>/Contents/Info" CFBundleShortVersionString`), `file` of the
+binary (arm64 / universal), macOS version, which controller is plugged in.
+
+### M1 Build, install, check the jog change
+- [ ] done
+`mac/build.sh`, close rekordbox, `mac/install.sh`, start the StemMixer copy,
+check the log: no "disabled"/"unexpected"/"failed" lines. Have the user (or M3's
+tool, once it exists) turn a stem down with pad + 100 jog ticks at
+`JogSensitivity=0.1`: the level must move exactly 10 steps, and a fade in the
+other direction right after must also move exactly 10. Commit only fixes.
+
+### M2 MIDI replay channel (`[Midi] Replay=1`)
+- [ ] done
+Same line protocol as Windows (`src/stemmixer.cpp` `MidiReplayThread`): one
+message per line in hex; `B0 13 7F` goes straight to rekordbox's input, `C 97 10
+7F` goes through `HandleMidi` first (what StemMixer swallows never reaches
+rekordbox). Transport: a Unix domain socket
+`~/Library/Application Support/StemMixer/midi.sock`, mode 0600, only while
+`Replay=1`. Injection: the dylib already hooks `MIDIInputPortCreateWithProtocol`
+and wraps rekordbox's receive block (`HookPortCreate`, `g_portMx`, around line 720); build a
+one-packet `MIDIEventList` (MIDI 1.0 UMP word `0x2g ss dd vv`) for the
+controller's source and call rekordbox's original block with it, under the same
+mutex the CoreMIDI thread path takes. Nothing replays before rekordbox has
+connected the controller. Log `MIDI replay: socket ready` / per-client counts
+like Windows.
+Check: a tiny script sends `C 97 10 7F` / `C 97 10 00`: deck 1 VOCAL is killed
+(log + panel), then a plain `96 46 7F`/`96 46 00` (FLX4 Load deck 1) loads the
+browser's selected track.
+
+### M3 Deck-state publisher (POSIX shared memory)
+- [ ] done
+Same block as Windows (`src/deckstate.h`, include it unchanged; layout version
+1), published with `shm_open("/StemMixerDeckState", O_CREAT|O_RDWR, 0600)` +
+`ftruncate(4096)` + `mmap`, a 5 ms writer thread, the same seqlock, and **one
+writer** (Windows needed a writer mutex because a second rekordbox instance zeroed
+the block: use `flock` on `~/Library/Application Support/StemMixer/deckstate.lock`;
+an existing segment kept alive by a reader is not zeroed, only `seq` made even).
+Fields, each with Mac evidence (re-derive, do not copy Windows offsets): playhead
+seconds, BPM, tempo ratio, playing flag, content ID, fader, trim, EQ hi/mid/low,
+crossfader, deck count, StemMixer's own stem levels. Start from the Windows
+notes in `src/offsets/rb_7_2_20.h` for *which* class/method holds each value,
+then find that method by symbol in the Mac binary and quote its load/store. A
+value without evidence stays invalid (its `kDsValid*` bit clear) - never guess.
+Check: `py tools/deckstate.py` (after M5) shows sane values for a loaded,
+playing deck.
+
+### M4 Node reader on macOS
+- [ ] done
+`node/rekordbox-reader.cpp` maps the block with `OpenFileMappingW`; add the POSIX
+path (`shm_open` read-only + `mmap`) behind `#ifdef __APPLE__`, `binding.gyp`
+conditions for mac, same seqlock copy and `PayloadEqual`. `node/test.js` must run
+unchanged. (`legacy/6.6/reader-dylib` is the old Mac reader, reference only.)
+Check: `node node/test.js` prints changing values while a deck plays.
+
+### M5 Live test tools on macOS
+- [ ] done
+- `tools/deckstate.py`: POSIX shm via ctypes `shm_open` + `mmap` on macOS.
+- Replay transport in `tools/memrec.py` `PipeMover` (and `stem_check.py`): Unix
+  socket on macOS, named pipe on Windows.
+- `tools/live.sh` (mac counterpart of `live.ps1`): `deploy` (close, build, install),
+  `start` (`open -a "<STEMMIXER_APP>"`, wait for the log's startup lines), `gate`
+  (required lines, no disabled/failed/unexpected), `stop` (`osascript -e 'quit app
+  "<name>"'`, never kill).
+- `stem_check.py`: no `mem.py` on macOS (no foreign-process reads), so the live
+  gain check becomes: published level + StemMixer's own log line of the
+  `setPartIsoValue` call it made (add one if missing). Say so in its output.
+Check: `live_check.py` and `stem_check.py` pass against the StemMixer copy with the
+FLX4 plugged in (no BASS: 3-stem mode).
+
+### M6 Update popup on macOS (evidence first)
+- [ ] done
+Find how the Mac rekordbox checks for updates before deciding anything: an
+`Upmgr`-like helper in the bundle (`ls Contents/MacOS Contents/Helpers`),
+Sparkle (`SUFeedURL` in Info.plist, `Sparkle.framework`), or in-app code (symbols
+with `update`/`Upmgr`/`version` in `nm -m`, strings). Write the findings and the
+evidence under this task. Then, if the StemMixer copy shows the popup, block the
+automatic check the same way as Windows: ini `[Update] BlockAutoCheck=1`
+(default), one verified patch or hook of the *automatic* start only, log line
+`update check: automatic ... blocked`. Remember the original `rekordbox.app`
+keeps updating normally by design (install.sh); only the copy is affected.
+Check: A/B like `work/upmgr_ab.ps1` - with 0 the check/popup starts, with 1 it does not.
+
+### M7 Docs
+- [ ] done
+README macOS section (replay, deck state, Node on mac, update block), AGENTS.md
+(Mac tools, live.sh, evidence on Mac), StemMixer.ini comments.
+
+### M8 Optional: Mach-O support in the evidence checker
+- [ ] done
+Only if the user wants it: `tools/check_evidence.py` reading a Mach-O arm64 binary
+(LIEF + capstone ARM64) so Mac commit quotes are checked like Windows ones.
+
+## Out of scope
+
+BASS / 4-stem mode; STEM waveform scaling on Mac (ask first); anything that
+modifies the original `rekordbox.app`.
