@@ -623,7 +623,10 @@ bool HandleMidi(uint32_t word, uint32_t* replay) {
         if (!g_midi[d].hasMod[s] || !(g_midi[d].mod[s] == key)) continue;
         HeldMod& hm = g_held[d][s];
         if (pressed) {  // hold the press back until we know it was a tap
-          if (!hm.down) hm = {true, false, word};
+          if (!hm.down) {
+            hm = {true, false, word};
+            g_jogRemainder[d][s] = 0;  // a new hold starts clean: no fraction left from the last fade
+          }
           return true;
         }
         if (!hm.down) return g_modifierTap != 1;
@@ -655,7 +658,9 @@ bool HandleMidi(uint32_t word, uint32_t* replay) {
     if (held[s] && delta) {
       double& rem = g_jogRemainder[adjDeck][s];
       rem += delta * g_jogSens;
-      int step = int(rem);  // whole steps now, keep the fraction for the next tick
+      // whole steps now, keep the fraction for the next tick; the epsilon keeps
+      // sums like 10 x 0.1 (0.99999...) from losing a step to rounding
+      int step = int(rem + (rem > 0 ? 1e-9 : -1e-9));
       rem -= step;
       if (step) SetStemValue(adjDeck, s, std::clamp(g_value[adjDeck][s] + step, 0, kIsoSteps));
     }

@@ -187,6 +187,9 @@ sigport and still need their own evidence. Check the JUCE version string
   created with it; `GWLP_HWNDPARENT` re-owning leaves them floating over other
   apps). Anything posted to `g_owner` before the switch is lost; the watch
   thread retries after its 2-minute timeout.
+- `Upmgr rekordbox.exe` (rekordbox's update manager, same folder) loads the
+  proxy `version.dll` too; `IsRekordbox()` keeps StemMixer inert there, but it
+  keeps the file locked after rekordbox closes (`live.ps1 deploy` ends it).
 - Track load detection: 3 unmutes of parts 0/1/2 within 50 ms (`HookSetMute`)
   resets a deck to unity; track *changes* without mute traffic are caught by
   comparing the per-deck audio-source pointer (`PollTrackChanges`).
@@ -201,7 +204,7 @@ sigport and still need their own evidence. Check the JUCE version string
   (`g_gainTable` is null until hooks install; `FormatValue` falls back).
 - Ini inventory: `[Parts]` stem→PART ids, `[Window] X/Y/ShowPanel`,
   `[Midi] Device, Deck<N>.VOCAL/INST/BASS/DRUMS/Jog, JogSensitivity,
-  JogEncoding, ModifierTap, PadLeds, LogOut, LogIn, Replay` (Replay=1: `MidiReplayThread` serves `\\.\pipe\StemMixerMidi`, lines of hex MIDI forwarded straight to rekordbox under `g_midiFwdMx`; `tools/memrec.py session --replay`), `[Import] WatchFolder1..9, Playlist,
+  JogEncoding, ModifierTap, PadLeds, LogOut, LogIn, Replay` (Replay=1: `MidiReplayThread` serves `\\.\pipe\StemMixerMidi`, lines of hex MIDI forwarded straight to rekordbox under `g_midiFwdMx`, or with a `C ` prefix through `HandleMidi` first like the real controller (stem pads, jog, taps); `tools/memrec.py session --replay`), `[Import] WatchFolder1..9, Playlist,
   IntervalSeconds, LastImport` (last one written at runtime, FILETIME decimal),
   `[Debug] ForceTable` (use that offset table on any build; testing only).
   Live settings (`DjLayout`, `Enable4Stems`, `StemWaveformDisplay`) are read
@@ -226,6 +229,7 @@ sigport and still need their own evidence. Check the JUCE version string
 | `live.ps1` | fixed live-test steps against `REKORDBOX_DIR` (or `-RbDir <folder>`): `deploy` (close, build with no warnings, install, hash check), `start` (archive the log, launch through `explorer.exe`, wait for StemMixer's startup lines), `gate` (required startup lines incl. `-> table <v>`, no disabled/failed/unexpected), `stop` (WM_CLOSE, never kills), `cycle`; results in `work/live/` |
 | `rbwin.py` | rekordbox process/main-window helper: `status`, `wait`, `close`, `rect`, `dialogs`/`dismiss` (rekordbox's `#32770` error boxes; never counted as the main window), `agents` (orphaned rekordboxAgent helpers) |
 | `live_check.py` | live check of StemMixer's deck-state publisher, driven only through the MIDI replay pipe: loads tracks (browse + Load), content IDs vs master.db, play/pause, BPM, every mixer value at MAX/MIN/MID, tempo; `--prepare` / `--stop` for other live tasks; result in `work/live/check-*.txt` |
+| `stem_check.py` | live check of the stem controls through the replay pipe's controller path (`C ` lines): per deck and stem, tap kills / restores (published level + the part's live gain), hold + jog moves the level exactly (gain == the exe's gain table), jog never reaches rekordbox, IN/OUT rule after fades, other stems untouched; `--rbdir` for another install; result in `work/live/stem-*.txt` |
 | `memrec.py` `memcorr.py` `memdump.py` | guided or MIDI-replayed memory recording, candidate analysis, offline pointer walks in a recording's `final.bin` (plan `2026-11-27_memory-recording.md`) |
 | `deckstate.py` `deckstate_mock.py` | read / fake the `Local\StemMixerDeckState` block (`src/deckstate.h`) |
 | `loop_start.ps1` `loop_status.ps1` `loop_stop.ps1` `crushwatch.py` | supervise the unattended loop, see "Supervising the loop" below |

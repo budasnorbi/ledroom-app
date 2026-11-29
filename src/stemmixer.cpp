@@ -1987,7 +1987,10 @@ bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
         if (!g_midi[d].hasMod[s] || !(g_midi[d].mod[s] == key)) continue;
         HeldMod& hm = g_held[d][s];
         if (pressed) {  // hold the press back until we know it was a tap
-          if (!hm.down) hm = {true, false, msg, time, port, ctx};
+          if (!hm.down) {
+            hm = {true, false, msg, time, port, ctx};
+            g_jogRemainder[d][s] = 0;  // a new hold starts clean: no fraction left from the last fade
+          }
           return true;
         }
         if (!hm.down) return g_modifierTap != 1;
@@ -2033,7 +2036,9 @@ out:
     if (held[s] && delta) {
       double& rem = g_jogRemainder[adjDeck][s];
       rem += delta * g_jogSens;
-      int step = int(rem);  // whole steps now, keep the fraction for the next tick
+      // whole steps now, keep the fraction for the next tick; the epsilon keeps
+      // sums like 10 x 0.1 (0.99999...) from losing a step to rounding
+      int step = int(rem + (rem > 0 ? 1e-9 : -1e-9));
       rem -= step;
       if (step) SetStemValue(adjDeck, s, std::clamp(g_value[adjDeck][s] + step, 0, R->kIsoSteps));
     }
@@ -2052,9 +2057,12 @@ void CALLBACK MidiInProcHook(HMIDIIN h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, 
 }
 
 // ---- MIDI replay: [Midi] Replay=1 lets a local process (tools/memrec.py --replay)
-// play controller messages into rekordbox as if the controller had sent them. They
-// go straight to rekordbox's callback, past HandleMidi (plain controller input,
-// no stem modifiers). One message per line, hex bytes: "B0 13 7F". The pipe is
+// play controller messages into rekordbox as if the controller had sent them. One
+// message per line, hex bytes: "B0 13 7F" goes straight to rekordbox's callback,
+// past HandleMidi (plain controller input, no stem modifiers); "C 97 10 7F" takes
+// the controller's own path through HandleMidi first (stem pads, jog while a pad
+// is held, taps; what StemMixer swallows never reaches rekordbox), so
+// tools/stem_check.py can test the stem controls without hands. The pipe is
 // local only (PIPE_REJECT_REMOTE_CLIENTS) and writable only by the same user
 // (default pipe DACL). Nothing is replayed until rekordbox has opened the controller.
 DWORD WINAPI MidiReplayThread(void*) {
@@ -2078,7 +2086,8 @@ DWORD WINAPI MidiReplayThread(void*) {
             continue;
           }
           unsigned b[3] = {};
-          int n = sscanf_s(line.c_str(), "%x %x %x", &b[0], &b[1], &b[2]);
+          const bool viaHandler = line.size() > 2 && (line[0] == 'C' || line[0] == 'c') && line[1] == ' ';
+          int n = sscanf_s(line.c_str() + (viaHandler ? 2 : 0), "%x %x %x", &b[0], &b[1], &b[2]);
           line.clear();
           MidiCtx* ctx = g_replayCtx;
           HMIDIIN port = g_replayPort;
@@ -2088,9 +2097,9 @@ DWORD WINAPI MidiReplayThread(void*) {
           }
           DWORD msg = b[0] | (b[1] << 8) | (b[2] << 16);
           DWORD stamp = g_lastMidiStamp + DWORD(GetTickCount64() - g_lastMidiTick);
-          if (g_logMidiIn) Log("MIDI replay: %02X %02X %02X", b[0], b[1], b[2]);
-          std::lock_guard<std::mutex> lk(g_midiFwdMx);
-          Forward(ctx, port, msg, stamp);
+          if (g_logMidiIn) Log("MIDI replay%s: %02X %02X %02X", viaHandler ? " (controller path)" : "", b[0], b[1], b[2]);
+          std::lock_guard<std::mutex> lk(g_midiFwdMx);  // same lock as MidiInProcHook
+          if (!viaHandler || !HandleMidi(ctx, port, msg, stamp)) Forward(ctx, port, msg, stamp);
           ++sent;
         }
       }

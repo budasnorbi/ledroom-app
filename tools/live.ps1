@@ -45,6 +45,15 @@ function Get-Sha256($path) {
 
 function Deploy {
   Stop-Rb
+  # 'Upmgr rekordbox.exe' (rekordbox's update manager, same folder) also loads the
+  # proxy version.dll (StemMixer stays inert there: IsRekordbox) and keeps it locked
+  # after rekordbox has closed; it is a helper, so end it before installing.
+  $upmgr = @(Get-Process -Name 'Upmgr rekordbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($rbDir) })
+  if ($upmgr) {
+    $upmgr | Stop-Process -Force -ErrorAction SilentlyContinue
+    Add-Content (Join-Path $out 'result.txt') "ended Upmgr rekordbox pids $($upmgr.Id -join ', ') (held version.dll)"
+    Start-Sleep 2
+  }
   $build = cmd /c "src\build.bat 2>&1" | Out-String
   Set-Content (Join-Path $out 'build.txt') $build
   $warn = ([regex]::Matches($build, 'warning C\d+|warning LNK\d+')).Count
