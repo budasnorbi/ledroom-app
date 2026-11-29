@@ -151,6 +151,40 @@ sigport and still need their own evidence. Check the JUCE version string
 (`JUCE v…` in the exe) too: 7.2.19 moved to JUCE 8.0.8, which shifted
 `juce::Component` fields and every widget offset behind them.
 
+## macOS (mac/)
+
+`mac/stemmixer.mm` is a separate port (one Objective-C++ file, stand-in for
+rekordbox's `libcld.0.dylib`); `mac/install.sh` makes the ad-hoc signed copy
+`~/Applications/rekordbox StemMixer.app` and never touches `rekordbox.app`.
+The user plays live with the Mac: leave the copy installed and working after
+every task (`sh tools/live.sh cycle` green).
+
+```
+sh mac/build.sh && sh mac/install.sh   # rekordbox closed; or: sh tools/live.sh cycle
+python3 -m venv work/venv && work/venv/bin/pip install capstone lief numpy pyrekordbox   # system Python is PEP 668
+work/venv/bin/python tools/live_check.py ; work/venv/bin/python tools/stem_check.py      # needs [Midi] Replay=1
+```
+
+- Ini `~/Library/Application Support/StemMixer/StemMixer.ini`, log
+  `~/Library/Logs/StemMixer.log` (appends; a session starts at `StemMixer loaded`),
+  replay socket `midi.sock` and writer lock `deckstate.lock` next to the ini.
+- No offset tables: functions, vtables and globals are resolved by mangled
+  symbol at load. Field offsets are constants in the .mm with their arm64
+  evidence in the comment above each (`<symbol>+0x<off>: <insn>`), found with
+  `tools/rbmac.py`; the Evidence rules below apply, but `check_offsets.py` /
+  `sigport.py` / `check_evidence.py` are PE-only, so Mac quotes are checked by
+  hand. Prefer rekordbox's own symbolized getters (e.g. `DjMixerUnit::get*Position`)
+  over chasing fields, and check a vtable / rekordbox's `RefCountedObjEx` magic
+  before reading through a pointer (see `LiveObject`).
+- Code patches (`PatchCode`: mixer gap, update block) need the
+  `disable-executable-page-protection` entitlement `install.sh` adds; find the
+  site by pattern inside the resolved function and verify it (`FindCode`,
+  `X1StringBefore`), never by fixed address.
+- Read-only rule on macOS too: no lldb, no `sample`/`spindump` (they attach), no
+  `task_for_pid`. StemMixer's own log lines are the live evidence (it logs the
+  vtable address points it finds).
+- The user runs 3-stem mode (VOCAL / INST / DRUMS); BASS is untested by design.
+
 ## Gotchas in stemmixer.cpp
 
 - `t_ourCall` (thread_local) prevents feedback loops *and* self-deadlock:
@@ -229,10 +263,13 @@ sigport and still need their own evidence. Check the JUCE version string
 | `offtables.py` | table paths and exes for the tools: `versions()`, `path(v)`, `source(v)`, `exe(v)`, `absent(src)` |
 | `live.ps1` | fixed live-test steps against `REKORDBOX_DIR` (or `-RbDir <folder>`): `deploy` (close, build with no warnings, install, hash check), `start` (archive the log, launch through `explorer.exe`, wait for StemMixer's startup lines), `gate` (required startup lines incl. `-> table <v>`, no disabled/failed/unexpected), `stop` (WM_CLOSE, never kills), `cycle`; results in `work/live/` |
 | `rbwin.py` | rekordbox process/main-window helper: `status`, `wait`, `close`, `rect`, `dialogs`/`dismiss` (rekordbox's `#32770` error boxes; never counted as the main window), `agents` (orphaned rekordboxAgent helpers) |
+| `live.sh` | macOS counterpart of `live.ps1` against the StemMixer copy (`STEMMIXER_APP`): `deploy` / `start` (waits for `panel ready`, with `Replay=1` also the socket and the controller) / `gate` / `stop` (asks rekordbox to quit, never kills) / `cycle`; results in `work/live/` |
+| `replay.py` | shared, cross-platform: `open_replay()` (pipe on Windows, Unix socket on macOS), StemMixer ini / log paths, `flx4_csv()`, `csv_inputs` / `press` / `hires_msgs` / `PipeMover` (memrec re-imports them; memrec itself is Windows-only) |
+| `rbmac.py` | macOS binary, static and read-only: `dis '<symbol substring>'\|0x<addr>`, `callers 0x<addr>` (every `bl`/`b`), `sym '<substring>'`; caches the arm64 slice of `REKORDBOX_APP` + demangled `nm` in `work/mac/` |
 | `live_check.py` | live check of StemMixer's deck-state publisher, driven only through the MIDI replay pipe: loads tracks (browse + Load), content IDs vs master.db, play/pause, BPM, every mixer value at MAX/MIN/MID, tempo; `--prepare` / `--stop` for other live tasks; result in `work/live/check-*.txt` |
-| `stem_check.py` | live check of the stem controls through the replay pipe's controller path (`C ` lines): per deck and stem, tap kills / restores (published level + the part's live gain), hold + jog moves the level exactly (gain == the exe's gain table), jog never reaches rekordbox, IN/OUT rule after fades, other stems untouched; `--rbdir` for another install; result in `work/live/stem-*.txt` |
+| `stem_check.py` | live check of the stem controls through the replay pipe's controller path (`C ` lines): per deck and stem, tap kills / restores (published level + the part's live gain), hold + jog moves the level exactly (gain == the exe's gain table), jog never reaches rekordbox, IN/OUT rule after fades, other stems untouched; `--rbdir` for another install; result in `work/live/stem-*.txt`. macOS: "gain" = StemMixer's logged `setPartIsoValue` call (no foreign-process reads), BASS skipped in 3-stem mode |
 | `memrec.py` `memcorr.py` `memdump.py` | guided or MIDI-replayed memory recording, candidate analysis, offline pointer walks in a recording's `final.bin` (plan `2026-11-27_memory-recording.md`) |
-| `deckstate.py` `deckstate_mock.py` | read / fake the `Local\StemMixerDeckState` block (`src/deckstate.h`) |
+| `deckstate.py` `deckstate_mock.py` | read / fake the `Local\StemMixerDeckState` block (`src/deckstate.h`; macOS: shm `/StemMixerDeckState`, live only while the `deckstate.lock` fcntl lock is held) |
 | `loop_start.ps1` `loop_status.ps1` `loop_stop.ps1` `crushwatch.py` | supervise the unattended loop, see "Supervising the loop" below |
 | `rms.py` | loopback RMS in dBFS of the default speaker (needs `soundcard`) |
 | `strings.py` | ASCII+UTF-16 string dump of any binary to a file |

@@ -184,7 +184,11 @@ keeps updating normally by design (install.sh); only the copy is affected.
 Check: A/B like `work/upmgr_ab.ps1` - with 0 the check/popup starts, with 1 it does not.
 
 ### M7 Docs
-- [ ] done
+- [x] done (2026-11-29): README macOS section (update block, deck state, replay,
+  live tests; corrected "never code"), Node section (mac shm + master.db path),
+  AGENTS.md "macOS (mac/)" section + tools table (live.sh, replay.py, rbmac.py),
+  StemMixer.ini [Update]/[Midi] Replay comments. `tools/rbmac.py` replaces the
+  scratch helpers used for the evidence (dis / callers / sym).
 README macOS section (replay, deck state, Node on mac, update block), AGENTS.md
 (Mac tools, live.sh, evidence on Mac), StemMixer.ini comments.
 

@@ -115,14 +115,39 @@ on macOS (built against 7.2.20, Apple Silicon; 7.2.19 also worked).
   window. Patching code needs the
   `com.apple.security.cs.disable-executable-page-protection` entitlement, which
   `mac/install.sh` adds to the copy; without it StemMixer skips the knobs.
+- Update popup: with `[Update] BlockAutoCheck=1` (default) the copy does not
+  start its update manager (`Upmgr rekordbox.app ... -ua`) at launch; the menu's
+  own update check and the original `rekordbox.app` are unaffected. StemMixer
+  finds that one call in `MainAppWindow::onUiInitialized()` (the `bl launchUpmgr`
+  whose argument is `"-ua"`) and replaces it with a NOP; log `update check:
+  automatic Upmgr launch blocked`.
+- Deck state for other programs, as on Windows: the same block
+  (`src/deckstate.h`) in POSIX shared memory `/StemMixerDeckState`, updated every
+  5 ms: play position, BPM, tempo, playing, content ID, channel fader, trim, EQ
+  hi/mid/low, crossfader, deck count, StemMixer's stem levels (CFX is not
+  published). The segment outlives rekordbox, so readers only trust it while
+  StemMixer holds its `fcntl` lock on `deckstate.lock` in the support folder
+  (`tools/deckstate.py` and the Node package check this).
+- MIDI replay for tests: with `[Midi] Replay=1` StemMixer listens on the Unix
+  socket `~/Library/Application Support/StemMixer/midi.sock` (mode 0600), same
+  line protocol as the Windows pipe (`C ` prefix = through the stem pad / jog
+  logic first). Off by default.
 - Not ported: STEM waveform scaling (the waveform does not follow the knobs on macOS).
 
 The macOS binary keeps its symbol table, so StemMixer finds everything by name
 when it loads (`djengine::DjEngineIF::singletonHolder` → `+0xc8` audio graph →
 players at `+0x458`/`+0x464`; `IDjPlayerControl` slots 83/84 = setPartMuteState /
-setPartIsoValue; `ISOLATOR_GAIN_TABLE`) instead of using fixed addresses. It hooks only
-vtable entries (data), never code. If a name or check does not match after an update, it logs
-this and stays inactive.
+setPartIsoValue; `ISOLATOR_GAIN_TABLE`) instead of using fixed addresses. It hooks
+vtable entries and import slots (data); the only code it rewrites are the two
+mixer-gap instructions and the startup `bl launchUpmgr`, each found by pattern and
+checked before writing. Field offsets it reads are quoted with their arm64
+disassembly in `mac/stemmixer.mm`. If a name or check does not match after an
+update, it logs this and that feature stays off.
+
+Live tests on macOS (`tools/live.sh`, Python tools with `work/venv/bin/python`,
+see AGENTS.md): `sh tools/live.sh cycle` (build, install, start, log gate), then
+`tools/live_check.py` (deck state against replayed controls) and
+`tools/stem_check.py` (stem pads and jog through the replay socket).
 
 ## Node package (node/)
 
@@ -133,7 +158,9 @@ full published block: `deckCount`, `crossfader`, four decks with stems, trim,
 EQ) and looks up tracks through `getSongByID`. It requires StemMixer to be
 installed first (`install.ps1`, rekordbox closed) in addition to rekordbox
 itself, and reads the deck state StemMixer publishes in the
-`Local\StemMixerDeckState` shared memory (`src/deckstate.h`, see
+`Local\StemMixerDeckState` shared memory (macOS: `/StemMixerDeckState`, only
+while StemMixer holds its writer lock; `getSongByID` reads
+`~/Library/Pioneer/rekordbox/master.db` there) (`src/deckstate.h`, see
 `.hermes/plans/2026-11-27_reader-on-stemmixer.md`); the 6.6.x-era
 `reader.dll` is gone. The old 6.6.x reader sources are kept in
 [legacy/6.6/](legacy/6.6/), its original readme in
@@ -146,7 +173,7 @@ cd node
 npm install
 npm run configure
 npm run build
-py tools/deckstate_mock.py 20    # fake publisher (not needed with rekordbox running)
+py tools/deckstate_mock.py 20    # fake publisher (not needed with rekordbox running; python3 on macOS)
 node node/test.js                # from the repo root: prints the deck values for 10 s
 ```
 
