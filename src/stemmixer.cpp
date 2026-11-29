@@ -1,4 +1,4 @@
-// StemMixer - per-stem volume sliders for rekordbox 7.2.19.
+// StemMixer - per-stem volume sliders for rekordbox 7.2.20.
 //
 // Built as a proxy VERSION.dll: rekordbox.exe imports VERSION.dll, so a copy
 // placed next to the exe is loaded at process start. All real version.dll
@@ -1288,7 +1288,7 @@ void LoadMidiIni();
 
 bool InstallHooks() {
   if (memcmp(reinterpret_cast<void*>(g_base + rb::kRvaSetPartIso), rb::kSetPartIsoBytes, sizeof(rb::kSetPartIsoBytes)) != 0) {
-    Log("unexpected code at setPartIsoValue - not rekordbox 7.2.19? StemMixer disabled");
+    Log("unexpected code at setPartIsoValue - not rekordbox 7.2.20? StemMixer disabled");
     return false;
   }
   if (!InlineHook(g_base + rb::kRvaCreateDeckPlayer, rb::kCreateDeckPlayerPrologue, sizeof(rb::kCreateDeckPlayerPrologue),
@@ -2236,11 +2236,33 @@ bool InstallMidiHook() {
 // by DeckStateThread, the only writer of the deck fields.
 
 HANDLE g_deckStateMapping = nullptr;
+HANDLE g_deckStateWriter = nullptr;
 DeckStateBlock* g_deckState = nullptr;
 
+// One writer per session. Launching rekordbox while it runs starts a second
+// rekordbox.exe that loads this DLL and exits a few seconds later; without the
+// writer mutex it would zero the live block (leaving seq odd for good if that
+// lands inside a publish) and publish empty decks until it exits. The mutex,
+// not ERROR_ALREADY_EXISTS on the mapping, decides: a Node reader keeps the
+// mapping alive across rekordbox restarts, and a crashed writer leaves the
+// mutex abandoned, which the next writer simply takes over. Called on UiThread,
+// which lives as long as the process, so the mutex stays owned.
 void CreateDeckStateMapping() {
+  g_deckStateWriter = CreateMutexW(nullptr, FALSE, kDeckStateWriterMutexName);
+  if (!g_deckStateWriter) {
+    Log("deck state: CreateMutexW failed (%lu)", GetLastError());
+    return;
+  }
+  DWORD w = WaitForSingleObject(g_deckStateWriter, 0);
+  if (w != WAIT_OBJECT_0 && w != WAIT_ABANDONED) {
+    Log("deck state: another StemMixer already publishes - this instance stays read-only");
+    CloseHandle(g_deckStateWriter);
+    g_deckStateWriter = nullptr;
+    return;
+  }
   g_deckStateMapping =
       CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, kDeckStateMappingSize, kDeckStateMappingName);
+  const bool existed = GetLastError() == ERROR_ALREADY_EXISTS;
   if (!g_deckStateMapping) {
     Log("deck state: CreateFileMappingW failed (%lu)", GetLastError());
     return;
@@ -2252,10 +2274,17 @@ void CreateDeckStateMapping() {
     g_deckStateMapping = nullptr;
     return;
   }
-  memset(g_deckState, 0, kDeckStateMappingSize);
+  if (existed) {
+    // Kept alive by a reader (or a crashed writer's leftovers): never zero it
+    // under the reader; only make seq even again in case the last writer died
+    // mid-publish, then the next publish overwrites the payload.
+    if (g_deckState->seq & 1) InterlockedIncrement(&g_deckState->seq);
+  } else {
+    memset(g_deckState, 0, kDeckStateMappingSize);
+  }
   g_deckState->magic = kDeckStateMagic;
   g_deckState->version = kDeckStateVersion;
-  Log("deck state: shared memory ready");
+  Log("deck state: shared memory ready%s", existed ? " (mapping already open by a reader)" : "");
 }
 
 // The mixer values (trim/EQ/faders/crossfader) live in JUCE components that are
@@ -2620,7 +2649,7 @@ HWND FindRekordboxMainWindow() {
   return ctx.area > 800 * 500 ? ctx.best : nullptr;
 }
 
-// rekordbox 7.2.19 replaces its first big window (the one UiThread finds) a few
+// rekordbox (7.2.19 and 7.2.20) replaces its first big window (the one UiThread finds) a few
 // seconds after start. The subclass dies with it, and so would the watch-folder
 // imports and waveform repaints posted to it. So when g_owner is gone or hidden,
 // find the main window again, subclass it, re-create the strips (owned popups
@@ -2640,8 +2669,10 @@ void FollowOwnerWindow() {
 
 DWORD WINAPI UiThread(void*) {
   CreateDeckStateMapping();  // after InstallHooks (DllMain only spawns us on success)
-  g_deckStateThread = CreateThread(nullptr, 0, DeckStateThread, nullptr, 0, nullptr);
-  if (!g_deckStateThread) Log("deck state: CreateThread failed (%lu)", GetLastError());
+  if (g_deckState) {
+    g_deckStateThread = CreateThread(nullptr, 0, DeckStateThread, nullptr, 0, nullptr);
+    if (!g_deckStateThread) Log("deck state: CreateThread failed (%lu)", GetLastError());
+  }
   // Wait for the main rekordbox window (skips the splash screen by size).
   HWND owner = nullptr;
   while (!(owner = FindRekordboxMainWindow())) Sleep(500);

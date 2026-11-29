@@ -12,6 +12,8 @@
 
 constexpr wchar_t kDeckStateMappingName[] = L"Local\\StemMixerDeckState";
 constexpr uint32_t kDeckStateMappingSize = 4096;
+// Held by the one StemMixer that writes the block (readers never touch it).
+constexpr wchar_t kDeckStateWriterMutexName[] = L"Local\\StemMixerDeckStateWriter";
 constexpr uint32_t kDeckStateMagic = 0x53444d53;  // 'SMDS' little-endian
 constexpr uint32_t kDeckStateVersion = 1;
 constexpr int kDeckStateDecks = 4;
