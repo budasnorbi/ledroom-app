@@ -226,7 +226,7 @@ then `py tools/live_check.py`. Gate must show the `-> table 7.2.20` line and no
 
 ### L2 Same DLL on 7.2.19
 - [x] done
-2026-11-29 11:35 (Claude): `live.ps1 deploy/start/gate -RbDir "D:\Appsekordbox 7.2.19"`
+2026-11-29 11:35 (Claude): `live.ps1 deploy/start/gate -RbDir "D:\Apps\rekordbox 7.2.19"`
 all OK at 9175aa1 (installed ini got `[Midi] Replay=1`, backup
 `StemMixer.ini.bak-20261129`). Log: `rekordbox build 7.2.19 (stamp 0x6a97b2e4,
 size 0x6573000) -> table 7.2.19`, hooks installed, deck state ready, MIDI in +
