@@ -111,14 +111,15 @@ browser's selected track.
   own getters via DjUnitAudioGraph's mixer 0). cfx invalid (as on Windows);
   decks 3/4 not tried (2-deck layout). `deckstate.h`: `seq` is `int32_t` off
   Windows (`long` = 8 bytes on macOS); Windows unchanged.
-  **Windows finding (not fixed, untested there):** Windows reads contentId from
+  **Windows finding (confirmed and fixed 2026-11-29 on Windows):** Windows read contentId from
   `PlayHistoryManager+0x2c`; on the Mac the same field is zeroed by
   `PlayHistoryManager::timerCallback` once the track has played for
   `SettingIF::getCurrentPlayedTime()` (the play-history count-down), so on
   Windows contentId probably goes invalid mid-track. The Mac reads
   `UiPlayer+0x580` (set with it in eventLoadFile, cleared only by
-  unloadSongFile). Check on Windows: play a track past the history time and
-  watch `deckstate.py`.
+  unloadSongFile). Windows live: id invalid 60 s into playback; now reads
+  `kUiPlayerContentId` (UiPlayer sub +0x170 = complete +0x560, both builds),
+  stayed valid to the track's end (158 s).
 Same block as Windows (`src/deckstate.h`, include it unchanged; layout version
 1), published with `shm_open("/StemMixerDeckState", O_CREAT|O_RDWR, 0600)` +
 `ftruncate(4096)` + `mmap`, a 5 ms writer thread, the same seqlock, and **one
@@ -135,7 +136,8 @@ Check: `py tools/deckstate.py` (after M5) shows sane values for a loaded,
 playing deck.
 
 ### M4 Node reader on macOS
-- [ ] done
+- [x] done (2026-11-29, commit e151c28, checked on macOS). Windows addon rebuilt
+  with node-gyp on 2026-11-29: builds (only Node's own v8-internal.h C4018).
 `node/rekordbox-reader.cpp` maps the block with `OpenFileMappingW`; add the POSIX
 path (`shm_open` read-only + `mmap`) behind `#ifdef __APPLE__`, `binding.gyp`
 conditions for mac, same seqlock copy and `PayloadEqual`. `node/test.js` must run

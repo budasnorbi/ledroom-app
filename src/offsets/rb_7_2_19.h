@@ -225,12 +225,12 @@ constexpr uint32_t kPlayerStatePlaying = 0x10;
 // The UiPlayer sub-object behind it keeps COL offset 0x3f0: UiPlayer vtable
 // 0x3ddb348 slot 0 = 0x256bbc0: sub rcx, 0x3f0.
 constexpr uint32_t kPlayerStateUiPlayer = 0x30;
-// UiPlayer code: 0x254defb: mov qword ptr [rdi + 0x5c8], rax (= 0x3f0 + 0x1d8)
-constexpr uint32_t kUiPlayerPlayHistory = 0x1d8;
-// PlayHistoryManager vtable 0x3de83b8 (RTTI) slot 1 = 0x25a2130:
-// 0x25a216f: mov edx, dword ptr [rbx + 0x2c]; its ctor 0x25a2070:
-// 0x25a2098: mov qword ptr [rdi + 0x2c], rax
-constexpr uint32_t kPlayHistoryContentId = 0x2c;
+// Loaded track's content ID at sub-object +0x170 (complete UiPlayer +0x560),
+// as in 7.2.20. Load handler 0x259bff0: 0x259c42e: mov rdx, qword ptr [rdi + 0x4d0] /
+// 0x259c43e: mov eax, dword ptr [rdx + 8] / 0x259c441: mov dword ptr [rdi + 0x560], eax /
+// 0x259c447: mov rcx, qword ptr [rdi + 0x5c8] / 0x259c451: mov dword ptr [rcx + 0x2c], eax;
+// unload path 0x2591d80: 0x2591db1: xor esi, esi ... 0x25925df: mov dword ptr [rdi + 0x560], esi.
+constexpr uint32_t kUiPlayerContentId = 0x170;
 
 // Mixer widgets (vtables: sigport code refs agree, rb.vt_owner names the class;
 // each class's ctor stores that vtable and initialises the value field).

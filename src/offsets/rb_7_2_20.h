@@ -143,24 +143,20 @@ constexpr uint32_t kPlayerStateUiPlayer = 0x30;
 // D:/Songs/songs/Warmup/Marianela (Que Pasa) (Intro Clean)-5A-124.mp3;
 // unloaded decks point at the exe's static empty string (RVA 0x5ed4a08).
 constexpr uint32_t kUiPlayerPath = 0x130;
-// The kPlayerStateUiPlayer sub-object holds its PlayHistoryManager
-// (djplay::UiPlayer::PlayHistoryManager) at +0x1d8 (complete UiPlayer +0x5c8). UiPlayer code constructs and stores it:
-// 0x25ebade: mov rdi, rcx (this), 0x25ebbc1: call 0x263fd80 (PH ctor, stores
-// vtable 0x3e9e350, RTTI .?AVPlayHistoryManager@UiPlayer@djplay@@) and
-// 0x25ebc0b: mov qword ptr [rdi + 0x5c8], rax. Recording:
-// *(UiPlayer-sub + 0x1d8) carries that vtable on the loaded deck
-// (memdump + rb.vt_owner).
-constexpr uint32_t kUiPlayerPlayHistory = 0x1d8;
-// u32 library content ID (djmdContent.ID) inside PlayHistoryManager at +0x2c,
-// valid while the manager holds the loaded track (0 otherwise). PH ctor
-// zeroes it: 0x263fda6: xor eax, eax with 0x263fda8: mov qword ptr
-// [rdi + 0x2c], rax; the vtable slot-1 method reads it as u32 and clears it:
-// 0x263fe6e: cmp dword ptr [rbx + 0x2c], 0, 0x263fe7f: mov edx, dword ptr
-// [rbx + 0x2c], 0x263fe8c: mov qword ptr [rbx + 0x2c], rax. Behaviour: in
-// work/rec/20261127-230053 deck 1 loaded 3 tracks and the field followed the
-// loads with the DB-verified content IDs 24799599 / 143029390 / 242355937
-// (master.db djmdContent cross-check, memory-recording plan R3).
-constexpr uint32_t kPlayHistoryContentId = 0x2c;
+// u32 library content ID (djmdContent.ID) of the loaded track at the
+// kPlayerStateUiPlayer sub-object's +0x170 (complete UiPlayer +0x560 - 0x3f0).
+// The UiPlayer load handler 0x2639d00 (one caller; macOS: UiPlayer::eventLoadFile,
+// same sequence at its +0x580) copies the SongInfo id there and into the
+// PlayHistoryManager: 0x263a13e: mov rdx, qword ptr [rdi + 0x4d0] /
+// 0x263a14e: mov eax, dword ptr [rdx + 8] / 0x263a151: mov dword ptr [rdi + 0x560], eax /
+// 0x263a157: mov rcx, qword ptr [rdi + 0x5c8] / 0x263a161: mov dword ptr [rcx + 0x2c], eax.
+// The unload path 0x262fa90 (28 callers) clears it: 0x262fac1: xor esi, esi ...
+// 0x26302ef: mov dword ptr [rdi + 0x560], esi; no other store to +0x560 in UiPlayer.
+// Not the PlayHistoryManager copy (+0x5c8 -> +0x2c, read until 2026-11-29): the
+// manager's slot-1 method zeroes it once the track has played for the history
+// time (0x263fe8c: mov qword ptr [rbx + 0x2c], rax); live, deck 1's id went
+// invalid 60 s into playback.
+constexpr uint32_t kUiPlayerContentId = 0x170;
 
 // Lazy-constructed settings facade (rekordbox3.settings): the accessor does
 // operator new (0x18) + ctor 0x1ef7e90 and xchg's the pointer into this global.

@@ -47,8 +47,7 @@ struct OffsetBytes {  // expected-bytes pattern
   X(U32, rb, kIfacePlayerState)          \
   X(U32, rb, kPlayerStatePlaying)        \
   X(U32, rb, kPlayerStateUiPlayer)       \
-  X(U32, rb, kUiPlayerPlayHistory)       \
-  X(U32, rb, kPlayHistoryContentId)      \
+  X(U32, rb, kUiPlayerContentId)         \
   X(U32, rb, kRvaSettingsInstance)       \
   X(U32, rb, kSettingsPropertySet)       \
   X(U32, rb, kPropKeysData)              \

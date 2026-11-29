@@ -2488,19 +2488,16 @@ void PublishDeckState() {
           ds.playing = playing ? 1u : 0u;
           ds.valid |= kDsValidPlaying;
         }
-        // contentId without the DB: UiPlayer::PlayHistoryManager holds the
-        // djmdContent.ID of the file loadSongFile gave this deck (offsets.h
-        // kPlayHistoryContentId: the field followed three loads with
-        // DB-verified IDs). state+0x30 is 0 while a deck has no track and the
-        // manager zeroes the field between clearing it and the next load, so
-        // only a non-zero id counts as found - a deck with no track keeps the
-        // bit clear.
+        // contentId without the DB: the UiPlayer keeps the djmdContent.ID of
+        // the loaded file from load to unload (kUiPlayerContentId). Not the
+        // PlayHistoryManager copy: that one is zeroed once the track has
+        // played for the history time. state+0x30 is 0 while a deck has no
+        // track and unload writes 0, so only a non-zero id counts as found.
         char* ui = nullptr;
-        char* ph = nullptr;
         uint32_t id = 0;
-        if (Has(R->kPlayerStateUiPlayer) && Has(R->kUiPlayerPlayHistory) && Has(R->kPlayHistoryContentId) &&
+        if (Has(R->kPlayerStateUiPlayer) && Has(R->kUiPlayerContentId) &&
             SafeRead(state + R->kPlayerStateUiPlayer, &ui) && ui &&
-            SafeRead(ui + R->kUiPlayerPlayHistory, &ph) && ph && SafeRead(ph + R->kPlayHistoryContentId, &id) && id) {
+            SafeRead(ui + R->kUiPlayerContentId, &id) && id) {
           ds.contentId = id;
           ds.valid |= kDsValidContentId;
         }
