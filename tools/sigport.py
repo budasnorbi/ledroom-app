@@ -6,8 +6,14 @@
 #   py tools/sigport.py kRvaTileInit    # only these names (suggestion for a port step)
 #   py tools/sigport.py --json
 #
-# Old values: src/offsets.h at git ref OLD_OFFSETS_REF (default: main).
-# Old exe:    OLD_RB_EXE (.env). New exe: RB_EXE, like every other tool.
+#   py tools/sigport.py --old-table 7.2.20 --new-table 7.2.19   # between two tables
+#
+# Default: old values = the newest table at git ref OLD_OFFSETS_REF (default:
+# main; its src/offsets.h if that ref predates src/offsets/), old exe OLD_RB_EXE,
+# compared with the newest table and RB_EXE.
+# --old-table/--new-table: values from src/offsets/rb_<version>.h, exes from
+# RB_EXE_<version> (tools/offtables.py). A kAbsent value of the new table is
+# TODO when the signature finds it: a suggestion that still needs evidence.
 #
 # Code RVAs: the old function's bytes with RIP-relative displacements and
 # relative branch targets masked out, grown from 32 bytes until exactly one
@@ -24,11 +30,12 @@
 #   UNSURE  no unique match, or a match whose function is < 90 % the same as
 #           the old one (sig column still shows it); use other evidence
 # Exit 1 if any DIFFER, else 0.
-import argparse, json, re, subprocess, sys
+import argparse, json, os, re, subprocess, sys
 from collections import Counter
 sys.path.insert(0, 'tools')
 from dotenv_lite import env
 from exeimg import Img
+import offtables
 
 MAX_SIG = 1024   # bytes; a function that is still not unique after this is UNSURE
 MAX_REFS = 12    # code sites voted per data RVA
@@ -168,23 +175,36 @@ def main():
     ap.add_argument('--old-exe', default=env('OLD_RB_EXE'))
     ap.add_argument('--old-ref', default=env('OLD_OFFSETS_REF') or 'main')
     ap.add_argument('--json', action='store_true')
+    ap.add_argument('--old-table')
+    ap.add_argument('--new-table')
     a = ap.parse_args()
-    if not a.old_exe: sys.exit('set OLD_RB_EXE in .env (exe of the previous rekordbox version)')
-    new_exe = env('RB_EXE') or (env('REKORDBOX_DIR', '.') + '\\rekordbox.exe')
-    old_src = subprocess.run(['git', 'show', a.old_ref + ':src/offsets.h'], capture_output=True,
-                             text=True, encoding='utf-8', check=True).stdout
+    if a.old_table:
+        a.old_exe = offtables.exe(a.old_table)
+        old_src = offtables.source(a.old_table)
+    else:
+        newest = offtables.path().replace(os.sep, '/')
+        r = subprocess.run(['git', 'show', a.old_ref + ':' + newest], capture_output=True, text=True, encoding='utf-8')
+        if r.returncode != 0:  # a ref from before the per-version tables
+            r = subprocess.run(['git', 'show', a.old_ref + ':src/offsets.h'], capture_output=True,
+                               text=True, encoding='utf-8', check=True)
+        old_src = r.stdout
+    if not a.old_exe: sys.exit('set OLD_RB_EXE (or RB_EXE_<version> for --old-table) in .env')
+    new_exe = offtables.exe(a.new_table)
+    new_src = offtables.source(a.new_table)
     old_v = kvas(old_src)
-    cur_v = kvas(open('src/offsets.h', encoding='utf-8').read())
+    cur_v = kvas(new_src)
+    gone = offtables.absent(new_src)
     old, new = Img(a.old_exe), Img(new_exe)
 
     rows, differ = [], 0
-    for name in (a.names or sorted(cur_v)):
+    for name in (a.names or sorted(set(cur_v) | {n for n in gone if n.startswith('kRva')})):
         o, c = old_v.get(name), cur_v.get(name)
         if o is None:
             rows.append(dict(name=name, status='UNSURE', old=None, sig=None, cur=c, why='not in old offsets.h'))
             continue
         sig, why, sure = (port_code if old.in_text(o) else port_data)(old, new, o)
         if sig is None: st = 'UNSURE'
+        elif c is None and name in gone: st = 'TODO'  # kAbsent in the new table: a suggestion
         elif sig == c: st = 'AGREE'      # two clues agree, even if the signature alone is weak
         elif not sure: st = 'UNSURE'
         elif c == o: st = 'TODO'

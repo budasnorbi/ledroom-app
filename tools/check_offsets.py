@@ -1,8 +1,31 @@
-# Static verification of src/offsets.h against the current RB_EXE/REKORDBOX_DIR exe.
-# Exit 0 = all green. Run from repo root: py tools/check_offsets.py
-# First run builds the xref cache (minutes).
-import re, struct, sys
+# Static verification of the offset tables (src/offsets/rb_<version>.h) against
+# the exe of each build. Exit 0 = all green. Run from repo root:
+#   py tools/check_offsets.py                  # every table that has an exe
+#   py tools/check_offsets.py --table 7.2.19   # one table (exe: .env RB_EXE_7_2_19)
+# Exes: tools/offtables.py (RB_EXE_<version>; the newest table falls back to RB_EXE).
+# First run per exe builds its xref cache (minutes). kAbsent values print ABSENT.
+import argparse, os, re, struct, subprocess, sys
 sys.path.insert(0, 'tools')
+import offtables
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--table')
+args = ap.parse_args()
+if not args.table:  # driver: one child process per table (rb.py loads one exe per process)
+    bad = 0
+    for v in offtables.versions():
+        exe = offtables.exe(v)
+        if not exe or not os.path.exists(exe):
+            print('SKIP table %s: no exe (set RB_EXE_%s in .env)' % (v, v.replace('.', '_')))
+            bad += 1
+            continue
+        print('==== table %s against %s' % (v, exe), flush=True)
+        r = subprocess.run([sys.executable, __file__, '--table', v], env=dict(os.environ, RB_EXE=exe))
+        bad += r.returncode != 0
+    print('tables failed or skipped:', bad)
+    sys.exit(1 if bad else 0)
+
+os.environ['RB_EXE'] = offtables.exe(args.table)  # before rb is imported
 import pefile
 from rb import img, pe, BASE, TS, TE, func_of, xrefs, vt_owner, u32, u64
 
@@ -12,7 +35,9 @@ def sect(name):
 RDATA, DATA, RDATA2 = sect(b'.rdata'), sect(b'.data'), sect(b'_RDATA')
 def inside(rva, *secs): return any(s and s[0] <= rva < s[1] for s in secs)
 
-src = re.sub(r'//[^\n]*', '', open('src/offsets.h', encoding='utf-8').read())
+raw = offtables.source(args.table)
+src = re.sub(r'//[^\n]*', '', raw)
+ABSENT = offtables.absent(raw)
 def num_of(v): return int(v, 16) if v.lower().startswith('0x') else int(v)
 rv = {m.group(1): int(m.group(2), 16) for m in re.finditer(r'\b(kRva\w+)\s*=\s*0x([0-9a-fA-F]+)', src)}
 num = {m.group(1): num_of(m.group(2)) for m in re.finditer(r'\b(k\w+)\s*=\s*(0x[0-9a-fA-F]+|\d+)\b', src)}
@@ -20,8 +45,12 @@ arrs = {m.group(1): bytes(int(x, 16) for x in re.findall(r'0x([0-9a-fA-F]{2})', 
         for m in re.finditer(r'constexpr uint8_t (k\w+)\[\]\s*=\s*\{([^}]*)\}', src)}
 
 fails = 0
-def check(ok, name, info=''):
+def check(ok, name, info='', uses=()):
     global fails
+    gone = [u for u in uses if u in ABSENT]
+    if gone:
+        print('ABSENT ' + name + '  [' + ', '.join(gone) + ' = kAbsent]')
+        return
     fails += not ok
     print(('PASS ' if ok else 'FAIL ') + name + ('  [' + info + ']' if info else ''))
 def h(x): return '?' if x is None else hex(x)
@@ -95,7 +124,7 @@ for const, fn in (('kRvaIatMidiOutOpen', b'midiOutOpen'), ('kRvaIatMidiOutShortM
                   ('kRvaIatMidiOutClose', b'midiOutClose')):
     want = next((t.address - BASE for e in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', [])
                  if e.dll.lower() == b'winmm.dll' for t in e.imports if t.name == fn), None)
-    check(want is not None and rv.get(const) == want, '%s = %s == import thunk %s' % (const, h(rv.get(const)), h(want)))
+    check(want is not None and rv.get(const) == want, '%s = %s == import thunk %s' % (const, h(rv.get(const)), h(want)), uses=(const,))
 
 # 5) ISO gain table: float[256], t[0]=0, t[128]=1, t[255]~1.995, monotone
 gt = rv.get('kRvaIsoGainTable')
@@ -109,5 +138,12 @@ elif gt and inside(gt, DATA):
 else:
     check(False, 'kRvaIsoGainTable = %s' % h(gt), 'no signature, not a referenced .data table')
 
-print('checks failed:', fails)
+# 6) build identity the DLL selects this table by (SelectTable in stemmixer.cpp)
+check(pe.FILE_HEADER.TimeDateStamp == num.get('kBuildStamp'), 'kBuildStamp = %s' % h(num.get('kBuildStamp')),
+      'exe TimeDateStamp %#x' % pe.FILE_HEADER.TimeDateStamp)
+check(pe.OPTIONAL_HEADER.SizeOfImage == num.get('kImageSize'), 'kImageSize = %s' % h(num.get('kImageSize')),
+      'exe SizeOfImage %#x' % pe.OPTIONAL_HEADER.SizeOfImage)
+for n in sorted(ABSENT):
+    print('ABSENT ' + n)
+print('table %s: checks failed: %d, absent: %d' % (args.table, fails, len(ABSENT)))
 sys.exit(1 if fails else 0)

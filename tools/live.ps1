@@ -10,13 +10,17 @@
 #
 # rekordbox is launched through explorer.exe: started as a child of a script
 # shell it cannot reach rekordboxAgent ("Communication with rekordboxAgent failed").
-param([Parameter(Mandatory = $true)][ValidateSet('deploy', 'start', 'gate', 'stop', 'cycle')][string]$Step)
+#
+# -RbDir <folder> targets another install than REKORDBOX_DIR (e.g. the 7.2.19
+# one). Only one rekordbox runs at a time (single instance): stop it first.
+param([Parameter(Mandatory = $true)][ValidateSet('deploy', 'start', 'gate', 'stop', 'cycle')][string]$Step,
+      [string]$RbDir)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 . (Join-Path $root 'env.ps1')
 $envVars = Get-DotEnv
-$rbDir = $envVars['REKORDBOX_DIR']
+$rbDir = if ($RbDir) { $RbDir } else { $envVars['REKORDBOX_DIR'] }
 $log = Join-Path $env:LOCALAPPDATA 'StemMixer.log'
 $out = Join-Path $root ('work\live\' + $Step + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -32,6 +36,13 @@ function Stop-Rb {
   if ($LASTEXITCODE -ne 0) { Result $false "rekordbox did not close: $($r.Trim())" }
 }
 
+# .NET instead of Get-FileHash: that cmdlet is missing when Windows PowerShell
+# inherits a PowerShell 7 PSModulePath (Crush's shell, 2026-11-28).
+function Get-Sha256($path) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes((Resolve-Path $path)))) -replace '-', '' } finally { $sha.Dispose() }
+}
+
 function Deploy {
   Stop-Rb
   $build = cmd /c "src\build.bat 2>&1" | Out-String
@@ -41,7 +52,7 @@ function Deploy {
   if ($LASTEXITCODE -ne 0 -or $err -or $warn) { Result $false "build: exit $LASTEXITCODE, $err error(s), $warn warning(s) (see $out\build.txt)" }
   & powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -RekordboxDir $rbDir *> (Join-Path $out 'install.txt')
   if ($LASTEXITCODE -ne 0) { Result $false "install failed (see $out\install.txt)" }
-  $a = (Get-FileHash build\version.dll).Hash; $b = (Get-FileHash (Join-Path $rbDir 'version.dll')).Hash
+  $a = Get-Sha256 build\version.dll; $b = Get-Sha256 (Join-Path $rbDir 'version.dll')
   if ($a -ne $b) { Result $false 'installed version.dll differs from build\version.dll' }
   Result $true "built clean and installed $(git rev-parse --short HEAD) into $rbDir"
 }
@@ -96,9 +107,13 @@ function Start-Rb {
 function Gate {
   if (-not (Test-Path $log)) { Result $false 'no StemMixer.log' }
   $text = Get-Content $log -Raw
-  $text = $text.Substring([Math]::Max(0, $text.LastIndexOf('StemMixer loaded')))  # latest session only
+  # latest session only: it opens with the table selection line (SelectTable)
+  $i = $text.LastIndexOf('rekordbox build ')
+  if ($i -lt 0) { $i = $text.LastIndexOf('StemMixer loaded') }
+  $text = $text.Substring([Math]::Max(0, $i))
   Set-Content (Join-Path $out 'StemMixer.log') $text
-  $missing = @('StemMixer loaded, image base', 'hooks installed', 'audio graph [0-9A-F]+ registered',
+  $missing = @('rekordbox build [\d.]+ \(stamp 0x[0-9a-f]+, size 0x[0-9a-f]+\) -> table [\d.]+',
+    'StemMixer loaded, image base', 'hooks installed', 'audio graph [0-9A-F]+ registered',
     'rekordbox main window', 'layout has \d+ decks') | Where-Object { $text -notmatch $_ }
   $bad = ($text -split "`r?`n") | Where-Object { $_ -match 'disabled|failed|unexpected' }
   if ($missing -or $bad) { Result $false ("missing: [" + ($missing -join '; ') + "] bad lines: [" + ($bad -join ' | ') + "]") }

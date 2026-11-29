@@ -8,7 +8,9 @@
 #
 # Addresses may be RVAs (0x2da4840) or VAs (0x142da4840 / 142da4840).
 # A claim that does not match the current exe but sits next to a mention of the
-# old version ("7.2.19", "old exe") is also tried against OLD_RB_EXE.
+# old version ("old exe", "previous version") is also tried against OLD_RB_EXE,
+# and one next to a table version ("7.2.19") against that table's exe
+# (RB_EXE_<version>, tools/offtables.py).
 # A claim matches when the mnemonic is the same (je/jz-style aliases allowed)
 # and every operand token of the real instruction appears, in order, at the
 # start of the claimed operands (size words like "qword ptr" are ignored;
@@ -25,6 +27,7 @@ sys.path.insert(0, 'tools')
 import capstone
 from dotenv_lite import env
 from exeimg import Img
+import offtables
 
 HEX = r'(?:0x[0-9a-fA-F]+|[0-9a-fA-F]*\d[0-9a-fA-F]*h\b|\d+)'
 ADDR = r'(?<![\w.+\[])(0x[0-9a-fA-F]{5,9}|14[0-9a-fA-F]{7})(?![\w\]])'
@@ -141,6 +144,9 @@ def main():
     rng = sys.argv[1] if len(sys.argv) > 1 else 'main..HEAD'
     new = Img(env('RB_EXE') or (env('REKORDBOX_DIR', '.') + '\\rekordbox.exe'))
     old = Img(env('OLD_RB_EXE')) if env('OLD_RB_EXE') else None
+    import os
+    tables = {v: Img(offtables.exe(v)) for v in offtables.versions()
+              if offtables.exe(v) and os.path.exists(offtables.exe(v))}
     log = subprocess.run(['git', 'log', '--reverse', '--format=%H%x00%B%x01', rng], capture_output=True,
                          text=True, encoding='utf-8', check=True).stdout
     results = []  # [sha, title, touches offsets.h, ok, wrong, lines]
@@ -157,7 +163,8 @@ def main():
             if (addr, kind) in seen: continue
             seen.add((addr, kind))
             near = msg[max(0, pos - 100):pos + 100]
-            for im in [new] + ([old] if old and OLD_HINT.search(near) else []):
+            ims = [new] + [tables[v] for v in tables if v in near] + ([old] if old and OLD_HINT.search(near) else [])
+            for im in ims:
                 if kind == 'bytes':
                     st, info = check_bytes(im, addr, payload)
                     what = payload
@@ -167,12 +174,12 @@ def main():
                     st, info = check_claim(im, addr, mnem, ops, num(am.group(1)) if am else None)
                     what = (mnem + ' ' + ops.strip())[:60]
                 if st == 'OK': break  # current exe first; the old one only next to a mention of it
-            tag = ' [old exe]' if im is old and st == 'OK' else ''
+            tag = ' [old exe]' if im is not new and st == 'OK' else ''
             if st == 'OK': ok += 1
             else:
                 wrong += 1
                 lines.append('  WRONG %#x: %s%s -> %s' % (addr, what, tag, info))
-        results.append([sha, title, 'src/offsets.h' in files, ok, wrong, lines])
+        results.append([sha, title, offtables.touches_tables(files), ok, wrong, lines])
     # a later commit titled "evidence: <sha>" supplies the checkable evidence an earlier one lacked
     for r in results:
         m = re.match(r'evidence:\s*([0-9a-f]{7,40})', r[1])

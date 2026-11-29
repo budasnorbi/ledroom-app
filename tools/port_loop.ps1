@@ -63,8 +63,11 @@ function Get-Unticked { @(Select-String -Path $Plan -Pattern '^\s*- \[ \]').Coun
 
 function Get-Failures {
   $out = & py tools/check_offsets.py 2>&1 | Out-String
-  $m = [regex]::Match($out, 'checks failed:\s*(\d+)')
-  if ($m.Success) { [int]$m.Groups[1].Value } else { 9999 }
+  # one "table <v>: checks failed: N" line per table; a skipped table (no exe) counts as one failure
+  $ms = [regex]::Matches($out, 'checks failed:\s*(\d+)')
+  if ($ms.Count -eq 0) { return 9999 }
+  $sum = 0; foreach ($m in $ms) { $sum += [int]$m.Groups[1].Value }
+  $sum + ([regex]::Matches($out, '(?m)^SKIP table')).Count
 }
 
 # Independent verification of a run's commits (the checker alone only proves
@@ -147,7 +150,7 @@ output (StemMixer.log, tools/gains.py, tools/rms.py, tools/jtree.py). Write the
 evidence under the task, tick it and commit the plan (explicit path).
 If a check fails because of StemMixer, fix it as the plan says: evidence rules
 for any offset, commit, tools/live.ps1 cycle, redo the check. After a change to
-src/offsets.h, py tools/check_offsets.py must stay at 0 failures and quoted
+src/offsets.h or src/offsets/, py tools/check_offsets.py must stay at 0 failures and quoted
 evidence must pass py tools/check_evidence.py HEAD~1..HEAD.
 If something cannot be done (a dialog you cannot close, no track to load),
 write BLOCKED with the exact output under the task, commit the plan and stop.

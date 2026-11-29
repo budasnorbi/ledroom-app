@@ -1,4 +1,4 @@
-# Dump of the IPlayer vtable (kRvaPlayerIfaceVtbl in src/offsets.h): per slot the
+# Dump of the IPlayer vtable (kRvaPlayerIfaceVtbl in the newest src/offsets/rb_<version>.h): per slot the
 # target RVA, direct call count (call_refs) and first 4 instructions, marking the
 # trivial field getters: movsd/mov/movzx/mov-rax from [rcx+X] then ret, or one
 # indirection (mov rax,[rcx+Y]; movsd xmm0|movzx eax,[rax+X]; ret) - B2-B4
@@ -55,7 +55,7 @@ def getter(is_):
                 return 'GETTER byte [[rcx%+#x]+%#x]' % (ma[1], mb[1])
     return None
 
-src = open('src/offsets.h', encoding='utf-8').read()
+import offtables; src = offtables.source()
 VT = int(re.search(r'kRvaPlayerIfaceVtbl\s*=\s*(0x[0-9a-fA-F]+)', src).group(1), 16)
 owner = rb.vt_owner(VT)
 
