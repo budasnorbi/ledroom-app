@@ -183,9 +183,9 @@ def main():
         old_src = offtables.source(a.old_table)
     else:
         newest = offtables.path().replace(os.sep, '/')
-        r = subprocess.run(['git', 'show', a.old_ref + ':' + newest], capture_output=True, text=True, encoding='utf-8')
+        r = subprocess.run(['git', 'show', a.old_ref + ':./' + newest], capture_output=True, text=True, encoding='utf-8')
         if r.returncode != 0:  # a ref from before the per-version tables
-            r = subprocess.run(['git', 'show', a.old_ref + ':src/offsets.h'], capture_output=True,
+            r = subprocess.run(['git', 'show', a.old_ref + ':./src/offsets.h'], capture_output=True,
                                text=True, encoding='utf-8', check=True)
         old_src = r.stdout
     if not a.old_exe: sys.exit('set OLD_RB_EXE (or RB_EXE_<version> for --old-table) in .env')

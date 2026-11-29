@@ -157,12 +157,14 @@ def main():
     mac = evidence_mac.MacImg() if rbmac.available() else None
     tables = {v: Img(offtables.exe(v)) for v in offtables.versions()
               if offtables.exe(v) and os.path.exists(offtables.exe(v))}
-    log = subprocess.run(['git', 'log', '--reverse', '--format=%H%x00%B%x01', rng], capture_output=True,
+    # '-- .' and --relative: run from this project's root, which may be a
+    # subfolder of a bigger repo (ledroom-app/rekordbox); other commits are skipped
+    log = subprocess.run(['git', 'log', '--reverse', '--format=%H%x00%B%x01', rng, '--', '.'], capture_output=True,
                          text=True, encoding='utf-8', check=True).stdout
     results = []  # [sha, title, touches offsets.h, ok, wrong, lines]
     for entry in filter(str.strip, log.split('\x01')):
         sha, msg = entry.strip().split('\x00', 1)
-        files = subprocess.run(['git', 'diff-tree', '--no-commit-id', '--name-only', '-r', sha],
+        files = subprocess.run(['git', 'diff-tree', '--no-commit-id', '--name-only', '--relative', '-r', sha],
                                capture_output=True, text=True, check=True).stdout.split()
         title = msg.strip().splitlines()[0] if msg.strip() else ''
         msg = re.sub(r'\s+', ' ', msg)  # instructions are often wrapped across lines
