@@ -1615,6 +1615,25 @@ constexpr uint32_t kBehStateRef = 0x40, kStatePlaying = 0x8;
 constexpr uint32_t kRefCountedMagic = 0x5e715e28;
 uintptr_t g_unitVtbl = 0, g_behVtbl = 0;  // vtable address points, found at start
 
+// contentId: djmdContent.ID of the deck's track, from its djplay::UiPlayer.
+// Reached like browse::PlayerAccessor::getUiPlayer(ePlayerID):
+//   +0x10: bl MainComponent::getInstance() / +0x14: ldr x0, [x0, #0x568] /
+//   djplay::UiManager::getPlayer(ePlayerID) const: cmp w1, #3 / b.hi -> null /
+//   add x8, x0, w1, uxtw #3 / ldr x0, [x8, #0x50]
+// (MainComponent::getInstance() is a single load of its static: adrp / ldr / ret.)
+constexpr uint32_t kMainUiManager = 0x568, kUiManagerPlayers = 0x50;
+// UiPlayer+0x580 = SongInfo's id, the value the play history records:
+//   UiPlayer::eventLoadFile+0x330: ldr x8, [x19, #0x4e0] (SongInfo*, = getSongInfo()) /
+//   ldr w8, [x8, #8] / str w8, [x19, #0x580] / ldr x9, [x19, #0x5f8] /
+//   stp w8, w22, [x9, #0x2c] (PlayHistoryManager id -> timerCallback:
+//   ldr w1, [x19, #0x2c] / bl db::DatabaseIF::addTrackToPlayHistory(unsigned int))
+//   UiPlayer::unloadSongFile(bool, bool, bool)+0x5a4: str wzr, [x19, #0x580]
+// Not the PlayHistoryManager copy (Windows reads that one): its timerCallback
+// zeroes it once the track has played for SettingIF::getCurrentPlayedTime()
+// (stp wzr, wzr, [x19, #0x2c]), while +0x580 stays until unload.
+constexpr uint32_t kUiPlayerContentId = 0x580;
+uintptr_t g_uiPlayerVtbl = 0;
+
 bool CreateDeckStateShm() {
   std::string lockPath = g_iniPath;
   lockPath = lockPath.substr(0, lockPath.rfind('/') + 1) + kDeckStateLockFile;
@@ -1718,6 +1737,32 @@ void ReadPlayer(uintptr_t player, DeckState& ds) {
     ds.playing = playing ? 1u : 0u, ds.valid |= kDsValidPlaying;
 }
 
+void ReadContentId(int deck, DeckState& ds) {
+  static void* (*getInstance)() = nullptr;
+  static uintptr_t uiSym = 0;
+  static bool resolved = false, logged = false;
+  if (!resolved) {
+    resolved = true;
+    std::map<std::string, uintptr_t> s = {{"__ZN13MainComponent11getInstanceEv", 0}, {"__ZTVN6djplay8UiPlayerE", 0}};
+    ResolveSymbols(&s);
+    getInstance = reinterpret_cast<void* (*)()>(s["__ZN13MainComponent11getInstanceEv"]);
+    uiSym = s["__ZTVN6djplay8UiPlayerE"];
+    if (!getInstance || !uiSym) Log("deck state: MainComponent / UiPlayer symbols not found - contentId disabled");
+  }
+  if (!getInstance || !uiSym || deck > 3) return;
+  uintptr_t main = uintptr_t(getInstance()), mgr = 0, ui = 0;
+  if (!main || !SafeRead(main + kMainUiManager, &mgr) || !mgr || !SafeRead(mgr + kUiManagerPlayers + deck * 8, &ui) || !ui) return;
+  if (!g_uiPlayerVtbl) g_uiPlayerVtbl = AddressPointOf(uiSym, ui);
+  if (!logged && g_uiPlayerVtbl) {
+    logged = true;
+    Log("deck state: UiPlayer vtable +0x%lx", g_uiPlayerVtbl - uiSym);
+  }
+  uintptr_t vt = 0;
+  uint32_t id = 0;
+  if (g_uiPlayerVtbl && SafeRead(ui, &vt) && vt == g_uiPlayerVtbl && SafeRead(ui + kUiPlayerContentId, &id) && id)
+    ds.contentId = id, ds.valid |= kDsValidContentId;  // 0 = no track: bit stays clear, as on Windows
+}
+
 void PublishDeckState() {
   DeckStateBlock blk = {};
   blk.magic = kDeckStateMagic;
@@ -1728,6 +1773,7 @@ void PublishDeckState() {
   for (int d = 0; d < kDecks && d < kDeckStateDecks; ++d) {
     DeckState& ds = blk.deck[d];
     if (d < np && players[d]) ReadPlayer(players[d], ds);
+    ReadContentId(d, ds);
     for (int slot = 0; slot < 4; ++slot) {
       int s = StemOfBlockSlot(slot);
       ds.stems[slot] = s >= 0 ? float(g_value[d][s]) / float(kIsoSteps) : 0.f;
