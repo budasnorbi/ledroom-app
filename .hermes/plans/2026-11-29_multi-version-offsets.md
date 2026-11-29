@@ -225,7 +225,18 @@ then `py tools/live_check.py`. Gate must show the `-> table 7.2.20` line and no
 `unexpected`/`disabled`/`failed` lines. Result file path under the task.
 
 ### L2 Same DLL on 7.2.19
-- [ ] done
+- [x] done
+2026-11-29 11:35 (Claude): `live.ps1 deploy/start/gate -RbDir "D:\Appsekordbox 7.2.19"`
+all OK at 9175aa1 (installed ini got `[Midi] Replay=1`, backup
+`StemMixer.ini.bak-20261129`). Log: `rekordbox build 7.2.19 (stamp 0x6a97b2e4,
+size 0x6573000) -> table 7.2.19`, hooks installed, deck state ready, MIDI in +
+out (pad LEDs: the ported IAT slots) opened, no "not ported" line.
+`py tools/live_check.py`: 20 PASS, 0 FAIL (`work/live/check-20261129-113611.txt`):
+content IDs, play/pause/position, every fader/trim/EQ/crossfader MAX/MIN/MID,
+tempo +-6 %. BPM 72.508 / 78.921 = master.db 72.50 / 78.91 (half-time grids).
+`tools/gains.py`: all four decks' part gains 1.0 at unity (iso chain readable).
+Not tried: stem pads + jog (the replay pipe bypasses StemMixer's pad handler),
+floating panel, in-mixer knobs, stem waveform - by hand (H4).
 Add `-RbDir <folder>` to `tools/live.ps1` (default `REKORDBOX_DIR`), commit,
 then `live.ps1 stop` (7.2.20), `live.ps1 deploy -RbDir "D:\Apps\rekordbox 7.2.19"`,
 `start`/`gate` with the same `-RbDir`. Expected: `-> table 7.2.19`; `disabled:
