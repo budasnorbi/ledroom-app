@@ -65,12 +65,21 @@ def posix_shm(create):
 def create_view():
     """(address, keepalive) of a new 4096-byte block, or (None, message)."""
     if not IS_WIN:
+        # the writer lock first (deckstate.h): readers only trust a locked block
+        import fcntl
+        d = os.path.expanduser('~/Library/Application Support/StemMixer')
+        os.makedirs(d, exist_ok=True)
+        lock = os.open(os.path.join(d, 'deckstate.lock'), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return None, 'deckstate.lock is held (rekordbox with StemMixer running?): not publishing'
         try:
             shm = posix_shm(True)
-        except FileExistsError:
-            return None, '/%s already exists (rekordbox with StemMixer running?): not overwriting it' % SHM_NAME
+        except FileExistsError:  # a dead writer's segment (the lock was free): reuse it
+            shm = posix_shm(False)
         blk = DeckStateBlock.from_buffer(shm.buf)
-        return ctypes.addressof(blk), [shm, blk]
+        return ctypes.addressof(blk), [shm, blk, lock]
     k32 = ctypes.WinDLL('kernel32', use_last_error=True)
     k32.CreateFileMappingW.restype = w.HANDLE
     k32.CreateFileMappingW.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD, w.DWORD, w.DWORD, w.LPCWSTR]
@@ -96,6 +105,8 @@ def main():
         print(keep)
         return 1
     blk = DeckStateBlock.from_address(view)
+    if blk.seq & 1:  # a reused segment whose writer died mid-publish (macOS)
+        blk.seq += 1
     blk.magic, blk.version, blk.deckCount = magic, ver, 2
     deck_bits = sum(v for k, v in bits.items() if k != 'kDsValidCrossfader')
     t0 = time.time()
@@ -118,11 +129,11 @@ def main():
             time.sleep(0.005)
     except KeyboardInterrupt:
         pass
-    if not IS_WIN:  # the mock owns its segment: remove it so StemMixer creates a fresh one
+    if not IS_WIN:  # the segment stays (as StemMixer's does); without the lock readers ignore it
         del blk
+        os.close(keep.pop())  # releases the lock
         keep.pop()  # the ctypes view first: close() refuses while it exists
         keep[0].close()
-        keep[0].unlink()
     return 0
 
 

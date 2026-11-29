@@ -15,7 +15,16 @@
         ],
         "cflags_cc!": [
           "-fno-exceptions"
-        ]      
+        ],
+        "conditions": [
+          ["OS=='mac'", {
+            "xcode_settings": {
+              "GCC_ENABLE_CPP_EXCEPTIONS": "YES",
+              "CLANG_CXX_LANGUAGE_STANDARD": "c++20",
+              "MACOSX_DEPLOYMENT_TARGET": "12.0"
+            }
+          }]
+        ]
       }
   ]
 }

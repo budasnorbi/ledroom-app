@@ -3,11 +3,19 @@
 // defined by node-gyp.
 #include <uv.h>
 #include <node.h>
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include "deckstate.h"
 
@@ -32,18 +40,18 @@ static bool CopyBlock(const volatile DeckStateBlock *blk, DeckStateBlock *out)
 {
     for (int attempt = 0; attempt < 1000; ++attempt)
     {
-        const long before = blk->seq;
+        const auto before = blk->seq;
         if (before & 1)
         {
-            Sleep(0);
+            std::this_thread::yield();
             continue;
         }
-        MemoryBarrier();
+        std::atomic_thread_fence(std::memory_order_seq_cst);
         memcpy(out, const_cast<const DeckStateBlock *>(blk), sizeof(*out));
-        MemoryBarrier();
+        std::atomic_thread_fence(std::memory_order_seq_cst);
         if (before == blk->seq)
             return out->magic == kDeckStateMagic && out->version == kDeckStateVersion;
-        Sleep(0);
+        std::this_thread::yield();
     }
     return false;
 }
@@ -166,8 +174,65 @@ void AsyncCb(uv_async_t *handle)
     callback->Call(ctx, ctx->Global(), 1, argv);
 }
 
+// One snapshot of the published block; false while no StemMixer publishes.
+#ifdef _WIN32
+static bool ReadOnce(DeckStateBlock *blk)
+{
+    // Re-open every poll: while we hold a handle the mapping object outlives
+    // StemMixer, so a cached handle would pin the dead block and miss a
+    // restarted rekordbox.
+    bool ok = false;
+    HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, kDeckStateMappingName);
+    if (mapping)
+    {
+        void *view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(DeckStateBlock));
+        if (view)
+        {
+            ok = CopyBlock(static_cast<const volatile DeckStateBlock *>(view), blk);
+            UnmapViewOfFile(view);
+        }
+        CloseHandle(mapping);
+    }
+    return ok;
+}
+#else
+// macOS: the shm segment outlives StemMixer, so the block only counts while its
+// writer holds the fcntl lock on deckstate.lock (deckstate.h); F_GETLK only asks.
+static bool WriterAlive()
+{
+    static const std::string path = std::string(getenv("HOME") ? getenv("HOME") : "") +
+                                    "/Library/Application Support/StemMixer/" + kDeckStateLockFile;
+    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct flock fl {};
+    fl.l_type = F_WRLCK;
+    fl.l_whence = SEEK_SET;
+    const bool held = fcntl(fd, F_GETLK, &fl) == 0 && fl.l_type != F_UNLCK;
+    close(fd);
+    return held;
+}
+
+static bool ReadOnce(DeckStateBlock *blk)
+{
+    if (!WriterAlive())
+        return false;
+    int fd = shm_open(kDeckStateShmName, O_RDONLY);
+    if (fd < 0)
+        return false;
+    void *view = mmap(nullptr, sizeof(DeckStateBlock), PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (view == MAP_FAILED)
+        return false;
+    const bool ok = CopyBlock(static_cast<const volatile DeckStateBlock *>(view), blk);
+    munmap(view, sizeof(DeckStateBlock));
+    return ok;
+}
+#endif
+
 // Reader thread: copies the DeckStateBlock StemMixer publishes in
-// Local\StemMixerDeckState and wakes the JS thread on changes.
+// Local\StemMixerDeckState (macOS: shm /StemMixerDeckState) and wakes the JS
+// thread on changes.
 // Runs on its own thread (not the libuv pool, which file system and DNS work share).
 static void ReadLoop(Work *work)
 {
@@ -176,22 +241,8 @@ static void ReadLoop(Work *work)
     bool reportedEmpty = false;
     while (true)
     {
-        // Re-open every poll: while we hold a handle the mapping object outlives
-        // StemMixer, so a cached handle would pin the dead block and miss a
-        // restarted rekordbox.
         DeckStateBlock blk{};
-        bool ok = false;
-        HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, kDeckStateMappingName);
-        if (mapping)
-        {
-            void *view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(DeckStateBlock));
-            if (view)
-            {
-                ok = CopyBlock(static_cast<const volatile DeckStateBlock *>(view), &blk);
-                UnmapViewOfFile(view);
-            }
-            CloseHandle(mapping);
-        }
+        const bool ok = ReadOnce(&blk);
 
         if (!ok)
         {

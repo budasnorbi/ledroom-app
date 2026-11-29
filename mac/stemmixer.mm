@@ -43,7 +43,6 @@
 #include <dirent.h>
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <sys/file.h>
 #include <cstddef>
 #include "../src/deckstate.h"
 #include <thread>
@@ -1571,10 +1570,12 @@ bool FourStems() {
 //
 // Shared memory for the Node package (node/) and tools/deckstate.py: same block
 // and seqlock as Windows (src/deckstate.h), as POSIX shared memory. One writer per
-// user session: flock() on deckstate.lock in the support folder (a second
-// rekordbox process must never zero the live block). A segment kept alive by a
-// reader is not zeroed, only its seq made even. A value without Mac evidence keeps
-// its kDsValid* bit clear.
+// user session: an fcntl() write lock on deckstate.lock in the support folder (a
+// second rekordbox process must never zero the live block). The segment outlives
+// its writer, so readers test the lock with F_GETLK (without taking it) to tell a
+// live block from a dead rekordbox's last one. A segment that already exists is
+// not zeroed, only its seq made even. A value without Mac evidence keeps its
+// kDsValid* bit clear.
 
 DeckStateBlock* g_deckState = nullptr;
 std::atomic<int> g_layoutDecks{0};  // set by the panel timer (main thread), 0 = unknown
@@ -1655,11 +1656,14 @@ bool CreateDeckStateShm() {
   std::string lockPath = g_iniPath;
   lockPath = lockPath.substr(0, lockPath.rfind('/') + 1) + kDeckStateLockFile;
   int lock = open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-  if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
+  struct flock fl {};
+  fl.l_type = F_WRLCK;
+  fl.l_whence = SEEK_SET;  // l_start = l_len = 0: the whole file
+  if (lock < 0 || fcntl(lock, F_SETLK, &fl) != 0) {
     Log("deck state: another StemMixer already publishes - this instance stays read-only");
     if (lock >= 0) close(lock);
     return false;
-  }  // the lock fd stays open (and locked) for the life of the process
+  }  // the fd stays open (and locked) for the life of the process; nothing else here opens the file
   bool existed = false;
   int fd = shm_open(kDeckStateShmName, O_RDWR | O_CREAT | O_EXCL, 0600);
   if (fd < 0 && errno == EEXIST) {

@@ -43,6 +43,24 @@ atexit.register(_close_views)
 NAME = None
 
 
+def writer_alive():
+    """macOS: StemMixer holds an fcntl write lock on deckstate.lock while it
+    publishes (deckstate.h); F_GETLK only asks, it never takes the lock."""
+    import fcntl, struct
+    path = os.path.expanduser('~/Library/Application Support/StemMixer/deckstate.lock')
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        # macOS struct flock: off_t l_start, off_t l_len, pid_t l_pid, short l_type, short l_whence
+        req = struct.pack('qqihh', 0, 0, 0, fcntl.F_WRLCK, os.SEEK_SET)
+        l_type = struct.unpack('qqihh', fcntl.fcntl(fd, fcntl.F_GETLK, req))[3]
+        return l_type != fcntl.F_UNLCK
+    finally:
+        os.close(fd)
+
+
 def mapping_name():
     """The mapping name from src/deckstate.h, C escapes resolved."""
     global NAME
@@ -58,6 +76,8 @@ def mapping_name():
 def open_view():
     """(view, error); view is the mapped DeckStateBlock, None when no publisher runs."""
     if not IS_WIN:
+        if not writer_alive():
+            return None, 2  # a segment may linger after rekordbox quit: only a locked one is live
         try:
             shm = posix_shm(False)
         except FileNotFoundError:

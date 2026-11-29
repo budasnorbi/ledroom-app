@@ -6,7 +6,9 @@
 // Mapping: CreateFileMappingW(INVALID_HANDLE_VALUE, ..., kDeckStateMappingName),
 // kDeckStateMappingSize bytes, written by StemMixer only. macOS: POSIX shared
 // memory shm_open(kDeckStateShmName), same size and layout; the one writer holds
-// flock() on kDeckStateLockFile in StemMixer's support folder.
+// an fcntl(F_SETLK, F_WRLCK) lock on kDeckStateLockFile in StemMixer's support
+// folder. The segment outlives its writer: a reader treats the block as live only
+// while fcntl(F_GETLK) reports that lock (F_GETLK never takes it).
 // Seqlock: the writer increments seq (odd = writing), writes, increments again
 // (even). A reader copies the block and retries while seq is odd or changed.
 #pragma once
