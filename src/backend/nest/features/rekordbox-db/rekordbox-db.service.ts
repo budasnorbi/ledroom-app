@@ -1,6 +1,5 @@
 import { Injectable } from "@nestjs/common";
 import { TRPCError } from "@trpc/server";
-import { getAppDataPath } from "appdata-path";
 import fs from "fs";
 import path from "path";
 import { detailWaveform, PWV3_RATE, toPeaks } from "../rekordbox-analysis-parser/anlz-waveform";
@@ -13,6 +12,7 @@ import {
   type FirstFrame
 } from "./encoder-delay";
 import { RekordboxRepository } from "./rekordbox-db.repository";
+import { shareDir } from "./rekordbox-paths";
 import { DjmdContent } from "./table.types";
 
 /** `image://` URL for a local file, served by the protocol handler in `src/backend/index.ts`. */
@@ -113,13 +113,7 @@ export class RekordboxDBService {
     if (!song) throw new TRPCError({ code: "NOT_FOUND", message: "Not found" });
     let waveform: PreviewWaveform | null = null;
     if (song.AnalysisDataPath) {
-      const extPath = path.join(
-        getAppDataPath(),
-        "Pioneer",
-        "rekordbox",
-        "share",
-        song.AnalysisDataPath.replace(/\.DAT$/i, ".EXT")
-      );
+      const extPath = path.join(shareDir(), song.AnalysisDataPath.replace(/\.DAT$/i, ".EXT"));
       try {
         const heights = detailWaveform(await fs.promises.readFile(extPath));
         if (heights) {
@@ -153,13 +147,7 @@ export class RekordboxDBService {
 
       // BEAT GRID
 
-      const beatGridDataPath = path.join(
-        getAppDataPath(),
-        "Pioneer",
-        "rekordbox",
-        "share",
-        song.AnalysisDataPath
-      );
+      const beatGridDataPath = path.join(shareDir(), song.AnalysisDataPath);
 
       const beatGridFile = await fs.promises.readFile(beatGridDataPath);
 
@@ -193,12 +181,12 @@ export class RekordboxDBService {
 
   /** Every collection track with names resolved, file and artwork as app URLs. */
   async getLibrary() {
-    const shareDir = path.join(getAppDataPath(), "Pioneer", "rekordbox", "share");
+    const share = shareDir();
     return (await this.rekordboxRepository.getLibraryRows()).map((row) => ({
       ...row,
       BPM: row.BPM !== null ? row.BPM / 100 : null,
       url: toFileUrl("audio", row.FolderPath),
-      imageUrl: row.ImagePath ? toImageUrl(path.join(shareDir, row.ImagePath)) : null
+      imageUrl: row.ImagePath ? toImageUrl(path.join(share, row.ImagePath)) : null
     }));
   }
 
@@ -232,9 +220,7 @@ export class RekordboxDBService {
   async getBeatGrid(analysisDataPath: string | null) {
     if (!analysisDataPath) return null;
     try {
-      const file = await fs.promises.readFile(
-        path.join(getAppDataPath(), "Pioneer", "rekordbox", "share", analysisDataPath)
-      );
+      const file = await fs.promises.readFile(path.join(shareDir(), analysisDataPath));
       return RekordboxAnalysisService.datParser(file);
     } catch {
       return null;
@@ -278,13 +264,18 @@ export class RekordboxDBService {
     try {
       // Artwork is served lazily through the `image://` protocol. Inlining it as base64 here read
       // every file synchronously (blocking the main process) and made the list payload huge.
-      const shareDir = path.join(getAppDataPath(), "Pioneer", "rekordbox", "share");
+      const share = shareDir();
       return (await this.rekordboxRepository.getSongsList()).map((song) => ({
         ...song,
-        ImagePath: song.ImagePath ? toImageUrl(path.join(shareDir, song.ImagePath)) : null
+        ImagePath: song.ImagePath ? toImageUrl(path.join(share, song.ImagePath)) : null
       }));
-    } catch {
-      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    } catch (error) {
+      // keep the reason (e.g. SQLITE_CANTOPEN: no master.db there): the UI shows it
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: (error as Error).message,
+        cause: error
+      });
     }
   }
 }

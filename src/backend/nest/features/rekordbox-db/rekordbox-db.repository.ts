@@ -1,10 +1,40 @@
 import sqlite3 from "@journeyapps/sqlcipher";
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
-import getAppDataPath from "appdata-path";
-import path from "path";
+import { setting } from "../song-analysis/data-dir";
+import { masterDbPath } from "./rekordbox-paths";
 import { DjmdContent, DjmdContentSchema, SongsListSchema } from "./table.types";
 
 const sqlite3DB = sqlite3.verbose();
+
+const KEY_SETTING = "MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY";
+
+/**
+ * The key from the repo's .env at build time (a `define` in electron.vite.config.ts),
+ * so an installed app needs no .env of its own. Not defined outside the build (tests).
+ */
+const BUILT_IN_KEY: string | undefined =
+  typeof __REKORDBOX_DB_KEY__ === "string" && __REKORDBOX_DB_KEY__
+    ? __REKORDBOX_DB_KEY__
+    : undefined;
+
+/**
+ * master.db's SQLCipher key: the environment or a .env at run time (repo while
+ * developing, app data folder once installed) wins, else the one built in. It goes
+ * into a PRAGMA, which takes no bound parameters, so only a 64-digit hex key passes.
+ */
+export function rekordboxDbKey(builtIn: string | undefined = BUILT_IN_KEY): string {
+  const key = (setting(KEY_SETTING) ?? builtIn)?.trim();
+  if (!key) throw new Error(`${KEY_SETTING} is not set (.env when building or running)`);
+  if (!/^[0-9a-f]{64}$/i.test(key)) throw new Error(`${KEY_SETTING} is not a 64-digit hex key`);
+  return key;
+}
+
+/**
+ * Tracks with a file on disk: "/..." (macOS, UNC) or "D:/..." (Windows). Streaming
+ * tracks (rekordbox's Spotify etc., "spotify:track:...") have no file to play or
+ * analyse, and rekordbox stores their titles encrypted ("$A7:v1:...").
+ */
+const LOCAL_FILE = `(c.FolderPath LIKE '/%' OR c.FolderPath GLOB '[A-Za-z]:[/\\]*')`;
 
 /**
  * The library for the song pickers: every track still in the collection (rekordbox
@@ -14,7 +44,7 @@ export const SONGS_LIST_SQL = `
   SELECT c.ID, c.Title, c.ImagePath, a.Name AS Artist
   FROM djmdContent c
   LEFT JOIN djmdArtist a ON a.ID = c.ArtistID
-  WHERE c.rb_local_deleted = 0`;
+  WHERE c.rb_local_deleted = 0 AND ${LOCAL_FILE}`;
 
 /** Every collection track with what the set builder mixes by (names resolved). */
 export const LIBRARY_SQL = `
@@ -25,7 +55,7 @@ export const LIBRARY_SQL = `
   LEFT JOIN djmdGenre g ON g.ID = c.GenreID
   LEFT JOIN djmdLabel l ON l.ID = c.LabelID
   LEFT JOIN djmdKey k ON k.ID = c.KeyID
-  WHERE c.rb_local_deleted = 0`;
+  WHERE c.rb_local_deleted = 0 AND ${LOCAL_FILE}`;
 
 export interface LibraryRow {
   ID: string;
@@ -111,12 +141,13 @@ export interface HotCueTimeRow {
  */
 @Injectable()
 export class RekordboxRepository implements OnModuleDestroy {
-  private databasePath = path.join(getAppDataPath(), "Pioneer", "rekordbox", "master.db");
+  private databasePath = masterDbPath();
   private connection: Promise<sqlite3.Database> | null = null;
   /** Set on shutdown: no new connection opens after it. */
   private closed = false;
 
   private async openDB(): Promise<sqlite3.Database> {
+    const key = rekordboxDbKey(); // before opening: a missing key leaves no file open
     const db = await new Promise<sqlite3.Database>((res, rej) => {
       const _db = new sqlite3DB.Database(this.databasePath, (error) => {
         if (error) rej(error);
@@ -125,14 +156,11 @@ export class RekordboxRepository implements OnModuleDestroy {
     });
 
     await new Promise<void>((res, rej) => {
-      db.exec(
-        `PRAGMA cipher_compatibility = 4; PRAGMA key = '${"402fd482c38817c35ffa8ffb8c7d93143b749e7d315df7a81732a1ff43608497"}';`,
-        (error) => {
-          if (!error) return res();
-          db.close(); // not handed out: closed here, or the file stays open
-          rej(error);
-        }
-      );
+      db.exec(`PRAGMA cipher_compatibility = 4; PRAGMA key = '${key}';`, (error) => {
+        if (!error) return res();
+        db.close(); // not handed out: closed here, or the file stays open
+        rej(error);
+      });
     });
 
     return db;

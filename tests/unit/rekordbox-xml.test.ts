@@ -66,6 +66,12 @@ describe("toLocation", () => {
     );
     expect(decodeURIComponent(toLocation("D:/Music/x y.mp3").slice(17))).toBe("D:/Music/x y.mp3");
   });
+
+  it("writes a macOS path with a single slash after localhost", () => {
+    expect(toLocation("/Users/dj/Music/A & B/x y.mp3")).toBe(
+      "file://localhost/Users/dj/Music/A%20%26%20B/x%20y.mp3"
+    );
+  });
 });
 
 describe("buildRekordboxXml", () => {

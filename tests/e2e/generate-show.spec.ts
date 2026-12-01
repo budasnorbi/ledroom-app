@@ -13,14 +13,23 @@ import os from "os";
 import path from "path";
 
 const SONG = "Virus (How About Now)";
-// the app's data folder; "electron-trpc-react" before the app was renamed (moved on its next start)
+// Electron's appData folder (app.getPath("appData")) on each platform
+const ELECTRON_APP_DATA =
+  process.platform === "win32"
+    ? (process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming"))
+    : process.platform === "darwin"
+      ? path.join(os.homedir(), "Library", "Application Support")
+      : (process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"));
+// the app's data folder; "electron-trpc-react" before the app was renamed (moved on its next
+// start). Undefined on a machine where the app never ran: the test starts from empty data.
 const APP_DATA = ["LEDroom", "electron-trpc-react"]
-  .map((name) => path.join(process.env.APPDATA ?? "", name))
-  .find((dir) => fs.existsSync(path.join(dir, "ledroom-timeline.db")))!;
+  .map((name) => path.join(ELECTRON_APP_DATA, name))
+  .find((dir) => fs.existsSync(path.join(dir, "ledroom-timeline.db")));
 
 /** A fresh folder with a copy of the app's data: timeline database (regions, strips) and the strips' saved effect lists. */
 function copyOfAppData(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-"));
+  if (!APP_DATA) return dir;
   for (const file of [
     "ledroom-timeline.db",
     "ledroom-timeline.db-wal",
@@ -59,6 +68,8 @@ async function zoomOut(win: Page) {
 }
 
 test("generates a show for a song, shows it on the waveform, and undoes it", async () => {
+  // it runs on a copy of this machine's app data and needs a strip from it
+  test.skip(!APP_DATA, "no LEDroom app data on this machine (add a strip in the app first)");
   const userData = copyOfAppData();
   const app = await electron.launch({
     args: [".", `--user-data-dir=${userData}`],
@@ -106,7 +117,7 @@ test("generates a show for a song, shows it on the waveform, and undoes it", asy
     await expect(regions(win).filter({ hasText: "·" }).first()).toBeAttached();
 
     // one undo step brings the old regions back
-    await win.keyboard.press("Control+z");
+    await win.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => regions(win).count(), { timeout: 10_000 }).toBe(before);
   } finally {
     await app.close();

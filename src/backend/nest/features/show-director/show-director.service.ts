@@ -2,7 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import fs from "fs";
 import path from "path";
 import type { Rgb } from "../led/led.types";
-import { analysisDir, appFileRoots } from "../song-analysis/data-dir";
+import { analysisDir, setting } from "../song-analysis/data-dir";
 import type { SongAnalysis } from "../song-analysis/song-analysis.service";
 import {
   EFFECT_GUIDE,
@@ -104,28 +104,6 @@ const PARAM_MAX: Record<PlanParam, number> = { ix: 255, c1: 255, c2: 255, c3: 31
 const PLAN_PARAMS: PlanParam[] = ["ix", "c1", "c2", "c3"];
 const PLAN_OPTIONS: PlanOption[] = ["o2", "o3"];
 
-/**
- * A setting from the environment or the app's .env file (the main process gets
- * no .env values of its own in this build setup).
- */
-function setting(name: string): string | undefined {
-  if (process.env[name]) return process.env[name];
-  // the repo's .env while developing; an installed app reads the one in its app data folder
-  for (const root of appFileRoots()) {
-    try {
-      const line = fs
-        .readFileSync(path.join(root, ".env"), "utf8")
-        .split("\n")
-        .map((l) => l.trim())
-        .find((l) => l.startsWith(`${name}=`));
-      const value = line?.slice(name.length + 1).replace(/^["']|["']$/g, "");
-      if (value) return value;
-    } catch {
-      // no .env there
-    }
-  }
-  return undefined;
-}
 const LLM_URL = setting("MAIN_VITE_LLM_URL")?.replace(/\/$/, "");
 const LLM_KEY = setting("MAIN_VITE_LLM_KEY");
 /** The model thinks before it answers (better looks, slower); MAIN_VITE_LLM_THINK=0 turns it off. */

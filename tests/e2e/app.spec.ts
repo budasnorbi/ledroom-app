@@ -150,9 +150,9 @@ test.describe.serial("LEDroom", () => {
     await expect(regionEls(win).filter({ hasText: "·" }).first()).toBeAttached();
     await expect.poll(async () => (await stored(win, songId)).length).toBe(count);
 
-    await win.keyboard.press("Control+z");
+    await win.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => regionEls(win).count()).toBe(0);
-    await win.keyboard.press("Control+y");
+    await win.keyboard.press("ControlOrMeta+y");
     await expect.poll(() => regionEls(win).count()).toBe(count);
     await expect.poll(async () => (await stored(win, songId)).length).toBe(count);
     // a generated show waits for review: loading and undo / redo are no edits
@@ -208,10 +208,10 @@ test.describe.serial("LEDroom", () => {
     // Alt + click: selected, the playhead at its start
     await drop1.click({ modifiers: ["Alt"] });
     const original = (await stored(win, songId)).find((r) => r.label === "Drop 1")!;
-    await win.keyboard.press("Control+c");
+    await win.keyboard.press("ControlOrMeta+c");
     await expect(win.getByText('Copied "Drop 1"')).toBeVisible();
     // the show fills the song: the duplicate goes on the layer above, linked to the original
-    await win.keyboard.press("Control+d");
+    await win.keyboard.press("ControlOrMeta+d");
     await expect.poll(() => regionEls(win).count()).toBe(count + 1);
     await expect
       .poll(async () => {
@@ -222,14 +222,14 @@ test.describe.serial("LEDroom", () => {
       })
       .toEqual([original.endMs, 1]);
     // one undo step takes it away again
-    await win.keyboard.press("Control+z");
+    await win.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => regionEls(win).count()).toBe(count);
 
     // delete the original, then paste it back into its own gap
     await drop1.click({ modifiers: ["Alt"] });
     await win.keyboard.press("Delete");
     await expect.poll(() => regionEls(win).count()).toBe(count - 1);
-    await win.keyboard.press("Control+v");
+    await win.keyboard.press("ControlOrMeta+v");
     await expect.poll(() => regionEls(win).count()).toBe(count);
     await expect.poll(async () => (await stored(win, songId)).length).toBe(count);
     // its original is gone: the pasted region has a look of its own, in the same place
@@ -239,16 +239,16 @@ test.describe.serial("LEDroom", () => {
     expect(pasted.effect.fx).toBe(original.effect.fx);
   });
 
-  test("Ctrl+click selects several regions, Delete removes them, undo brings them back", async () => {
+  test("Ctrl/Cmd+click selects several regions, Delete removes them, undo brings them back", async () => {
     const count = await regionEls(win).count();
     const first = regionEls(win).nth(2);
     const second = regionEls(win).nth(4);
     await first.click();
-    await second.click({ modifiers: ["Control"] });
+    await second.click({ modifiers: ["ControlOrMeta"] });
     await expect(win.locator('[part~="region"][data-selected="1"]')).toHaveCount(2);
     await win.keyboard.press("Delete");
     await expect.poll(() => regionEls(win).count()).toBe(count - 2);
-    await win.keyboard.press("Control+z");
+    await win.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => regionEls(win).count()).toBe(count);
   });
 
@@ -283,11 +283,11 @@ test.describe.serial("LEDroom", () => {
     const moved = (await stored(win, songId)).find((r) => r.id === target.id)!;
     expect(moved.endMs).toBeLessThanOrEqual(next.endMs + 1);
     // two steps: the move, then the delete (a quick drag after a delete is not merged into it)
-    await win.keyboard.press("Control+z");
+    await win.keyboard.press("ControlOrMeta+z");
     await expect
       .poll(async () => (await stored(win, songId)).find((r) => r.id === target.id)?.startMs)
       .toBe(target.startMs);
-    await win.keyboard.press("Control+z");
+    await win.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await stored(win, songId)).length).toBe(regions.length);
     // editing a generated show by hand marks it edited
     expect(await review()).toBe("edited");
@@ -326,8 +326,8 @@ test.describe.serial("LEDroom", () => {
       })
       .toBe(true);
     // back as it was
-    await win.keyboard.press("Control+z");
-    await win.keyboard.press("Control+z");
+    await win.keyboard.press("ControlOrMeta+z");
+    await win.keyboard.press("ControlOrMeta+z");
     await expect
       .poll(async () => (await stored(win, songId)).find((r) => r.id === first.id)?.layer ?? 0)
       .toBe(0);
@@ -388,7 +388,7 @@ test.describe.serial("LEDroom", () => {
     // back as it was: one undo step, and automatic colors
     await win.keyboard.press("Escape");
     await win.locator("#waveform-player").focus();
-    await win.keyboard.press("Control+z");
+    await win.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await colorsOf()).has(main)).toBe(false);
     await win.getByRole("button", { name: "Song colors" }).click();
     await win.getByRole("button", { name: "Automatic colors" }).click();
@@ -508,7 +508,7 @@ test.describe.serial("LEDroom", () => {
 
     // select the two regions, then the look's number key
     await regionEl(targets[0].id).click({ modifiers: ["Alt"] });
-    await regionEl(targets[1].id).click({ modifiers: ["Control"] });
+    await regionEl(targets[1].id).click({ modifiers: ["ControlOrMeta"] });
     const looks = await call<{ name: string; kind: string | null }[]>(win, "looks");
     const order = ["drop", "build", "calm", null];
     const key =
@@ -531,7 +531,7 @@ test.describe.serial("LEDroom", () => {
         endMs: t.endMs
       });
     // one undo step puts both back
-    await win.keyboard.press("Control+z");
+    await win.keyboard.press("ControlOrMeta+z");
     await expect
       .poll(async () => {
         const now = await stored(win, songId);

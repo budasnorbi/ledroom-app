@@ -103,9 +103,12 @@ const escapeXml = (s: string) =>
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 
-/** A local file as rekordbox writes it: `file://localhost/D:/Music/My%20Track.mp3`. */
+/**
+ * A local file as rekordbox writes it: `file://localhost/D:/Music/My%20Track.mp3`,
+ * `file://localhost/Users/me/Music/My%20Track.mp3` on macOS (one slash, not two).
+ */
 export function toLocation(filePath: string): string {
-  const parts = filePath.replace(/\\/g, "/").split("/");
+  const parts = filePath.replace(/\\/g, "/").replace(/^\/+/, "").split("/");
   return (
     "file://localhost/" +
     parts.map((p, i) => (i === 0 && /^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p))).join("/")

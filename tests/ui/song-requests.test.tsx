@@ -40,7 +40,9 @@ vi.mock("@render/utils/trpc", () => ({
     useUtils: () => ({
       songRequestStatus: { invalidate: vi.fn() },
       songRequestList: { invalidate: vi.fn() },
-      songRequestQr: { invalidate: vi.fn() }
+      songRequestQr: { invalidate: vi.fn() },
+      songRequestSpotifyStatus: { invalidate: vi.fn() },
+      songRequestRekordboxStatus: { invalidate: vi.fn() }
     }),
     songRequestStatus: { useQuery: () => ({ data: m.status, isError: false }) },
     songRequestList: { useQuery: () => ({ data: m.list, isPending: false }) },
@@ -52,7 +54,16 @@ vi.mock("@render/utils/trpc", () => ({
     songRequestRotateKey: { useMutation: mutation(m.rotate) },
     songRequestOpenFolder: { useMutation: mutation(m.openFolder) },
     songRequestSaveSettings: { useMutation: mutation(m.save) },
-    songRequestUpdateYtdlp: { useMutation: mutation(m.update) }
+    songRequestUpdateYtdlp: { useMutation: mutation(m.update) },
+    songRequestSeen: { useMutation: mutation(vi.fn()) },
+    songRequestSetPaused: { useMutation: mutation(vi.fn()) },
+    // the Spotify / rekordbox playlist panels: not set up, not under test here
+    songRequestSpotifyStatus: { useQuery: () => ({ data: undefined, isPending: true }) },
+    songRequestSpotifyConfigure: { useMutation: mutation(vi.fn()) },
+    songRequestSpotifyLogin: { useMutation: mutation(vi.fn()) },
+    songRequestSpotifyLogout: { useMutation: mutation(vi.fn()) },
+    songRequestRekordboxStatus: { useQuery: () => ({ data: undefined, isPending: true }) },
+    songRequestRekordboxConfigure: { useMutation: mutation(vi.fn()) }
   }
 }));
 

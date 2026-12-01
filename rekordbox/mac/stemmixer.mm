@@ -1167,11 +1167,12 @@ bool ResolveImportApi() {
   return true;
 }
 
-// ID of the first normal (not folder, not intelligent) playlist called `name`, or 0.
-unsigned PlaylistIdByName(const std::string& name) {
+// First column of the first row of `sql` (text parameters `binds`) on master.db,
+// read-only through rekordbox's own SQLCipher library; 0 when there is no row.
+long long QueryMasterDb(const char* sql, const std::vector<std::string>& binds) {
   void* lib = dlopen("@executable_path/libsqlcipher.0.dylib", RTLD_NOLOAD | RTLD_LAZY);
   if (!lib) {
-    Log("watch folder: rekordbox's SQLCipher library is not loaded");
+    Log("master.db: rekordbox's SQLCipher library is not loaded");
     return 0;
   }
 #define SQL_FN(f) auto f##_ = reinterpret_cast<decltype(&f)>(dlsym(lib, #f))
@@ -1191,30 +1192,35 @@ unsigned PlaylistIdByName(const std::string& name) {
     return 0;
   std::string path = std::string(NSHomeDirectory().UTF8String) + "/Library/Pioneer/rekordbox/master.db";
   sqlite3* db = nullptr;
-  long long id = 0;
+  long long value = 0;
   if (sqlite3_open_v2_(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
     sqlite3_busy_timeout_(db, 3000);
     // rekordbox 6/7 master.db passphrase (public, e.g. pyrekordbox)
     sqlite3_exec_(db, "PRAGMA key = '402fd482c38817c35ffa8ffb8c7d93143b749e7d315df7a81732a1ff43608497'", nullptr, nullptr,
                   nullptr);
     sqlite3_stmt* st = nullptr;
-    const char* sql =
-        "select ID from djmdPlaylist where rb_local_deleted = 0 and Attribute = 0 and Name = ? order by Seq";
     if (sqlite3_prepare_v2_(db, sql, -1, &st, nullptr) == SQLITE_OK) {
-      sqlite3_bind_text_(st, 1, name.c_str(), -1, SQLITE_TRANSIENT);
-      if (sqlite3_step_(st) == SQLITE_ROW) id = sqlite3_column_int64_(st, 0);
+      for (size_t i = 0; i < binds.size(); ++i) sqlite3_bind_text_(st, int(i + 1), binds[i].c_str(), -1, SQLITE_TRANSIENT);
+      if (sqlite3_step_(st) == SQLITE_ROW) value = sqlite3_column_int64_(st, 0);
       sqlite3_finalize_(st);
     } else {
-      Log("watch folder: master.db query failed: %s", sqlite3_errmsg_(db));
+      Log("master.db query failed: %s", sqlite3_errmsg_(db));
     }
   }
   if (db) sqlite3_close_(db);
+  return value;
+}
+
+// ID of the first normal (not folder, not intelligent) playlist called `name`, or 0.
+unsigned PlaylistIdByName(const std::string& name) {
+  long long id = QueryMasterDb(
+      "select ID from djmdPlaylist where rb_local_deleted = 0 and Attribute = 0 and Name = ? order by Seq", {name});
   return id > 0 && id <= UINT32_MAX ? unsigned(id) : 0;
 }
 
 // Message thread. Returns false when rekordbox refused (Library Protection on);
 // the watcher then retries on its next poll.
-bool ImportFiles(const std::vector<std::string>& paths, unsigned playlist) {
+bool ImportFiles(const std::vector<std::string>& paths, unsigned playlist, int* result = nullptr) {
   void* settings = g_imp.settings();
   if (settings && g_imp.isProtected(settings)) {
     Log("watch folder: %zu new file(s) waiting - Library Protection is on", paths.size());
@@ -1229,6 +1235,7 @@ bool ImportFiles(const std::vector<std::string>& paths, unsigned playlist) {
     int allocated, used;
   } array{strings.data(), int(strings.size()), int(strings.size())};  // juce::StringArray
   int r = g_imp.importFile(db, &array, playlist, false, false);
+  if (result) *result = r;
   for (void*& str : strings) g_imp.stringDtor(&str);
   Log("watch folder: imported %zu file(s) into %s %u, rekordbox returned %d", paths.size(),
       playlist ? "playlist" : "collection", playlist, r);
@@ -1356,6 +1363,129 @@ void StartWatchFolders() {
   if (!g_importPlaylist.empty()) Log("new tracks go to playlist '%s'", g_importPlaylist.c_str());
   g_watchIntervalSec = std::clamp(IniInt("Import", "IntervalSeconds", 5), 1, 3600);
   std::thread(WatchThread).detach();
+}
+
+
+// ---------------------------------------------------------------- request playlist
+//
+// [Requests] Pipe=1 (default): requests.sock next to StemMixer.ini takes line
+// commands from LEDroom's party song requests (macOS twin of the Windows pipe
+// \\.\pipe\StemMixerRequests in src/stemmixer.cpp, same protocol). One UTF-8
+// line in, one line out:
+//   PING                          -> OK StemMixer <rekordbox version>
+//   ADD <playlist>\t<file path>   -> OK <playlist id> <import result> | OK <id> already | ERR <reason>
+// ADD runs rekordbox's own import (the watch folders' call) on the main thread.
+
+// Main thread (rekordbox's db and importer are single-threaded).
+std::string RunAddToPlaylist(const std::string& playlist, const std::string& path) {
+  if (playlist.empty() || path.empty()) return "ERR usage: ADD <playlist>\\t<file path>";
+  struct stat st;
+  if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return "ERR file not found";
+  if (!IsAudioFile(path.c_str())) return "ERR not an audio file";
+  void* settings = g_imp.settings();
+  if (settings && g_imp.isProtected(settings)) return "ERR library protection is on";
+  unsigned id = PlaylistIdByName(playlist);
+  if (!id) return "ERR playlist not found";
+  // A track already in the playlist must not reach the importer: rekordbox then
+  // opens a modal "duplicates" dialog that blocks the main thread until clicked.
+  // nocase: APFS is case-insensitive by default, so a path may differ in case.
+  long long content = QueryMasterDb(
+      "select ID from djmdContent where rb_local_deleted = 0 and FolderPath = ? collate nocase", {path});
+  if (content > 0 &&
+      QueryMasterDb("select count(ID) from djmdSongPlaylist where rb_local_deleted = 0 and PlaylistID = ? and ContentID = ?",
+                    {std::to_string(id), std::to_string(content)}) > 0)
+    return "OK " + std::to_string(id) + " already";
+  int r = 0;
+  if (!ImportFiles({path}, id, &r)) return "ERR rekordbox import failed";
+  Log("requests: added to playlist '%s' (%u), rekordbox returned %d", playlist.c_str(), id, r);
+  return "OK " + std::to_string(id) + " " + std::to_string(r);
+}
+
+// One command line -> one reply line (client thread).
+std::string RunRequestLine(const std::string& line) {
+  if (line == "PING") {
+    NSString* v = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    return std::string("OK StemMixer ") + (v ? v.UTF8String : "?");
+  }
+  if (line.rfind("ADD ", 0) != 0) return "ERR unknown command";
+  size_t tab = line.find('\t', 4);
+  if (tab == std::string::npos) return "ERR usage: ADD <playlist>\\t<file path>";
+  // shared: the main thread may still finish the job after a timeout here
+  auto reply = std::make_shared<std::string>();
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  std::string playlist = line.substr(4, tab - 4), path = line.substr(tab + 1);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    *reply = RunAddToPlaylist(playlist, path);
+    dispatch_semaphore_signal(done);
+  });
+  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC)) != 0)
+    return "ERR rekordbox did not answer within 60 s";
+  return *reply;
+}
+
+// One connected client: lines in, replies out, until it disconnects.
+void RequestClient(int c) {
+  std::string line;
+  bool tooLong = false;
+  char buf[1024];
+  ssize_t got;
+  while ((got = read(c, buf, sizeof(buf))) > 0)
+    for (ssize_t i = 0; i < got; ++i) {
+      if (buf[i] == '\r') continue;
+      if (buf[i] != '\n') {
+        if (line.size() < 4096) line += buf[i];
+        else tooLong = true;
+        continue;
+      }
+      std::string reply = (tooLong ? std::string("ERR line too long") : RunRequestLine(line)) + "\n";
+      line.clear();
+      tooLong = false;
+      if (write(c, reply.data(), reply.size()) < 0) break;
+    }
+  close(c);
+}
+
+void RequestSocketThread(std::string path) {
+  sockaddr_un addr{};
+  addr.sun_family = AF_UNIX;
+  if (path.size() >= sizeof(addr.sun_path)) {
+    Log("requests: socket path too long (%s), request playlist off", path.c_str());
+    return;
+  }
+  strlcpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path));
+  // a socket that still accepts belongs to another running StemMixer; one that refuses is stale
+  int probe = socket(AF_UNIX, SOCK_STREAM, 0);
+  bool live = probe >= 0 && connect(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+  if (probe >= 0) close(probe);
+  if (live) {
+    Log("requests: another StemMixer serves %s - request playlist off here", path.c_str());
+    return;
+  }
+  unlink(path.c_str());
+  int srv = socket(AF_UNIX, SOCK_STREAM, 0);
+  bool ok = srv >= 0 && bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+  if (!ok || listen(srv, 8) != 0) {
+    Log("requests: cannot listen on %s (errno %d), request playlist off", path.c_str(), errno);
+    if (srv >= 0) close(srv);
+    return;
+  }
+  chmod(path.c_str(), 0600);  // only this user's processes may add tracks
+  Log("requests: %s ready", path.c_str());
+  // each client its own thread: LEDroom's status PING must not wait behind an ADD
+  for (int c; (c = accept(srv, nullptr, nullptr)) >= 0 || errno == EINTR;)
+    if (c >= 0) std::thread(RequestClient, c).detach();
+  close(srv);
+}
+
+void StartRequestSocket() {
+  if (!IniInt("Requests", "Pipe", 1)) return;
+  if (!g_imp.importFile && !ResolveImportApi()) {
+    Log("requests: rekordbox import functions not found - request playlist off");
+    return;
+  }
+  std::string path = g_iniPath;
+  path = path.substr(0, path.rfind('/') + 1) + "requests.sock";
+  std::thread(RequestSocketThread, path).detach();
 }
 
 
@@ -2526,6 +2656,7 @@ void WaitForMainWindow() {
         return Players(p, 16);
       }());
       StartWatchFolders();
+      StartRequestSocket();
       CreatePanel();
       StartMixerSnapshots();
       return;

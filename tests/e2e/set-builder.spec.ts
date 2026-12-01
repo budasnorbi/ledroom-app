@@ -60,9 +60,12 @@ test.describe.serial("Set Builder", () => {
   let win: Page;
   let userData: string;
   let library: LibraryTrack[];
-  /** The set's first track: in the Building playlist, with key, energy and hot cue B. */
+  /** The set's first track: in the Building playlist, with key and energy (and hot cue B when the library has one). */
   let first: LibraryTrack;
   let firstCues: HotCue[];
+  /** The library has a Building track with hot cue B: the pre-listen / XML cue tests need one. */
+  let hasHotCueB = false;
+  const NO_CUE_B = "no Building track with a hot cue B in this rekordbox library";
 
   test.beforeAll(async () => {
     userData = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-sets-"));
@@ -109,10 +112,16 @@ test.describe.serial("Set Builder", () => {
       if (cues.some((c) => c.slot === 1)) {
         first = t;
         firstCues = cues;
+        hasHotCueB = true;
         break;
       }
     }
-    expect(first, "a Building track with a hot cue B").toBeDefined();
+    // a library without B cues still builds sets: the hot cue B tests skip
+    if (!first && candidates.length) {
+      first = candidates[0];
+      firstCues = await call<HotCue[]>(win, "setsHotCues", { id: first.id });
+    }
+    expect(first, "a Building track with key and energy").toBeDefined();
   });
 
   test("scrolls through the whole library, rendering only the rows in view", async () => {
@@ -276,6 +285,7 @@ test.describe.serial("Set Builder", () => {
   });
 
   test("pre-listens from hot cue B; the cue buttons follow rekordbox", async () => {
+    test.skip(!hasHotCueB, NO_CUE_B);
     await options(win, "Set tracks").first().click();
     const pause = win.getByRole("button", { name: "Pause" });
     await expect(pause).toBeVisible({ timeout: 60_000 }); // decoded and playing
@@ -491,6 +501,7 @@ test.describe.serial("Set Builder", () => {
   });
 
   test("exports the sets as rekordbox XML with a NEXT memory cue on each followed track", async () => {
+    test.skip(!hasHotCueB, NO_CUE_B);
     await win.getByRole("button", { name: /XML \+ cues/ }).click();
     const dialog = win.getByRole("alertdialog");
     await expect(dialog).toContainText("Sets exported for rekordbox");
@@ -506,6 +517,7 @@ test.describe.serial("Set Builder", () => {
         "file://localhost/" +
         t.filePath
           .replace(/\\/g, "/")
+          .replace(/^\/+/, "") // a macOS path: one slash after localhost
           .split("/")
           .map((p, i) => (i === 0 ? p : encodeURIComponent(p)))
           .join("/");

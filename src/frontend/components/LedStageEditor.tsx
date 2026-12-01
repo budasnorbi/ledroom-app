@@ -355,7 +355,8 @@ export function LedStageEditor() {
     const handler = (e: KeyboardEvent) => {
       // only after a click on the stage (Delete on the timeline removes a region)
       if (isTypingTarget(e.target) || !selected || lastPointerArea() !== "stage") return;
-      if (e.key === "Delete") removeSelected();
+      // Backspace too: a Mac keyboard's "delete" key sends Backspace (like the timeline)
+      if (e.key === "Delete" || e.key === "Backspace") removeSelected();
       else if (e.key === "r" || e.key === "R") {
         save({ ...selected, rotation: (selected.rotation + 45) % 360 });
       }

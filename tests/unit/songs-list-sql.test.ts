@@ -1,4 +1,7 @@
-import { SONGS_LIST_SQL } from "@backend/nest/features/rekordbox-db/rekordbox-db.repository";
+import {
+  LIBRARY_SQL,
+  SONGS_LIST_SQL
+} from "@backend/nest/features/rekordbox-db/rekordbox-db.repository";
 import { SongsListSchema } from "@backend/nest/features/rekordbox-db/table.types";
 import sqlite3 from "@journeyapps/sqlcipher";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -19,13 +22,20 @@ describe("SONGS_LIST_SQL (the library for the song pickers)", () => {
       CREATE TABLE djmdArtist (ID VARCHAR(255) PRIMARY KEY, Name VARCHAR(255));
       CREATE TABLE djmdContent (
         ID VARCHAR(255) PRIMARY KEY, Title VARCHAR(255), ArtistID VARCHAR(255),
-        ImagePath VARCHAR(255), rb_local_deleted TINYINT(1) DEFAULT 0
+        ImagePath VARCHAR(255), rb_local_deleted TINYINT(1) DEFAULT 0, FolderPath VARCHAR(255),
+        GenreID VARCHAR(255), LabelID VARCHAR(255), KeyID VARCHAR(255), BPM INTEGER,
+        Commnt TEXT, Length INTEGER, Rating INTEGER
       );
+      CREATE TABLE djmdGenre (ID VARCHAR(255), Name VARCHAR(255));
+      CREATE TABLE djmdLabel (ID VARCHAR(255), Name VARCHAR(255));
+      CREATE TABLE djmdKey (ID VARCHAR(255), ScaleName VARCHAR(255));
       INSERT INTO djmdArtist VALUES ('a1', 'Daft Punk');
-      INSERT INTO djmdContent VALUES ('1', 'Around the World', 'a1', '/art/1.jpg', 0);
-      INSERT INTO djmdContent VALUES ('2', 'No Artist', NULL, NULL, 0);
-      INSERT INTO djmdContent VALUES ('3', 'Artist Gone', 'missing', NULL, 0);
-      INSERT INTO djmdContent VALUES ('4', 'Removed From Collection', 'a1', NULL, 1);
+      INSERT INTO djmdContent (ID, Title, ArtistID, ImagePath, rb_local_deleted, FolderPath) VALUES
+        ('1', 'Around the World', 'a1', '/art/1.jpg', 0, '/Users/dj/Music/a.mp3'),
+        ('2', 'No Artist', NULL, NULL, 0, 'D:/Music/b.flac'),
+        ('3', 'Artist Gone', 'missing', NULL, 0, '/Users/dj/Music/Artist: Song.mp3'),
+        ('4', 'Removed From Collection', 'a1', NULL, 1, '/Users/dj/Music/d.mp3'),
+        ('5', '$A7:v1:9WsmpRwiFLC3iszpIpMFJQ==:mi7c', NULL, NULL, 0, 'spotify:track:129zR3hX9D2BYXOMtk2jaT');
     `);
   });
 
@@ -46,8 +56,13 @@ describe("SONGS_LIST_SQL (the library for the song pickers)", () => {
     expect(songs.filter((s) => s.Artist === null).map((s) => s.ID)).toEqual(["2", "3"]);
   });
 
-  it("leaves out tracks removed from the collection", async () => {
+  it("leaves out tracks removed from the collection, and streaming tracks (no file)", async () => {
     const songs = SongsListSchema.parse(await all(SONGS_LIST_SQL));
     expect(songs.map((s) => s.ID)).toEqual(["1", "2", "3"]);
+  });
+
+  it("gives the set builder / guest catalog the same local files only", async () => {
+    const rows = (await all(LIBRARY_SQL)) as { ID: string }[];
+    expect(rows.map((r) => r.ID)).toEqual(["1", "2", "3"]);
   });
 });

@@ -37,9 +37,7 @@ export const RekordboxPlaylistPanel: FC = () => {
         playlist in rekordbox once (a normal playlist).
       </p>
       <span className={s.stemMixer ? "text-success" : "text-muted-foreground"}>
-        {s.stemMixer
-          ? `● Connected: ${s.stemMixer}`
-          : "○ rekordbox with StemMixer is not running"}
+        {s.stemMixer ? `● Connected: ${s.stemMixer}` : "○ rekordbox with StemMixer is not running"}
       </span>
       <label className="flex flex-col gap-1">
         <span className="font-medium">Playlist in rekordbox</span>

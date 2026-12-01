@@ -114,7 +114,7 @@ test.describe.serial("Song Requests", () => {
 
   test("a new QR key locks the old one out", async () => {
     const old = stored().partyKey;
-    await win.getByRole("button", { name: /new/i }).click();
+    await win.getByRole("button", { name: "New", exact: true }).click();
     await win.getByRole("button", { name: "Make new QR code" }).click();
     await expect.poll(() => stored().partyKey).not.toBe(old);
     const r = await fetch(`http://127.0.0.1:${PORT}/?k=${old}`, { redirect: "manual" });

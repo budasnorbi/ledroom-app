@@ -186,7 +186,7 @@ function App() {
           title="Could not read your rekordbox library"
           detail={
             `${songsList.error.message || "The rekordbox database could not be opened"}. ` +
-            "Is rekordbox installed for this Windows user, and its database key set in .env?"
+            "Is rekordbox installed for this user, and MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY set in .env?"
           }
           onRetry={() => void songsList.refetch()}
         />

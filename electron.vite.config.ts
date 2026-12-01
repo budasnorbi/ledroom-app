@@ -1,7 +1,7 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 /* @ts-ignore */
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig, swcPlugin } from "electron-vite";
+import { defineConfig, loadEnv, swcPlugin } from "electron-vite";
 import { join } from "path";
 
 import react from "@vitejs/plugin-react";
@@ -18,10 +18,15 @@ function onwarn(warning: RollupLog, warn: (warning: RollupLog) => void): void {
   warn(warning);
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  // the repo's .env at build time (not shipped); see rekordboxDbKey()
+  const env = loadEnv(mode, __dirname, "MAIN_VITE_");
   return {
     main: {
       plugins: [swcPlugin()],
+      define: {
+        __REKORDBOX_DB_KEY__: JSON.stringify(env.MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY ?? "")
+      },
       build: {
         lib: { entry: join(__dirname, "src/backend/index.ts") },
         externalizeDeps: true,

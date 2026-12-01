@@ -1,3 +1,4 @@
+import fs from "fs";
 import path from "path";
 
 /** Electron's `app`, or undefined outside the app (tests, tools run with node). */
@@ -30,4 +31,27 @@ export function appFileRoots(): string[] {
  */
 export function analysisDir(): string {
   return process.env.LEDROOM_DATA_DIR ?? path.join(appFileRoots()[0], "analysis-import");
+}
+
+/**
+ * A setting from the environment or the app's .env file (the main process gets
+ * no .env values of its own in this build setup).
+ */
+export function setting(name: string): string | undefined {
+  if (process.env[name]) return process.env[name];
+  // the repo's .env while developing; an installed app reads the one in its app data folder
+  for (const root of appFileRoots()) {
+    try {
+      const line = fs
+        .readFileSync(path.join(root, ".env"), "utf8")
+        .split("\n")
+        .map((l) => l.trim())
+        .find((l) => l.startsWith(`${name}=`));
+      const value = line?.slice(name.length + 1).replace(/^["']|["']$/g, "");
+      if (value) return value;
+    } catch {
+      // no .env there
+    }
+  }
+  return undefined;
 }

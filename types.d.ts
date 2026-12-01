@@ -1,5 +1,8 @@
 type JsonString = string;
 
+/** master.db's key from .env at build time, "" when it wasn't set (electron.vite.config.ts). */
+declare const __REKORDBOX_DB_KEY__: string;
+
 type TrpcEvent = {
   procedureName: string;
   data: JsonString;

@@ -77,7 +77,11 @@ function contract(name: string, make: () => SetRepository) {
       repo.saveTarget(src.id, [4, null]);
       const copy = repo.duplicate(src.id, "Friday (copy)")!;
       expect(copy.id).not.toBe(src.id);
-      expect(copy).toMatchObject({ name: "Friday (copy)", trackIds: ["3", "1"], target: [4, null] });
+      expect(copy).toMatchObject({
+        name: "Friday (copy)",
+        trackIds: ["3", "1"],
+        target: [4, null]
+      });
       repo.saveTracks(copy.id, ["9"]);
       expect(repo.get(src.id)?.trackIds).toEqual(["3", "1"]);
       expect(repo.list()).toHaveLength(2);

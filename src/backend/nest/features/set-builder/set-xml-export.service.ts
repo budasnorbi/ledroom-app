@@ -110,7 +110,9 @@ export class SetXmlExportService {
       cuesAdded: tracks.filter(
         (t) =>
           t.nextCueS !== null &&
-          !t.cues.some((c) => isMemoryCue(c.Kind) && Math.abs(c.InMsec / 1000 - t.nextCueS!) <= 0.05)
+          !t.cues.some(
+            (c) => isMemoryCue(c.Kind) && Math.abs(c.InMsec / 1000 - t.nextCueS!) <= 0.05
+          )
       ).length,
       skipped
     };

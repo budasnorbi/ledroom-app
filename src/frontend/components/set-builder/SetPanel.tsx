@@ -87,7 +87,7 @@ export const SetPanel: FC<{
 
   const submitName = () => {
     const n = name.trim();
-    if (n) ({ new: onCreate, rename: onRename, duplicate: onDuplicate } as const)[naming!](n);
+    if (n) (({ new: onCreate, rename: onRename, duplicate: onDuplicate }) as const)[naming!](n);
     setNaming(null);
   };
 
