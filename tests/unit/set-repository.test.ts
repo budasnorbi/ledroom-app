@@ -70,6 +70,20 @@ function contract(name: string, make: () => SetRepository) {
       expect(repo.list().map((s) => s.id)).toEqual([b.id]);
     });
 
+    it("duplicates a set with its tracks and target, leaving the original alone", () => {
+      const repo = make();
+      const src = repo.create("Friday");
+      repo.saveTracks(src.id, ["3", "1"]);
+      repo.saveTarget(src.id, [4, null]);
+      const copy = repo.duplicate(src.id, "Friday (copy)")!;
+      expect(copy.id).not.toBe(src.id);
+      expect(copy).toMatchObject({ name: "Friday (copy)", trackIds: ["3", "1"], target: [4, null] });
+      repo.saveTracks(copy.id, ["9"]);
+      expect(repo.get(src.id)?.trackIds).toEqual(["3", "1"]);
+      expect(repo.list()).toHaveLength(2);
+      expect(repo.duplicate("nope", "X")).toBeNull();
+    });
+
     it("hands out copies, not its own state", () => {
       const repo = make();
       const { id } = repo.create("Set");

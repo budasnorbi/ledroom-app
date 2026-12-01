@@ -3,6 +3,7 @@ import type {
   LibraryTrack
 } from "@backend/nest/features/set-builder/set-builder.schemas";
 import {
+  LucideCopy,
   LucideFileOutput,
   LucideFolderInput,
   LucidePencil,
@@ -42,6 +43,8 @@ export const SetPanel: FC<{
   onActivate: (id: string | null) => void;
   onCreate: (name: string) => void;
   onRename: (name: string) => void;
+  /** Copies the active set under the given name and opens the copy. */
+  onDuplicate: (name: string) => void;
   onDelete: () => void;
   tracks: LibraryTrack[];
   previewId: string | null;
@@ -60,6 +63,7 @@ export const SetPanel: FC<{
   onActivate,
   onCreate,
   onRename,
+  onDuplicate,
   onDelete,
   tracks,
   previewId,
@@ -70,7 +74,7 @@ export const SetPanel: FC<{
   onExportXml,
   exporting = false
 }) => {
-  const [naming, setNaming] = useState<"new" | "rename" | null>(null);
+  const [naming, setNaming] = useState<"new" | "rename" | "duplicate" | null>(null);
   const [name, setName] = useState("");
   const [dropAt, setDropAt] = useState<number | null>(null);
   const active = sets.find((s) => s.id === activeSetId) ?? null;
@@ -83,7 +87,7 @@ export const SetPanel: FC<{
 
   const submitName = () => {
     const n = name.trim();
-    if (n) (naming === "new" ? onCreate : onRename)(n);
+    if (n) ({ new: onCreate, rename: onRename, duplicate: onDuplicate } as const)[naming!](n);
     setNaming(null);
   };
 
@@ -157,6 +161,19 @@ export const SetPanel: FC<{
               }}
             >
               <LucidePencil />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              title="Duplicate set"
+              aria-label="Duplicate set"
+              disabled={!active}
+              onClick={() => {
+                setName(active ? `${active.name} (copy)`.slice(0, 100) : "");
+                setNaming("duplicate");
+              }}
+            >
+              <LucideCopy />
             </Button>
             <AlertDialog>
               <AlertDialogTrigger asChild>

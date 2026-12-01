@@ -5,6 +5,7 @@ import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import {
   buildRekordboxXml,
+  isMemoryCue,
   unsupportedCue,
   type XmlPlaylist,
   type XmlTrack
@@ -109,7 +110,7 @@ export class SetXmlExportService {
       cuesAdded: tracks.filter(
         (t) =>
           t.nextCueS !== null &&
-          !t.cues.some((c) => c.Kind === 0 && Math.abs(c.InMsec / 1000 - t.nextCueS!) <= 0.05)
+          !t.cues.some((c) => isMemoryCue(c.Kind) && Math.abs(c.InMsec / 1000 - t.nextCueS!) <= 0.05)
       ).length,
       skipped
     };

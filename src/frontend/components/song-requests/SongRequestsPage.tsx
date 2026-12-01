@@ -30,6 +30,9 @@ import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog";
 import { LoadError } from "../ui/loading";
 import { SongRequestSettingsForm } from "./SongRequestSettingsForm";
+import { SpotifyPanel } from "./SpotifyPanel";
+import { RekordboxPlaylistPanel } from "./RekordboxPlaylistPanel";
+import { Switch } from "../ui/switch";
 
 type Outputs = inferRouterOutputs<AppRouter>;
 type Status = Outputs["songRequestStatus"];
@@ -39,7 +42,8 @@ const SOURCE_LABELS: Record<Request["source"], string> = {
   youtube: "YouTube",
   soundcloud: "SoundCloud",
   spotify: "Spotify",
-  apple: "Apple Music"
+  apple: "Apple Music",
+  library: "Your library"
 };
 
 const STATUS_STYLE: Record<Request["status"], string> = {
@@ -132,6 +136,21 @@ export const SongRequestsPage: FC = () => {
     return () => clearTimeout(t);
   }, [list.data]);
 
+  // The DJ is looking at the list: clear the unread count of the overlay shown over rekordbox.
+  const markSeen = trpc.songRequestSeen.useMutation();
+  const markSeenRef = useRef(markSeen.mutate);
+  markSeenRef.current = markSeen.mutate;
+  useEffect(() => {
+    if (list.data && document.hasFocus()) markSeenRef.current();
+  }, [list.data]);
+  useEffect(() => {
+    const onFocus = () => markSeenRef.current();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  const [order, setOrder] = useState<"newest" | "wanted">("newest");
+
   if (status.isError && !status.data) {
     return (
       <LoadError
@@ -143,6 +162,15 @@ export const SongRequestsPage: FC = () => {
   }
 
   const requests = list.data?.requests ?? [];
+  // Most wanted: most votes first, the latest vote breaking ties. Played songs sink to the bottom.
+  const shown = [...requests].sort(
+    (a, b) =>
+      Number(!!a.played) - Number(!!b.played) ||
+      (order === "wanted"
+        ? (b.votes ?? 1) - (a.votes ?? 1) ||
+          (b.votedAt ?? b.createdAt).localeCompare(a.votedAt ?? a.createdAt)
+        : 0)
+  );
 
   return (
     <main className="grid flex-1 min-h-0 gap-3 p-3 grid-cols-[minmax(320px,380px)_1fr]">
@@ -210,6 +238,12 @@ export const SongRequestsPage: FC = () => {
             </p>
           )}
         </Card>
+        <Card title="rekordbox playlist">
+          <RekordboxPlaylistPanel />
+        </Card>
+        <Card title="Spotify playlist">
+          <SpotifyPanel />
+        </Card>
         <Card title="Settings">
           {status.data && <SongRequestSettingsForm status={status.data} onSaved={refresh} />}
         </Card>
@@ -218,9 +252,26 @@ export const SongRequestsPage: FC = () => {
       <Card
         title={`Requests${requests.length ? ` (${requests.length})` : ""}`}
         actions={
-          <Button size="sm" variant="ghost" onClick={() => openFolder.mutate()}>
-            <LucideFolderOpen /> Open folder
-          </Button>
+          <>
+            <Button
+              size="sm"
+              variant={order === "newest" ? "secondary" : "ghost"}
+              onClick={() => setOrder("newest")}
+            >
+              Newest
+            </Button>
+            <Button
+              size="sm"
+              variant={order === "wanted" ? "secondary" : "ghost"}
+              onClick={() => setOrder("wanted")}
+              title="Songs several guests asked for first"
+            >
+              Most wanted
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => openFolder.mutate()}>
+              <LucideFolderOpen /> Open folder
+            </Button>
+          </>
         }
       >
         {list.data && (
@@ -234,7 +285,7 @@ export const SongRequestsPage: FC = () => {
           </p>
         ) : (
           <ul className="flex flex-col divide-y">
-            {requests.map((r) => (
+            {shown.map((r) => (
               <RequestRow
                 key={r.id}
                 r={r}
@@ -257,6 +308,11 @@ function ServerStatus({ s }: { s: Status }) {
       r.ok ? toast.success("yt-dlp updated", { description: r.output }) : toast.error(r.output),
     onError: (err) => toast.error(errorText(err))
   });
+  const utils = trpc.useUtils();
+  const pause = trpc.songRequestSetPaused.useMutation({
+    onSuccess: () => void utils.songRequestStatus.invalidate(),
+    onError: (err) => toast.error(errorText(err))
+  });
   return (
     <div className="flex flex-col gap-2 p-3 text-sm">
       <div className="flex items-center gap-2">
@@ -266,8 +322,15 @@ function ServerStatus({ s }: { s: Status }) {
             s.running ? "bg-success" : "bg-muted-foreground/40"
           )}
         />
-        <span className="font-medium">{s.running ? "Running" : "Stopped"}</span>
+        <span className="font-medium">
+          {s.running ? (s.paused ? "Running · requests paused" : "Running") : "Stopped"}
+        </span>
       </div>
+      <Switch
+        checked={s.paused}
+        onChange={(paused) => pause.mutate({ paused })}
+        label="Pause requests (the page stays up)"
+      />
       {s.error && <p className="text-destructive">{s.error}</p>}
       {!s.guestPageBuilt && (
         <p className="text-destructive">
@@ -393,11 +456,20 @@ function RequestRow({
 }) {
   const time = new Date(r.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return (
-    <li className={cn("flex items-start gap-3 px-3 py-2.5", isNew && "bg-success/10")}>
+    <li
+      className={cn(
+        "flex items-start gap-3 px-3 py-2.5",
+        isNew && "bg-success/10",
+        r.played && "opacity-60"
+      )}
+    >
       <span className="w-8 pt-0.5 text-xs tabular-nums text-muted-foreground">#{r.id}</span>
       <div className="flex-1 min-w-0">
         <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
-          <span className="break-words">{r.title || r.url}</span>
+          <span className="break-words">
+            {r.source === "library" && r.artists?.length ? `${r.artists.join(", ")} - ` : ""}
+            {r.title || r.url}
+          </span>
           {r.source !== "youtube" && (
             <span className="px-1.5 py-0.5 text-[11px] font-normal border rounded-md text-muted-foreground">
               {r.source === "spotify" || r.source === "apple"
@@ -405,10 +477,52 @@ function RequestRow({
                 : SOURCE_LABELS[r.source]}
             </span>
           )}
+          {(r.votes ?? 1) > 1 && (
+            <span
+              className="px-1.5 py-0.5 text-[11px] font-semibold rounded-md bg-primary/15 text-primary"
+              title={`${r.votes} guests asked for this song`}
+            >
+              ×{r.votes}
+            </span>
+          )}
+          {r.source === "library" && (r.key || r.bpm) && (
+            <span className="text-xs font-normal tabular-nums text-muted-foreground">
+              {[r.key, r.bpm && `${r.bpm} BPM`].filter(Boolean).join(" · ")}
+            </span>
+          )}
         </div>
         <div className="mt-0.5 text-xs break-all text-muted-foreground">{r.file ?? r.url}</div>
         {r.error && <div className="mt-0.5 text-xs text-destructive break-words">{r.error}</div>}
         {r.skipped && <div className="mt-0.5 text-xs text-muted-foreground">already in folder</div>}
+        {r.played && (
+          <div className="mt-0.5 text-xs font-medium text-success">Played tonight ✓</div>
+        )}
+        {r.rekordbox && (
+          <div
+            className={cn(
+              "mt-0.5 text-xs",
+              r.rekordbox.status === "added" ? "text-success" : "text-destructive"
+            )}
+          >
+            {r.rekordbox.status === "added"
+              ? `rekordbox: in "${r.rekordbox.playlist}"`
+              : `rekordbox: ${r.rekordbox.error}`}
+          </div>
+        )}
+        {r.spotify && (
+          <div
+            className={cn(
+              "mt-0.5 text-xs",
+              r.spotify.status === "added" ? "text-success" : "text-muted-foreground"
+            )}
+          >
+            {r.spotify.status === "added"
+              ? `Spotify: ${r.spotify.name} → ${r.spotify.playlist}`
+              : r.spotify.status === "not-found"
+                ? "Not found on Spotify"
+                : `Spotify: ${r.spotify.error}`}
+          </div>
+        )}
       </div>
       <span className="pt-0.5 text-xs tabular-nums text-muted-foreground">{time}</span>
       <span

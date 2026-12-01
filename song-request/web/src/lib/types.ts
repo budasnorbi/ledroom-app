@@ -22,6 +22,26 @@ export interface Preview {
   alreadyRequested: boolean
 }
 
+export interface CatalogTrack {
+  id: string
+  title: string
+  artist: string | null
+}
+
+/** GET /api/catalog?q=&offset=&limit= (guest); 404 when the DJ shares no library. */
+export interface CatalogPage {
+  /** The order follows what's playing now (else it is by artist). */
+  ranked: boolean
+  total: number
+  tracks: CatalogTrack[]
+}
+
+/** GET /api/info (guest): the party's name and whether the DJ paused requests. */
+export interface GuestInfo {
+  party: string
+  paused: boolean
+}
+
 /** POST /api/request (guest) */
 export interface RequestResult {
   ok: true

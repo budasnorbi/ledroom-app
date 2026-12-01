@@ -6,6 +6,7 @@ Usage:
       Writes <out.json> in the same format as `hotcues.py snapshot`, so
       `hotcues.py restore <out.json>` can put the cues into rekordbox, plus a
       readable <out>.txt. Nothing is written to rekordbox by this command.
+      The outro cue (pad E) is a 32-beat loop (16 near the track end).
 
   python cue_playlist.py review <master.db> <out.json>
       Compare the cues now in rekordbox with the predicted ones: per slot, how
@@ -21,7 +22,7 @@ from collections import Counter
 from datetime import datetime
 
 import predict2 as P
-from phrases import KIND_TO_SLOT, load_tracks
+from phrases import KIND_TO_SLOT, OUTRO_SLOT, load_tracks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SLOT_TO_KIND = {s: k for k, s in KIND_TO_SLOT.items()}
@@ -35,12 +36,13 @@ def newest_model():
     return files[-1]
 
 
-def cue_record(slot, msec):
+def cue_record(slot, msec, loop=None):
+    """A djmdCue row as JSON; `loop` (Track.loop_fields) makes it a saved loop."""
     return {"slot": LETTER[slot], "InMsec": msec, "InFrame": msec * 150 // 1000, "InMpegFrame": 0,
             "InMpegAbs": 0, "OutMsec": -1, "OutFrame": 0, "OutMpegFrame": 0, "OutMpegAbs": 0,
             "Kind": SLOT_TO_KIND[slot], "Color": -1, "ColorTableIndex": None, "ActiveLoop": None,
             "Comment": None, "BeatLoopSize": None, "CueMicrosec": None,
-            "InPointSeekInfo": None, "OutPointSeekInfo": None}
+            "InPointSeekInfo": None, "OutPointSeekInfo": None, **(loop or {})}
 
 
 def predict(db_path, playlist, out_path, model_path=None):
@@ -66,11 +68,16 @@ def predict(db_path, playlist, out_path, model_path=None):
         if P.USE_AI and not P.ai_data(t):
             no_ai.append(t.name)
         pred = P.predict(t, m["models"])
-        cues = [cue_record(s, int(round(t.sec_of(b) * 1000))) for s, b in sorted(pred.items())]
+        loops = {s: t.loop_fields(b) for s, b in pred.items() if s == OUTRO_SLOT}
+        cues = [cue_record(s, int(round(t.sec_of(b) * 1000)), loops.get(s)) for s, b in sorted(pred.items())]
         out.append({"ContentID": t.content.ID, "ContentUUID": t.content.UUID, "Title": t.content.Title,
                     "Artist": t.content.ArtistName, "FolderPath": t.content.FolderPath, "cues": cues,
                     "pred_beats": {str(s): b for s, b in pred.items()}})
-        bars = "  ".join(f"{s} {P.NAMES[s]} @bar {(b - 1) // 4 + 1}"
+        def loop_note(s, b):
+            end = t.loop_end_beat(b) if loops.get(s) else None
+            return f" loop {end - b}" if end else ""
+
+        bars = "  ".join(f"{s} {P.NAMES[s]} @bar {(b - 1) // 4 + 1}{loop_note(s, b)}"
                          for s, b in sorted(pred.items(), key=lambda x: x[1]))
         lines.append(f"{t.name}\n    bar: {bars}")
     data = {"created": datetime.now().isoformat(timespec="seconds"), "source": db_path,

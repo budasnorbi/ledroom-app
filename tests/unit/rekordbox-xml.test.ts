@@ -129,6 +129,14 @@ describe("buildRekordboxXml", () => {
     expect(xml).toContain('<POSITION_MARK Name="" Type="4" Start="10.000" End="12.000" Num="2"/>');
   });
 
+  it("writes a memory loop (Kind 4) as a memory loop, and counts it as the NEXT cue", () => {
+    const cues = [cue(4, 249500, { OutMsec: 264500, Color: 255, ColorTableIndex: 0, Comment: "" })];
+    const xml = xmlOf([{ row: row("1"), beats: null, cues, nextCueS: 249.5 }]);
+    expect(xml.match(/<POSITION_MARK [^>]*\/>/g)).toEqual([
+      '<POSITION_MARK Name="" Type="4" Start="249.500" End="264.500" Num="-1"/>'
+    ]);
+  });
+
   it("puts the sets in a folder, their tracks by key", () => {
     const xml = buildRekordboxXml(
       [
@@ -170,5 +178,12 @@ describe("unsupportedCue", () => {
     expect(unsupportedCue([cue(0, 1), cue(1, 2), cue(9, 3)])).toBeNull();
     expect(unsupportedCue([cue(10, 1)])).toMatch(/Kind 10/);
     expect(unsupportedCue([cue(2, 1, { Color: 255, ColorTableIndex: 0 })])).toBe("a coloured cue");
+  });
+
+  it("takes rekordbox 7's memory loops (Kind 4, saved with Color 255 / table 0)", () => {
+    expect(unsupportedCue([cue(4, 1, { OutMsec: 2, Color: 255, ColorTableIndex: 0 })])).toBeNull();
+    expect(unsupportedCue([cue(4, 1, { OutMsec: 2, Color: 3, ColorTableIndex: 2 })])).toBe(
+      "a coloured cue"
+    );
   });
 });

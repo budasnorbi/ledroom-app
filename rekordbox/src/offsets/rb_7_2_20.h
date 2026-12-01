@@ -390,7 +390,6 @@ constexpr uint32_t kRvaMainDb = 0x5ec1988;
 constexpr uint32_t kRvaDbQuery = 0x1ee6710;
 constexpr uint32_t kRvaVarInit = 0x2b2b3a0, kRvaVarDtor = 0x2b2b380, kRvaVarCount = 0x2b2a2e0;
 constexpr uint32_t kRvaVarIndex = 0x2b2a280, kRvaVarProperty = 0x2b2a460, kRvaVarToString = 0x2b2ad50;
-constexpr uint32_t kRvaStringToInt = 0x2b36c00;  // juce::String::getIntValue
 
 
 // ---- Update manager ("Upmgr rekordbox.exe", the separate JUCE app "rekordbox

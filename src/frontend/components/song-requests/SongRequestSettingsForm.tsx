@@ -42,6 +42,7 @@ const validPublicUrl = (url: string) => {
 /** Limits shown as number fields: [key, label, min, max]. */
 const LIMITS: [NumericKey, string, number, number][] = [
   ["rateMax", "Songs per guest / 10 min", 1, 1000],
+  ["rateLibrary", "Library picks per guest / 10 min", 1, 1000],
   ["rateAttempts", "Submits per guest / 10 min", 1, 1000],
   ["rateGlobal", "Songs for the party / 10 min", 1, 10000],
   ["ratePreview", "Previews per guest / 10 min", 1, 1000],
@@ -87,6 +88,11 @@ export const SongRequestSettingsForm: FC<{ status: Status; onSaved: () => void }
       }}
     >
       <Switch checked={autoStart} onChange={setAutoStart} label="Start with LEDroom" />
+      <Switch
+        checked={draft.alertOverlay !== false}
+        onChange={(on) => setDraft((d) => ({ ...d, alertOverlay: on }))}
+        label="Show new requests over rekordbox (corner card)"
+      />
       <Field label="Download folder" hint="Point rekordbox's Explorer at this folder.">
         <Input value={draft.outDir} onChange={(e) => set("outDir", e.target.value)} />
       </Field>

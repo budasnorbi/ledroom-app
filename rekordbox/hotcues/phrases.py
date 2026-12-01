@@ -11,6 +11,11 @@ from pyrekordbox import MasterDatabase  # noqa: E402
 from pyrekordbox.anlz import AnlzFile  # noqa: E402
 
 KIND_TO_SLOT = {1: 1, 2: 2, 3: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8}
+
+# The outro hot cue (slot 5 = pad E, the mix-out point) is saved as a loop: 32 beats,
+# or 16 when 32 would run past the end of the beat grid; shorter = plain hot cue.
+OUTRO_SLOT = 5
+LOOP_BEATS = (32, 16)
 SHARE = os.path.join(os.environ["APPDATA"], "Pioneer", "rekordbox", "share")
 
 # Normalised phrase labels. PSSI kind meaning depends on the track mood.
@@ -65,6 +70,22 @@ class Track:
     def sec_of(self, beat):
         b = min(max(beat, 1), len(self.beat_times))
         return float(self.beat_times[b - 1])
+
+    def loop_end_beat(self, beat):
+        """End beat of the outro loop starting at `beat`: 32 beats on, 16 near the track end, else None."""
+        return next((beat + n for n in LOOP_BEATS if beat + n <= len(self.beat_times)), None)
+
+    def loop_fields(self, beat, in_msec=None):
+        """djmdCue fields that make the hot cue at `beat` a saved loop ({} when no loop fits).
+
+        The loop is the grid's length of those beats, from the cue's own start `in_msec`
+        (default: the beat itself), so a cue slightly off the grid still loops whole beats."""
+        end = self.loop_end_beat(beat)
+        if end is None:
+            return {}
+        start = self.sec_of(beat) * 1000 if in_msec is None else in_msec
+        ms = int(round(start + (self.sec_of(end) - self.sec_of(beat)) * 1000))
+        return {"OutMsec": ms, "OutFrame": ms * 150 // 1000}
 
     def energy(self, b0, b1):
         """Mean waveform height between two beats."""

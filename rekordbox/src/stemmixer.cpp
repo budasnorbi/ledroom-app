@@ -27,6 +27,7 @@
 #include <atomic>
 #include <climits>
 #include <map>
+#include <memory>
 #include <cmath>
 #include <cstdarg>
 #include <cstddef>
@@ -921,7 +922,7 @@ void RepaintWidget(char* w, int lo, int hi) {
 
 using StringFromWideFn = void(__fastcall*)(void* str, const wchar_t* text);
 using ImporterFn = void*(__fastcall*)();
-using ImportPathsFn = int(__fastcall*)(void* importer, void* paths, int a, bool b, bool c);
+using ImportPathsFn = int(__fastcall*)(void* importer, void* paths, uint32_t playlistId, bool b, bool c);
 using SettingsFn = void*(__fastcall*)();
 using ProtectedFn = bool(__fastcall*)(void* settings);
 
@@ -945,11 +946,15 @@ using DbQueryFn = int(__fastcall*)(void* db, void* sql, void* rows);
 using VarIndexFn = void*(__fastcall*)(void* var, int index);
 using VarPropFn = void*(__fastcall*)(void* var, const char* name);
 using VarToStringFn = void*(__fastcall*)(void* var, void* out);
-using StringToIntFn = int(__fastcall*)(void* str);
 using VarCountFn = int(__fastcall*)(void* var);
 
-int QueryFirstInt(void* sql, const char* column) {
-  int result = -1;
+// Parsed from the juce::String's own UTF-8 text (a juce::String is one
+// CharPointer_UTF8, so the object is the char pointer) instead of
+// juce::String::getIntValue, which saturates at INT_MAX: rekordbox 7's IDs are
+// unsigned 32-bit ("PlaylistID = %lu"), e.g. 3011791867 came back as 2147483647
+// and the import went to a playlist that does not exist.
+long long QueryFirstInt(void* sql, const char* column) {
+  long long result = -1;
   alignas(16) uint8_t rows[16] = {};
   __try {
     reinterpret_cast<VoidFn>(g_base + R->kRvaVarInit)(rows);
@@ -959,7 +964,8 @@ int QueryFirstInt(void* sql, const char* column) {
       void* value = reinterpret_cast<VarPropFn>(g_base + R->kRvaVarProperty)(row, column);
       void* text = nullptr;
       reinterpret_cast<VarToStringFn>(g_base + R->kRvaVarToString)(value, &text);
-      result = reinterpret_cast<StringToIntFn>(g_base + R->kRvaStringToInt)(&text);
+      const char* digits = static_cast<const char*>(text);
+      result = digits && *digits ? _strtoi64(digits, nullptr, 10) : -1;
       reinterpret_cast<VoidFn>(g_base + R->kRvaStringDtor)(&text);
     }
     reinterpret_cast<VoidFn>(g_base + R->kRvaVarDtor)(rows);
@@ -972,20 +978,23 @@ int QueryFirstInt(void* sql, const char* column) {
 bool MakeJuceString(void** out, const wchar_t* text);
 void FreeJuceString(void** s);
 
-// ID of the first normal (not folder, not intelligent) playlist called `name`, or -1.
-int PlaylistIdByName(const std::wstring& name) {
+// ID of the first normal (not folder, not intelligent) playlist called `name`
+// (1 .. 0xffffffff), or -1.
+long long PlaylistIdByName(const std::wstring& name) {
   std::wstring quoted;
   for (wchar_t c : name) quoted += c == L'\x27' ? std::wstring(L"''") : std::wstring(1, c);  // SQL-escape single quotes
   std::wstring sql = L"select ID from djmdPlaylist where rb_local_deleted = 0 and Attribute = 0 and Name = '" + quoted + L"' order by Seq";
   void* str = nullptr;
   if (!MakeJuceString(&str, sql.c_str())) return -1;
-  int id = QueryFirstInt(&str, "ID");
+  long long id = QueryFirstInt(&str, "ID");
   FreeJuceString(&str);
-  return id > 0 ? id : -1;
+  return id > 0 && id <= 0xffffffffLL ? id : -1;
 }
 
 // paths: juce::String[n] already constructed. Returns rekordbox's result, or INT_MIN on a crash.
-int CallImport(void** strings, int n, int playlistId) {
+// playlistId: 0 = collection only. rekordbox keeps it as a dword (7.2.20
+// 0x1fbf917: mov dword ptr [rax - 0x44], r8d), so it goes in r8d unsigned.
+int CallImport(void** strings, int n, uint32_t playlistId) {
   __try {
     struct { void** data; int allocated; int used; } array{strings, n, n};  // juce::StringArray
     void* importer = reinterpret_cast<ImporterFn>(g_base + R->kRvaImporter)();
@@ -1020,13 +1029,11 @@ bool ImportFiles(const std::vector<std::wstring>& paths) {
     Log("watch folder: %zu new file(s) waiting - Library Protection is on", paths.size());
     return false;
   }
-  int playlist = 0;  // 0 = collection only
+  uint32_t playlist = 0;  // 0 = collection only
   if (!g_importPlaylist.empty()) {
-    playlist = PlaylistIdByName(g_importPlaylist);
-    if (playlist < 0) {
-      Log("watch folder: playlist '%ls' not found - importing into the collection only", g_importPlaylist.c_str());
-      playlist = 0;
-    }
+    long long id = PlaylistIdByName(g_importPlaylist);
+    if (id < 0) Log("watch folder: playlist '%ls' not found - importing into the collection only", g_importPlaylist.c_str());
+    else playlist = uint32_t(id);
   }
   std::vector<void*> strings(paths.size(), nullptr);
   int n = 0;
@@ -1034,7 +1041,7 @@ bool ImportFiles(const std::vector<std::wstring>& paths) {
     if (MakeJuceString(&strings[n], p.c_str())) ++n;
   int r = CallImport(strings.data(), n, playlist);
   for (int i = 0; i < n; ++i) FreeJuceString(&strings[i]);
-  Log("watch folder: imported %d file(s) into %s %d, rekordbox returned %d", n, playlist ? "playlist" : "collection", playlist, r);
+  Log("watch folder: imported %d file(s) into %s %u, rekordbox returned %d", n, playlist ? "playlist" : "collection", playlist, r);
   for (const std::wstring& p : paths) {
     char utf8[1024];
     if (WideCharToMultiByte(CP_UTF8, 0, p.c_str(), -1, utf8, sizeof(utf8), nullptr, nullptr)) Log("  %s", utf8);
@@ -1159,29 +1166,29 @@ DWORD WINAPI WatchThread(void*) {
 
 // wParam 1 of the import message: only resolve the configured playlist and log
 // it, so a wrong [Import] Playlist shows up at startup rather than at the first import.
-int QueryInt(const std::wstring& sql, const char* column) {
+long long QueryInt(const std::wstring& sql, const char* column) {
   void* str = nullptr;
   if (!MakeJuceString(&str, sql.c_str())) return -1;
-  int v = QueryFirstInt(&str, column);
+  long long v = QueryFirstInt(&str, column);
   FreeJuceString(&str);
   return v;
 }
 
 void LogImportPlaylist() {
   if (g_importPlaylist.empty()) return;
-  int id = PlaylistIdByName(g_importPlaylist);
+  long long id = PlaylistIdByName(g_importPlaylist);
   if (id >= 0) {
-    Log("watch folder: playlist '%ls' has ID %d", g_importPlaylist.c_str(), id);
+    Log("watch folder: playlist '%ls' has ID %lld", g_importPlaylist.c_str(), id);
     return;
   }
   // Tell a missing playlist apart from one of another kind or a failing query.
   std::wstring quoted;
   for (wchar_t c : g_importPlaylist) quoted += c == L'\x27' ? std::wstring(L"''") : std::wstring(1, c);
-  int all = QueryInt(L"select count(ID) as n from djmdPlaylist where rb_local_deleted = 0", "n");
-  int named = QueryInt(L"select count(ID) as n from djmdPlaylist where rb_local_deleted = 0 and Name = '" + quoted + L"'", "n");
-  int attr = QueryInt(L"select Attribute from djmdPlaylist where rb_local_deleted = 0 and Name = '" + quoted + L"'", "Attribute");
-  int rawId = QueryInt(L"select ID from djmdPlaylist where rb_local_deleted = 0 and Name = '" + quoted + L"'", "ID");
-  Log("watch folder: playlist '%ls' not usable - %d playlists, %d with that name, Attribute %d, ID as int %d; new tracks go to the collection only",
+  long long all = QueryInt(L"select count(ID) as n from djmdPlaylist where rb_local_deleted = 0", "n");
+  long long named = QueryInt(L"select count(ID) as n from djmdPlaylist where rb_local_deleted = 0 and Name = '" + quoted + L"'", "n");
+  long long attr = QueryInt(L"select Attribute from djmdPlaylist where rb_local_deleted = 0 and Name = '" + quoted + L"'", "Attribute");
+  long long rawId = QueryInt(L"select ID from djmdPlaylist where rb_local_deleted = 0 and Name = '" + quoted + L"'", "ID");
+  Log("watch folder: playlist '%ls' not usable - %lld playlists, %lld with that name, Attribute %lld, ID %lld; new tracks go to the collection only",
       g_importPlaylist.c_str(), all, named, attr, rawId);
 }
 
@@ -1225,6 +1232,183 @@ void StartWatchFolders() {
   CloseHandle(CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr));
 }
 
+// ---------------------------------------------------------------- request playlist (command pipe)
+//
+// [Requests] Pipe=1 (default): \\.\pipe\StemMixerRequests takes line commands
+// from a local process (LEDroom's party song requests) and runs them on
+// rekordbox's message thread through rekordbox's own import - the same call as
+// the watch folders - so rekordbox writes master.db, refreshes its browser and
+// keeps its sync columns itself; nothing outside the process touches the db.
+// One UTF-8 line in, one line out:
+//   PING                          -> OK StemMixer <table version>
+//   ADD <playlist>\t<file path>   -> OK <playlist id> <import result>  |  ERR <reason>
+// ADD imports the file (rekordbox skips a track it already has) into the first
+// normal playlist with that name. Creating, removing from and reordering
+// playlists need rekordbox functions that are not in the offset tables yet
+// (plan .hermes/plans/2026-12-01_request-playlist.md).
+
+UINT g_wmRequest = 0;
+
+struct RequestJob {
+  std::wstring playlist, path;
+  std::string reply;
+  HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  ~RequestJob() {
+    if (done) CloseHandle(done);
+  }
+};
+
+std::wstring FromUtf8(const std::string& s) {
+  if (s.empty()) return {};
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0);
+  if (n <= 0) return {};
+  std::wstring w(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), w.data(), n);
+  return w;
+}
+
+// Message thread (rekordbox's db and importer are single-threaded).
+std::string RunAddToPlaylist(const std::wstring& playlist, const std::wstring& rawPath) {
+  if (playlist.empty() || rawPath.empty()) return "ERR usage: ADD <playlist>\\t<file path>";
+  // master.db's FolderPath (what LEDroom sends for collection tracks) uses '/';
+  // hand rekordbox the native form, the same one File > Import produces
+  std::wstring path = rawPath;
+  std::replace(path.begin(), path.end(), L'/', L'\\');
+  DWORD attr = GetFileAttributesW(path.c_str());
+  if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) return "ERR file not found";
+  if (!IsAudioFile(path.c_str())) return "ERR not an audio file";
+  if (LibraryProtected()) return "ERR library protection is on";
+  long long id = PlaylistIdByName(playlist);
+  if (id < 0) return "ERR playlist not found";
+  // A track already in the playlist must not reach the importer: rekordbox then
+  // opens a modal "There are duplicates being added to the playlist - Add / Skip"
+  // dialog, which blocks the message thread (and every later command) until
+  // someone clicks it. master.db's FolderPath uses '/'.
+  std::wstring folderPath = path;
+  std::replace(folderPath.begin(), folderPath.end(), L'\\', L'/');
+  std::wstring quotedPath;
+  for (wchar_t c : folderPath) quotedPath += c == L'\x27' ? std::wstring(L"''") : std::wstring(1, c);
+  // collate nocase: Windows paths may come in another case than rekordbox stored them.
+  // shortcut: nocase folds ASCII only (Ü vs ü still differ), upgrade if such a path ever shows the dialog
+  long long content = QueryInt(
+      L"select ID from djmdContent where rb_local_deleted = 0 and FolderPath = '" + quotedPath + L"' collate nocase", "ID");
+  if (content > 0) {
+    long long inList = QueryInt(L"select count(ID) as n from djmdSongPlaylist where rb_local_deleted = 0 and PlaylistID = '" +
+                                    std::to_wstring(id) + L"' and ContentID = '" + std::to_wstring(content) + L"'",
+                                "n");
+    if (inList > 0) {
+      char out[80];
+      sprintf_s(out, "OK %lld already", id);
+      return out;
+    }
+  }
+  void* str = nullptr;
+  if (!MakeJuceString(&str, path.c_str())) return "ERR string conversion failed";
+  int r = CallImport(&str, 1, uint32_t(id));
+  FreeJuceString(&str);
+  if (r == INT_MIN) return "ERR rekordbox import failed";
+  char utf8[1024] = {};
+  WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
+  Log("requests: added to playlist '%ls' (%lld), rekordbox returned %d: %s", playlist.c_str(), id, r, utf8);
+  char out[64];
+  sprintf_s(out, "OK %lld %d", id, r);
+  return out;
+}
+
+void HandleRequestMessage(LPARAM l) {
+  std::unique_ptr<std::shared_ptr<RequestJob>> holder(reinterpret_cast<std::shared_ptr<RequestJob>*>(l));
+  RequestJob& job = **holder;
+  job.reply = RunAddToPlaylist(job.playlist, job.path);
+  SetEvent(job.done);
+}
+
+// One command line -> one reply line (pipe thread).
+std::string RunRequestLine(const std::string& line) {
+  if (line == "PING") return std::string("OK StemMixer ") + R->versionName;
+  if (line.rfind("ADD ", 0) != 0) return "ERR unknown command";
+  size_t tab = line.find('\t', 4);
+  if (tab == std::string::npos) return "ERR usage: ADD <playlist>\\t<file path>";
+  auto job = std::make_shared<RequestJob>();
+  job->playlist = FromUtf8(line.substr(4, tab - 4));
+  job->path = FromUtf8(line.substr(tab + 1));
+  if (!job->done) return "ERR no event";
+  auto* holder = new std::shared_ptr<RequestJob>(job);
+  if (!g_owner || !PostMessageW(g_owner, g_wmRequest, 0, reinterpret_cast<LPARAM>(holder))) {
+    delete holder;
+    return "ERR rekordbox window not ready";
+  }
+  // the job outlives a timeout: the message thread still holds its own reference
+  if (WaitForSingleObject(job->done, 60000) != WAIT_OBJECT_0) return "ERR rekordbox did not answer within 60 s";
+  return job->reply;
+}
+
+// One connected client: lines in, replies out, until it disconnects.
+DWORD WINAPI RequestClientThread(void* arg) {
+  HANDLE pipe = arg;
+  std::string line;
+  bool tooLong = false;
+  char buf[1024];
+  DWORD got = 0;
+  while (ReadFile(pipe, buf, sizeof(buf), &got, nullptr) && got) {
+    for (DWORD i = 0; i < got; ++i) {
+      if (buf[i] == '\r') continue;
+      if (buf[i] != '\n') {
+        if (line.size() < 4096) line += buf[i];
+        else tooLong = true;
+        continue;
+      }
+      std::string reply = tooLong ? std::string("ERR line too long") : RunRequestLine(line);
+      line.clear();
+      tooLong = false;
+      reply += '\n';
+      DWORD put = 0;
+      WriteFile(pipe, reply.data(), DWORD(reply.size()), &put, nullptr);
+    }
+  }
+  DisconnectNamedPipe(pipe);
+  CloseHandle(pipe);
+  return 0;
+}
+
+// Each client gets its own thread and the next pipe instance listens at once:
+// with one instance a second client (LEDroom's status PING next to an ADD) found
+// no pipe in the gap and gave up. Commands still run one at a time on the
+// message thread.
+DWORD WINAPI RequestPipeThread(void*) {
+  Log("requests: pipe \\\\.\\pipe\\StemMixerRequests ready");
+  for (;;) {
+    HANDLE pipe = CreateNamedPipeW(L"\\\\.\\pipe\\StemMixerRequests", PIPE_ACCESS_DUPLEX,
+                                   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 8,
+                                   4096, 4096, 0, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE) {
+      DWORD err = GetLastError();
+      if (err == ERROR_PIPE_BUSY) {  // all 8 instances serve clients: wait for one to finish
+        Sleep(100);
+        continue;
+      }
+      Log("requests: CreateNamedPipe failed (%lu), request playlist off", err);
+      return 0;
+    }
+    if (!(ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED)) {
+      CloseHandle(pipe);
+      continue;
+    }
+    HANDLE t = CreateThread(nullptr, 0, RequestClientThread, pipe, 0, nullptr);
+    if (t) CloseHandle(t);
+    else RequestClientThread(pipe);  // no thread: serve inline, as before
+  }
+}
+
+void StartRequestPipe() {
+  if (!GetPrivateProfileIntW(L"Requests", L"Pipe", 1, g_iniPath)) return;
+  if (!g_ownerProc) {
+    Log("requests: main window subclass missing - request playlist off");
+    return;
+  }
+  g_wmRequest = RegisterWindowMessageW(L"StemMixerRequest");
+  CloseHandle(CreateThread(nullptr, 0, RequestPipeThread, nullptr, 0, nullptr));
+}
+
 // Drags the strips along with the main window as it moves. The 50 ms strip timer
 // alone lags a window drag visibly (WM_TIMER is the lowest-priority message), so
 // the owner's own move shifts the strips by the same delta at once; the timer
@@ -1253,6 +1437,10 @@ LRESULT CALLBACK OwnerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == g_wmImport && g_wmImport) {
     if (w == 1) LogImportPlaylist();
     else HandleImportMessage();
+    return 0;
+  }
+  if (m == g_wmRequest && g_wmRequest) {
+    HandleRequestMessage(l);
     return 0;
   }
   if (m == g_wmWave && g_wmWave) {
@@ -2772,6 +2960,7 @@ DWORD WINAPI UiThread(void*) {
   Log("rekordbox main window %p", owner);
   InstallWaveRefresh();
   StartWatchFolders();
+  StartRequestPipe();
   if (g_midiReplay) CloseHandle(CreateThread(nullptr, 0, MidiReplayThread, nullptr, 0, nullptr));
 
   INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_BAR_CLASSES};

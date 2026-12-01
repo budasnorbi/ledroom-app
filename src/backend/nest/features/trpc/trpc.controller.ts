@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { initTRPC } from "@trpc/server";
+import { initTRPC, TRPCError } from "@trpc/server";
 import type { DecorateRouterRecord } from "@trpc/server/unstable-core-do-not-import";
 import z from "zod";
 import { DeckMixService } from "../led/deck-mix.service";
@@ -46,7 +46,9 @@ const SongRequestSettingsSchema = z
     ratePreviewGlobal: z.number().int().min(1).max(10000),
     maxQueued: z.number().int().min(1).max(1000),
     downloadTimeoutSec: z.number().int().min(30).max(3600),
-    ytdlp: z.string().trim().min(1).max(500)
+    ytdlp: z.string().trim().min(1).max(500),
+    rateLibrary: z.number().int().min(1).max(1000),
+    alertOverlay: z.boolean()
   })
   .partial();
 
@@ -475,6 +477,13 @@ export class TrpcControllerService {
     setsRename: this.trpc.procedure
       .input(z.object({ id: z.string(), name: z.string().trim().min(1).max(100) }))
       .mutation(({ input }) => this.sets.rename(input.id, input.name)),
+    setsDuplicate: this.trpc.procedure
+      .input(z.object({ id: z.string(), name: z.string().trim().min(1).max(100) }))
+      .mutation(({ input }) => {
+        const copy = this.sets.duplicate(input.id, input.name);
+        if (!copy) throw new TRPCError({ code: "NOT_FOUND", message: "The set no longer exists" });
+        return copy;
+      }),
     setsDelete: this.trpc.procedure
       .input(z.object({ id: z.string() }))
       .mutation(({ input }) => this.sets.delete(input.id)),
@@ -509,6 +518,43 @@ export class TrpcControllerService {
       .mutation(({ input }) => this.songRequests.retry(input.id)),
     /** New QR key: old QR codes, shared links and guest cookies stop working. */
     songRequestRotateKey: this.trpc.procedure.mutation(() => this.songRequests.rotateKey()),
+    songRequestSeen: this.trpc.procedure.mutation(() => this.songRequests.seen()),
+    songRequestSetPaused: this.trpc.procedure
+      .input(z.object({ paused: z.boolean() }))
+      .mutation(({ input }) => this.songRequests.setPaused(input.paused)),
+    songRequestRekordboxStatus: this.trpc.procedure.query(() =>
+      this.songRequests.rekordboxStatus()
+    ),
+    songRequestRekordboxConfigure: this.trpc.procedure
+      .input(
+        z.object({
+          enabled: z.boolean().optional(),
+          playlist: z
+            .string()
+            .trim()
+            .min(1)
+            .max(120)
+            .regex(/^[^\t\r\n]+$/)
+            .optional()
+        })
+      )
+      .mutation(({ input }) => this.songRequests.rekordboxConfigure(input)),
+    songRequestSpotifyStatus: this.trpc.procedure.query(() => this.songRequests.spotifyStatus()),
+    songRequestSpotifyConfigure: this.trpc.procedure
+      .input(
+        z.object({
+          clientId: z
+            .string()
+            .trim()
+            .regex(/^[0-9a-f]{32}$|^$/i, "A Spotify Client ID is 32 letters and digits")
+            .optional(),
+          party: z.string().trim().max(80).optional(),
+          enabled: z.boolean().optional()
+        })
+      )
+      .mutation(({ input }) => this.songRequests.spotifyConfigure(input)),
+    songRequestSpotifyLogin: this.trpc.procedure.mutation(() => this.songRequests.spotifyLogin()),
+    songRequestSpotifyLogout: this.trpc.procedure.mutation(() => this.songRequests.spotifyLogout()),
     songRequestOpenFolder: this.trpc.procedure.mutation(() => this.songRequests.openFolder()),
     songRequestUpdateYtdlp: this.trpc.procedure.mutation(() => this.songRequests.updateYtdlp())
   });

@@ -13,6 +13,16 @@ export abstract class SetRepository {
   abstract delete(id: string): void;
   abstract saveTracks(id: string, trackIds: string[]): void;
   abstract saveTarget(id: string, target: (number | null)[]): void;
+
+  /** A new set with the tracks and energy target of `id`; null for an unknown set. */
+  duplicate(id: string, name: string): DjSet | null {
+    const source = this.get(id);
+    if (!source) return null;
+    const copy = this.create(name);
+    this.saveTracks(copy.id, source.trackIds);
+    this.saveTarget(copy.id, source.target);
+    return this.get(copy.id);
+  }
 }
 
 /** Fallback when better-sqlite3 can't load: sets live until the app closes. */

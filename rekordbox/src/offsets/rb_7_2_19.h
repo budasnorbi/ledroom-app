@@ -191,7 +191,6 @@ constexpr uint32_t kRvaMainDb = 0x5dee9b8;
 constexpr uint32_t kRvaDbQuery = 0x1e5b550;
 constexpr uint32_t kRvaVarInit = 0x2a5c950, kRvaVarDtor = 0x2a5c930, kRvaVarCount = 0x2a5b890;
 constexpr uint32_t kRvaVarIndex = 0x2a5b830, kRvaVarProperty = 0x2a5ba10, kRvaVarToString = 0x2a5c300;
-constexpr uint32_t kRvaStringToInt = 0x2a68120;  // juce::String::getIntValue
 
 // ---- Ported back from 7.2.20 (added there after the 7.2.19 port), 2026-11-29.
 // Method: each 7.2.20 anchor function (comments in rb_7_2_20.h) re-found in

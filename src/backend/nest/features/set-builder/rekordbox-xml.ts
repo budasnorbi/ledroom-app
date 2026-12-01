@@ -10,7 +10,14 @@ import type { FullCueRow, XmlTrackRow } from "../rekordbox-db/rekordbox-db.repos
  * Tracks with cues the format can't carry exactly are refused (see `unsupportedCue`).
  */
 
-/** djmdCue Kind → XML hot cue Num (0 = A … 7 = H); Kind 0 is a memory cue (Num -1). */
+/**
+ * djmdCue Kind of memory cues (XML Num -1): 0 a memory cue or loop, 4 an Active Loop
+ * (rekordbox 7; the XML has no active flag, so it comes in as a plain memory loop).
+ */
+const MEMORY_KINDS = new Set([0, 4]);
+export const isMemoryCue = (kind: number) => MEMORY_KINDS.has(kind);
+
+/** djmdCue Kind → XML hot cue Num (0 = A … 7 = H). */
 const HOT_CUE_NUM_BY_KIND: Record<number, number> = {
   1: 0,
   2: 1,
@@ -75,10 +82,12 @@ export interface XmlPlaylist {
  */
 export function unsupportedCue(cues: FullCueRow[]): string | null {
   for (const c of cues) {
-    if (c.Kind !== 0 && HOT_CUE_NUM_BY_KIND[c.Kind] === undefined) {
+    if (!isMemoryCue(c.Kind) && HOT_CUE_NUM_BY_KIND[c.Kind] === undefined) {
       return `a cue of a kind the XML can't hold (Kind ${c.Kind})`;
     }
-    if (c.Color !== null && c.Color !== -1) return "a coloured cue";
+    // rekordbox 7 saves its own memory loops (plain and active) with Color 255 / ColorTableIndex 0: no colour
+    const defaultMemory = isMemoryCue(c.Kind) && c.Color === 255 && c.ColorTableIndex === 0;
+    if (c.Color !== null && c.Color !== -1 && !defaultMemory) return "a coloured cue";
   }
   return null;
 }
@@ -133,7 +142,7 @@ function tempoLines(beats: XmlBeat[]): string[] {
 function cueLines(cues: FullCueRow[], nextCueS: number | null): string[] {
   const marks: { start: number; line: string }[] = [];
   for (const c of cues) {
-    const num = c.Kind === 0 ? -1 : HOT_CUE_NUM_BY_KIND[c.Kind];
+    const num = isMemoryCue(c.Kind) ? -1 : HOT_CUE_NUM_BY_KIND[c.Kind];
     if (num === undefined) continue;
     const loop = c.OutMsec !== null && c.OutMsec > c.InMsec;
     marks.push({
@@ -149,7 +158,7 @@ function cueLines(cues: FullCueRow[], nextCueS: number | null): string[] {
   }
   const hasNext =
     nextCueS !== null &&
-    cues.some((c) => c.Kind === 0 && Math.abs(c.InMsec / 1000 - nextCueS) <= SAME_CUE_S);
+    cues.some((c) => isMemoryCue(c.Kind) && Math.abs(c.InMsec / 1000 - nextCueS) <= SAME_CUE_S);
   if (nextCueS !== null && !hasNext) {
     const ms = Math.round(nextCueS * 1000);
     marks.push({

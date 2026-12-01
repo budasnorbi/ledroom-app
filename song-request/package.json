@@ -8,6 +8,7 @@
   "files": [
     "server.js",
     "sources.js",
+    "i18n.js",
     "index.d.ts"
   ],
   "scripts": {

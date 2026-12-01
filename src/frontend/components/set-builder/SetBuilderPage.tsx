@@ -78,6 +78,7 @@ function useActiveSet() {
     onSuccess: () => void utils.setsList.invalidate(),
     onError
   });
+  const duplicate = trpc.setsDuplicate.useMutation({ onError });
   const remove = trpc.setsDelete.useMutation({
     onSuccess: () => void utils.setsList.invalidate(),
     onError
@@ -103,6 +104,19 @@ function useActiveSet() {
       return set.id;
     },
     rename: (name: string) => activeSetId && rename.mutate({ id: activeSetId, name }),
+    /** Copies the active set (tracks + energy target) and opens the copy. */
+    async duplicate(name: string) {
+      if (!activeSetId) return;
+      // the copy is made from the stored set: let a pending track save land first
+      await saveTracks.mutateAsync({ id: activeSetId, trackIds });
+      const copy = await duplicate.mutateAsync({ id: activeSetId, name });
+      // the list must know the copy first, or the "remembered set was deleted" effect switches away
+      await utils.setsList.invalidate();
+      loadedFor.current = copy.id;
+      setTrackIds(copy.trackIds);
+      setPrefs({ activeSetId: copy.id });
+      toast.success(`Duplicated as “${copy.name}”`);
+    },
     remove: () => {
       if (!activeSetId) return;
       remove.mutate({ id: activeSetId });
@@ -236,6 +250,10 @@ export const SetBuilderPage: FC = () => {
             }}
             onCreate={(name) => void set.create(name)}
             onRename={(name) => set.rename(name)}
+            onDuplicate={(name) => {
+              setAnchor(null);
+              set.duplicate(name).catch(() => undefined); // the mutation's onError toasts
+            }}
             onDelete={set.remove}
             tracks={tracks}
             previewId={previewId}

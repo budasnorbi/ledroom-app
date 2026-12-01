@@ -11,19 +11,25 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { parseInput, getMeta, SEARCH_SOURCES } = require('./sources');
+const { guestLang, translate } = require('./i18n');
 
 const SOURCE_NAMES = { youtube: 'YouTube', soundcloud: 'SoundCloud', spotify: 'Spotify', apple: 'Apple Music' };
 const RATE_WINDOW_MS = 10 * 60 * 1000;
+const NIGHT_MS = 12 * 3600 * 1000; // a library song can be asked for once per night (more asks = votes)
 const COOKIE = 'party_key';
+const DEVICE_COOKIE = 'party_dev';
+const IP_CAP = 30; // accepted requests per IP per window, across all phones behind it
+const DEVICE_IDS_PER_IP = 40; // new device IDs per IP per window (a carrier IP may be many phones)
+const VOTES_PER_IP = 5; // votes per song from one IP (stops one phone with fresh cookies stuffing votes)
 const AUDIO_EXT = /\.(m4a|mp3|aac|wav|flac|aiff?|ogg|opus|webm)$/i;
 // yt-dlp's work files: "<name> [tag].m4a.part", "<name> [tag].temp.m4a" (ffmpeg), "*.ytdl"
 const WORK_FILE = /\]\.(temp\.|f\d+\.)|\.(part|ytdl)$|\.part-Frag/i;
 
-const LOCKED_PAGE = `<!doctype html><html><head><meta charset="utf-8">
+const lockedPage = (req) => `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Song requests</title>
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;text-align:center;
 font-family:system-ui,sans-serif;background:linear-gradient(160deg,#2a0845,#6441a5);color:#fff;padding:24px}</style>
-</head><body><div><h1>🔒</h1><p>Scan the QR code at the party to request a song.</p></div></body></html>`;
+</head><body><div><h1>🔒</h1><p>${translate('Scan the QR code at the party to request a song.', guestLang(req))}</p></div></body></html>`;
 
 /** Defaults of every setting (see index.d.ts SongRequestSettings). */
 const DEFAULT_SETTINGS = {
@@ -41,6 +47,8 @@ const DEFAULT_SETTINGS = {
   maxQueued: 20,
   downloadTimeoutSec: 300,
   ytdlp: 'yt-dlp',
+  rateLibrary: 5,
+  alertOverlay: true,
 };
 
 function newPartyKey() {
@@ -125,7 +133,42 @@ function createSongRequestServer(o) {
     globalMax: Number(s.rateGlobal),            // new songs for the whole party per window
     previewMax: Number(s.ratePreview),          // previews per guest per window
     previewGlobalMax: Number(s.ratePreviewGlobal), // previews for the whole party
+    library: Number(s.rateLibrary),             // songs from the DJ's library per guest per window
   };
+  const onRequest = o.onRequest || (() => undefined);
+
+  // The song of a request is known (LEDroom adds it to tonight's Spotify playlist): at once for
+  // Spotify / Apple Music links and library picks, after the download for YouTube / SoundCloud
+  // (the title comes from yt-dlp). Once per request and run.
+  const readySent = new Set();
+  // The request's audio file exists (a library pick's own file, a finished download): LEDroom adds
+  // it to the rekordbox request playlist through StemMixer.
+  function fileReady(r) {
+    if (!o.onFile || !r.file) return;
+    try {
+      o.onFile({ id: r.id, file: r.file });
+    } catch (e) {
+      log(`[warn] onFile failed: ${e.message}`);
+    }
+  }
+
+  function ready(r) {
+    if (!o.onReady || readySent.has(r.id) || !r.title) return;
+    readySent.add(r.id);
+    try {
+      o.onReady({
+        id: r.id,
+        source: r.source,
+        tag: r.tag,
+        title: r.title,
+        artists: r.artists && r.artists.length ? r.artists : r.uploader ? [r.uploader] : [],
+        durationSec: r.durationSec || null,
+        key: r.key || null,
+      });
+    } catch (e) {
+      log(`[warn] onReady failed: ${e.message}`);
+    }
+  }
   const MAX_QUEUED = Number(s.maxQueued);
   const GUEST_PORT = Number(s.guestPort);
   const GUEST_HOST = s.guestHost || null;
@@ -156,6 +199,28 @@ function createSongRequestServer(o) {
     }
   } catch { /* first run */ }
   let nextId = requests.reduce((m, r) => Math.max(m, r.id), 0) + 1;
+
+  // Guests' IPs and device IDs are only needed during the night (limits, votes): requests older
+  // than that keep the song, not who asked.
+  function scrubOld() {
+    const now = Date.now();
+    let changed = false;
+    for (const r of requests) {
+      if (now - Date.parse(r.createdAt) < NIGHT_MS) continue;
+      if (r.ip !== undefined || r.guest !== undefined || r.voters !== undefined || r.voterIps !== undefined) {
+        delete r.ip;
+        delete r.guest;
+        delete r.voters;
+        delete r.voterIps;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  if (scrubOld()) save();
+
+  let paused = !!o.paused;
+  let party = String(o.party || '').trim();
 
   // Synchronous: async writes can finish out of order (an older list overwriting a newer one),
   // and a restart must find the stopped instance's last state on disk. The file is small.
@@ -191,6 +256,8 @@ function createSongRequestServer(o) {
       '--socket-timeout', '30',
       '--windows-filenames',
       '--print', 'before_dl:TITLE %(title)s',
+      '--print', 'before_dl:DURATION %(duration)s',
+      '--print', 'before_dl:UPLOADER %(artist,creator,uploader)s',
       '--print', 'after_move:FILE %(filepath)s',
     ];
 
@@ -270,6 +337,8 @@ function createSongRequestServer(o) {
       Object.assign(job, { status: 'done', file: existing, title: job.title || titleFromFile(existing), skipped: true });
       log(`[skip] #${job.id} already downloaded: ${existing}`);
       save();
+      ready(job);
+      fileReady(job);
       return processQueue();
     }
 
@@ -300,6 +369,11 @@ function createSongRequestServer(o) {
         job.title = t[1].trim();
         save();
       }
+      // for the Spotify lookup of a YouTube / SoundCloud song (not saved: only needed once)
+      const dur = stdout.match(/^DURATION (\d+(?:\.\d+)?)$/m);
+      if (dur && !job.durationSec) job.durationSec = Math.round(Number(dur[1]));
+      const u = stdout.match(/^UPLOADER (.+)$/m);
+      if (u && !job.uploader && u[1].trim() !== 'NA') job.uploader = u[1].trim();
     });
     proc.stderr.on('data', (d) => (stderr += d));
 
@@ -326,6 +400,10 @@ function createSongRequestServer(o) {
       }
       log(`[${job.status}] #${job.id} ${job.title || job.url}${job.error ? ` ${job.error}` : ''}`);
       save();
+      if (job.status === 'done') {
+        ready(job);
+        fileReady(job);
+      }
       const next = () => {
         busy = false;
         processQueue();
@@ -346,6 +424,21 @@ function createSongRequestServer(o) {
   guest.set('trust proxy', false);
   guest.disable('x-powered-by');
   guest.use(express.json({ limit: '4kb' }));
+
+  // Replies in the guest's language: Hungarian phones get Hungarian messages (see i18n.js).
+  guest.use((req, res, next) => {
+    const lang = guestLang(req);
+    if (lang === 'en') return next();
+    const json = res.json.bind(res);
+    res.json = (body) => {
+      if (body && typeof body === 'object') {
+        if (body.error) body = { ...body, error: translate(body.error, lang) };
+        if (body.message) body = { ...body, message: translate(body.message, lang) };
+      }
+      return json(body);
+    };
+    next();
+  });
 
   function socketIp(req) {
     return (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
@@ -373,26 +466,88 @@ function createSongRequestServer(o) {
     return socketIp(req);
   }
 
+  // Device IDs are signed by this server ("<id>.<mac>"), so a guest can't make up IDs to stuff
+  // votes or dodge limits; a new ID comes only from the server, and only DEVICE_IDS_PER_IP per IP
+  // per window (clearing cookies in a loop stops there, a carrier IP with many phones still works).
+  // keyed by the QR key: survives a server restart (settings saved) and ends with a new QR key
+  const deviceMac = (id) => crypto.createHmac('sha256', partyKey).update(id).digest('base64url').slice(0, 16);
+  const issuedIds = new Map(); // ip -> timestamps of device IDs handed out
+
+  function deviceOf(req) {
+    const m = /^([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]{16})$/.exec(readCookie(req, DEVICE_COOKIE) || '');
+    if (!m) return null;
+    const a = Buffer.from(m[2]);
+    const b = Buffer.from(deviceMac(m[1]));
+    return a.length === b.length && crypto.timingSafeEqual(a, b) ? m[1] : null;
+  }
+
+  /** A new signed device ID for this IP, or null when it got too many lately. */
+  function newDeviceId(req) {
+    const ip = clientIp(req);
+    const now = Date.now();
+    const list = prune(issuedIds.get(ip) || [], now, RATE_WINDOW_MS);
+    if (list.length >= DEVICE_IDS_PER_IP) return null;
+    list.push(now);
+    issuedIds.set(ip, list);
+    const id = crypto.randomBytes(12).toString('base64url');
+    return `${id}.${deviceMac(id)}`;
+  }
+
+  /**
+   * Who a guest is for limits and votes: the phone's device cookie, else (no cookie yet, cookies
+   * blocked) the IP. Clearing cookies gets a guest a new ID, so ipCapped() still bounds one network.
+   */
+  function guestId(req) {
+    const d = deviceOf(req);
+    return d ? `d:${d}` : `ip:${clientIp(req)}`;
+  }
+
+  /** Requests from one IP per window, whatever the cookies say (a carrier IP is many phones: generous). */
+  function ipCapped(ip, now) {
+    return (
+      requests.filter((r) => r.ip === ip && !r.skipped && now - Date.parse(r.createdAt) < RATE_WINDOW_MS).length >=
+      IP_CAP
+    );
+  }
+  const ipCappedError = { error: 'Lots of requests from your network right now, try again in a few minutes.' };
+
   // Gate: the QR code links to /?k=<key>. First visit stores the key in a cookie and redirects to a
   // clean URL (so screenshots of the page don't leak it). No valid key => locked page / 403.
   guest.use((req, res, next) => {
+    const https = viaTunnel(req) && req.headers['x-forwarded-proto'] === 'https';
+    const cookieAttrs = `Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${https ? '; Secure' : ''}`;
+    // The phone's own ID (limits and votes): many phones on mobile data share one carrier IP.
+    const deviceCookie = () => {
+      if (deviceOf(req)) return [];
+      const id = newDeviceId(req);
+      return id ? [`${DEVICE_COOKIE}=${id}; ${cookieAttrs}`] : [];
+    };
     if (req.query.k !== undefined) {
-      if (!keyOk(req.query.k)) return res.status(403).send(LOCKED_PAGE);
-      const https = viaTunnel(req) && req.headers['x-forwarded-proto'] === 'https';
-      res.setHeader(
-        'Set-Cookie',
-        `${COOKIE}=${encodeURIComponent(partyKey)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${https ? '; Secure' : ''}`
-      );
+      if (!keyOk(req.query.k)) return res.status(403).send(lockedPage(req));
+      res.setHeader('Set-Cookie', [`${COOKIE}=${encodeURIComponent(partyKey)}; ${cookieAttrs}`, ...deviceCookie()]);
       return res.redirect(302, '/');
     }
-    if (keyOk(readCookie(req, COOKIE))) return next();
+    if (keyOk(readCookie(req, COOKIE))) {
+      const dev = deviceCookie();
+      if (dev.length) res.setHeader('Set-Cookie', dev);
+      return next();
+    }
     if (req.path.startsWith('/api/')) {
       return res.status(403).json({ error: 'Scan the QR code at the party to request a song.' });
     }
-    res.status(403).send(LOCKED_PAGE);
+    res.status(403).send(lockedPage(req));
   });
 
   guest.use(express.static(webDist, { index: 'index.html' }));
+
+  // What the page shows around the box: the party's name, and whether requests are paused.
+  guest.get('/api/info', (req, res) => res.json({ party, paused }));
+
+  // Paused by the DJ: the page stays up, nothing new is searched or sent.
+  const pausedError = { error: 'Requests are paused right now.', paused: true };
+  guest.use(['/api/request', '/api/preview', '/api/catalog'], (req, res, next) =>
+    paused ? res.status(423).json(pausedError) : next()
+  );
 
   const hits = new Map();        // ip -> timestamps of attempts
   let globalHits = [];           // timestamps of all accepted requests
@@ -402,7 +557,7 @@ function createSongRequestServer(o) {
   // Guests whose last attempt left the window: forget them, so the maps don't grow all night.
   function pruneMaps() {
     const now = Date.now();
-    for (const map of [hits, previewHits]) {
+    for (const map of [hits, previewHits, catalogHits, issuedIds]) {
       for (const [ip, list] of map) {
         const kept = prune(list, now, RATE_WINDOW_MS);
         if (kept.length) map.set(ip, kept);
@@ -410,7 +565,10 @@ function createSongRequestServer(o) {
       }
     }
   }
-  const pruneTimer = setInterval(pruneMaps, RATE_WINDOW_MS);
+  const pruneTimer = setInterval(() => {
+    pruneMaps();
+    if (scrubOld()) save();
+  }, RATE_WINDOW_MS);
   pruneTimer.unref();
 
   function activeRequest(tag) {
@@ -421,11 +579,11 @@ function createSongRequestServer(o) {
   guest.get('/api/preview', async (req, res) => {
     // Each preview can trigger an outbound lookup, so cap it like requests: a guest with the key can't
     // loop it to hammer YouTube/Spotify/etc from this laptop's IP.
-    const ip = clientIp(req);
+    const who = guestId(req);
     const now = Date.now();
-    const mine = prune(previewHits.get(ip) || [], now, RATE_WINDOW_MS);
+    const mine = prune(previewHits.get(who) || [], now, RATE_WINDOW_MS);
     mine.push(now);
-    previewHits.set(ip, mine);
+    previewHits.set(who, mine);
     previewGlobalHits = prune(previewGlobalHits, now, RATE_WINDOW_MS);
     if (mine.length > RATE.previewMax || previewGlobalHits.length >= RATE.previewGlobalMax) {
       return res.status(429).json({ error: 'Slow down a moment, then try again.' });
@@ -450,18 +608,26 @@ function createSongRequestServer(o) {
 
   guest.post('/api/request', async (req, res) => {
     const ip = clientIp(req);
+    const who = guestId(req);
     const now = Date.now();
 
     // Per-guest limits: every attempt counts toward maxAttempts (stops link spamming / guessing),
     // accepted new songs count toward max.
-    const attempts = prune(hits.get(ip) || [], now, RATE_WINDOW_MS);
+    const attempts = prune(hits.get(who) || [], now, RATE_WINDOW_MS);
     attempts.push(now);
-    hits.set(ip, attempts);
+    hits.set(who, attempts);
     if (attempts.length > RATE.maxAttempts) {
       return res.status(429).json({ error: 'Slow down! Too many tries, wait a few minutes.' });
     }
+    // Library songs cost no download: they have their own limit (rateLibrary).
+    if (req.body && req.body.trackId !== undefined) {
+      return requestFromLibrary(res, String(req.body.trackId).slice(0, 40), ip, who, now);
+    }
+    if (ipCapped(ip, now)) return res.status(429).json(ipCappedError);
+
     const accepted = requests.filter(
-      (r) => r.ip === ip && !r.skipped && now - Date.parse(r.createdAt) < RATE_WINDOW_MS
+      (r) =>
+        guestOf(r) === who && !r.skipped && r.source !== 'library' && now - Date.parse(r.createdAt) < RATE_WINDOW_MS
     ).length;
     if (accepted >= RATE.max) {
       return res.status(429).json({
@@ -492,6 +658,10 @@ function createSongRequestServer(o) {
       }
     }
 
+    // A song the DJ already has: a library pick instead of a download (votes, played tonight).
+    const owned = await ownedTrack(song, meta);
+    if (owned) return requestFromLibrary(res, owned, ip, who, now);
+
     // Party-wide limits (protect bandwidth / disk even if many guests spam at once).
     globalHits = prune(globalHits, now, RATE_WINDOW_MS);
     if (globalHits.length >= RATE.globalMax) {
@@ -509,6 +679,7 @@ function createSongRequestServer(o) {
       url: song.url,
       ...(searched ? { title: meta.title, artists: meta.artists, durationSec: meta.durationSec } : {}),
       ip,
+      guest: who,
       createdAt: new Date().toISOString(),
       status: 'queued',
     };
@@ -526,9 +697,144 @@ function createSongRequestServer(o) {
     requests.push(r);
     save();
     log(`[request] #${r.id} ${r.url}${r.skipped ? ' (already downloaded)' : ''}`);
+    onRequest({ id: r.id, source: r.source, title: r.title || r.url, artists: r.artists || [], votes: 1 });
+    if (searched || r.skipped) ready(r);
+    if (r.skipped) fileReady(r);
     processQueue();
     res.json({ ok: true, message: r.skipped ? 'The DJ already has this one!' : 'Got it! The DJ has your song.' });
   });
+
+  // ---------- the DJ's library (catalog) ----------
+
+  const catalog = o.catalog || null;
+  const catalogHits = new Map(); // ip -> timestamps of catalog searches
+  const CATALOG_MAX = 300;       // searches per guest per window (the page searches as the guest types)
+  const CATALOG_MIN_CHARS = 2;   // a search starts at 2 characters ("U2")
+
+  guest.get('/api/catalog', async (req, res) => {
+    if (!catalog) return res.status(404).json({ error: 'The DJ has not shared a library.' });
+    const who = guestId(req);
+    const now = Date.now();
+    const mine = prune(catalogHits.get(who) || [], now, RATE_WINDOW_MS);
+    mine.push(now);
+    catalogHits.set(who, mine);
+    if (mine.length > CATALOG_MAX) return res.status(429).json({ error: 'Slow down a moment, then try again.' });
+    // same minimum as the guest page (MIN_SEARCH_CHARS): shorter = the default list
+    let q = String(req.query.q || '').trim().slice(0, 100);
+    if (q.length < CATALOG_MIN_CHARS) q = '';
+    const offset = Math.max(0, Math.min(100000, Number(req.query.offset) || 0));
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 30));
+    try {
+      res.json(await catalog.search(q, offset, limit));
+    } catch (e) {
+      log(`[warn] catalog search failed: ${e.message}`);
+      res.status(503).json({ error: "The DJ's library is not available right now." });
+    }
+  });
+
+  /** The guest a request came from (older requests only know the IP). */
+  function guestOf(r) {
+    return r.guest || `ip:${r.ip}`;
+  }
+
+  /**
+   * The library track a pasted link is, when LEDroom is sure (title, artist and length match), so
+   * it becomes a library pick instead of a download. Null without a catalog or on any doubt.
+   */
+  async function ownedTrack(song, meta) {
+    if (!catalog || !catalog.match) return null;
+    try {
+      const m = meta.title ? meta : await getMeta(song);
+      if (!m || !m.title) return null;
+      return await catalog.match({
+        source: song.source,
+        title: m.title,
+        artists: m.artists && m.artists.length ? m.artists : m.author ? [m.author] : [],
+        durationSec: m.durationSec || null,
+      });
+    } catch (e) {
+      log(`[warn] library match failed: ${e.message}`);
+      return null;
+    }
+  }
+
+  // A song from the DJ's own collection: nothing to download, it goes on the list as done.
+  async function requestFromLibrary(res, id, ip, who, now) {
+    if (!catalog) return res.status(404).json({ error: 'The DJ has not shared a library.' });
+    let track;
+    try {
+      track = await catalog.get(id);
+    } catch (e) {
+      log(`[warn] catalog lookup failed: ${e.message}`);
+      return res.status(503).json({ error: "The DJ's library is not available right now." });
+    }
+    if (!track) return res.status(404).json({ error: "That song isn't in the DJ's library." });
+    if (track.played) return res.status(409).json({ error: 'The DJ already played that one tonight!' });
+    const tag = `rb-${id}`;
+
+    // Asked for again tonight (the list is kept across parties; a hidden request is done with):
+    // one more vote, once per guest.
+    const dup = requests.find((r) => r.tag === tag && !r.hidden && now - Date.parse(r.createdAt) < NIGHT_MS);
+    if (dup) {
+      dup.voters = dup.voters || [guestOf(dup)];
+      dup.voterIps = dup.voterIps || (dup.ip ? [dup.ip] : []);
+      // one network can't push a song up alone: at most VOTES_PER_IP votes per song from one IP
+      const fromIp = dup.voterIps.filter((x) => x === ip).length;
+      if (dup.voters.includes(who) || fromIp >= VOTES_PER_IP) {
+        return res.json({ ok: true, duplicate: true, message: 'You already asked for this one!' });
+      }
+      dup.voters.push(who);
+      dup.voterIps.push(ip);
+      dup.votes = dup.voters.length;
+      dup.votedAt = new Date(now).toISOString();
+      save();
+      log(`[vote] #${dup.id} ${dup.title} x${dup.votes}`);
+      // no alert for votes (only new requests pop up over rekordbox); LEDroom reorders the playlist
+      if (o.onVote) o.onVote({ id: dup.id, votes: dup.votes });
+      return res.json({
+        ok: true,
+        duplicate: true,
+        message: `Others want it too: ${dup.votes} requests now. The DJ sees that!`,
+      });
+    }
+
+    const mine = requests.filter(
+      (r) => r.source === 'library' && guestOf(r) === who && now - Date.parse(r.createdAt) < RATE_WINDOW_MS
+    ).length;
+    if (mine >= RATE.library) {
+      return res.status(429).json({
+        error: `You already picked ${RATE.library} songs, give the others a chance! Try again in a few minutes.`,
+      });
+    }
+    if (ipCapped(ip, now)) return res.status(429).json(ipCappedError);
+    globalHits = prune(globalHits, now, RATE_WINDOW_MS);
+    if (globalHits.length >= RATE.globalMax) {
+      return res.status(429).json({ error: 'The DJ is swamped right now, try again in a few minutes.' });
+    }
+    globalHits.push(now);
+    const r = {
+      id: nextId++,
+      source: 'library',
+      tag,
+      url: '',
+      title: track.title,
+      artists: track.artist ? [track.artist] : [],
+      key: track.key,
+      bpm: track.bpm,
+      file: track.file,
+      ip,
+      guest: who,
+      createdAt: new Date().toISOString(),
+      status: 'done',
+    };
+    requests.push(r);
+    save();
+    log(`[request] #${r.id} from the library: ${track.artist ? `${track.artist} - ` : ''}${track.title}`);
+    onRequest({ id: r.id, source: r.source, title: r.title, artists: r.artists, votes: 1 });
+    ready(r);
+    fileReady(r);
+    res.json({ ok: true, message: 'Got it! The DJ has your song.' });
+  }
 
   // ---------- DJ functions (called by LEDroom) ----------
 
@@ -544,13 +850,36 @@ function createSongRequestServer(o) {
         .filter((r) => !r.hidden)
         .slice()
         .reverse()
-        .map(({ ip: _ip, hidden: _hidden, durationSec: _d, videoId: _v, ...r }) => r),
+        .map(
+          ({ ip: _ip, guest: _g, hidden: _hidden, durationSec: _d, videoId: _v, voters: _voters, voterIps: _vi, uploader: _u, ...r }) => r
+        ),
     };
   }
 
   function hide(id) {
     const r = requests.find((x) => x.id === id);
     if (r) { r.hidden = true; save(); }
+  }
+
+  function setPaused(on) {
+    paused = !!on;
+    log(paused ? '[paused] requests paused' : '[paused] requests open again');
+  }
+
+  function setParty(name) {
+    party = String(name || '').trim();
+  }
+
+  /** What became of the request on Spotify (shown in the DJ's list). */
+  /** What became of the request in the rekordbox playlist (shown in the DJ's list). */
+  function setRekordbox(id, info) {
+    const r = requests.find((x) => x.id === id);
+    if (r) { r.rekordbox = info; save(); }
+  }
+
+  function setSpotify(id, info) {
+    const r = requests.find((x) => x.id === id);
+    if (r) { r.spotify = info; save(); }
   }
 
   function retry(id) {
@@ -663,6 +992,11 @@ function createSongRequestServer(o) {
     listRequests,
     hide,
     retry,
+    setSpotify,
+    setRekordbox,
+    setPaused,
+    setParty,
+    isPaused: () => paused,
     rotateKey,
     qr,
     lanUrl: () => lanUrl(),

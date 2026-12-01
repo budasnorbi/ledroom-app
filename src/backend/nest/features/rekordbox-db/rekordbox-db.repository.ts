@@ -221,11 +221,11 @@ export class RekordboxRepository implements OnModuleDestroy {
     );
   }
 
-  /** The hot cues of a track (memory cues, Kind 0, left out). */
+  /** The hot cues of a track (memory cues, Kind 0, and rekordbox 7 Active Loops, Kind 4, left out). */
   getCueRows(contentId: string) {
     return this.all<CueRow>(
       `SELECT Kind, InMsec, Comment FROM djmdCue
-       WHERE ContentID = ? AND rb_local_deleted = 0 AND Kind > 0 AND InMsec IS NOT NULL
+       WHERE ContentID = ? AND rb_local_deleted = 0 AND Kind > 0 AND Kind <> 4 AND InMsec IS NOT NULL
        ORDER BY Kind`,
       [contentId]
     );
@@ -235,7 +235,7 @@ export class RekordboxRepository implements OnModuleDestroy {
   getAllHotCueRows() {
     return this.all<HotCueTimeRow>(
       `SELECT ContentID, Kind, InMsec FROM djmdCue
-       WHERE rb_local_deleted = 0 AND Kind > 0 AND InMsec IS NOT NULL`
+       WHERE rb_local_deleted = 0 AND Kind > 0 AND Kind <> 4 AND InMsec IS NOT NULL`
     );
   }
 
