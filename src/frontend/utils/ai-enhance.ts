@@ -5,12 +5,10 @@ import { previewAnchor } from "../components/RegionEditor";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { generatedColors, lookPeriod, stemDigits, withSongColorsOnly } from "./show-generator";
 import type { SectionKind } from "./song-structure";
-import type { trpc } from "./trpc";
+import { queryClient, trpc, trpcClient } from "./trpc";
 import { cachedSongStructure } from "./use-song-structure";
 import { effectWithDefaults, parseEffectControls } from "./wled-fxdata";
 import { isClockEffect } from "./wled-timing";
-
-type TrpcUtils = ReturnType<typeof trpc.useUtils>;
 
 /** Beats summarized per energy value for the AI (8 bars). */
 const PART_BEATS = 32;
@@ -45,23 +43,22 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
  * colors become black. Resolves to
  * the model's short reasoning; rejects with a message for the user.
  */
-export async function enhanceRegion(
-  clickedId: string,
-  songId: string,
-  utils: TrpcUtils
-): Promise<string> {
+export async function enhanceRegion(clickedId: string, songId: string): Promise<string> {
   const store = useWavesurferStore.getState();
   // a linked copy's look is its original's: the original gets the new look (its copies follow)
   const regionId = store.ledRegions[clickedId]?.parentId ?? clickedId;
   const region = store.ledRegions[regionId];
-  const song = utils.getSong.getData({ ID: songId });
+  const song = queryClient.getQueryData(trpc.getSong.queryKey({ ID: songId }));
   const structure = cachedSongStructure(songId);
   if (!region || !song || !structure) throw new Error("The song is still loading.");
-  if (!(await utils.showDirectorAvailable.fetch(undefined, { staleTime: 0 })))
+  if (
+    !(await queryClient.fetchQuery(
+      trpc.showDirectorAvailable.queryOptions(undefined, { staleTime: 0 })
+    ))
+  )
     throw new Error("The local AI is offline.");
-  const catalog = await utils.wledGetCatalog.fetch(
-    { deviceId: region.deviceId },
-    { staleTime: Infinity }
+  const catalog = await queryClient.fetchQuery(
+    trpc.wledGetCatalog.queryOptions({ deviceId: region.deviceId }, { staleTime: Infinity })
   );
 
   // the music under the region: its beats' kind (most of them), energy and bass
@@ -77,7 +74,7 @@ export async function enhanceRegion(
   for (let i = 0; i < beats.length; i += PART_BEATS)
     partEnergy.push(mean(beats.slice(i, i + PART_BEATS).map((b) => structure.energy[b])));
 
-  const taste = await utils.effectTaste.fetch().catch(() => null);
+  const taste = await queryClient.fetchQuery(trpc.effectTaste.queryOptions()).catch(() => null);
   const banned = new Set(taste?.bans ?? []);
 
   const sorted = Object.values(store.ledRegions).sort((a, b) => a.startMs - b.startMs);
@@ -85,7 +82,7 @@ export async function enhanceRegion(
   const effectName = (r: LedRegion | undefined) =>
     r ? catalog.effects[r.effect.fx]?.replace(/^Fest /, "") : undefined;
 
-  const result = await utils.client.enhanceRegion.mutate({
+  const result = await trpcClient.enhanceRegion.mutate({
     title: song.Title ?? "",
     lengthS: song.Length ?? 0,
     kind,
@@ -138,10 +135,10 @@ export async function enhanceRegion(
     automation: Object.keys(automation).length ? automation : undefined
   };
   now.setLedRegion(next);
-  await utils.client.ledUpsertRegion.mutate(next);
+  await trpcClient.ledUpsertRegion.mutate(next);
   // paused with live preview on: the strip shows the new look, like any edit
   if (now.livePreview && !now.ws?.isPlaying()) {
-    void utils.client.wledPreview.mutate({
+    void trpcClient.wledPreview.mutate({
       deviceId: next.deviceId,
       segId: next.segId,
       effect: next.effect,

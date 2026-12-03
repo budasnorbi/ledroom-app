@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SongsList } from "@backend/nest/features/rekordbox-db/table.types";
@@ -52,7 +53,7 @@ import { useWavesurferStore } from "./store/wavesurfer.store";
 import { cn } from "./utils/cn";
 import { focusPlayer, PLAYER_FOCUS_ID } from "./utils/player-focus";
 import { songMatches } from "./utils/song-search";
-import { trpc } from "./utils/trpc";
+import { queryClient, trpc } from "./utils/trpc";
 
 /** Last opened song, so the app reopens it (per user, in this browser profile). */
 const LAST_SONG_KEY = "ledroom.lastSong";
@@ -89,27 +90,38 @@ function App() {
   };
 
   // The library only changes when rekordbox does; don't refetch it on every window focus.
-  const songsList = trpc.getSongsList.useQuery(undefined, {
-    staleTime: Infinity,
-    refetchOnWindowFocus: false
-  });
+  const songsList = useQuery(
+    trpc.getSongsList.queryOptions(undefined, {
+      staleTime: Infinity,
+      refetchOnWindowFocus: false
+    })
+  );
 
   // Devices changed by the backend (a strip found under a new IP): refetch, so no
   // panel saves its stale copy back over the change.
-  const utils = trpc.useUtils();
   // optional: after a hot reload the preload may still be the one from before this channel
-  useEffect(() => window.electron.onWledDevices?.(() => utils.wledListDevices.invalidate()), []);
+  useEffect(
+    () =>
+      window.electron.onWledDevices?.(() =>
+        queryClient.invalidateQueries(trpc.wledListDevices.queryFilter())
+      ),
+    []
+  );
   // a strip came back with another effect list (new firmware): every picker reloads it
   useEffect(
     () =>
-      window.electron.onWledCatalog?.((deviceId) => utils.wledGetCatalog.invalidate({ deviceId })),
+      window.electron.onWledCatalog?.((deviceId) =>
+        queryClient.invalidateQueries(trpc.wledGetCatalog.queryFilter({ deviceId }))
+      ),
     []
   );
 
   // the Set Builder's library, fetched while the app is idle: switching pages is then instant
   useEffect(() => {
     const prefetch = () =>
-      void utils.setsLibrary.prefetch(undefined, { staleTime: Infinity }).catch(() => undefined);
+      void queryClient
+        .prefetchQuery(trpc.setsLibrary.queryOptions(undefined, { staleTime: Infinity }))
+        .catch(() => undefined);
     if (typeof requestIdleCallback === "function") {
       const id = requestIdleCallback(prefetch, { timeout: 3000 });
       return () => cancelIdleCallback(id);

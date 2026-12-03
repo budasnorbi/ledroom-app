@@ -99,7 +99,7 @@ export class WledDiscovery implements OnModuleInit, OnModuleDestroy {
       const res = await fetch(`http://${ip}/json/info`, {
         signal: AbortSignal.timeout(WLED_DISCOVERY_PROBE_TIMEOUT_MS)
       });
-      info = await res.json();
+      info = (await res.json()) as typeof info;
     } catch {
       return; // nothing there, or not an HTTP server
     }

@@ -9,8 +9,7 @@ import { canRenderInApp } from "./fest-render";
  *   other firmware than the app was built with)
  */
 export type EffectIssue =
-  | { kind: "missing"; expected: string; onDevice: string }
-  | { kind: "noPreview"; onDevice: string };
+  { kind: "missing"; expected: string; onDevice: string } | { kind: "noPreview"; onDevice: string };
 
 /** The issue with a region's effect on its device, or null (also while the catalog is loading). */
 export function effectIssue(

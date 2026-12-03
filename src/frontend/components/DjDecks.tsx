@@ -1,4 +1,5 @@
-import { trpc } from "@render/utils/trpc";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { LucideDisc3, LucidePause, LucidePlay } from "lucide-react";
 import { FC, useEffect, useMemo, useRef, useState } from "react";
 import { deckTimeMs, useDjStore } from "../store/dj.store";
@@ -20,13 +21,16 @@ const clock = (ms: number) => {
  * deck updates the backend pushes. Songs without a show get one made (useAutoPrep).
  */
 export const DjDecks: FC = () => {
-  const utils = trpc.useUtils();
   // on/off and the first deck state; afterwards the backend pushes deck updates
-  const state = trpc.djState.useQuery();
-  const setEnabled = trpc.djSetEnabled.useMutation({ onSuccess: () => utils.djState.invalidate() });
+  const state = useQuery(trpc.djState.queryOptions());
+  const setEnabled = useMutation(
+    trpc.djSetEnabled.mutationOptions({
+      onSuccess: () => queryClient.invalidateQueries(trpc.djState.queryFilter())
+    })
+  );
   const live = useDjStore((s) => s.decks);
   const enabled = useDjStore((s) => s.enabled);
-  const counts = trpc.ledRegionCounts.useQuery(undefined, { enabled });
+  const counts = useQuery(trpc.ledRegionCounts.queryOptions(undefined, { enabled }));
   useAutoPrep();
 
   // optional: after a hot reload the preload may still be the one from before this channel
@@ -56,10 +60,12 @@ export const DjDecks: FC = () => {
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
   }, []);
-  const songs = trpc.getSongsList.useQuery(undefined, {
-    staleTime: Infinity,
-    refetchOnWindowFocus: false
-  });
+  const songs = useQuery(
+    trpc.getSongsList.queryOptions(undefined, {
+      staleTime: Infinity,
+      refetchOnWindowFocus: false
+    })
+  );
   const titles = useMemo(
     () => new Map((songs.data ?? []).map((s) => [s.ID, s.Title ?? ""])),
     [songs.data]
@@ -76,7 +82,7 @@ export const DjDecks: FC = () => {
           useDjStore.getState().setEnabled(on);
           // back from DJ mode while the app's audio plays: its show resumes
           if (!on && ws?.isPlaying())
-            utils.client.ledPlay.mutate({ fromMs: ws.getCurrentTime() * 1000 });
+            trpcClient.ledPlay.mutate({ fromMs: ws.getCurrentTime() * 1000 });
         }
       }
     );
@@ -164,7 +170,7 @@ export const DjDecks: FC = () => {
  * deck's lights, right washes them to white; double-click goes back to the center.
  */
 const CfxTest: FC<{ deck: number }> = ({ deck }) => {
-  const set = trpc.djSetCfxTest.useMutation();
+  const set = useMutation(trpc.djSetCfxTest.mutationOptions());
   const [value, setValue] = useState(0);
   const change = (v: number) => {
     setValue(v);

@@ -1,4 +1,4 @@
-// Shapes of the guest API (song-request/server.js). Keep in sync with the server.
+// Shapes of the guest API (src/backend/nest/features/song-request/server.ts). Keep in sync with the server.
 // The DJ side lives in LEDroom (Song Requests tab) and uses the server module directly.
 
 export type Source = "youtube" | "soundcloud" | "spotify" | "apple"
@@ -26,6 +26,10 @@ export interface CatalogTrack {
   id: string
   title: string
   artist: string | null
+  /** Has artwork at /api/cover/<id>. */
+  art: boolean
+  /** Browsing (no search): the A-Z index letter of the title, "#" for digits and symbols. */
+  letter?: string
 }
 
 /** GET /api/catalog?q=&offset=&limit= (guest); 404 when the DJ shares no library. */
@@ -36,9 +40,8 @@ export interface CatalogPage {
   tracks: CatalogTrack[]
 }
 
-/** GET /api/info (guest): the party's name and whether the DJ paused requests. */
+/** GET /api/info (guest): whether the DJ paused requests. */
 export interface GuestInfo {
-  party: string
   paused: boolean
 }
 

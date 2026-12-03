@@ -1,4 +1,5 @@
-import { trpc } from "@render/utils/trpc";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { FC, useEffect, useRef, useState } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { saveShowExample } from "../utils/ai-refine";
@@ -19,19 +20,21 @@ type Review = "approved" | "redo" | "edited";
  * as an example for the AI refine pass.
  */
 export const ReviewStatus: FC<{ songId: string }> = ({ songId }) => {
-  const settings = trpc.songSettings.useQuery({ songId });
-  const update = trpc.updateSongSettings.useMutation();
-  const utils = trpc.useUtils();
+  const settings = useQuery(trpc.songSettings.queryOptions({ songId }));
+  const update = useMutation(trpc.updateSongSettings.mutationOptions());
   const regions = useWavesurferStore((s) => Object.keys(s.ledRegions).length);
   const [note, setNote] = useState("");
   useEffect(() => setNote(settings.data?.note ?? ""), [settings.data?.note, songId]);
 
   const save = (change: { review?: Review | null; note?: string; counted?: boolean }) => {
     const next = { songId, ...change };
-    utils.songSettings.setData({ songId }, (old) => ({ ...old, ...next }));
+    queryClient.setQueryData(trpc.songSettings.queryKey({ songId }), (old) => ({
+      ...old,
+      ...next
+    }));
     update.mutate(next, {
       onSuccess: () => {
-        void utils.listSongSettings.invalidate();
+        void queryClient.invalidateQueries(trpc.listSongSettings.queryFilter());
       }
     });
   };
@@ -62,9 +65,9 @@ export const ReviewStatus: FC<{ songId: string }> = ({ songId }) => {
         onChange={(e) => {
           const review = (e.target.value || null) as Review | null;
           // an approved show teaches the AI refine pass (ai-refine.ts)
-          if (review === "approved") void saveShowExample(songId, utils).catch(() => undefined);
+          if (review === "approved") void saveShowExample(songId).catch(() => undefined);
           if (review === "approved" && !settings.data.counted) {
-            countKept(songId, utils);
+            countKept(songId);
             save({ review, counted: true });
           } else save({ review });
         }}
@@ -90,15 +93,15 @@ export const ReviewStatus: FC<{ songId: string }> = ({ songId }) => {
 };
 
 /** Counts the open show's effects as kept, per section kind (for learned-taste.ts). */
-function countKept(songId: string, utils: ReturnType<typeof trpc.useUtils>) {
+function countKept(songId: string) {
   const { ledRegions, songEnergy } = useWavesurferStore.getState();
   const structure = cachedSongStructure(songId);
   if (!structure || !songEnergy) return;
   const regions = Object.values(ledRegions);
   void Promise.all(
     [...new Set(regions.map((r) => r.deviceId))].map((deviceId) =>
-      utils.wledGetCatalog
-        .fetch({ deviceId }, { staleTime: Infinity })
+      queryClient
+        .fetchQuery(trpc.wledGetCatalog.queryOptions({ deviceId }, { staleTime: Infinity }))
         .then((c) => [deviceId, c] as const)
     )
   )
@@ -109,8 +112,8 @@ function countKept(songId: string, utils: ReturnType<typeof trpc.useUtils>) {
         const effect = effects.get(r.deviceId)?.[r.effect.fx];
         return kind && effect ? [{ kind, as: "kept" as const, effect }] : [];
       });
-      return edits.length ? utils.client.recordEdits.mutate(edits) : undefined;
+      return edits.length ? trpcClient.recordEdits.mutate(edits) : undefined;
     })
-    .then(() => utils.editStats.invalidate())
+    .then(() => queryClient.invalidateQueries(trpc.editStats.queryFilter()))
     .catch(() => undefined);
 }

@@ -1,3 +1,4 @@
+import { useMutation } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { trpc } from "./trpc";
 
@@ -25,7 +26,7 @@ function flush(send: (deviceIds: string[]) => void) {
 
 /** Stream live frames of these devices while the calling component is mounted. */
 export function useLiveDevices(deviceIds: string[]): void {
-  const setLive = trpc.wledSetLiveDevices.useMutation();
+  const setLive = useMutation(trpc.wledSetLiveDevices.mutationOptions());
   const key = [...deviceIds].sort().join(",");
   useEffect(() => {
     const token = Symbol();

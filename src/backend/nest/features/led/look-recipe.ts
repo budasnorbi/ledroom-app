@@ -6,15 +6,7 @@
 export interface Look {
   shape: "BEAM" | "DOT" | "BAR" | "FILL" | "WAVE" | "SPARK" | "NOISE";
   motion:
-    | "SWEEP"
-    | "PINGPONG"
-    | "BOUNCE"
-    | "EASE_IN"
-    | "EASE_OUT"
-    | "SINE"
-    | "ORBIT"
-    | "JUMP"
-    | "FIXED";
+    "SWEEP" | "PINGPONG" | "BOUNCE" | "EASE_IN" | "EASE_OUT" | "SINE" | "ORBIT" | "JUMP" | "FIXED";
   frame: "STRIP" | "ENDS" | "CENTER";
   env: "HOLD" | "DECAY" | "SWELL" | "STROBE" | "GATE";
   color: "FX" | "ALTERNATE" | "ALONG" | "PER_COPY" | "PER_CYCLE";

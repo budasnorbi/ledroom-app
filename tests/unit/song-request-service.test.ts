@@ -15,9 +15,8 @@ vi.mock("electron", () => ({
   shell: { openPath }
 }));
 
-const { SongRequestService } = await import(
-  "@backend/nest/features/song-request/song-request.service"
-);
+const { SongRequestService } =
+  await import("@backend/nest/features/song-request/song-request.service");
 
 let root: string;
 let port = 3940;
@@ -108,11 +107,11 @@ describe("SongRequestService", () => {
     const r = await fetch(`http://127.0.0.1:${port}/?k=k1`, { redirect: "manual" });
     expect(r.status).toBe(302);
 
-    await service.saveSettings({ guestPort: port + 1 }, true);
+    await service.saveSettings({ guestPort: port + 1 });
     st = await service.status();
     expect(st.running).toBe(true);
     expect(st.lanUrl).toContain(`:${port + 1}`);
-    expect(stored()).toMatchObject({ autoStart: true, settings: { guestPort: port + 1 } });
+    expect(stored()).toMatchObject({ settings: { guestPort: port + 1 } });
     // the old port is free again
     await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
 

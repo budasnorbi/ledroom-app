@@ -10,12 +10,15 @@ const SONG = {
     beats: Array.from({ length: 8 }, (_, i) => ({ offsetMs: i * 500, beatWithinBar: (i % 4) + 1 }))
   }
 };
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     getSong: { useQuery: () => ({ data: SONG }) },
     songStems: { useQuery: () => ({ data: null, isFetched: true }) }
-  }
-}));
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 const analysed = vi.hoisted(() => ({ calls: 0 }));
 vi.mock("@render/utils/song-structure", async (importOriginal) => ({
   ...(await importOriginal<object>()),

@@ -1,3 +1,4 @@
+import { useQuery, useMutation } from "@tanstack/react-query";
 import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
 import {
   applyLook,
@@ -9,7 +10,7 @@ import {
   type SavedLook
 } from "@backend/nest/features/led/look-library";
 import type { SongGrid } from "@backend/nest/features/led/region-links";
-import { trpc } from "@render/utils/trpc";
+import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { LucideLibrary, LucidePlus, LucideX } from "lucide-react";
 import { FC, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -56,9 +57,8 @@ const songGrid = (): SongGrid => {
  * song. One undo step per use.
  */
 export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
-  const looks = trpc.looks.useQuery();
-  const save = trpc.saveLooks.useMutation();
-  const utils = trpc.useUtils();
+  const looks = useQuery(trpc.looks.queryOptions());
+  const save = useMutation(trpc.saveLooks.mutationOptions());
   const songColors = useSongColors(songId);
   const selected = useWavesurferStore((s) =>
     s.selectedRegion ? s.ledRegions[s.selectedRegion.id] : undefined
@@ -98,9 +98,11 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
   };
 
   // the save form starts from the selected region: its effect's name, the music under it
-  const selectedCatalog = trpc.wledGetCatalog.useQuery(
-    { deviceId: selected?.deviceId ?? "" },
-    { enabled: open && !!selected?.deviceId, staleTime: Infinity, retry: false }
+  const selectedCatalog = useQuery(
+    trpc.wledGetCatalog.queryOptions(
+      { deviceId: selected?.deviceId ?? "" },
+      { enabled: open && !!selected?.deviceId, staleTime: Infinity, retry: false }
+    )
   );
   const selectedEffect = selected && selectedCatalog.data?.effects[selected.effect.fx];
   useEffect(() => {
@@ -110,11 +112,11 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
   }, [open, selected?.id, selectedEffect]);
 
   const store = (next: SavedLook[]) => {
-    utils.looks.setData(undefined, next);
+    queryClient.setQueryData(trpc.looks.queryKey(undefined), next);
     save.mutate(next, {
       onError: (error) => {
         toast.error(`The effect bank could not be saved: ${error.message}`);
-        void utils.looks.invalidate();
+        void queryClient.invalidateQueries(trpc.looks.queryFilter());
       }
     });
   };
@@ -148,8 +150,8 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
     const effects = new Map<string, readonly string[]>();
     await Promise.all(
       [...new Set(targets.map((r) => r.deviceId).filter(Boolean))].map((deviceId) =>
-        utils.wledGetCatalog
-          .fetch({ deviceId }, { staleTime: Infinity })
+        queryClient
+          .fetchQuery(trpc.wledGetCatalog.queryOptions({ deviceId }, { staleTime: Infinity }))
           .then((catalog) => effects.set(deviceId, catalog.effects))
           .catch(() => undefined)
       )
@@ -179,16 +181,16 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
           ]
         : [];
     });
-    if (edits.length) void utils.client.recordEdits.mutate(edits).catch(() => undefined);
+    if (edits.length) void trpcClient.recordEdits.mutate(edits).catch(() => undefined);
 
     // one change of the store: one undo step
     now.setLedRegions({ ...now.ledRegions, ...Object.fromEntries(changed.map((r) => [r.id, r])) });
     for (const region of changed)
-      utils.client.ledUpsertRegion.mutate(region).catch((error) => console.error(error));
+      trpcClient.ledUpsertRegion.mutate(region).catch((error) => console.error(error));
     // the selected region shows its new look right away (paused, live preview on)
     const shown = changed.find((r) => r.id === now.selectedRegion?.id) ?? changed[0];
     if (now.livePreview && shown.deviceId && !now.ws?.isPlaying()) {
-      utils.client.wledPreview
+      trpcClient.wledPreview
         .mutate({
           deviceId: shown.deviceId,
           segId: shown.segId,

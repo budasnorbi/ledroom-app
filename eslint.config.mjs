@@ -20,8 +20,8 @@ export default tseslint.config(
       "test-results/**",
       "analysis-import/**",
       "packages/**",
-      // merged projects with their own tooling: rekordbox/ (C++/Python, node/ addon), song-request/
-      // (CommonJS server, web/ has its own eslint + prettier config: pnpm --filter song-request-web lint)
+      // merged projects with their own tooling: rekordbox/ (C++/Python, node/ addon), song-request/web/
+      // (own eslint + prettier config: pnpm --filter song-request-web lint)
       "rekordbox/**",
       "song-request/**",
       "firmware/**",
@@ -32,7 +32,7 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   react.configs.flat.recommended,
   react.configs.flat["jsx-runtime"],
-  { settings: { react: { version: "detect" } } },
+  { settings: { react: { version: "19.3" } } },
   prettierRecommended,
   {
     rules: {

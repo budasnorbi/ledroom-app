@@ -1,3 +1,4 @@
+import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import type { WledCatalog, WledDevice } from "@backend/nest/features/led/led.types";
 import { useLiveDevices } from "@render/utils/live-devices";
 import {
@@ -14,7 +15,7 @@ import {
 } from "@render/utils/stage";
 import { spreadVariations } from "@backend/nest/features/led/variation";
 import { Frame, LocalFest } from "@render/utils/stage-frames";
-import { trpc } from "@render/utils/trpc";
+import { queryClient, trpc } from "@render/utils/trpc";
 import Konva from "konva";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Group, Layer, Line, Rect, Shape, Stage, Text } from "react-konva";
@@ -144,26 +145,29 @@ function LedStripShape({
 export function LedStageEditor() {
   // The stage itself stays dark in both themes (a venue at night); chrome follows the theme.
   const colors = useThemeColors();
-  const utils = trpc.useUtils();
-  const devices = trpc.wledListDevices.useQuery();
-  const refreshDevices = () => utils.wledListDevices.invalidate();
-  const upsert = trpc.wledUpsertDevice.useMutation({
-    onSuccess: (device) => {
-      // The host may have changed, so the cached effect list / LED count may be stale.
-      utils.wledGetCatalog.invalidate({ deviceId: device.id });
-      refreshDevices();
-    }
-  });
-  const remove = trpc.wledDeleteDevice.useMutation({ onSuccess: refreshDevices });
+  const devices = useQuery(trpc.wledListDevices.queryOptions());
+  const refreshDevices = () => queryClient.invalidateQueries(trpc.wledListDevices.queryFilter());
+  const upsert = useMutation(
+    trpc.wledUpsertDevice.mutationOptions({
+      onSuccess: (device) => {
+        // The host may have changed, so the cached effect list / LED count may be stale.
+        queryClient.invalidateQueries(trpc.wledGetCatalog.queryFilter({ deviceId: device.id }));
+        refreshDevices();
+      }
+    })
+  );
+  const remove = useMutation(trpc.wledDeleteDevice.mutationOptions({ onSuccess: refreshDevices }));
   /** Measured send-to-LED delay per device (the app compensates it automatically). */
-  const measured = trpc.wledMeasuredDelays.useQuery(undefined, { refetchInterval: 2000 });
+  const measured = useQuery(
+    trpc.wledMeasuredDelays.queryOptions(undefined, { refetchInterval: 2000 })
+  );
 
   // Catalogs of every device: LED counts and online status.
-  const catalogQueries = trpc.useQueries((t) =>
-    (devices.data ?? []).map((d) =>
-      t.wledGetCatalog({ deviceId: d.id }, { staleTime: Infinity, retry: false })
+  const catalogQueries = useQueries({
+    queries: (devices.data ?? []).map((d) =>
+      trpc.wledGetCatalog.queryOptions({ deviceId: d.id }, { staleTime: Infinity, retry: false })
     )
-  );
+  });
   const catalogs = useMemo(() => {
     const map = new Map<string, WledCatalog>();
     devices.data?.forEach((d, i) => {
@@ -309,10 +313,12 @@ export function LedStageEditor() {
   // --- add strip = add device ---
   const [adding, setAdding] = useState<{ name: string; host: string; mac?: string } | null>(null);
   /** WLED devices on the network; rescanned while the add form is open. */
-  const discovered = trpc.wledDiscover.useQuery(undefined, {
-    enabled: !!adding,
-    refetchInterval: DISCOVERY_REFRESH_MS
-  });
+  const discovered = useQuery(
+    trpc.wledDiscover.queryOptions(undefined, {
+      enabled: !!adding,
+      refetchInterval: DISCOVERY_REFRESH_MS
+    })
+  );
   const pickDiscovered = (mac: string) => {
     const found = discovered.data?.find((d) => d.mac === mac);
     if (!adding || !found) return;

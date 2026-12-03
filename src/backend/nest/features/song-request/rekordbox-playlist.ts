@@ -28,8 +28,7 @@ export interface RekordboxPlaylistStatus extends RekordboxPlaylistStored {
 }
 
 export type RekordboxResult =
-  | { status: "added"; playlist: string }
-  | { status: "failed"; error: string };
+  { status: "added"; playlist: string } | { status: "failed"; error: string };
 
 /** Sends one command line and resolves with StemMixer's one reply line. */
 export function sendCommand(

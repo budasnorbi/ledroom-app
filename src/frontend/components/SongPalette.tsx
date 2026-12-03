@@ -1,5 +1,6 @@
+import { useQuery, useMutation } from "@tanstack/react-query";
 import type { Rgb } from "@backend/nest/features/led/led.types";
-import { trpc } from "@render/utils/trpc";
+import { queryClient, trpc } from "@render/utils/trpc";
 import { hexToRgb, rgbToHex } from "@render/utils/wled-fxdata";
 import { FC, useEffect, useRef, useState } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
@@ -24,9 +25,8 @@ const Swatch: FC<{ color: Rgb; className?: string }> = ({ color, className = "si
  * recolor the current show right away (one undo step).
  */
 export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
-  const settings = trpc.songSettings.useQuery({ songId });
-  const update = trpc.updateSongSettings.useMutation();
-  const utils = trpc.useUtils();
+  const settings = useQuery(trpc.songSettings.queryOptions({ songId }));
+  const update = useMutation(trpc.updateSongSettings.mutationOptions());
   const regions = useWavesurferStore((s) => s.ledRegions);
   const [open, setOpen] = useState(false);
   const [recolor, setRecolor] = useState(true);
@@ -57,7 +57,10 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
       setDraft(null);
     }
     const change = { songId, palette };
-    utils.songSettings.setData({ songId }, (old) => ({ ...old, ...change }));
+    queryClient.setQueryData(trpc.songSettings.queryKey({ songId }), (old) => ({
+      ...old,
+      ...change
+    }));
     update.mutate(change);
     const show = useWavesurferStore.getState().ledRegions;
     const from = showColors(Object.values(show));

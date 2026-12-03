@@ -1,5 +1,6 @@
+import { useQuery, useMutation } from "@tanstack/react-query";
 import type { EffectTaste } from "@backend/nest/features/led/led.types";
-import { trpc } from "@render/utils/trpc";
+import { queryClient, trpc } from "@render/utils/trpc";
 import { LucideBan, LucideStar } from "lucide-react";
 import { FC } from "react";
 import { cn } from "../utils/cn";
@@ -22,15 +23,14 @@ export function withTaste(
  * (never generated, not offered to the AI) for one effect; a second click undoes.
  */
 export const EffectTasteButtons: FC<{ name: string }> = ({ name }) => {
-  const taste = trpc.effectTaste.useQuery();
-  const save = trpc.saveEffectTaste.useMutation();
-  const utils = trpc.useUtils();
+  const taste = useQuery(trpc.effectTaste.queryOptions());
+  const save = useMutation(trpc.saveEffectTaste.mutationOptions());
   if (!taste.data) return null;
   const favorite = taste.data.favorites.includes(name);
   const banned = taste.data.bans.includes(name);
   const set = (as: "favorite" | "ban" | null) => {
     const next = withTaste(taste.data, name, as);
-    utils.effectTaste.setData(undefined, next);
+    queryClient.setQueryData(trpc.effectTaste.queryKey(undefined), next);
     save.mutate(next);
   };
   const button = "p-1 rounded hover:bg-accent";

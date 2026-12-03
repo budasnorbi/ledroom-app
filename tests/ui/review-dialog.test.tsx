@@ -15,8 +15,8 @@ vi.mock("@render/utils/show-batch", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   runBatch: backend.runBatch
 }));
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     useUtils: () => ({
       ledRegionCounts: { invalidate: vi.fn() },
       listSongSettings: { invalidate: vi.fn() }
@@ -31,8 +31,11 @@ vi.mock("@render/utils/trpc", () => ({
     listSongSettings: { useQuery: () => ({ data: backend.settings }) },
     wledListDevices: { useQuery: () => ({ data: [{ id: "dev" }] }) },
     wledGetCatalog: { useQuery: () => ({ data: backend.catalog }) }
-  }
-}));
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 
 const { ReviewDialog } = await import("@render/components/ReviewDialog");
 const { useBatchStore } = await import("@render/store/batch.store");

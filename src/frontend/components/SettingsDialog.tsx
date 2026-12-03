@@ -1,4 +1,5 @@
-import { trpc } from "@render/utils/trpc";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, trpc } from "@render/utils/trpc";
 import { LucideLaptop, LucideMoon, LucideSun, LucideX } from "lucide-react";
 import { FC } from "react";
 import { ThemePreference, useThemeStore } from "../store/theme.store";
@@ -65,13 +66,12 @@ export const SettingsDialog: FC = () => {
 
 /** The favorite and banned effects (set with the star / ban next to a region's effect). */
 const EffectTasteList: FC = () => {
-  const taste = trpc.effectTaste.useQuery();
-  const save = trpc.saveEffectTaste.useMutation();
-  const utils = trpc.useUtils();
+  const taste = useQuery(trpc.effectTaste.queryOptions());
+  const save = useMutation(trpc.saveEffectTaste.mutationOptions());
   if (!taste.data) return null;
   const clear = (name: string) => {
     const next = withTaste(taste.data, name, null);
-    utils.effectTaste.setData(undefined, next);
+    queryClient.setQueryData(trpc.effectTaste.queryKey(undefined), next);
     save.mutate(next);
   };
   const list = (title: string, names: string[]) => (
@@ -118,9 +118,8 @@ const EffectTasteList: FC = () => {
  * effects of approved shows), per section kind; resettable.
  */
 const LearnedTasteList: FC = () => {
-  const stats = trpc.editStats.useQuery();
-  const reset = trpc.resetEditStats.useMutation();
-  const utils = trpc.useUtils();
+  const stats = useQuery(trpc.editStats.queryOptions());
+  const reset = useMutation(trpc.resetEditStats.mutationOptions());
   if (!stats.data) return null;
   const learned = learnedTaste(stats.data);
   const short = (names: string[]) => names.map((n) => n.replace(/^Fest /, "")).join(", ") || "–";
@@ -149,7 +148,9 @@ const LearnedTasteList: FC = () => {
         size="xs"
         className="self-start"
         onClick={() =>
-          reset.mutate(undefined, { onSuccess: (s) => utils.editStats.setData(undefined, s) })
+          reset.mutate(undefined, {
+            onSuccess: (s) => queryClient.setQueryData(trpc.editStats.queryKey(undefined), s)
+          })
         }
       >
         Forget what was learned

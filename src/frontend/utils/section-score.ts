@@ -72,7 +72,7 @@ interface Span {
 /** Runs of beats for which `is` holds. */
 function spans(labels: MarkKind[], is: (k: MarkKind) => boolean): Span[] {
   const out: Span[] = [];
-  for (let b = 0; b < labels.length; ) {
+  for (let b = 0; b < labels.length;) {
     if (!is(labels[b])) {
       b++;
       continue;

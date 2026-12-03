@@ -13,9 +13,9 @@ export default defineConfig({
       "@backend": join(__dirname, "src/backend")
     }
   },
-  esbuild: {
+  oxc: {
     // the Nest services use legacy decorators
-    tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }
+    decorator: { legacy: true }
   },
   test: {
     include: ["tests/**/*.test.{ts,tsx}"],

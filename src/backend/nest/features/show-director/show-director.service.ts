@@ -161,7 +161,7 @@ export class ShowDirectorService {
   async isAvailable(): Promise<boolean> {
     if (!LLM_URL) return false;
     if (this.health && Date.now() - this.health.at < HEALTH_CACHE_MS) return this.health.ok;
-    let ok = false;
+    let ok: boolean;
     try {
       const res = await fetch(`${LLM_URL}/models`, {
         headers: AUTH,

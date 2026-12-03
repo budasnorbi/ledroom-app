@@ -24,8 +24,8 @@ const backend = vi.hoisted(() => ({
     { id: "d2", name: "Right strip" }
   ]
 }));
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     wledListDevices: { useQuery: () => ({ data: backend.devices }) },
     wledGetCatalog: {
       useQuery: () => ({
@@ -50,8 +50,11 @@ vi.mock("@render/utils/trpc", () => ({
     useUtils: () => ({ effectTaste: { setData: (_: unknown, t: unknown) => (backend.taste = t) } }),
     wledPreview: { useMutation: () => ({ mutate: backend.preview }) },
     songStems: { useQuery: () => ({ data: null }) }
-  }
-}));
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 
 vi.mock("@render/utils/use-song-main-color", () => ({
   useSongColors: () => null

@@ -1,10 +1,8 @@
 import type { SongSettings, WledCatalog } from "@backend/nest/features/led/led.types";
 import { makeShow } from "./make-show";
-import type { trpc } from "./trpc";
+import { queryClient, trpc, trpcClient } from "./trpc";
 import { analyseAudio } from "./use-song-structure";
 import { mixBands } from "./mix-bands";
-
-type TrpcUtils = ReturnType<typeof trpc.useUtils>;
 
 /**
  * Where a song's show is in the review: no show yet, generated and waiting to
@@ -63,7 +61,6 @@ const DECODE_RATE = 44100;
 
 export interface BatchInput {
   songIds: string[];
-  utils: TrpcUtils;
   deviceId: string;
   catalog: Pick<WledCatalog, "effects" | "fxdata" | "palettes">;
   /** Analyse with the songs' stems when they have them. */
@@ -76,8 +73,7 @@ export interface BatchInput {
 }
 
 export type BatchOutcome =
-  | { ok: true; regions: number; source: string }
-  | { ok: false; error: string };
+  { ok: true; regions: number; source: string } | { ok: false; error: string };
 
 /**
  * Generates and saves a show for each song, one after the other: decodes its
@@ -86,7 +82,6 @@ export type BatchOutcome =
  * between songs when `signal` aborts.
  */
 export async function runBatch(input: BatchInput): Promise<void> {
-  const { utils } = input;
   let done = 0;
   for (const songId of input.songIds) {
     if (input.signal.aborted) return;
@@ -95,7 +90,7 @@ export async function runBatch(input: BatchInput): Promise<void> {
       outcome = await generateOne(songId, input);
       // a failure here must not end the batch: the song's show is saved, its review state not
       if (outcome.ok) {
-        await utils.client.updateSongSettings.mutate({ songId, review: null, counted: false });
+        await trpcClient.updateSongSettings.mutate({ songId, review: null, counted: false });
       }
     } catch (error) {
       outcome = { ok: false, error: (error as Error).message || String(error) };
@@ -105,8 +100,7 @@ export async function runBatch(input: BatchInput): Promise<void> {
 }
 
 async function generateOne(songId: string, input: BatchInput): Promise<BatchOutcome> {
-  const { utils } = input;
-  const song = await utils.getSong.fetch({ ID: songId });
+  const song = await queryClient.fetchQuery(trpc.getSong.queryOptions({ ID: songId }));
   if (!song) return { ok: false, error: "Not in the rekordbox library" };
   if (!song.beatGrid.beats.length || !song.beatGrid.bpm)
     return { ok: false, error: "No beat grid (analyse it in rekordbox)" };
@@ -115,21 +109,30 @@ async function generateOne(songId: string, input: BatchInput): Promise<BatchOutc
   const context = new OfflineAudioContext(2, DECODE_RATE, DECODE_RATE);
   const audio = await context.decodeAudioData(await res.arrayBuffer());
   const stems = input.useStems
-    ? await utils.songStems.fetch({ songId }, { staleTime: Infinity }).catch(() => null)
+    ? await queryClient
+        .fetchQuery(trpc.songStems.queryOptions({ songId }, { staleTime: Infinity }))
+        .catch(() => null)
     : null;
   const structure = analyseAudio(audio, song, stems);
   // the mix bands for audio regions (DJ mode plays songs never opened in the editor)
-  const known = await utils.songAudio.fetch({ songId }).catch(() => null);
+  const known = await queryClient
+    .fetchQuery(trpc.songAudio.queryOptions({ songId }))
+    .catch(() => null);
   if (known && !known.mix && /^\d+$/.test(songId)) {
     const channels = Array.from({ length: audio.numberOfChannels }, (_, i) =>
       audio.getChannelData(i)
     );
-    await utils.client.saveSongMixBands
+    await trpcClient.saveSongMixBands
       .mutate({ songId, bands: mixBands(channels, audio.sampleRate) })
       .catch(() => undefined);
   }
-  const analysis = await utils.songAnalysis
-    .fetch({ title: song.Title ?? "", lengthS: song.Length ?? 0 }, { staleTime: Infinity })
+  const analysis = await queryClient
+    .fetchQuery(
+      trpc.songAnalysis.queryOptions(
+        { title: song.Title ?? "", lengthS: song.Length ?? 0 },
+        { staleTime: Infinity }
+      )
+    )
     .catch(() => null);
   const made = await makeShow({
     songId,
@@ -140,12 +143,11 @@ async function generateOne(songId: string, input: BatchInput): Promise<BatchOutc
     durationMs: audio.duration * 1000,
     bpm: song.beatGrid.bpm,
     analysis,
-    utils,
     useAi: input.useAi,
     cancelled: () => input.signal.aborted
   });
   if (!made) return { ok: false, error: "Stopped" };
   if (!made.regions.length) return { ok: false, error: "Nothing generated" };
-  await utils.client.ledReplaceSongRegions.mutate({ songId, regions: made.regions });
+  await trpcClient.ledReplaceSongRegions.mutate({ songId, regions: made.regions });
   return { ok: true, regions: made.regions.length, source: made.source };
 }

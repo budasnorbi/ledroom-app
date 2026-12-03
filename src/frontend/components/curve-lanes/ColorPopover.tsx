@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import type { Rgb } from "@backend/nest/features/led/led.types";
 import { trpc } from "@render/utils/trpc";
 import { hexToRgb, rgbToHex } from "@render/utils/wled-fxdata";
@@ -39,7 +40,7 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
 }) => {
   const [value, setValue] = useState(rgbToHex(target.value));
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const settings = trpc.songSettings.useQuery({ songId: target.songId });
+  const settings = useQuery(trpc.songSettings.queryOptions({ songId: target.songId }));
   const songColors =
     settings.data?.palette ?? showColors(Object.values(useWavesurferStore.getState().ledRegions));
   const swatches: { rgb: Rgb; name: string }[] = [

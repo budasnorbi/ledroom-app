@@ -146,7 +146,9 @@ export class SqliteTimelineRepository extends TimelineRepository {
     try {
       return new SqliteTimelineRepository(new Database(dbPath));
     } catch (error) {
-      throw new Error(`Cannot open the show database ${dbPath}: ${(error as Error).message}`);
+      throw new Error(`Cannot open the show database ${dbPath}: ${(error as Error).message}`, {
+        cause: error
+      });
     }
   }
 
@@ -214,8 +216,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
 
   getRegion(id: string): StoredRegion | null {
     const row = this.db.prepare("SELECT * FROM regions WHERE id = ?").get(id) as
-      | RegionRow
-      | undefined;
+      RegionRow | undefined;
     return row ? this.toRegion(row) : null;
   }
 
@@ -320,8 +321,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
 
   getSongSettings(songId: string): SongSettings | null {
     const row = this.db.prepare("SELECT data FROM song_settings WHERE songId = ?").get(songId) as
-      | { data: string }
-      | undefined;
+      { data: string } | undefined;
     return row ? (JSON.parse(row.data) as SongSettings) : null;
   }
 
@@ -339,8 +339,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
 
   getAppData(key: string): unknown {
     const row = this.db.prepare("SELECT data FROM app_settings WHERE key = ?").get(key) as
-      | { data: string }
-      | undefined;
+      { data: string } | undefined;
     return row ? (JSON.parse(row.data) as unknown) : null;
   }
 

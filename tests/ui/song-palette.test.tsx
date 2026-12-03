@@ -8,13 +8,16 @@ const backend = vi.hoisted(() => ({
   settings: { data: { songId: "1" } as { songId: string; palette?: unknown } },
   update: vi.fn()
 }));
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     songSettings: { useQuery: () => backend.settings },
     updateSongSettings: { useMutation: () => ({ mutate: backend.update }) },
     useUtils: () => ({ songSettings: { setData: vi.fn() } })
-  }
-}));
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 
 const { SongPalette } = await import("@render/components/SongPalette");
 const { useWavesurferStore } = await import("@render/store/wavesurfer.store");

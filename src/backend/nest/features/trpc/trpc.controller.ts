@@ -30,7 +30,7 @@ import { SongMarksSchema, SongMarksService } from "../song-analysis/song-marks.s
 import { SongStemsService } from "../song-analysis/song-stems.service";
 import { SongRequestService } from "../song-request/song-request.service";
 
-/** Song request settings the Song Requests tab may save (song-request/index.d.ts). */
+/** Song request settings the Song Requests tab may save (song-request/server.ts). */
 const SongRequestSettingsSchema = z
   .object({
     outDir: z.string().trim().min(1).max(500),
@@ -508,8 +508,8 @@ export class TrpcControllerService {
     songRequestStart: this.trpc.procedure.mutation(() => this.songRequests.start()),
     songRequestStop: this.trpc.procedure.mutation(() => this.songRequests.stop()),
     songRequestSaveSettings: this.trpc.procedure
-      .input(z.object({ settings: SongRequestSettingsSchema, autoStart: z.boolean().optional() }))
-      .mutation(({ input }) => this.songRequests.saveSettings(input.settings, input.autoStart)),
+      .input(z.object({ settings: SongRequestSettingsSchema }))
+      .mutation(({ input }) => this.songRequests.saveSettings(input.settings)),
     songRequestHide: this.trpc.procedure
       .input(z.object({ id: z.number().int() }))
       .mutation(({ input }) => this.songRequests.hide(input.id)),
@@ -522,39 +522,6 @@ export class TrpcControllerService {
     songRequestSetPaused: this.trpc.procedure
       .input(z.object({ paused: z.boolean() }))
       .mutation(({ input }) => this.songRequests.setPaused(input.paused)),
-    songRequestRekordboxStatus: this.trpc.procedure.query(() =>
-      this.songRequests.rekordboxStatus()
-    ),
-    songRequestRekordboxConfigure: this.trpc.procedure
-      .input(
-        z.object({
-          enabled: z.boolean().optional(),
-          playlist: z
-            .string()
-            .trim()
-            .min(1)
-            .max(120)
-            .regex(/^[^\t\r\n]+$/)
-            .optional()
-        })
-      )
-      .mutation(({ input }) => this.songRequests.rekordboxConfigure(input)),
-    songRequestSpotifyStatus: this.trpc.procedure.query(() => this.songRequests.spotifyStatus()),
-    songRequestSpotifyConfigure: this.trpc.procedure
-      .input(
-        z.object({
-          clientId: z
-            .string()
-            .trim()
-            .regex(/^[0-9a-f]{32}$|^$/i, "A Spotify Client ID is 32 letters and digits")
-            .optional(),
-          party: z.string().trim().max(80).optional(),
-          enabled: z.boolean().optional()
-        })
-      )
-      .mutation(({ input }) => this.songRequests.spotifyConfigure(input)),
-    songRequestSpotifyLogin: this.trpc.procedure.mutation(() => this.songRequests.spotifyLogin()),
-    songRequestSpotifyLogout: this.trpc.procedure.mutation(() => this.songRequests.spotifyLogout()),
     songRequestOpenFolder: this.trpc.procedure.mutation(() => this.songRequests.openFolder()),
     songRequestUpdateYtdlp: this.trpc.procedure.mutation(() => this.songRequests.updateYtdlp())
   });

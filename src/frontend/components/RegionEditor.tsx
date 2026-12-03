@@ -1,3 +1,4 @@
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { isAppSegment, MAX_REGION_LAYER } from "@backend/nest/features/led/led.constants";
 import type {
   AutomationParam,
@@ -90,10 +91,12 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     clashes(ledRegions, { ...region, deviceId, segId });
   /** Sending the region to all strips would overlap a region on another strip. */
   const broadcastTaken = !region.allStrips && clashes(ledRegions, { ...region, allStrips: true });
-  const devices = trpc.wledListDevices.useQuery();
-  const catalog = trpc.wledGetCatalog.useQuery(
-    { deviceId: region.deviceId },
-    { enabled: !!region.deviceId, staleTime: Infinity, retry: false }
+  const devices = useQuery(trpc.wledListDevices.queryOptions());
+  const catalog = useQuery(
+    trpc.wledGetCatalog.queryOptions(
+      { deviceId: region.deviceId },
+      { enabled: !!region.deviceId, staleTime: Infinity, retry: false }
+    )
   );
   // the picker's previews in the song's main color (its second color as the second one)
   const songColors = useSongColors(region.songId);
@@ -101,9 +104,9 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     () => (songColors ? [songColors[0], [0, 0, 0], songColors[1]] : undefined),
     [songColors]
   );
-  const upsert = trpc.ledUpsertRegion.useMutation();
-  const preview = trpc.wledPreview.useMutation();
-  const recordEdits = trpc.recordEdits.useMutation();
+  const upsert = useMutation(trpc.ledUpsertRegion.mutationOptions());
+  const preview = useMutation(trpc.wledPreview.mutationOptions());
+  const recordEdits = useMutation(trpc.recordEdits.mutationOptions());
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -447,7 +450,7 @@ export const SelectedRegionEditor: FC = () => {
   const region = useWavesurferStore((s) =>
     s.selectedRegion ? s.ledRegions[s.selectedRegion.id] : undefined
   );
-  const preview = trpc.wledPreview.useMutation();
+  const preview = useMutation(trpc.wledPreview.mutationOptions());
 
   // With live preview on, selecting another region shows its effect on the device.
   useEffect(() => {
@@ -521,7 +524,9 @@ const PeriodSelect: FC<{ region: LedRegion; onChange: (patch: Partial<LedRegion>
   onChange
 }) => {
   const bpm = useWavesurferStore((s) => s.bpm);
-  const stems = trpc.songStems.useQuery({ songId: region.songId }, { staleTime: Infinity });
+  const stems = useQuery(
+    trpc.songStems.queryOptions({ songId: region.songId }, { staleTime: Infinity })
+  );
   const e = region.effect;
   const lengthMs = region.endMs - region.startMs;
   const regionBeats = bpm ? (lengthMs * bpm) / 60000 : null;
@@ -633,8 +638,7 @@ const PeriodSelect: FC<{ region: LedRegion; onChange: (patch: Partial<LedRegion>
 const SHOW_AI_LOOK = false;
 
 const RegionActions: FC<{ region: LedRegion; effectName?: string }> = ({ region, effectName }) => {
-  const utils = trpc.useUtils();
-  const upsert = trpc.ledUpsertRegion.useMutation();
+  const upsert = useMutation(trpc.ledUpsertRegion.mutationOptions());
   const ledRegions = useWavesurferStore((s) => s.ledRegions);
   const selectedIds = useWavesurferStore((s) => s.selectedIds);
   const [thinking, setThinking] = useState(false);
@@ -656,7 +660,7 @@ const RegionActions: FC<{ region: LedRegion; effectName?: string }> = ({ region,
 
   const enhance = () => {
     setThinking(true);
-    enhanceRegion(region.id, region.songId, utils)
+    enhanceRegion(region.id, region.songId)
       .then((reason) => toast("AI designed the look. Ctrl+Z undoes it.", { description: reason }))
       .catch((err: Error) => toast(err.message))
       .finally(() => setThinking(false));

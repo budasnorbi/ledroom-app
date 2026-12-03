@@ -16,7 +16,7 @@ import { replaceRegions } from "./region-history";
 import { labelsFromMarks, labelsFromStructure, type MarkKind } from "./section-score";
 import { generatedColors, lookPeriod, stemDigits, withSongColorsOnly } from "./show-generator";
 import type { SongStructure } from "./song-structure";
-import type { trpc } from "./trpc";
+import { queryClient, trpc, trpcClient } from "./trpc";
 import { effectWithDefaults } from "./wled-fxdata";
 import { isClockEffect } from "./wled-timing";
 
@@ -27,8 +27,6 @@ import { isClockEffect } from "./wled-timing";
  * neighbouring regions per call (new lengths and looks); each answer is applied
  * right away (one undo step each), unless those regions were edited meanwhile.
  */
-
-type TrpcUtils = ReturnType<typeof trpc.useUtils>;
 
 /** Regions redone per call: few enough to think them through within the server's limit. */
 const REDO_PER_CALL = 2;
@@ -212,17 +210,16 @@ export function redoGroups(show: RefineRegion[]): number[][] {
 }
 
 /** Saves the open song's regions set by hand as an example of the user's taste. */
-export async function saveShowExample(songId: string, utils: TrpcUtils): Promise<void> {
+export async function saveShowExample(songId: string): Promise<void> {
   const music = currentMusic();
-  const song = utils.getSong.getData({ ID: songId });
+  const song = queryClient.getQueryData(trpc.getSong.queryKey({ ID: songId }));
   const regions = baseRegions(useWavesurferStore.getState().ledRegions);
   if (!music || !song || !regions.length) return;
-  const catalog = await utils.wledGetCatalog.fetch(
-    { deviceId: regions[0].deviceId },
-    { staleTime: Infinity }
+  const catalog = await queryClient.fetchQuery(
+    trpc.wledGetCatalog.queryOptions({ deviceId: regions[0].deviceId }, { staleTime: Infinity })
   );
   const controls = clockControls(catalog.effects, catalog.fxdata);
-  await utils.client.saveShowExample.mutate({
+  await trpcClient.saveShowExample.mutate({
     songId,
     title: song.Title ?? "",
     regions: examplesOf(describeShow(regions, music, catalog.effects, controls))
@@ -236,34 +233,40 @@ export async function saveShowExample(songId: string, utils: TrpcUtils): Promise
  */
 export async function refineShow(
   songId: string,
-  utils: TrpcUtils,
   onProgress: (done: number, total: number) => void,
   cancelled: () => boolean
 ): Promise<{ applied: number; skipped: number; reason: string }> {
   const music = currentMusic();
-  const song = utils.getSong.getData({ ID: songId });
+  const song = queryClient.getQueryData(trpc.getSong.queryKey({ ID: songId }));
   const start = baseRegions(useWavesurferStore.getState().ledRegions);
   if (!music || !song) throw new Error("The song is still loading.");
   if (!start.length) throw new Error("No regions yet: Generate a draft first.");
-  if (!(await utils.showDirectorAvailable.fetch(undefined, { staleTime: 0 })))
+  if (
+    !(await queryClient.fetchQuery(
+      trpc.showDirectorAvailable.queryOptions(undefined, { staleTime: 0 })
+    ))
+  )
     throw new Error("The local AI is offline.");
-  const catalog = await utils.wledGetCatalog.fetch(
-    { deviceId: start[0].deviceId },
-    { staleTime: Infinity }
+  const catalog = await queryClient.fetchQuery(
+    trpc.wledGetCatalog.queryOptions({ deviceId: start[0].deviceId }, { staleTime: Infinity })
   );
-  const taste = await utils.effectTaste.fetch().catch(() => null);
+  const taste = await queryClient.fetchQuery(trpc.effectTaste.queryOptions()).catch(() => null);
   const banned = new Set(taste?.bans ?? []);
   const allControls = clockControls(catalog.effects, catalog.fxdata);
   // banned effects are not offered (the user's own regions still show them)
   const controls = Object.fromEntries(
     Object.entries(allControls).filter(([name]) => !banned.has(name))
   );
-  const learned = learnedTaste(await utils.editStats.fetch().catch(() => null));
+  const learned = learnedTaste(
+    await queryClient.fetchQuery(trpc.editStats.queryOptions()).catch(() => null)
+  );
 
   // what the user set here is an example for other songs from now on
-  await saveShowExample(songId, utils).catch(() => undefined);
+  await saveShowExample(songId).catch(() => undefined);
   const examples = pickExamples(
-    await utils.showExamples.fetch(undefined, { staleTime: 0 }).catch(() => []),
+    await queryClient
+      .fetchQuery(trpc.showExamples.queryOptions(undefined, { staleTime: 0 }))
+      .catch(() => []),
     songId
   );
 
@@ -285,7 +288,7 @@ export async function refineShow(
       continue;
     }
     const show = describeShow(now, music, catalog.effects, allControls);
-    const answer = await utils.client.refineShow
+    const answer = await trpcClient.refineShow
       .mutate({
         title: song.Title ?? "",
         lengthS: song.Length ?? 0,

@@ -26,8 +26,8 @@ const backend = vi.hoisted(() => ({
   }
 }));
 
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     setsRecommend: {
       useQuery: (input: RecommendOptions) => {
         backend.recommendInput = input;
@@ -46,8 +46,11 @@ vi.mock("@render/utils/trpc", () => ({
         isLoading: backend.waveformLoading
       })
     }
-  }
-}));
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 
 // theme colours come from CSS the test DOM doesn't have
 vi.mock("@render/utils/theme", () => ({

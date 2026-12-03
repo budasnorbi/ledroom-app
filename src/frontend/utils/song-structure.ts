@@ -340,7 +340,7 @@ export function detectStructure(
   }
 
   // a short dip between two drop parts (a fill, a 4-bar break) belongs to the drop
-  for (let b = 0; b < beats; ) {
+  for (let b = 0; b < beats;) {
     let e = b;
     while (e < beats && kind[e] === kind[b]) e++;
     if (kind[b] !== "drop" && b > 0 && e < beats && e - b <= MAX_DIP_BEATS) kind.fill("drop", b, e);
@@ -348,7 +348,7 @@ export function detectStructure(
   }
 
   // drops too short to be one
-  for (let b = 0; b < beats; ) {
+  for (let b = 0; b < beats;) {
     let e = b;
     while (e < beats && kind[e] === kind[b]) e++;
     if (kind[b] === "drop" && e - b < MIN_DROP_BEATS) kind.fill("calm", b, e);
@@ -364,7 +364,7 @@ export function detectStructure(
   }
 
   // breaks inside drops: beats far quieter than their drop
-  for (let b = 0; b < beats; ) {
+  for (let b = 0; b < beats;) {
     if (kind[b] !== "drop") {
       b++;
       continue;
@@ -376,7 +376,7 @@ export function detectStructure(
     b = e;
   }
   // a break is a short accent; a longer dip (a vocal break in the drop) keeps the drop's look
-  for (let b = 0; b < beats; ) {
+  for (let b = 0; b < beats;) {
     if (!gap[b]) {
       b++;
       continue;

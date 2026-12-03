@@ -31,7 +31,7 @@ function parse(buf: Buffer): { format: Format; data: Buffer } | null {
   if (kind !== "AIFF" && kind !== "AIFC") return null;
   let format: Format | null = null;
   let data: Buffer | null = null;
-  for (let at = 12; at + 8 <= buf.length; ) {
+  for (let at = 12; at + 8 <= buf.length;) {
     const id = buf.toString("latin1", at, at + 4);
     const size = buf.readUInt32BE(at + 4);
     const body = at + 8;

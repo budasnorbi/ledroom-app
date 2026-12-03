@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import type { HotCue, LibraryTrack } from "@backend/nest/features/set-builder/set-builder.schemas";
 import { LucideHeadphones, LucidePause, LucidePlay, LucideVolume2 } from "lucide-react";
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -103,23 +104,29 @@ export const PreviewPlayer: FC<{
   const setPrefs = useSetBuilderStore((s) => s.set);
   const devices = useOutputDevices();
 
-  const cues = trpc.setsHotCues.useQuery(
-    { id: track?.id ?? "" },
-    { enabled: !!track, staleTime: 60_000, refetchOnWindowFocus: false }
+  const cues = useQuery(
+    trpc.setsHotCues.queryOptions(
+      { id: track?.id ?? "" },
+      { enabled: !!track, staleTime: 60_000, refetchOnWindowFocus: false }
+    )
   );
   const cueList: HotCue[] = (track && cues.data) || [];
 
   // rekordbox's own waveform: drawn at once, the song itself is only streamed
-  const waveform = trpc.setsWaveform.useQuery(
-    { id: track?.id ?? "" },
-    { enabled: !!track, staleTime: Infinity, refetchOnWindowFocus: false, retry: false }
+  const waveform = useQuery(
+    trpc.setsWaveform.queryOptions(
+      { id: track?.id ?? "" },
+      { enabled: !!track, staleTime: Infinity, refetchOnWindowFocus: false, retry: false }
+    )
   );
   const waveformSettled = !!track && !waveform.isLoading;
 
   // where the next track comes in (on the decoded audio's time): its downbeat at the last hot cue
-  const song = trpc.getSong.useQuery(
-    { ID: track?.id ?? "" },
-    { enabled: !!track, staleTime: Infinity, refetchOnWindowFocus: false, retry: false }
+  const song = useQuery(
+    trpc.getSong.queryOptions(
+      { ID: track?.id ?? "" },
+      { enabled: !!track, staleTime: Infinity, refetchOnWindowFocus: false, retry: false }
+    )
   );
   const nextIn = useMemo(() => {
     if (!track?.lengthS || song.isLoading) return null;
@@ -210,7 +217,7 @@ export const PreviewPlayer: FC<{
     ws.setTime(at);
     ws.play().catch(() => {
       // refused while the stream was still opening: once more when it can play
-      ws.getMediaElement().addEventListener(
+      ws.getMediaElement()?.addEventListener(
         "canplay",
         () => {
           if (wsRef.current !== ws) return; // another track by now

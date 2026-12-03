@@ -6,10 +6,8 @@ import { coverColors } from "./cover-colors";
 import { learnedTaste } from "./learned-taste";
 import { describeSections, generateShow } from "./show-generator";
 import type { SongStructure } from "./song-structure";
-import type { trpc } from "./trpc";
+import { queryClient, trpc, trpcClient } from "./trpc";
 import { rgbToHex } from "./wled-fxdata";
-
-type TrpcUtils = ReturnType<typeof trpc.useUtils>;
 
 export interface MakeShowInput {
   songId: string;
@@ -25,7 +23,6 @@ export interface MakeShowInput {
   durationMs: number;
   bpm: number;
   analysis: SongAnalysis | null;
-  utils: TrpcUtils;
   /** Ask the local AI for the colors and looks when it is up (slow: minutes a song). */
   useAi: boolean;
   /** Called while the AI thinks (true) and when it is done (false). */
@@ -48,31 +45,37 @@ export interface MadeShow {
  * the rules take over when the AI is down or answers badly. Null when cancelled.
  */
 export async function makeShow(input: MakeShowInput): Promise<MadeShow | null> {
-  const { songId, song, structure, catalog, utils } = input;
+  const { songId, song, structure, catalog } = input;
   const beatMs = song.beatGrid.beats.map((b) => b.offsetMs - song.encoderDelayMs);
 
   // the colors the user picked for the song, else its cover art's, when colorful
-  const settings = await utils.songSettings.fetch({ songId }).catch(() => null);
+  const settings = await queryClient
+    .fetchQuery(trpc.songSettings.queryOptions({ songId }))
+    .catch(() => null);
   const songPalette = settings?.palette ?? null;
   const cover = await coverColors(
-    utils.getSongsList.getData()?.find((s) => s.ID === songId)?.ImagePath
+    queryClient.getQueryData(trpc.getSongsList.queryKey())?.find((s) => s.ID === songId)?.ImagePath
   );
   // the user's favorite and banned effects
-  const taste = await utils.effectTaste.fetch().catch(() => null);
+  const taste = await queryClient.fetchQuery(trpc.effectTaste.queryOptions()).catch(() => null);
   const banned = new Set(taste?.bans ?? []);
   // what the user's edits taught, and their note when the song was marked for redo
-  const learned = learnedTaste(await utils.editStats.fetch().catch(() => null));
+  const learned = learnedTaste(
+    await queryClient.fetchQuery(trpc.editStats.queryOptions()).catch(() => null)
+  );
   const note = settings?.review === "redo" ? settings.note || undefined : undefined;
 
   let plan: ShowPlan | null = null;
   // AI down or unreachable: the offline generator, without waiting for it
   const aiUp =
     input.useAi &&
-    (await utils.showDirectorAvailable.fetch(undefined, { staleTime: 0 }).catch(() => false));
+    (await queryClient
+      .fetchQuery(trpc.showDirectorAvailable.queryOptions(undefined, { staleTime: 0 }))
+      .catch(() => false));
   if (aiUp) {
     input.onThinking?.(true);
     try {
-      plan = await utils.client.directShow.mutate({
+      plan = await trpcClient.directShow.mutate({
         title: song.Title ?? "",
         lengthS: song.Length ?? 0,
         // banned effects are not offered to the AI at all

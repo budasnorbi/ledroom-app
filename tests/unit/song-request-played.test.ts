@@ -49,7 +49,7 @@ describe("played tonight", () => {
 
 describe("request alert text", () => {
   it("shows the song, or the kind of link while its title is unknown", () => {
-    const a = { id: 1, source: "library" as const, title: "Levels", artists: ["Avicii"], votes: 1 };
+    const a = { id: 1, source: "library" as const, title: "Levels", artists: ["Avicii"] };
     expect(alertText(a)).toBe("Avicii – Levels");
     expect(alertText({ ...a, artists: [] })).toBe("Levels");
     expect(alertText({ ...a, source: "youtube", title: "https://youtu.be/x" })).toBe(

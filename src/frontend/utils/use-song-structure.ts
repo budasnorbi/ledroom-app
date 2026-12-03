@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import {
@@ -61,9 +62,9 @@ export function analyseAudio(
  */
 export function useSongStructure(songId: string): SongStructure | null {
   const ws = useWavesurferStore((s) => s.ws);
-  const song = trpc.getSong.useQuery({ ID: songId });
+  const song = useQuery(trpc.getSong.queryOptions({ ID: songId }));
   // the song's stems, when it was split (tools/stems); null otherwise
-  const stems = trpc.songStems.useQuery({ songId }, { staleTime: Infinity });
+  const stems = useQuery(trpc.songStems.queryOptions({ songId }, { staleTime: Infinity }));
   const withStems = !!stems.data;
   const key = keyOf(songId, withStems);
   const [structure, setStructure] = useState<SongStructure | null>(cache.get(key) ?? null);

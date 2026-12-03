@@ -1,29 +1,44 @@
 import { useEffect, useRef, useState } from "react"
-import { useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query"
-import { ClipboardPaste, Loader2, PartyPopper, PauseCircle, Search, Send, X } from "lucide-react"
+import {
+  useMutation,
+  useQuery,
+  type UseQueryResult,
+} from "@tanstack/react-query"
+import { toast, Toaster } from "sonner"
+import { ClipboardPaste, Loader2, PauseCircle, Search, X } from "lucide-react"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage, errorStatus, guestApi, isPaused } from "@/lib/api"
 import { t } from "@/lib/i18n"
-import { SOURCE_LABELS, type Preview, type RequestResult } from "@/lib/types"
+import {
+  SOURCE_LABELS,
+  type Preview,
+  type RequestResult,
+  type Source,
+} from "@/lib/types"
 import { cn } from "@/lib/utils"
+import { BrandIcon } from "@/guest/brand-icons"
 import { findLink } from "@/guest/find-link"
+import { Artwork, ErrorNote, Glass, SectionTitle } from "@/guest/glass"
 import { LibraryPanel } from "@/guest/LibraryPanel"
 
-const APPS = [
-  { name: "YouTube", href: "https://m.youtube.com/", className: "bg-[#ff0033] hover:bg-[#ff0033]/85" },
-  { name: "Spotify", href: "https://open.spotify.com/search", className: "bg-[#1db954] hover:bg-[#1db954]/85" },
-  { name: "Apple Music", href: "https://music.apple.com/search", className: "bg-[#fa2d48] hover:bg-[#fa2d48]/85" },
-  { name: "SoundCloud", href: "https://m.soundcloud.com/", className: "bg-[#ff5500] hover:bg-[#ff5500]/85" },
+const APPS: { source: Source; href: string }[] = [
+  { source: "youtube", href: "https://m.youtube.com/" },
+  { source: "spotify", href: "https://open.spotify.com/search" },
+  { source: "apple", href: "https://music.apple.com/search" },
+  { source: "soundcloud", href: "https://m.soundcloud.com/" },
 ]
 
 // Browsers only allow reading the clipboard on HTTPS (the public address). On plain http (WiFi mode)
 // guests long-press the input and tap Paste instead.
 const canReadClipboard =
-  typeof navigator !== "undefined" && !!navigator.clipboard?.readText && window.isSecureContext
+  typeof navigator !== "undefined" &&
+  !!navigator.clipboard?.readText &&
+  window.isSecureContext
+
+/** The big white capsule for the one main action on a screen. */
+const primaryButton =
+  "flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-white text-[17px] font-semibold text-black transition active:scale-[0.98] active:bg-white/85 disabled:opacity-40"
 
 /**
  * One box for everything: a pasted YouTube / Spotify / Apple Music / SoundCloud
@@ -34,19 +49,35 @@ const canReadClipboard =
 export function GuestApp() {
   const [text, setText] = useState("")
   const [hint, setHint] = useState("")
-  const [done, setDone] = useState<{ title: string; message: string } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  // The search box is pinned once the marker at its natural top has scrolled out above the
+  // screen. Watched with an IntersectionObserver: a render only when that flips, not per scroll.
+  // Pinned, the box is position: fixed (a same-height spacer keeps its place): iOS Safari moves a
+  // sticky box a frame late after a jump (the A-Z index), so the list showed where the box was.
+  const [pinMarker, setPinMarker] = useState<HTMLDivElement | null>(null)
+  const [pinned, setPinned] = useState(false)
+  const barRef = useRef<HTMLDivElement>(null)
+  const [barHeight, setBarHeight] = useState(0)
+  useEffect(() => {
+    if (!pinMarker) return
+    const io = new IntersectionObserver(([e]) => {
+      const now = !e.isIntersecting && e.boundingClientRect.top < 0
+      if (now && barRef.current) setBarHeight(barRef.current.offsetHeight)
+      setPinned(now)
+    })
+    io.observe(pinMarker)
+    return () => io.disconnect()
+  }, [pinMarker])
   const sendRef = useRef<HTMLButtonElement>(null)
 
   const link = findLink(text)
 
-  // The party's name and the DJ's pause switch.
+  // The DJ's pause switch.
   const info = useQuery({
     queryKey: ["info"],
     queryFn: ({ signal }) => guestApi.info(signal),
     refetchInterval: 15_000,
   })
-  const party = info.data?.party ?? ""
   const paused = !!info.data?.paused
 
   // The DJ's library, when LEDroom shares one (404 otherwise: links only). Asked again after a pause.
@@ -55,7 +86,10 @@ export function GuestApp() {
     queryFn: ({ signal }) => guestApi.catalog("", 0, 1, signal),
     // a 404 (no library) stays links-only; a 503 while the library loads is asked again
     retry: (n, err) => n < 1 && errorStatus(err) !== 404,
-    refetchInterval: (q) => (q.state.status === "error" && errorStatus(q.state.error) !== 404 ? 60_000 : false),
+    refetchInterval: (q) =>
+      q.state.status === "error" && errorStatus(q.state.error) !== 404
+        ? 60_000
+        : false,
     staleTime: Infinity,
     enabled: !paused,
   })
@@ -68,15 +102,28 @@ export function GuestApp() {
     staleTime: 5 * 60_000,
   })
 
-  function finished(d: RequestResult) {
+  /** A sent song: a toast with its cover; the list stays, so the guest can pick more. */
+  function finished(d: RequestResult, cover: string | null) {
     navigator.vibrate?.(40)
-    setDone({ title: d.duplicate || /already|már/i.test(d.message) ? t.alreadyThere : t.gotIt, message: d.message })
-    window.scrollTo({ top: 0, behavior: "smooth" })
+    const title =
+      d.duplicate || /already/i.test(d.message) ? t.alreadyThere : t.gotIt
+    toast.custom(() => (
+      <Glass className="flex w-[min(calc(100vw-2rem),24rem)] items-center gap-3 bg-[#2a2433] p-3 text-white">
+        <Artwork src={cover} className="size-12 rounded-[10px]" />
+        <div className="min-w-0">
+          <p className="text-[16px] font-semibold">{title}</p>
+          <p className="text-[14px] text-white/70">{d.message}</p>
+        </div>
+      </Glass>
+    ))
   }
 
   const send = useMutation({
     mutationFn: (url: string) => guestApi.request(url),
-    onSuccess: finished,
+    onSuccess: (d) => {
+      finished(d, preview.data?.thumb ?? null)
+      reset() // the link is sent: back to the list
+    },
     onError: (err) => {
       if (isPaused(err)) void info.refetch()
     },
@@ -86,7 +133,9 @@ export function GuestApp() {
   // Offline preview (no answer at all): let the server decide when sending.
   const previewUnreachable = preview.isError && previewStatus === undefined
   const canSend =
-    !!link && !send.isPending && ((preview.isSuccess && !preview.data.tooLong) || previewUnreachable)
+    !!link &&
+    !send.isPending &&
+    ((preview.isSuccess && !preview.data.tooLong) || previewUnreachable)
 
   function handleText(value: string, focusSend = false) {
     send.reset()
@@ -115,7 +164,6 @@ export function GuestApp() {
   }
 
   function reset() {
-    setDone(null)
     setText("")
     setHint("")
     send.reset()
@@ -126,9 +174,12 @@ export function GuestApp() {
   useEffect(() => {
     if (!canReadClipboard) return
     const onVisible = async () => {
-      if (document.visibilityState !== "visible" || inputRef.current?.value) return
+      if (document.visibilityState !== "visible" || inputRef.current?.value)
+        return
       try {
-        const perm = await navigator.permissions.query({ name: "clipboard-read" as PermissionName })
+        const perm = await navigator.permissions.query({
+          name: "clipboard-read" as PermissionName,
+        })
         if (perm.state !== "granted") return
         const clip = await navigator.clipboard.readText()
         if (findLink(clip)) handleText(clip)
@@ -142,147 +193,226 @@ export function GuestApp() {
   }, [])
 
   const linkHelp = (
-    <section className="flex flex-col gap-3">
-      {hasLibrary && <h2 className="px-1 text-sm font-semibold text-white/75">{t.anySong}</h2>}
-      <ol className="flex flex-col gap-2.5 rounded-2xl bg-black/20 p-4 text-[15px]">
-        {[
-          t.step1,
-          <>
-            {t.step2a}
-            <b>{t.share}</b> → <b>{t.copyLink}</b>
-          </>,
-          t.step3,
-        ].map((step, i) => (
-          <li key={i} className="flex items-start gap-3">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold">
-              {i + 1}
-            </span>
-            <span className="pt-0.5">{step}</span>
-          </li>
-        ))}
-      </ol>
-      <div className="grid grid-cols-2 gap-2">
+    <section id="any-song" className="flex scroll-mt-24 flex-col gap-2">
+      {hasLibrary && <SectionTitle>{t.anySong}</SectionTitle>}
+      <Glass>
+        <ol className="flex flex-col">
+          {[
+            t.step1,
+            <>
+              {t.step2a}
+              <b className="font-semibold">{t.share}</b> →{" "}
+              <b className="font-semibold">{t.copyLink}</b>
+            </>,
+            t.step3,
+          ].map((step, i) => (
+            <li
+              key={i}
+              className="relative flex items-start gap-3 px-4 py-3 text-[15px] after:absolute after:right-0 after:bottom-0 after:left-[52px] after:h-px after:bg-white/10 last:after:hidden"
+            >
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-white/15 text-[13px] font-semibold">
+                {i + 1}
+              </span>
+              <span className="pt-0.5 text-white/90">{step}</span>
+            </li>
+          ))}
+        </ol>
+      </Glass>
+      <div className="grid grid-cols-4 gap-2">
         {APPS.map((app) => (
-          <Button key={app.name} asChild className={cn("h-12 text-[15px] font-semibold text-white", app.className)}>
-            <a href={app.href} target="_blank" rel="noopener noreferrer">
-              {app.name}
-            </a>
-          </Button>
+          <a
+            key={app.source}
+            href={app.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={SOURCE_LABELS[app.source]}
+            title={SOURCE_LABELS[app.source]}
+            className="flex aspect-square items-center justify-center rounded-[20px] bg-white/[0.08] ring-1 ring-white/10 transition ring-inset active:scale-95 active:bg-white/15"
+          >
+            <BrandIcon source={app.source} className="size-9 text-white/90" />
+          </a>
         ))}
       </div>
     </section>
   )
 
+  // Until the pause switch and the library answer, the page doesn't know its layout (library list
+  // or links only): a spinner instead of a frame of the wrong one.
+  if (info.isLoading || catalogProbe.isLoading) {
+    return (
+      <div className="flex min-h-svh items-center justify-center">
+        <Loader2
+          className="size-8 animate-spin text-white/70"
+          aria-label={t.searching}
+        />
+      </div>
+    )
+  }
+
   return (
-    <div className="min-h-svh bg-linear-160 from-[#2a0845] via-[#3d1670] to-[#6441a5] text-white">
-      <main className="mx-auto flex w-full max-w-md flex-col gap-5 px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-10">
-        <header className="text-center">
-          <h1 className="text-3xl font-bold tracking-tight">🎵 {t.title}</h1>
-          <p className="mt-1 text-white/75">{party || t.subtitle}</p>
+    <div className="isolate min-h-svh text-white">
+      {/* the status bar area beside the notch: always dark, the list never shows through it */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[env(safe-area-inset-top)] bg-[#140d1c]" />
+      <Toaster
+        position="bottom-center"
+        offset={{ bottom: "max(1rem, env(safe-area-inset-bottom))" }}
+        mobileOffset={{ bottom: "max(1rem, env(safe-area-inset-bottom))" }}
+        duration={3500}
+      />
+      <main className="mx-auto flex w-full max-w-md flex-col gap-5 px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <header className="relative px-1 pt-2">
+          {/* where the search box starts (main's gap below the header) */}
+          <div
+            ref={setPinMarker}
+            className="absolute inset-x-0 -bottom-5 h-px"
+          />
+          <p className="text-[13px] font-semibold tracking-wide text-white/60 uppercase">
+            {t.subtitle}
+          </p>
+          <h1 className="text-[34px] leading-tight font-bold tracking-tight">
+            {t.title}
+          </h1>
         </header>
+        {/* the search box stays at the top while the list scrolls under it (sticky, then fixed) */}
+        {!paused && (
+          <>
+            {pinned && <div aria-hidden style={{ height: barHeight }} />}
+            <div
+              ref={barRef}
+              className={cn(
+                "z-30 px-6 pt-[max(0.5rem,env(safe-area-inset-top))] pb-5",
+                pinned
+                  ? "fixed inset-x-0 top-0 mx-auto max-w-md"
+                  : "sticky top-0 -mx-6"
+              )}
+            >
+              {/* plain solid backing: the list never shows through behind the box */}
+              <div className="absolute inset-0 bg-[#140d1c]" />
+              {/* while pinned, a fade below it: list rows dissolve into the box instead of a hard cut */}
+              {pinned && (
+                <div
+                  className="pointer-events-none absolute inset-x-0 top-full h-14"
+                  style={{
+                    background: "linear-gradient(#140d1c, transparent)",
+                  }}
+                />
+              )}
+              <div className="relative">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-4 z-10 size-5 -translate-y-1/2 text-white/70" />
+                    <input
+                      ref={inputRef}
+                      // iOS Safari scrolls a tapped input "into view" from where it would sit
+                      // unpinned, so the pinned box left the screen and slid back: focus it
+                      // ourselves without scrolling (a tap while focused works as usual)
+                      onTouchEnd={(e) => {
+                        if (document.activeElement === e.currentTarget) return
+                        e.preventDefault()
+                        e.currentTarget.focus({ preventScroll: true })
+                      }}
+                      value={text}
+                      onChange={(e) => handleText(e.target.value)}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData.getData("text")
+                        if (pasted) {
+                          e.preventDefault()
+                          handleText(pasted)
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && canSend)
+                          send.mutate(preview.data?.url ?? link!)
+                      }}
+                      type="text"
+                      inputMode={hasLibrary ? "search" : "url"}
+                      enterKeyHint={link ? "send" : "search"}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      aria-label={hasLibrary ? t.searchOrPaste : t.pasteLink}
+                      placeholder={
+                        hasLibrary
+                          ? t.searchOrPaste
+                          : canReadClipboard
+                            ? t.pasteLink
+                            : t.longPressPaste
+                      }
+                      className="h-12 w-full rounded-full bg-white/[0.16] pr-11 pl-12 text-[17px] text-white ring-1 ring-white/10 transition outline-none ring-inset placeholder:text-white/50 focus:bg-white/20 focus:ring-white/25"
+                    />
+                    {text && (
+                      <button
+                        type="button"
+                        aria-label={t.clear}
+                        className="absolute top-1/2 right-2 z-10 flex size-8 -translate-y-1/2 items-center justify-center rounded-full text-white/60 active:bg-white/10"
+                        onClick={() => {
+                          reset()
+                          inputRef.current?.focus()
+                        }}
+                      >
+                        <X className="size-[18px]" />
+                      </button>
+                    )}
+                  </div>
+                  {canReadClipboard && !text && (
+                    <button
+                      type="button"
+                      aria-label={t.paste}
+                      title={t.paste}
+                      className="flex size-12 shrink-0 items-center justify-center rounded-full bg-white/[0.16] ring-1 ring-white/10 transition ring-inset active:scale-95 active:bg-white/25"
+                      onClick={pasteFromClipboard}
+                    >
+                      <ClipboardPaste className="size-5" />
+                    </button>
+                  )}
+                </div>
+                {hint && (
+                  <p className="mx-auto mt-2 w-fit rounded-full bg-black/40 px-3 py-1.5 text-center text-[13px] text-white/85">
+                    {hint}
+                  </p>
+                )}
+              </div>
+            </div>
+          </>
+        )}
 
         {paused ? (
-          <section className="flex flex-col items-center gap-3 rounded-2xl bg-black/25 p-8 text-center backdrop-blur">
-            <PauseCircle className="size-14 text-[#ffd36b]" />
-            <h2 className="text-2xl font-bold">{t.pausedTitle}</h2>
-            <p className="text-white/80">{t.pausedText}</p>
-          </section>
-        ) : done ? (
-          <section className="flex flex-col items-center gap-4 rounded-2xl bg-black/25 p-8 text-center backdrop-blur">
-            <PartyPopper className="size-16 text-[#ffd36b]" />
-            <h2 className="text-2xl font-bold">{done.title}</h2>
-            <p className="text-white/80">{done.message}</p>
-            <Button size="lg" className="mt-2 h-14 w-full text-base" onClick={reset}>
-              {t.another}
-            </Button>
-          </section>
+          <Glass className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+            <PauseCircle className="size-14 text-white/80" strokeWidth={1.5} />
+            <h2 className="text-[22px] font-bold">{t.pausedTitle}</h2>
+            <p className="text-white/70">{t.pausedText}</p>
+          </Glass>
         ) : (
-          <section className="flex flex-col gap-4">
-            <div className="relative">
-              {hasLibrary && (
-                <Search className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-neutral-500" />
-              )}
-              <Input
-                ref={inputRef}
-                value={text}
-                onChange={(e) => handleText(e.target.value)}
-                onPaste={(e) => {
-                  const pasted = e.clipboardData.getData("text")
-                  if (pasted) {
-                    e.preventDefault()
-                    handleText(pasted)
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && canSend) send.mutate(preview.data?.url ?? link!)
-                }}
-                type="text"
-                inputMode={hasLibrary ? "search" : "url"}
-                enterKeyHint={link ? "send" : "search"}
-                autoComplete="off"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                aria-label={hasLibrary ? t.searchOrPaste : t.pasteLink}
-                placeholder={hasLibrary ? t.searchOrPaste : canReadClipboard ? t.pasteLink : t.longPressPaste}
-                className={cn(
-                  "h-14 rounded-xl border-2 bg-white pr-24 text-[17px] text-neutral-900 placeholder:text-neutral-500",
-                  hasLibrary && "pl-12",
-                  !hasLibrary && !canReadClipboard && "h-18 border-dashed border-primary text-lg"
-                )}
-              />
-              {text ? (
-                <Button
-                  variant="ghost"
-                  size="icon-lg"
-                  aria-label={t.clear}
-                  className="absolute top-1/2 right-1.5 -translate-y-1/2 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800"
-                  onClick={() => {
-                    reset()
-                    inputRef.current?.focus()
-                  }}
-                >
-                  <X className="size-5" />
-                </Button>
-              ) : (
-                canReadClipboard && (
-                  <Button
-                    size="sm"
-                    className="absolute top-1/2 right-2 h-10 -translate-y-1/2 px-3"
-                    onClick={pasteFromClipboard}
-                  >
-                    <ClipboardPaste className="size-4" /> {t.paste}
-                  </Button>
-                )
-              )}
-            </div>
-
-            {hint && <p className="-mt-2 text-center text-sm text-white/80">{hint}</p>}
-
+          <section className="flex flex-col gap-5">
             {link || !hasLibrary ? (
               <>
                 {link && <PreviewCard query={preview} />}
-                <Button
-                  ref={sendRef}
-                  size="lg"
-                  disabled={!canSend}
-                  className="h-14 text-base shadow-lg shadow-primary/30"
-                  onClick={() => send.mutate(preview.data?.url ?? link!)}
-                >
-                  {send.isPending ? <Loader2 className="size-5 animate-spin" /> : <Send className="size-5" />}
-                  {t.send}
-                </Button>
+                {link && (
+                  <button
+                    ref={sendRef}
+                    type="button"
+                    disabled={!canSend}
+                    className={primaryButton}
+                    onClick={() => send.mutate(preview.data?.url ?? link)}
+                  >
+                    {send.isPending && (
+                      <Loader2 className="size-5 animate-spin" />
+                    )}
+                    {t.send}
+                  </button>
+                )}
                 {send.isError && (
-                  <Alert variant="destructive" className="border-red-300/40 bg-red-950/60 text-red-100">
-                    <AlertDescription className="text-red-100">{errorMessage(send.error)}</AlertDescription>
-                  </Alert>
+                  <ErrorNote>{errorMessage(send.error)}</ErrorNote>
                 )}
                 {!link && linkHelp}
               </>
             ) : (
               <>
+                {/* browsing: how to ask for any song comes first; a search keeps its results on top */}
+                {!text.trim() && linkHelp}
                 <LibraryPanel text={text} onDone={finished} />
-                {linkHelp}
+                {!!text.trim() && linkHelp}
               </>
             )}
           </section>
@@ -297,43 +427,41 @@ function PreviewCard({ query }: { query: UseQueryResult<Preview> }) {
 
   if (query.isPending) {
     return (
-      <div className="flex items-center gap-3 rounded-2xl bg-black/25 p-2.5">
-        <Skeleton className="aspect-video w-28 shrink-0 rounded-lg bg-white/15" />
-        <div className="flex flex-1 flex-col gap-2">
-          <Skeleton className="h-4 w-4/5 bg-white/15" />
-          <Skeleton className="h-3 w-1/2 bg-white/15" />
-        </div>
-      </div>
+      <Glass className="p-3">
+        <Skeleton className="aspect-video w-full rounded-[14px] bg-white/10" />
+        <Skeleton className="mt-3 h-4 w-4/5 bg-white/10" />
+        <Skeleton className="mt-2 mb-1 h-3 w-1/3 bg-white/10" />
+      </Glass>
     )
   }
 
   if (query.isError) {
     // Offline preview: nothing to show, sending still works.
     if (status === undefined) return null
-    return (
-      <Alert className="border-white/15 bg-black/25 text-white">
-        <AlertDescription className="text-white/90">{errorMessage(query.error, t.notFound)}</AlertDescription>
-      </Alert>
-    )
+    return <ErrorNote>{errorMessage(query.error, t.notFound)}</ErrorNote>
   }
 
   const d = query.data
   return (
-    <div className="flex items-center gap-3 rounded-2xl bg-black/25 p-2.5">
-      {d.thumb ? (
-        <img src={d.thumb} alt="" className="aspect-video w-28 shrink-0 rounded-lg bg-black object-cover" />
-      ) : (
-        <div className="aspect-video w-28 shrink-0 rounded-lg bg-black/40" />
-      )}
-      <div className="min-w-0">
-        <div className="line-clamp-2 leading-snug font-bold">{d.title || t.sourceSong(SOURCE_LABELS[d.source])}</div>
-        {d.author && <div className="mt-0.5 truncate text-sm text-white/75">{d.author}</div>}
+    <Glass className="animate-in p-3 fade-in">
+      <Artwork src={d.thumb} className="aspect-video w-full rounded-[14px]" />
+      <div className="px-1 pt-3 pb-1">
+        <div className="line-clamp-2 text-[17px] leading-snug font-semibold">
+          {d.title || t.sourceSong(SOURCE_LABELS[d.source])}
+        </div>
+        <div className="mt-1 flex items-center gap-1.5 text-[15px] text-white/60">
+          <BrandIcon
+            source={d.source}
+            className="size-4 shrink-0 text-white/70"
+          />
+          <span className="truncate">{d.author}</span>
+        </div>
         {d.tooLong ? (
-          <div className="mt-1 text-[13px] text-[#ffd36b]">{t.tooLong}</div>
+          <div className="mt-2 text-[14px] text-amber-200">{t.tooLong}</div>
         ) : d.alreadyRequested ? (
-          <div className="mt-1 text-[13px] text-[#ffd36b]">{t.onTheList}</div>
+          <div className="mt-2 text-[14px] text-amber-200">{t.onTheList}</div>
         ) : null}
       </div>
-    </div>
+    </Glass>
   )
 }

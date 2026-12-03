@@ -1,6 +1,6 @@
 import { execFile } from "child_process";
 import { BrowserWindow, screen } from "electron";
-import type { RequestAlert } from "song-request";
+import type { RequestAlert } from "./server";
 
 /** How long a found rekordbox window position is trusted (it rarely moves mid-set). */
 const LOOKUP_EVERY_MS = 60_000;
@@ -45,9 +45,9 @@ const WIDTH = 380;
 const HEIGHT = 132;
 const MARGIN = 24;
 /** The unread pill goes away by itself after this long without a new request. */
-const UNREAD_FOR_MS = 20 * 60_000;
+const UNREAD_FOR_MS = 60_000;
 
-// The card fades after 8 s; the pill with the unread count stays until cleared.
+// The card fades after 8 s; the pill with the unread count stays until cleared (1 min, or the list seen).
 // Texts arrive as JSON and go in with textContent (no HTML from guests).
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;background:transparent;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;user-select:none}
@@ -65,7 +65,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 let fade;
 const $ = (id) => document.getElementById(id);
 window.showAlert = (a, unread) => {
-  $("head").textContent = a.votes > 1 ? "Requested again · ×" + a.votes : "New song request";
+  $("head").textContent = "New song request";
   $("title").textContent = a.text;
   $("pill").textContent = "🎵 " + unread + " new request" + (unread > 1 ? "s" : "");
   $("pill").style.display = "block";
@@ -109,7 +109,7 @@ export class RequestOverlay {
       return; // not under Electron (tests)
     }
     this.unread++;
-    const payload = JSON.stringify({ votes: alert.votes, text: alertText(alert) });
+    const payload = JSON.stringify({ text: alertText(alert) });
     const unread = this.unread;
     void Promise.all([this.loaded, this.targetPoint()])
       .then(([, point]) => {

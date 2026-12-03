@@ -1,8 +1,9 @@
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { AUDIO_SIGNALS, type SongAudio } from "@backend/nest/features/led/audio-signals";
 import { useEffect } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { mixBands } from "./mix-bands";
-import { trpc } from "./trpc";
+import { queryClient, trpc } from "./trpc";
 
 /** Decoded audio this much longer or shorter (s) than rekordbox's length is another song. */
 const MAX_LENGTH_DIFF_S = 2;
@@ -21,13 +22,14 @@ const decodeLane = (b64: string): Uint8Array => {
  */
 export function useSongAudio(songId: string): void {
   const ws = useWavesurferStore((s) => s.ws);
-  const song = trpc.getSong.useQuery({ ID: songId });
-  const audio = trpc.songAudio.useQuery({ songId }, { staleTime: Infinity });
-  const utils = trpc.useUtils();
-  const { mutate: saveBands, isIdle } = trpc.saveSongMixBands.useMutation({
-    onSuccess: () => utils.songAudio.invalidate({ songId }),
-    onError: (err) => console.error(err)
-  });
+  const song = useQuery(trpc.getSong.queryOptions({ ID: songId }));
+  const audio = useQuery(trpc.songAudio.queryOptions({ songId }, { staleTime: Infinity }));
+  const { mutate: saveBands, isIdle } = useMutation(
+    trpc.saveSongMixBands.mutationOptions({
+      onSuccess: () => queryClient.invalidateQueries(trpc.songAudio.queryFilter({ songId })),
+      onError: (err) => console.error(err)
+    })
+  );
 
   useEffect(() => {
     if (!audio.data) return;

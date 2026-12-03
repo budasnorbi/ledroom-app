@@ -118,7 +118,9 @@ export class SqliteSetRepository extends SetRepository {
     try {
       return new SqliteSetRepository(new Database(dbPath));
     } catch (error) {
-      throw new Error(`Cannot open the set database ${dbPath}: ${(error as Error).message}`);
+      throw new Error(`Cannot open the set database ${dbPath}: ${(error as Error).message}`, {
+        cause: error
+      });
     }
   }
 

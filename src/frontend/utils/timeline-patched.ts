@@ -2,9 +2,9 @@
  * The Timeline plugin adds timestamps and notches under the waveform.
  */
 
-import BasePlugin, { BasePluginEvents } from "wavesurfer.js/dist/base-plugin";
-import createElement from "wavesurfer.js/dist/dom";
-import { effect } from "wavesurfer.js/dist/reactive/store";
+import BasePlugin, { BasePluginEvents } from "wavesurfer.js/dist/base-plugin.js";
+import createElement from "wavesurfer.js/dist/dom.js";
+import { effect } from "wavesurfer.js/dist/reactive/store.js";
 
 export type TimelinePluginOptions = {
   /** The height of the timeline in pixels, defaults to 20 */

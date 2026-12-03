@@ -22,8 +22,8 @@ vi.mock("@render/utils/use-song-main-color", () => ({
     [255, 0, 200]
   ]
 }));
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     looks: { useQuery: () => ({ data: backend.looks, isLoading: false }) },
     saveLooks: { useMutation: () => ({ mutate: backend.saveLooks }) },
     wledGetCatalog: { useQuery: () => ({ data: { effects: NAMES } }) },
@@ -36,8 +36,11 @@ vi.mock("@render/utils/trpc", () => ({
         recordEdits: { mutate: backend.recordEdits }
       }
     })
-  }
-}));
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 
 const { EffectBank } = await import("@render/components/EffectBank");
 const { useWavesurferStore } = await import("@render/store/wavesurfer.store");

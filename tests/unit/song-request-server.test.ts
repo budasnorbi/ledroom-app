@@ -1,19 +1,14 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { createRequire } from "module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  RequestAlert,
-  SongCatalog,
-  SongRequestServer,
-  SongRequestSettings
-} from "song-request";
-
-// song-request/server.js is CommonJS (run by the Electron main process)
-const { createSongRequestServer } = createRequire(import.meta.url)(
-  "song-request"
-) as typeof import("song-request");
+import {
+  createSongRequestServer,
+  type RequestAlert,
+  type SongCatalog,
+  type SongRequestServer,
+  type SongRequestSettings
+} from "@backend/nest/features/song-request/server";
 
 // Network-free: only YouTube links (parsed from the URL alone) and files that are
 // already in the download folder; a "yt-dlp" that is really node fails at once.
@@ -29,8 +24,7 @@ function make(
   over: Partial<SongRequestSettings> = {},
   partyKey = "",
   catalog?: SongCatalog,
-  onRequest?: (alert: RequestAlert) => void,
-  onVote?: (vote: { id: number; votes: number }) => void
+  onRequest?: (alert: RequestAlert) => void
 ) {
   key = partyKey;
   server = createSongRequestServer({
@@ -41,8 +35,7 @@ function make(
     webDist: path.join(dir, "web"),
     log: () => undefined,
     catalog,
-    onRequest,
-    onVote
+    onRequest
   });
   return server;
 }
@@ -241,7 +234,11 @@ describe("song request server", () => {
   const library = (searches: unknown[] = []): SongCatalog => ({
     search: async (q, offset, limit) => {
       searches.push({ q, offset, limit });
-      return { ranked: true, total: 1, tracks: [{ id: "42", title: "Song", artist: "Artist" }] };
+      return {
+        ranked: true,
+        total: 1,
+        tracks: [{ id: "42", title: "Song", artist: "Artist", art: true }]
+      };
     },
     get: async (id) =>
       /^\d$/.test(id)
@@ -254,6 +251,18 @@ describe("song request server", () => {
             played: id === "9"
           }
         : null
+  });
+
+  it("serves library artwork to guests with the QR cookie only", async () => {
+    const art = path.join(dir, "art.jpg");
+    fs.writeFileSync(art, "jpg");
+    await make({}, "", { ...library(), cover: async (id) => (id === "42" ? art : null) }).start();
+    expect((await fetch(`${base()}/api/cover/42`)).status).toBe(403);
+    const c = await cookie();
+    const ok = await fetch(`${base()}/api/cover/42`, { headers: { cookie: c } });
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toBe("jpg");
+    expect((await fetch(`${base()}/api/cover/7`, { headers: { cookie: c } })).status).toBe(404);
   });
 
   /** A guest coming from its own IP (via the tunnel's forwarded header). */
@@ -274,7 +283,7 @@ describe("song request server", () => {
     expect(await page.json()).toEqual({
       ranked: true,
       total: 1,
-      tracks: [{ id: "42", title: "Song", artist: "Artist" }]
+      tracks: [{ id: "42", title: "Song", artist: "Artist", art: true }]
     });
     expect(searches).toEqual([{ q: "son", offset: 0, limit: 50 }]);
     await fetch(`${base()}/api/catalog?q=%20s%20`, { headers: { cookie: c } });
@@ -295,39 +304,26 @@ describe("song request server", () => {
       bpm: 124,
       file: "D:/Music/1.mp3"
     });
-    expect(alerts).toEqual([
-      { id: r.id, source: "library", title: "Song 1", artists: ["Artist"], votes: 1 }
-    ]);
+    expect(alerts).toEqual([{ id: r.id, source: "library", title: "Song 1", artists: ["Artist"] }]);
   });
 
-  it("counts other guests asking for the same library song as votes", async () => {
+  it("takes a library song once a night: other guests hear it is already on the list", async () => {
     const alerts: RequestAlert[] = [];
-    const votes: unknown[] = [];
-    await make(
-      {},
-      "",
-      library(),
-      (a) => alerts.push(a),
-      (v) => votes.push(v)
-    ).start();
+    await make({}, "", library(), (a) => alerts.push(a)).start();
     const c = await cookie();
     // through the "tunnel" (127.0.0.1), so x-forwarded-for tells the guests apart
     expect(await (await pickAs(c, "10.0.0.1")("1")).json()).toMatchObject({ ok: true });
-    expect(await (await pickAs(c, "10.0.0.1")("1")).json()).toMatchObject({ duplicate: true });
     expect(await (await pickAs(c, "10.0.0.2")("1")).json()).toMatchObject({
       duplicate: true,
-      message: expect.stringContaining("2 requests")
+      message: "Already on the list!"
     });
-    expect(votes).toEqual([{ id: 1, votes: 2 }]);
-    expect(alerts).toHaveLength(1); // the request, not the vote
+    expect(alerts).toHaveLength(1);
     const list = server!.listRequests().requests;
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ votes: 2 });
-    expect(list[0]).not.toHaveProperty("voters"); // guest IPs stay private
+    expect(list[0]).not.toHaveProperty("ip"); // guest IPs stay private
   });
 
-  it("hands library picks and songs already in the folder to Spotify, and keeps the result", async () => {
-    const ready: unknown[] = [];
+  it("lists library picks and songs already in the folder with their files", async () => {
     server = createSongRequestServer({
       settings: { guestPort: port, outDir: path.join(dir, "out") },
       partyKey: "k",
@@ -335,40 +331,22 @@ describe("song request server", () => {
       dataFile: path.join(dir, "requests.json"),
       webDist: path.join(dir, "web"),
       log: () => undefined,
-      catalog: library(),
-      onReady: (s) => ready.push(s)
+      catalog: library()
     });
     key = "k";
+    const song = path.join(dir, "out", `Never Gonna Give You Up [${VIDEO}].m4a`);
     fs.mkdirSync(path.join(dir, "out"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "out", `Never Gonna Give You Up [${VIDEO}].m4a`), "");
+    fs.writeFileSync(song, "");
     await server.start();
     const c = await cookie();
     await pickAs(c, "10.0.0.1")("1");
     await request(c, LINK);
-    expect(ready).toEqual([
-      {
-        id: 1,
-        source: "library",
-        tag: "rb-1",
-        title: "Song 1",
-        artists: ["Artist"],
-        durationSec: null,
-        key: "9A"
-      },
-      {
-        id: 2,
-        source: "youtube",
-        tag: VIDEO,
-        title: "Never Gonna Give You Up",
-        artists: [],
-        durationSec: null,
-        key: null
-      }
-    ]);
-    server.setSpotify(1, { status: "not-found" });
-    expect(server.listRequests().requests.find((r) => r.id === 1)?.spotify).toEqual({
-      status: "not-found"
-    });
+    expect(server.listRequests().requests.map((r) => [r.id, r.status, r.file])).toEqual(
+      expect.arrayContaining([
+        [1, "done", "D:/Music/1.mp3"],
+        [2, "done", song]
+      ])
+    );
   });
 
   it("tells phones behind one IP apart by their device cookie", async () => {
@@ -392,33 +370,21 @@ describe("song request server", () => {
     expect((await pick(a, "1")).status).toBe(200);
     expect((await pick(a, "2")).status).toBe(429); // a's own limit
     expect((await pick(b, "2")).status).toBe(200); // same IP, other phone
-    expect(await (await pick(b, "1")).json()).toMatchObject({
-      message: expect.stringContaining("2 requests")
-    });
     expect(server!.listRequests().requests[0]).not.toHaveProperty("guest");
   });
 
-  it("ignores made-up device cookies and caps votes per IP", async () => {
-    await make({}, "", library()).start();
+  it("ignores made-up device cookies", async () => {
+    await make({ rateLibrary: 1 }, "", library()).start();
     const c = await cookie();
-    const voteAs = (dev: string) =>
+    const pickAsDevice = (dev: string, trackId: string) =>
       fetch(`${base()}/api/request`, {
         method: "POST",
         headers: { cookie: `${c}; party_dev=${dev}`, "content-type": "application/json" },
-        body: JSON.stringify({ trackId: "1" })
-      }).then((r) => r.json());
-    await voteAs("aaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbb"); // the request (forged cookie = the IP)
-    // forged IDs all count as the same IP guest: no extra votes
-    expect(await voteAs("cccccccccccccccc.dddddddddddddddd")).toMatchObject({
-      message: "You already asked for this one!"
-    });
-    // real signed IDs from the server: votes stop at VOTES_PER_IP (5) for one IP
-    const signed = async () => {
-      const r = await fetch(`${base()}/`, { headers: { cookie: c } });
-      return (r.headers.get("set-cookie") ?? "").split(";")[0].split("=")[1];
-    };
-    for (let i = 0; i < 6; i++) await voteAs(await signed());
-    expect(server!.listRequests().requests[0].votes).toBe(5);
+        body: JSON.stringify({ trackId })
+      });
+    expect((await pickAsDevice("aaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbb", "1")).status).toBe(200);
+    // a forged ID is not a new phone: it counts as the same IP guest, whose limit is used up
+    expect((await pickAsDevice("cccccccccccccccc.dddddddddddddddd", "2")).status).toBe(429);
   });
 
   it("turns a link to a song the DJ owns into a library pick", async () => {
@@ -460,36 +426,18 @@ describe("song request server", () => {
     }
   });
 
-  it("pauses requests without closing the page, and names the party", async () => {
+  it("pauses requests without closing the page", async () => {
     await make({}, "", library()).start();
-    server!.setParty("Club X");
     const c = await cookie();
     const info = async () => (await fetch(`${base()}/api/info`, { headers: { cookie: c } })).json();
-    expect(await info()).toEqual({ party: "Club X", paused: false });
+    expect(await info()).toEqual({ paused: false });
     server!.setPaused(true);
-    expect(await info()).toEqual({ party: "Club X", paused: true });
+    expect(await info()).toEqual({ paused: true });
     expect((await pickAs(c, "10.0.0.1")("1")).status).toBe(423);
     expect((await fetch(`${base()}/api/catalog`, { headers: { cookie: c } })).status).toBe(423);
     expect((await fetch(`${base()}/`, { headers: { cookie: c } })).status).toBe(200);
     server!.setPaused(false);
     expect((await pickAs(c, "10.0.0.1")("1")).status).toBe(200);
-  });
-
-  it("answers Hungarian phones in Hungarian", async () => {
-    await make({}, "", library()).start();
-    const c = await cookie();
-    const r = await fetch(`${base()}/api/request`, {
-      method: "POST",
-      headers: {
-        cookie: c,
-        "content-type": "application/json",
-        "accept-language": "hu-HU,hu;q=0.9,en;q=0.8"
-      },
-      body: JSON.stringify({ trackId: "9" })
-    });
-    expect(await r.json()).toEqual({ error: "Ezt a DJ ma este már lejátszotta!" });
-    const locked = await fetch(`${base()}/`, { headers: { "accept-language": "hu" } });
-    expect(await locked.text()).toContain("Olvasd be a QR-kódot");
   });
 
   it("forgets who asked once the night is over", async () => {

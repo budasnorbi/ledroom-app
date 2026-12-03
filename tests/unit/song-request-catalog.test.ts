@@ -68,27 +68,42 @@ describe("song request catalog", () => {
     expect(keyScore("8A", null)).toBe(0.3);
   });
 
-  it("puts what follows the track playing best first: key, tempo, genre", () => {
-    const ids = search("", NOW).tracks.map((t) => t.id);
+  it("ranks a search by what follows the track playing: key, tempo, genre", () => {
+    // "e" is in every track: the text matches tie, so the fit decides
+    const ids = search("e", NOW).tracks.map((t) => t.id);
     // same key + tempo + genre, then neighbours; same-key drum & bass falls behind a house clash
     expect(ids.slice(0, 2)).toEqual(["3", "7"]);
     expect(ids.indexOf("2")).toBeLessThan(ids.indexOf("4")); // same genre wins between two fits
     expect(ids.indexOf("1")).toBeLessThan(ids.indexOf("5"));
-    expect(search("", NOW).ranked).toBe(true);
+    expect(search("e", NOW).ranked).toBe(true);
   });
 
-  it("sorts by artist and title when nothing plays", () => {
-    const page = search("", null);
-    expect(page.ranked).toBe(false);
-    expect(page.tracks.map((t) => t.artist)).toEqual([
-      "Avicii",
-      "Avicii",
-      "Beyoncé",
-      "Halftime",
-      "Nobody",
-      "Pendulum",
-      "Zed"
-    ]);
+  it("lists the whole library A-Z by title when browsing, whatever plays, with index letters", () => {
+    const lib = [
+      ...LIBRARY,
+      track("8", "Ádám", "Ébredés", null),
+      track("9", "Example", "01 Changed The Way You Kiss Me", null),
+      track("10", "X", "(PYRO DACH) Friends", null)
+    ];
+    for (const now of [NOW, null]) {
+      const page = searchCatalog(lib, { q: "", now, offset: 0, limit: 50 });
+      expect(page.ranked).toBe(false);
+      expect(page.tracks.map((t) => `${t.letter} ${t.title}`)).toEqual([
+        "C Clash",
+        "E Ébredés",
+        "H Halo",
+        "H Hip Hop",
+        "L Levels",
+        "N No Key",
+        "S Same Key DnB",
+        "W Wake Me Up",
+        // digits and symbols last, like iOS Contacts
+        "# (PYRO DACH) Friends",
+        "# 01 Changed The Way You Kiss Me"
+      ]);
+    }
+    // a search has no index letters
+    expect(search("halo", null).tracks[0]).not.toHaveProperty("letter");
   });
 
   it("finds every word in artist and title, without accents", () => {
@@ -133,8 +148,8 @@ describe("song request catalog", () => {
     const page = search("", null, { offset: 1, limit: 2, exclude: new Set(["3", "4"]) });
     expect(page.total).toBe(5);
     expect(page.tracks).toEqual([
-      { id: "7", title: "Hip Hop", artist: "Halftime" },
-      { id: "6", title: "No Key", artist: "Nobody" }
+      { id: "2", title: "Halo", artist: "Beyoncé", art: false, letter: "H" },
+      { id: "7", title: "Hip Hop", artist: "Halftime", art: false, letter: "H" }
     ]);
   });
 });

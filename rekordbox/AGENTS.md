@@ -253,7 +253,8 @@ work/venv/bin/python tools/live_check.py ; work/venv/bin/python tools/stem_check
 - Ini inventory: `[Parts]` stem→PART ids, `[Window] X/Y/ShowPanel`,
   `[Midi] Device, Deck<N>.VOCAL/INST/BASS/DRUMS/Jog, JogSensitivity,
   JogEncoding, ModifierTap, PadLeds, LogOut, LogIn, Replay` (Replay=1: `MidiReplayThread` serves `\\.\pipe\StemMixerMidi`, lines of hex MIDI forwarded straight to rekordbox under `g_midiFwdMx`, or with a `C ` prefix through `HandleMidi` first like the real controller (stem pads, jog, taps); `tools/memrec.py session --replay`), `[Import] WatchFolder1..9, Playlist,
-  IntervalSeconds, LastImport` (last one written at runtime, FILETIME decimal),
+  IntervalSeconds, LastImport, HideProgress` (LastImport written at runtime, FILETIME decimal;
+  HideProgress=1 hides rekordbox's import windows during StemMixer's own `CallImport`, see "quiet imports"),
   `[Debug] ForceTable` (use that offset table on any build; testing only),
   `[Update] BlockAutoCheck` (default 1: NOP the startup `Upmgr rekordbox.exe -ua` call, `InstallUpdateBlock`).
   Live settings (`DjLayout`, `Enable4Stems`, `StemWaveformDisplay`) are read

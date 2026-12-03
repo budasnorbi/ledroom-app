@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { trpc } from "@render/utils/trpc";
 import { LucideSparkles } from "lucide-react";
 import { FC, useRef, useState } from "react";
@@ -14,10 +15,11 @@ import { Spinner } from "./ui/spinner";
  * its progress; a click while it runs stops it after the current call.
  */
 export const RefineShowButton: FC<{ songId: string }> = ({ songId }) => {
-  const utils = trpc.useUtils();
-  const directorAvailable = trpc.showDirectorAvailable.useQuery(undefined, {
-    staleTime: 30_000
-  });
+  const directorAvailable = useQuery(
+    trpc.showDirectorAvailable.queryOptions(undefined, {
+      staleTime: 30_000
+    })
+  );
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const stop = useRef(false);
 
@@ -32,7 +34,6 @@ export const RefineShowButton: FC<{ songId: string }> = ({ songId }) => {
     try {
       const result = await refineShow(
         songId,
-        utils,
         (done, total) => setProgress({ done, total }),
         // stopped by the user, or another song was opened
         () => stop.current || useWavesurferStore.getState().ws !== ws

@@ -126,7 +126,7 @@ async function init() {
         const filePath = decodeURIComponent(request.url.replace("audio:///", ""));
         const ext = path.extname(filePath).toLowerCase();
         // Async read: a sync read of a whole song blocks the main process (and the UI with it).
-        let data = await fs.promises.readFile(filePath);
+        let data: Buffer = await fs.promises.readFile(filePath);
         let contentType = AUDIO_TYPES[ext] ?? "audio/mpeg";
         // Chromium can't decode AIFF: hand it the same samples as WAV
         if (ext === ".aif" || ext === ".aiff" || ext === ".aifc") {
@@ -136,12 +136,16 @@ async function init() {
           contentType = "audio/wav";
         }
         // the bytes of this file only: a Buffer may be a view into a larger pooled ArrayBuffer
-        return new Response(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), {
-          status: 200,
-          // the length too: without it Chromium reads a WAV as a live stream (duration
-          // Infinity), so the player can't show its length or seek in it
-          headers: { "Content-Type": contentType, "Content-Length": String(data.byteLength) }
-        });
+        // never a SharedArrayBuffer (a file read), which the Response type rules out
+        return new Response(
+          new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength),
+          {
+            status: 200,
+            // the length too: without it Chromium reads a WAV as a live stream (duration
+            // Infinity), so the player can't show its length or seek in it
+            headers: { "Content-Type": contentType, "Content-Length": String(data.byteLength) }
+          }
+        );
       } catch {
         return new Response(null, { status: 404 });
       }

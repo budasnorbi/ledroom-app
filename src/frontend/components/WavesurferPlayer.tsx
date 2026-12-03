@@ -1,13 +1,14 @@
+import { useQuery } from "@tanstack/react-query";
 import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
-import { trpc } from "@render/utils/trpc";
+import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { alignToBars, fitAutomation, fitPeriod } from "@backend/nest/features/led/automation";
 import { MAX_REGION_LAYER } from "@backend/nest/features/led/led.constants";
 import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
 import { FC, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import WaveSurfer from "wavesurfer.js";
-import Minimap from "wavesurfer.js/dist/plugins/minimap";
-import Regions, { Region } from "wavesurfer.js/dist/plugins/regions";
+import Minimap from "wavesurfer.js/dist/plugins/minimap.js";
+import Regions, { Region } from "wavesurfer.js/dist/plugins/regions.js";
 import WebAudioPlayer from "wavesurfer.js/dist/webaudio.js";
 import { useThemeStore } from "../store/theme.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
@@ -168,7 +169,7 @@ interface Props {
 }
 
 export const WavesurferPlayer: FC<Props> = ({ songId }) => {
-  const song = trpc.getSong.useQuery({ ID: songId });
+  const song = useQuery(trpc.getSong.queryOptions({ ID: songId }));
   // read when a region is drawn (the waveform's handlers are set up once per song)
   const mainColor = useRef<Rgb | null>(null);
   mainColor.current = useSongMainColor(songId);
@@ -177,7 +178,6 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const { setWs, setRegionsPlugin, setSelectedRegion, destroy } = useWavesurferStore();
-  const utils = trpc.useUtils();
   /** What the waveform is waiting for (null = ready): shown over a placeholder. */
   const [loading, setLoading] = useState<{ label: string; percent?: number } | null>(null);
   /** The audio could not be loaded or decoded (file moved, format not supported). */
@@ -185,7 +185,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
   useEffect(() => {
     if (!containerRef.current || !song.data) return;
-    const api = utils.client;
+    const api = trpcClient;
     const logError = (err: unknown) => console.error(err);
 
     setLoading({ label: "Loading audio…" });
@@ -623,7 +623,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           label: `Region ${Object.keys(store.ledRegions).length + 1}`,
           layer: newLayer || undefined,
           // the device list may have changed since the song loaded (first strip added)
-          deviceId: utils.wledListDevices.getData()?.[0]?.id ?? defaultDeviceId,
+          deviceId:
+            queryClient.getQueryData(trpc.wledListDevices.queryKey())?.[0]?.id ?? defaultDeviceId,
           segId: 0,
           // the same look on every strip unless the region is given one strip
           allStrips: true,
@@ -861,13 +862,16 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     /** Name of a region's effect from its device's catalog ("Fest " left out, as in the picker). */
     const effectName = (data: LedRegion | undefined) =>
       data &&
-      utils.wledGetCatalog
-        .getData({ deviceId: data.deviceId })
+      queryClient
+        .getQueryData(trpc.wledGetCatalog.queryKey({ deviceId: data.deviceId }))
         ?.effects[data.effect.fx]?.replace(/^Fest /, "");
     const labelRegion = (region: Region, data: LedRegion | undefined) => {
       if (!data) return showLabel(region, undefined);
       const effect = effectName(data);
-      const issue = effectIssue(data, utils.wledGetCatalog.getData({ deviceId: data.deviceId }));
+      const issue = effectIssue(
+        data,
+        queryClient.getQueryData(trpc.wledGetCatalog.queryKey({ deviceId: data.deviceId }))
+      );
       const warning = issue ? effectIssueText(issue) : undefined;
       const title = [
         [data.label, effect].filter(Boolean).join(" · "),
@@ -1579,8 +1583,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           }
           // effect names need the devices' catalogs: label again once they are loaded
           for (const deviceId of new Set(stored.map((r) => r.deviceId).filter(Boolean))) {
-            utils.wledGetCatalog
-              .fetch({ deviceId }, { staleTime: Infinity })
+            queryClient
+              .fetchQuery(trpc.wledGetCatalog.queryOptions({ deviceId }, { staleTime: Infinity }))
               .then(takeSavedRegions)
               .catch(logError);
           }
@@ -1662,7 +1666,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const { ledRegions } = useWavesurferStore.getState();
       // the track a new region plays on (persistRegion's defaults)
       const track = {
-        deviceId: utils.wledListDevices.getData()?.[0]?.id ?? defaultDeviceId,
+        deviceId:
+          queryClient.getQueryData(trpc.wledListDevices.queryKey())?.[0]?.id ?? defaultDeviceId,
         segId: 0,
         allStrips: true
       };

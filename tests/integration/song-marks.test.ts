@@ -12,9 +12,8 @@ describe("SongMarksService", () => {
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-marks-"));
     process.env.LEDROOM_MARKS_DIR = dir;
-    const { SongMarksService } = await import(
-      "@backend/nest/features/song-analysis/song-marks.service"
-    );
+    const { SongMarksService } =
+      await import("@backend/nest/features/song-analysis/song-marks.service");
     service = new SongMarksService();
   });
   afterAll(() => {

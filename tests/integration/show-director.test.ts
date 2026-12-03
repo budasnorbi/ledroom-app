@@ -99,9 +99,8 @@ beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-director-"));
   process.env.MAIN_VITE_LLM_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   process.env.LEDROOM_DIRECTOR_HISTORY = path.join(dir, "history.json");
-  const { ShowDirectorService } = await import(
-    "@backend/nest/features/show-director/show-director.service"
-  );
+  const { ShowDirectorService } =
+    await import("@backend/nest/features/show-director/show-director.service");
   director = new ShowDirectorService();
 });
 

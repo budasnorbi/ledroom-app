@@ -10,7 +10,6 @@
   "compilerOptions": {
     "types": ["./types.d.ts"],
     "strict": true,
-    "baseUrl": "./",
     "composite": true,
     "jsx": "react-jsx",
     "noImplicitAny": false,
@@ -19,7 +18,6 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "module": "ESNext",
-    "moduleResolution": "node",
     "target": "ESNext",
     "lib": [
       "esnext",
@@ -27,13 +25,13 @@
     ],
     "paths": {
       "@render/*": [
-        "src/frontend/*"
+        "./src/frontend/*"
       ],
       "@renderer/*": [
-        "src/frontend/*"
+        "./src/frontend/*"
       ],
       "@backend/*": [
-        "src/backend/*"
+        "./src/backend/*"
       ],
     }
   }

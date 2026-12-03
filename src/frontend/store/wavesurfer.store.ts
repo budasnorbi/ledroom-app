@@ -4,8 +4,11 @@ import { resolveChild, type SongGrid } from "@backend/nest/features/led/region-l
 import type WaveSurfer from "wavesurfer.js";
 import type { SectionMark } from "../utils/section-score";
 import type { SongStructure } from "../utils/song-structure";
-import Regions, { Region } from "wavesurfer.js/dist/plugins/regions";
+import type RegionsPluginDef from "wavesurfer.js/dist/plugins/regions.js";
+import type { Region } from "wavesurfer.js/dist/plugins/regions.js";
 import { create } from "zustand";
+
+type Regions = InstanceType<typeof RegionsPluginDef>;
 
 interface WavesurferState {
   ws: WaveSurfer | null;

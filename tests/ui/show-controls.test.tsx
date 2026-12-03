@@ -11,8 +11,8 @@ const backend = vi.hoisted(() => ({
   analysis: { data: null as unknown, isLoading: false },
   structure: null as unknown
 }));
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     songStems: { useQuery: () => backend.stems },
     songMarks: { useQuery: () => ({ data: null, isFetched: true }) },
     getSong: { useQuery: () => backend.song },
@@ -23,8 +23,11 @@ vi.mock("@render/utils/trpc", () => ({
     looks: { useQuery: () => ({ data: [] }) },
     directShow: { useMutation: () => ({ mutateAsync: vi.fn() }) },
     useUtils: () => ({})
-  }
-}));
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 vi.mock("@render/utils/use-song-structure", () => ({
   useSongStructure: () => backend.structure
 }));

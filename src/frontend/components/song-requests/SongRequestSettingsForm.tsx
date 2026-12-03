@@ -1,3 +1,4 @@
+import { useMutation } from "@tanstack/react-query";
 import type { AppRouter } from "@backend/trpc-server";
 import type { inferRouterOutputs } from "@trpc/server";
 import { FC, ReactNode, useEffect, useState } from "react";
@@ -58,24 +59,24 @@ export const SongRequestSettingsForm: FC<{ status: Status; onSaved: () => void }
   onSaved
 }) => {
   const [draft, setDraft] = useState<Settings>(status.settings);
-  const [autoStart, setAutoStart] = useState(status.autoStart);
   // a save elsewhere (or the first load) resets the form
-  const savedJson = JSON.stringify([status.settings, status.autoStart]);
+  const savedJson = JSON.stringify(status.settings);
   useEffect(() => {
     setDraft(status.settings);
-    setAutoStart(status.autoStart);
   }, [savedJson]);
-  const dirty = JSON.stringify([draft, autoStart]) !== savedJson;
+  const dirty = JSON.stringify(draft) !== savedJson;
   // what the backend would reject: keep Save off instead of a validation error
   const invalid = !validPublicUrl(draft.publicUrl) || !draft.outDir.trim() || !draft.ytdlp.trim();
 
-  const save = trpc.songRequestSaveSettings.useMutation({
-    onSuccess: () => {
-      toast.success(status.running ? "Saved, server restarted" : "Saved");
-      onSaved();
-    },
-    onError: (err) => toast.error(err.message)
-  });
+  const save = useMutation(
+    trpc.songRequestSaveSettings.mutationOptions({
+      onSuccess: () => {
+        toast.success(status.running ? "Saved, server restarted" : "Saved");
+        onSaved();
+      },
+      onError: (err) => toast.error(err.message)
+    })
+  );
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
 
@@ -84,10 +85,9 @@ export const SongRequestSettingsForm: FC<{ status: Status; onSaved: () => void }
       className="flex flex-col gap-3 p-3 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate({ settings: draft, autoStart });
+        save.mutate({ settings: draft });
       }}
     >
-      <Switch checked={autoStart} onChange={setAutoStart} label="Start with LEDroom" />
       <Switch
         checked={draft.alertOverlay !== false}
         onChange={(on) => setDraft((d) => ({ ...d, alertOverlay: on }))}
@@ -170,10 +170,7 @@ export const SongRequestSettingsForm: FC<{ status: Status; onSaved: () => void }
           variant="ghost"
           size="sm"
           disabled={!dirty}
-          onClick={() => {
-            setDraft(status.settings);
-            setAutoStart(status.autoStart);
-          }}
+          onClick={() => setDraft(status.settings)}
         >
           Reset
         </Button>

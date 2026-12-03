@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import type {
   LibraryTrack,
   Phase,
@@ -57,21 +58,23 @@ export const RecommendPanel: FC<{
   onAdd: (id: string) => void;
 }> = ({ last, next = null, excludeIds, previewId, onPreview, onAdd }) => {
   const s = useSetBuilderStore();
-  const query = trpc.setsRecommend.useQuery(
-    {
-      lastId: last?.id ?? null,
-      nextId: next?.id ?? null,
-      criteria: s.criteria,
-      bpmTolerancePct: s.bpmTolerancePct,
-      scenario: s.scenario,
-      phases: s.recommendPhases,
-      targetEnergy: null,
-      rampTargetBpm: s.scenario === "bpm-ramp" ? s.rampTargetBpm : null,
-      rampStepBpm: s.rampStepBpm,
-      excludeIds,
-      limit: 60
-    },
-    { enabled: !!last, placeholderData: (prev) => prev, refetchOnWindowFocus: false }
+  const query = useQuery(
+    trpc.setsRecommend.queryOptions(
+      {
+        lastId: last?.id ?? null,
+        nextId: next?.id ?? null,
+        criteria: s.criteria,
+        bpmTolerancePct: s.bpmTolerancePct,
+        scenario: s.scenario,
+        phases: s.recommendPhases,
+        targetEnergy: null,
+        rampTargetBpm: s.scenario === "bpm-ramp" ? s.rampTargetBpm : null,
+        rampStepBpm: s.rampStepBpm,
+        excludeIds,
+        limit: 60
+      },
+      { enabled: !!last, placeholderData: (prev) => prev, refetchOnWindowFocus: false }
+    )
   );
   const sorted = useMemo(
     () => (query.data ? sortTracks(query.data, (r) => r.track, s.recommendSort) : undefined),

@@ -991,10 +991,129 @@ long long PlaylistIdByName(const std::wstring& name) {
   return id > 0 && id <= 0xffffffffLL ? id : -1;
 }
 
+// ---------------------------------------------------------------- quiet imports
+//
+// [Import] HideProgress=1 (default): rekordbox's "Preparing..." window and its import progress
+// window do not show for StemMixer's own imports (watch folders, LEDroom's request playlist), so
+// a track arriving mid-set doesn't pop a window over the decks. Seen live on 7.2.20 (Windows
+// EnumWindows during a request ADD): both are top-level JUCE windows (class "JUCE_...") of
+// 350 px width - "Preparing..." 350x158, then an untitled one up to 350x194 - each with four
+// 14 px drop-shadow strips and 1x1 helper windows, all gone within about a second. rekordbox's
+// own imports (File > Import, drag and drop) are not touched: only windows shown while
+// CallImport runs, or within kQuietTailMs after it, go invisible. One still open
+// after kQuietMaxMs is shown again: it may be a question that must not wait unseen.
+
+constexpr ULONGLONG kQuietTailMs = 3000;   // windows that open right after the call returns
+constexpr ULONGLONG kQuietMaxMs = 8000;    // longer than the import takes
+bool g_quietImports = true;
+std::atomic<ULONGLONG> g_quietUntil{0};
+std::mutex g_quietMx;
+
+// How a window was taken out of sight, so CheckQuietHidden can undo it.
+enum class Quiet { Parked, Hidden };
+struct QuietWindow {
+  HWND h;
+  ULONGLONG at;
+  Quiet how;
+  POINT home;     // where rekordbox put it (Parked)
+  int reparks;    // rekordbox moved it back this often
+};
+constexpr int kParkXY = -32000;  // off every monitor
+constexpr int kMaxReparks = 20;
+std::vector<QuietWindow> g_quietWindows;
+std::atomic<int> g_quietCount{0};
+
+// rekordbox's message thread (the window's own): synchronous, so it is never drawn in place.
+void Park(HWND h) {
+  SetWindowPos(h, nullptr, kParkXY, kParkXY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// rekordbox's message thread, inside the ShowWindow that shows `h` (WINEVENT_INCONTEXT:
+// synchronous), so the window is out of sight before it is ever drawn.
+// The dialogs must stay "shown": hiding "Preparing..." ends rekordbox's modal loop and cancels
+// the import (7.2.20: every ADD returned -1 with SWP_HIDEWINDOW), and they are layered windows
+// drawn with UpdateLayeredWindow, so their alpha can't be set from outside (7.2.20 log: "is
+// layered"). So a dialog is moved off screen instead (QuietMoveHook keeps it there); only the
+// drop-shadow strips and 1x1 helpers, which no loop waits on, are hidden.
+void CALLBACK QuietShowHook(HWINEVENTHOOK, DWORD, HWND h, LONG obj, LONG, DWORD, DWORD) {
+  if (obj != OBJID_WINDOW || !h || GetTickCount64() > g_quietUntil.load()) return;
+  if (h == g_owner || GetAncestor(h, GA_ROOT) != h) return;
+  wchar_t cls[64] = {};
+  if (!GetClassNameW(h, cls, 64) || wcsncmp(cls, L"JUCE_", 5) != 0) return;
+  // the import windows only: "Preparing..." or untitled; a titled window may be a question
+  wchar_t title[64] = {};
+  GetWindowTextW(h, title, 64);
+  if (title[0] && wcscmp(title, L"Preparing...") != 0) return;
+  RECT r;
+  if (!GetWindowRect(h, &r) || r.left == kParkXY) return;
+  int w = r.right - r.left, ht = r.bottom - r.top;
+  if (w > 400 || ht > 260) return;
+  QuietWindow q{h, GetTickCount64(), Quiet::Parked, {r.left, r.top}, 0};
+  if (!title[0] && (w <= 20 || ht <= 20)) {
+    q.how = Quiet::Hidden;  // a shadow strip or a helper
+    SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  } else {
+    Park(h);
+  }
+  std::lock_guard<std::mutex> lock(g_quietMx);
+  g_quietWindows.push_back(q);
+  g_quietCount = int(g_quietWindows.size());
+}
+
+// rekordbox moved a parked dialog (it re-centres one that changes size): park it again.
+void CALLBACK QuietMoveHook(HWINEVENTHOOK, DWORD, HWND h, LONG obj, LONG, DWORD, DWORD) {
+  if (obj != OBJID_WINDOW || !h || !g_quietCount.load()) return;
+  RECT r;
+  if (!GetWindowRect(h, &r) || r.left == kParkXY) return;  // ours (Park) lands here too
+  bool again = false;
+  {
+    std::lock_guard<std::mutex> lock(g_quietMx);
+    for (QuietWindow& q : g_quietWindows)
+      if (q.h == h && q.how == Quiet::Parked && q.reparks < kMaxReparks) {
+        q.home = {r.left, r.top};
+        ++q.reparks;
+        again = true;
+      }
+  }
+  if (again) Park(h);  // outside the lock: Park fires this hook again
+}
+
+void StartQuietImports() {
+  g_quietImports = GetPrivateProfileIntW(L"Import", L"HideProgress", 1, g_iniPath) != 0;
+  if (!g_quietImports) return;
+  DWORD pid = GetCurrentProcessId();
+  if (!SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, g_self, QuietShowHook, pid, 0, WINEVENT_INCONTEXT) ||
+      !SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, g_self, QuietMoveHook, pid, 0,
+                       WINEVENT_INCONTEXT)) {
+    Log("quiet imports: SetWinEventHook failed (%lu) - import windows will show", GetLastError());
+    g_quietImports = false;
+    return;
+  }
+  Log("quiet imports: on (rekordbox's import windows kept out of sight for StemMixer's own imports)");
+}
+
+// Panel timer (UI thread): forget closed windows, bring back what stayed open too long.
+void CheckQuietHidden() {
+  if (!g_quietCount.load()) return;
+  std::lock_guard<std::mutex> lock(g_quietMx);
+  ULONGLONG now = GetTickCount64();
+  auto done = std::remove_if(g_quietWindows.begin(), g_quietWindows.end(), [&](const QuietWindow& q) {
+    if (!IsWindow(q.h)) return true;
+    if (now - q.at < kQuietMaxMs) return false;
+    if (q.how == Quiet::Hidden) ShowWindowAsync(q.h, SW_SHOWNA);
+    else
+      SetWindowPos(q.h, nullptr, q.home.x, q.home.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    Log("quiet imports: window %p still open after %llu ms - shown again", static_cast<void*>(q.h), kQuietMaxMs);
+    return true;
+  });
+  g_quietWindows.erase(done, g_quietWindows.end());
+  g_quietCount = int(g_quietWindows.size());
+}
+
 // paths: juce::String[n] already constructed. Returns rekordbox's result, or INT_MIN on a crash.
 // playlistId: 0 = collection only. rekordbox keeps it as a dword (7.2.20
 // 0x1fbf917: mov dword ptr [rax - 0x44], r8d), so it goes in r8d unsigned.
-int CallImport(void** strings, int n, uint32_t playlistId) {
+int CallImportRaw(void** strings, int n, uint32_t playlistId) {
   __try {
     struct { void** data; int allocated; int used; } array{strings, n, n};  // juce::StringArray
     void* importer = reinterpret_cast<ImporterFn>(g_base + R->kRvaImporter)();
@@ -1003,6 +1122,14 @@ int CallImport(void** strings, int n, uint32_t playlistId) {
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     return INT_MIN;
   }
+}
+
+// CallImportRaw with rekordbox's import windows hidden (see "quiet imports").
+int CallImport(void** strings, int n, uint32_t playlistId) {
+  if (g_quietImports) g_quietUntil = GetTickCount64() + kQuietMaxMs;
+  int r = CallImportRaw(strings, n, playlistId);
+  if (g_quietImports) g_quietUntil = GetTickCount64() + kQuietTailMs;
+  return r;
 }
 
 bool MakeJuceString(void** out, const wchar_t* text) {
@@ -1309,6 +1436,13 @@ std::string RunAddToPlaylist(const std::wstring& playlist, const std::wstring& r
   if (r == INT_MIN) return "ERR rekordbox import failed";
   char utf8[1024] = {};
   WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
+  // 0 = added; -1 = rekordbox ended the import without adding (7.2.20: its progress window went away)
+  if (r < 0) {
+    Log("requests: NOT added to playlist '%ls' (%lld), rekordbox returned %d: %s", playlist.c_str(), id, r, utf8);
+    char err[64];
+    sprintf_s(err, "ERR rekordbox did not add it (%d)", r);
+    return err;
+  }
   Log("requests: added to playlist '%ls' (%lld), rekordbox returned %d: %s", playlist.c_str(), id, r, utf8);
   char out[64];
   sprintf_s(out, "OK %lld %d", id, r);
@@ -2858,6 +2992,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       RefreshDeckCount();
       RefreshMixerTargets();
       PollLearn();
+      CheckQuietHidden();
       if (++g_timerTicks % 4 == 0) ReapplyLevels();  // about once a second
       return 0;
     case WM_HOTKEY:
@@ -2959,6 +3094,7 @@ DWORD WINAPI UiThread(void*) {
   g_owner = owner;
   Log("rekordbox main window %p", owner);
   InstallWaveRefresh();
+  StartQuietImports();
   StartWatchFolders();
   StartRequestPipe();
   if (g_midiReplay) CloseHandle(CreateThread(nullptr, 0, MidiReplayThread, nullptr, 0, nullptr));

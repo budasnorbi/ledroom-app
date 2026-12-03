@@ -35,14 +35,12 @@ const m = vi.hoisted(() => ({
   update: vi.fn()
 }));
 const mutation = (fn: (...a: unknown[]) => void) => () => ({ mutate: fn, isPending: false });
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     useUtils: () => ({
       songRequestStatus: { invalidate: vi.fn() },
       songRequestList: { invalidate: vi.fn() },
-      songRequestQr: { invalidate: vi.fn() },
-      songRequestSpotifyStatus: { invalidate: vi.fn() },
-      songRequestRekordboxStatus: { invalidate: vi.fn() }
+      songRequestQr: { invalidate: vi.fn() }
     }),
     songRequestStatus: { useQuery: () => ({ data: m.status, isError: false }) },
     songRequestList: { useQuery: () => ({ data: m.list, isPending: false }) },
@@ -56,16 +54,12 @@ vi.mock("@render/utils/trpc", () => ({
     songRequestSaveSettings: { useMutation: mutation(m.save) },
     songRequestUpdateYtdlp: { useMutation: mutation(m.update) },
     songRequestSeen: { useMutation: mutation(vi.fn()) },
-    songRequestSetPaused: { useMutation: mutation(vi.fn()) },
-    // the Spotify / rekordbox playlist panels: not set up, not under test here
-    songRequestSpotifyStatus: { useQuery: () => ({ data: undefined, isPending: true }) },
-    songRequestSpotifyConfigure: { useMutation: mutation(vi.fn()) },
-    songRequestSpotifyLogin: { useMutation: mutation(vi.fn()) },
-    songRequestSpotifyLogout: { useMutation: mutation(vi.fn()) },
-    songRequestRekordboxStatus: { useQuery: () => ({ data: undefined, isPending: true }) },
-    songRequestRekordboxConfigure: { useMutation: mutation(vi.fn()) }
-  }
-}));
+    songRequestSetPaused: { useMutation: mutation(vi.fn()) }
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 
 const { SongRequestsPage } = await import("@render/components/song-requests/SongRequestsPage");
 
@@ -79,7 +73,6 @@ const status = (over: Record<string, unknown> = {}) => ({
   tailscale: true,
   guestPageBuilt: true,
   settings,
-  autoStart: false,
   ...over
 });
 
@@ -201,8 +194,7 @@ describe("SongRequestsPage", () => {
     expect(save.disabled).toBe(false);
     await userEvent.click(save);
     expect(m.save).toHaveBeenCalledWith({
-      settings: { ...settings, outDir: "E:\\Requests" },
-      autoStart: false
+      settings: { ...settings, outDir: "E:\\Requests" }
     });
   });
 

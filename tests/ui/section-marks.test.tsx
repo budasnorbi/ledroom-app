@@ -8,20 +8,22 @@ const backend = vi.hoisted(() => ({
   save: vi.fn(),
   structure: null as unknown
 }));
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     songMarks: { useQuery: () => backend.saved },
     saveSongMarks: { useMutation: () => ({ mutate: backend.save }) },
     useUtils: () => ({ songMarks: { setData: vi.fn() } })
-  }
-}));
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 vi.mock("@render/utils/use-song-structure", () => ({
   useSongStructure: () => backend.structure
 }));
 
-const { SectionMarksPanel, useSectionMarking, editMarks } = await import(
-  "@render/components/SectionMarks"
-);
+const { SectionMarksPanel, useSectionMarking, editMarks } =
+  await import("@render/components/SectionMarks");
 
 /** The Generate menu's marking item, as a plain switch. */
 const MarkingSwitch = () => {

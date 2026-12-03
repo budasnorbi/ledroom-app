@@ -1,3 +1,4 @@
+import { useQuery, useMutation } from "@tanstack/react-query";
 import type { AppRouter } from "@backend/trpc-server";
 import type { inferRouterOutputs } from "@trpc/server";
 import {
@@ -14,7 +15,7 @@ import {
 import { FC, ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "../../utils/cn";
-import { trpc } from "../../utils/trpc";
+import { queryClient, trpc } from "../../utils/trpc";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,8 +31,6 @@ import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog";
 import { LoadError } from "../ui/loading";
 import { SongRequestSettingsForm } from "./SongRequestSettingsForm";
-import { SpotifyPanel } from "./SpotifyPanel";
-import { RekordboxPlaylistPanel } from "./RekordboxPlaylistPanel";
 import { Switch } from "../ui/switch";
 
 type Outputs = inferRouterOutputs<AppRouter>;
@@ -84,37 +83,44 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
  * Explorer shows. This page is the DJ side: server, QR code, requests, settings.
  */
 export const SongRequestsPage: FC = () => {
-  const utils = trpc.useUtils();
-  const status = trpc.songRequestStatus.useQuery(undefined, { refetchInterval: 5000 });
+  const status = useQuery(
+    trpc.songRequestStatus.queryOptions(undefined, { refetchInterval: 5000 })
+  );
   const running = !!status.data?.running;
-  const list = trpc.songRequestList.useQuery(undefined, {
-    refetchInterval: running ? 3000 : false
-  });
+  const list = useQuery(
+    trpc.songRequestList.queryOptions(undefined, {
+      refetchInterval: running ? 3000 : false
+    })
+  );
 
   const refresh = () => {
-    void utils.songRequestStatus.invalidate();
-    void utils.songRequestList.invalidate();
-    void utils.songRequestQr.invalidate();
+    void queryClient.invalidateQueries(trpc.songRequestStatus.queryFilter());
+    void queryClient.invalidateQueries(trpc.songRequestList.queryFilter());
+    void queryClient.invalidateQueries(trpc.songRequestQr.queryFilter());
   };
   const onError = (err: unknown) => toast.error(errorText(err));
-  const start = trpc.songRequestStart.useMutation({
-    onError,
-    // also after a failed start: its error shows in the status
-    onSettled: refresh
-  });
-  const stop = trpc.songRequestStop.useMutation({ onSuccess: refresh, onError });
-  const hide = trpc.songRequestHide.useMutation({ onSuccess: refresh, onError });
-  const retry = trpc.songRequestRetry.useMutation({ onSuccess: refresh, onError });
-  const openFolder = trpc.songRequestOpenFolder.useMutation({ onError });
-  const rotate = trpc.songRequestRotateKey.useMutation({
-    onSuccess: () => {
-      refresh();
-      toast.success("New QR code ready", {
-        description: "Old QR codes and shared links no longer work."
-      });
-    },
-    onError
-  });
+  const start = useMutation(
+    trpc.songRequestStart.mutationOptions({
+      onError,
+      // also after a failed start: its error shows in the status
+      onSettled: refresh
+    })
+  );
+  const stop = useMutation(trpc.songRequestStop.mutationOptions({ onSuccess: refresh, onError }));
+  const hide = useMutation(trpc.songRequestHide.mutationOptions({ onSuccess: refresh, onError }));
+  const retry = useMutation(trpc.songRequestRetry.mutationOptions({ onSuccess: refresh, onError }));
+  const openFolder = useMutation(trpc.songRequestOpenFolder.mutationOptions({ onError }));
+  const rotate = useMutation(
+    trpc.songRequestRotateKey.mutationOptions({
+      onSuccess: () => {
+        refresh();
+        toast.success("New QR code ready", {
+          description: "Old QR codes and shared links no longer work."
+        });
+      },
+      onError
+    })
+  );
 
   // Requests that arrive while the page is open: a toast and a highlight for 15 seconds.
   const seen = useRef<Set<number> | null>(null);
@@ -137,7 +143,7 @@ export const SongRequestsPage: FC = () => {
   }, [list.data]);
 
   // The DJ is looking at the list: clear the unread count of the overlay shown over rekordbox.
-  const markSeen = trpc.songRequestSeen.useMutation();
+  const markSeen = useMutation(trpc.songRequestSeen.mutationOptions());
   const markSeenRef = useRef(markSeen.mutate);
   markSeenRef.current = markSeen.mutate;
   useEffect(() => {
@@ -148,8 +154,6 @@ export const SongRequestsPage: FC = () => {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, []);
-
-  const [order, setOrder] = useState<"newest" | "wanted">("newest");
 
   if (status.isError && !status.data) {
     return (
@@ -162,15 +166,8 @@ export const SongRequestsPage: FC = () => {
   }
 
   const requests = list.data?.requests ?? [];
-  // Most wanted: most votes first, the latest vote breaking ties. Played songs sink to the bottom.
-  const shown = [...requests].sort(
-    (a, b) =>
-      Number(!!a.played) - Number(!!b.played) ||
-      (order === "wanted"
-        ? (b.votes ?? 1) - (a.votes ?? 1) ||
-          (b.votedAt ?? b.createdAt).localeCompare(a.votedAt ?? a.createdAt)
-        : 0)
-  );
+  // Newest first; played songs sink to the bottom.
+  const shown = [...requests].sort((a, b) => Number(!!a.played) - Number(!!b.played));
 
   return (
     <main className="grid flex-1 min-h-0 gap-3 p-3 grid-cols-[minmax(320px,380px)_1fr]">
@@ -238,12 +235,6 @@ export const SongRequestsPage: FC = () => {
             </p>
           )}
         </Card>
-        <Card title="rekordbox playlist">
-          <RekordboxPlaylistPanel />
-        </Card>
-        <Card title="Spotify playlist">
-          <SpotifyPanel />
-        </Card>
         <Card title="Settings">
           {status.data && <SongRequestSettingsForm status={status.data} onSaved={refresh} />}
         </Card>
@@ -252,26 +243,9 @@ export const SongRequestsPage: FC = () => {
       <Card
         title={`Requests${requests.length ? ` (${requests.length})` : ""}`}
         actions={
-          <>
-            <Button
-              size="sm"
-              variant={order === "newest" ? "secondary" : "ghost"}
-              onClick={() => setOrder("newest")}
-            >
-              Newest
-            </Button>
-            <Button
-              size="sm"
-              variant={order === "wanted" ? "secondary" : "ghost"}
-              onClick={() => setOrder("wanted")}
-              title="Songs several guests asked for first"
-            >
-              Most wanted
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => openFolder.mutate()}>
-              <LucideFolderOpen /> Open folder
-            </Button>
-          </>
+          <Button size="sm" variant="ghost" onClick={() => openFolder.mutate()}>
+            <LucideFolderOpen /> Open folder
+          </Button>
         }
       >
         {list.data && (
@@ -303,16 +277,19 @@ export const SongRequestsPage: FC = () => {
 };
 
 function ServerStatus({ s }: { s: Status }) {
-  const update = trpc.songRequestUpdateYtdlp.useMutation({
-    onSuccess: (r) =>
-      r.ok ? toast.success("yt-dlp updated", { description: r.output }) : toast.error(r.output),
-    onError: (err) => toast.error(errorText(err))
-  });
-  const utils = trpc.useUtils();
-  const pause = trpc.songRequestSetPaused.useMutation({
-    onSuccess: () => void utils.songRequestStatus.invalidate(),
-    onError: (err) => toast.error(errorText(err))
-  });
+  const update = useMutation(
+    trpc.songRequestUpdateYtdlp.mutationOptions({
+      onSuccess: (r) =>
+        r.ok ? toast.success("yt-dlp updated", { description: r.output }) : toast.error(r.output),
+      onError: (err) => toast.error(errorText(err))
+    })
+  );
+  const pause = useMutation(
+    trpc.songRequestSetPaused.mutationOptions({
+      onSuccess: () => void queryClient.invalidateQueries(trpc.songRequestStatus.queryFilter()),
+      onError: (err) => toast.error(errorText(err))
+    })
+  );
   return (
     <div className="flex flex-col gap-2 p-3 text-sm">
       <div className="flex items-center gap-2">
@@ -384,7 +361,7 @@ function ServerStatus({ s }: { s: Status }) {
 function QrPanel({ big = false }: { big?: boolean }) {
   const [ip, setIp] = useState<string | null>(null);
   // picks up a new key without a reload
-  const qr = trpc.songRequestQr.useQuery({ ip }, { refetchInterval: 10_000 });
+  const qr = useQuery(trpc.songRequestQr.queryOptions({ ip }, { refetchInterval: 10_000 }));
   if (qr.isPending) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>;
   if (qr.isError || !qr.data) {
     return <p className="p-4 text-sm text-destructive">{qr.error?.message ?? "No QR code."}</p>;
@@ -402,7 +379,7 @@ function QrPanel({ big = false }: { big?: boolean }) {
         dangerouslySetInnerHTML={{ __html: d.svg }}
       />
       <p className={cn("break-all", big ? "text-[clamp(14px,1.8vw,28px)]" : "text-xs")}>{d.url}</p>
-      <p className="text-xs text-muted-foreground">
+      <p className={cn("text-xs", big ? "text-white/60" : "text-muted-foreground")}>
         {d.isPublic
           ? "Works on mobile data or any WiFi."
           : "Guests must be on the same WiFi as this laptop."}
@@ -414,6 +391,13 @@ function QrPanel({ big = false }: { big?: boolean }) {
               key={o.label}
               size="xs"
               variant={o.ip === d.selectedIp ? "default" : "outline"}
+              // the full-screen view is always black (also in light mode): light-mode outline
+              // buttons are white there with inherited white text, so they get a dark style
+              className={cn(
+                big &&
+                  o.ip !== d.selectedIp &&
+                  "border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white"
+              )}
               onClick={() => setIp(o.ip)}
             >
               {o.ip ? <LucideWifi /> : <LucideGlobe />} {o.label}
@@ -477,14 +461,6 @@ function RequestRow({
                 : SOURCE_LABELS[r.source]}
             </span>
           )}
-          {(r.votes ?? 1) > 1 && (
-            <span
-              className="px-1.5 py-0.5 text-[11px] font-semibold rounded-md bg-primary/15 text-primary"
-              title={`${r.votes} guests asked for this song`}
-            >
-              ×{r.votes}
-            </span>
-          )}
           {r.source === "library" && (r.key || r.bpm) && (
             <span className="text-xs font-normal tabular-nums text-muted-foreground">
               {[r.key, r.bpm && `${r.bpm} BPM`].filter(Boolean).join(" · ")}
@@ -496,32 +472,6 @@ function RequestRow({
         {r.skipped && <div className="mt-0.5 text-xs text-muted-foreground">already in folder</div>}
         {r.played && (
           <div className="mt-0.5 text-xs font-medium text-success">Played tonight ✓</div>
-        )}
-        {r.rekordbox && (
-          <div
-            className={cn(
-              "mt-0.5 text-xs",
-              r.rekordbox.status === "added" ? "text-success" : "text-destructive"
-            )}
-          >
-            {r.rekordbox.status === "added"
-              ? `rekordbox: in "${r.rekordbox.playlist}"`
-              : `rekordbox: ${r.rekordbox.error}`}
-          </div>
-        )}
-        {r.spotify && (
-          <div
-            className={cn(
-              "mt-0.5 text-xs",
-              r.spotify.status === "added" ? "text-success" : "text-muted-foreground"
-            )}
-          >
-            {r.spotify.status === "added"
-              ? `Spotify: ${r.spotify.name} → ${r.spotify.playlist}`
-              : r.spotify.status === "not-found"
-                ? "Not found on Spotify"
-                : `Spotify: ${r.spotify.error}`}
-          </div>
         )}
       </div>
       <span className="pt-0.5 text-xs tabular-nums text-muted-foreground">{time}</span>

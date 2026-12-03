@@ -14,9 +14,6 @@ files:
   # tests, their results and tool settings are not part of the app
   - "!{tests,test-results,.claude}/**"
   - "!{*.tsbuildinfo,playwright.config.ts,vitest.config.ts,pnpm-workspace.yaml,.nvmrc}"
-  # song-request as a dependency: only server.js / sources.js (never its git-ignored .env with the QR key, its request list or the guest page sources)
-  - "!**/node_modules/song-request/{.env,.env.*,requests.json,README.md}"
-  - "!**/node_modules/song-request/{web,node_modules}/**"
   - "!electron.vite.config.{js,ts,mjs,cjs}"
   - "!{eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}"
   - "!{.env,.env.*,.npmrc,pnpm-lock.yaml}"

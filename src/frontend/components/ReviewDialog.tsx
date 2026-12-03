@@ -1,6 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
 import type { SongSettings } from "@backend/nest/features/led/led.types";
 import type { SongsList } from "@backend/nest/features/rekordbox-db/table.types";
-import { trpc } from "@render/utils/trpc";
+import { queryClient, trpc } from "@render/utils/trpc";
 import { FC, useMemo, useState } from "react";
 import { useBatchStore } from "../store/batch.store";
 import { batchQueue, REVIEW_LABELS, ReviewState, reviewState } from "../utils/show-batch";
@@ -23,16 +24,14 @@ export const ReviewDialog: FC<{
   openSongId: string | null;
   onOpen: (song: SongsList[number]) => void;
 }> = ({ openSongId, onOpen }) => {
-  const songs = trpc.getSongsList.useQuery(undefined, { staleTime: Infinity });
-  const counts = trpc.ledRegionCounts.useQuery();
-  const settingsList = trpc.listSongSettings.useQuery();
-  const devices = trpc.wledListDevices.useQuery();
+  const songs = useQuery(trpc.getSongsList.queryOptions(undefined, { staleTime: Infinity }));
+  const counts = useQuery(trpc.ledRegionCounts.queryOptions());
+  const settingsList = useQuery(trpc.listSongSettings.queryOptions());
+  const devices = useQuery(trpc.wledListDevices.queryOptions());
   const deviceId = devices.data?.[0]?.id ?? "";
-  const catalog = trpc.wledGetCatalog.useQuery(
-    { deviceId },
-    { enabled: !!deviceId, staleTime: Infinity }
+  const catalog = useQuery(
+    trpc.wledGetCatalog.queryOptions({ deviceId }, { enabled: !!deviceId, staleTime: Infinity })
   );
-  const utils = trpc.useUtils();
   const batch = useBatchStore();
   const [filter, setFilter] = useState<Filter>("todo");
   const [useAi, setUseAi] = useState(false);
@@ -88,11 +87,11 @@ export const ReviewDialog: FC<{
   const start = () => {
     if (!catalog.data) return;
     batch.start(
-      { songIds: queue, utils, deviceId, catalog: catalog.data, useStems: true, useAi },
+      { songIds: queue, deviceId, catalog: catalog.data, useStems: true, useAi },
       // the list follows the run
       () => {
-        void utils.ledRegionCounts.invalidate();
-        void utils.listSongSettings.invalidate();
+        void queryClient.invalidateQueries(trpc.ledRegionCounts.queryFilter());
+        void queryClient.invalidateQueries(trpc.listSongSettings.queryFilter());
       }
     );
   };

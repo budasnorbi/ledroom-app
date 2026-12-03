@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { LucideTriangleAlert } from "lucide-react";
 import { type FC, useRef } from "react";
 import { cn } from "../utils/cn";
@@ -20,7 +21,7 @@ const DOT: Record<HealthLevel, string> = {
  * when something makes the LEDs late or wrong (delay spike, unknown firmware).
  */
 export const StripHealth: FC = () => {
-  const health = trpc.wledHealth.useQuery(undefined, { refetchInterval: POLL_MS });
+  const health = useQuery(trpc.wledHealth.queryOptions(undefined, { refetchInterval: POLL_MS }));
   /** Recent delays per strip id (newest last), for spotting spikes. */
   const recent = useRef(new Map<string, number[]>());
   const lastSeen = useRef(0);

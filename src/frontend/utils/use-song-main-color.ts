@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import type { Rgb } from "@backend/nest/features/led/led.types";
 import { trpc } from "@render/utils/trpc";
 import { useEffect, useState } from "react";
@@ -10,13 +11,17 @@ import { songPair } from "./show-generator";
  * until they are known.
  */
 export function useSongColors(songId: string): [Rgb, Rgb] | null {
-  const song = trpc.getSong.useQuery({ ID: songId });
-  const settings = trpc.songSettings.useQuery({ songId });
-  const analysis = trpc.songAnalysis.useQuery(
-    { title: song.data?.Title ?? "", lengthS: song.data?.Length ?? 0 },
-    { enabled: !!song.data?.Title, staleTime: Infinity }
+  const song = useQuery(trpc.getSong.queryOptions({ ID: songId }));
+  const settings = useQuery(trpc.songSettings.queryOptions({ songId }));
+  const analysis = useQuery(
+    trpc.songAnalysis.queryOptions(
+      { title: song.data?.Title ?? "", lengthS: song.data?.Length ?? 0 },
+      { enabled: !!song.data?.Title, staleTime: Infinity }
+    )
   );
-  const imagePath = trpc.getSongsList.useQuery().data?.find((s) => s.ID === songId)?.ImagePath;
+  const imagePath = useQuery(trpc.getSongsList.queryOptions()).data?.find(
+    (s) => s.ID === songId
+  )?.ImagePath;
   const [colors, setColors] = useState<[Rgb, Rgb] | null>(null);
 
   const palette = settings.data?.palette;

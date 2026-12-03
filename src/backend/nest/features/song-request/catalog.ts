@@ -1,7 +1,7 @@
 import { keyRelation, parseKey } from "../set-builder/camelot";
 import type { LibraryTrack } from "../set-builder/set-builder.schemas";
-import type { CatalogPage } from "song-request";
-import { bestMatch, simplify, songFromVideo, type SpotifyTrack } from "./spotify-match";
+import type { CatalogPage } from "./server";
+import { bestMatch, simplify, songFromVideo, type MatchTrack } from "./song-match";
 
 /** Share of each part in how well a track follows the one playing (sums to 1). */
 const WEIGHT = { key: 0.45, bpm: 0.4, genre: 0.15 };
@@ -66,9 +66,8 @@ export function textRank(t: LibraryTrack, words: readonly string[]): number {
 }
 
 /**
- * The library track a pasted link is, or null: the same strict test as the
- * Spotify search (title words, an artist, length within 15 % when both are
- * known). YouTube / SoundCloud titles are split into artist and title first.
+ * The library track a pasted link is, or null: a strict test (title words,
+ * an artist, length within 15 % when both are known). YouTube / SoundCloud titles are split into artist and title first.
  */
 export function matchLibrary(
   library: readonly LibraryTrack[],
@@ -80,28 +79,43 @@ export function matchLibrary(
       : { title: song.title, artists: song.artists, durationSec: song.durationSec };
   const first = simplify(wanted.title).split(" ")[0];
   if (!first) return null;
-  const candidates: SpotifyTrack[] = [];
+  const candidates: MatchTrack[] = [];
   for (const t of library) {
     if (!t.title || !simplify(t.title).includes(first)) continue;
     candidates.push({
-      uri: t.id,
+      id: t.id,
       name: t.title,
       artists: (t.artist ?? "")
         .split(/\s*(?:,|&|\bfeat\.?|\bft\.?|\bx\b)\s*/i)
         .filter(Boolean)
         .map((name) => ({ name })),
       // an unknown length can't be checked: count it as matching
-      duration_ms: (t.lengthS ?? wanted.durationSec ?? 0) * 1000
+      durationSec: t.lengthS ?? wanted.durationSec ?? 0
     });
   }
-  return bestMatch(candidates, wanted)?.uri ?? null;
+  return bestMatch(candidates, wanted)?.id ?? null;
 }
 
+/** The A-Z index letter of a title (accents ignored: "Ádám" is A); "#" for a digit or symbol. */
+export function indexLetter(title: string): string {
+  const c = normalize(title).trim().charAt(0).toUpperCase();
+  return c >= "A" && c <= "Z" ? c : "#";
+}
+
+/** A-Z first, "#" last (like iOS Contacts), then the title. */
+const byIndex = (a: string, b: string): number => {
+  const la = indexLetter(a);
+  const lb = indexLetter(b);
+  if (la !== lb) return la === "#" ? 1 : lb === "#" ? -1 : la < lb ? -1 : 1;
+  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+};
+
 /**
- * One page of the library as guests see it: tracks matching every word of the
- * search, the ones that would follow the track playing best first (by artist
- * when nothing plays). `exclude` leaves out the deck tracks and the ones played
- * tonight. Guests get the song only: no key, BPM or file path.
+ * One page of the library as guests see it. Browsing (no search): every track A-Z by title,
+ * each with its index letter (the guest page's letter headers and A-Z index). A search: the
+ * tracks matching every word, best text match first, then what would follow the track playing.
+ * `exclude` leaves out the deck tracks and the ones played tonight. Guests get the song only:
+ * no key, BPM or file path.
  */
 export function searchCatalog(
   library: readonly LibraryTrack[],
@@ -124,19 +138,26 @@ export function searchCatalog(
     }
     hits.push({ t, text: textRank(t, words), score: now ? followScore(now, t) : 0 });
   }
-  // a search: how well the words match first, then what fits the mix
+  const browsing = !words.length;
   hits.sort(
-    (a, b) =>
-      b.text - a.text ||
-      b.score - a.score ||
-      (a.t.artist ?? "").localeCompare(b.t.artist ?? "") ||
-      a.t.title.localeCompare(b.t.title)
+    browsing
+      ? (a, b) => byIndex(a.t.title, b.t.title)
+      : // a search: how well the words match first, then what fits the mix
+        (a, b) =>
+          b.text - a.text ||
+          b.score - a.score ||
+          (a.t.artist ?? "").localeCompare(b.t.artist ?? "") ||
+          a.t.title.localeCompare(b.t.title)
   );
   return {
-    ranked: !!now,
+    ranked: !browsing && !!now,
     total: hits.length,
-    tracks: hits
-      .slice(opts.offset, opts.offset + opts.limit)
-      .map(({ t }) => ({ id: t.id, title: t.title, artist: t.artist }))
+    tracks: hits.slice(opts.offset, opts.offset + opts.limit).map(({ t }) => ({
+      id: t.id,
+      title: t.title,
+      artist: t.artist,
+      art: !!t.imageUrl,
+      ...(browsing ? { letter: indexLetter(t.title) } : {})
+    }))
   };
 }

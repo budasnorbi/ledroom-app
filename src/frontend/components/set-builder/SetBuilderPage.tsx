@@ -1,3 +1,4 @@
+import { useQuery, useMutation } from "@tanstack/react-query";
 import type { LibraryTrack } from "@backend/nest/features/set-builder/set-builder.schemas";
 import type { XmlExportResult } from "@backend/nest/features/set-builder/set-xml-export.service";
 import { XmlExportDialog } from "./XmlExportDialog";
@@ -8,7 +9,7 @@ import { useSetBuilderStore } from "../../store/set-builder.store";
 import { cn } from "../../utils/cn";
 import { keepListKeys } from "../../utils/list-nav";
 import { insertTrack } from "../../utils/set-order";
-import { trpc } from "../../utils/trpc";
+import { queryClient, trpc } from "../../utils/trpc";
 import { EqualizerLoader, LoadError } from "../ui/loading";
 import { EnergyCurve } from "./EnergyCurve";
 import { LibraryPanel } from "./LibraryPanel";
@@ -36,13 +37,14 @@ const Card: FC<{ title: ReactNode; className?: string; children: ReactNode }> = 
 
 /** The active set as edited here: its tracks, saved as they change. */
 function useActiveSet() {
-  const utils = trpc.useUtils();
   const activeSetId = useSetBuilderStore((s) => s.activeSetId);
   const setPrefs = useSetBuilderStore((s) => s.set);
-  const sets = trpc.setsList.useQuery(undefined, { refetchOnWindowFocus: false });
-  const current = trpc.setsGet.useQuery(
-    { id: activeSetId ?? "" },
-    { enabled: !!activeSetId, refetchOnWindowFocus: false }
+  const sets = useQuery(trpc.setsList.queryOptions(undefined, { refetchOnWindowFocus: false }));
+  const current = useQuery(
+    trpc.setsGet.queryOptions(
+      { id: activeSetId ?? "" },
+      { enabled: !!activeSetId, refetchOnWindowFocus: false }
+    )
   );
   const [trackIds, setTrackIds] = useState<string[]>([]);
   const loadedFor = useRef<string | null>(null);
@@ -69,20 +71,26 @@ function useActiveSet() {
   }, [activeSetId, current.data]);
 
   const onError = (e: { message: string }) => toast.error(`Saving the set failed: ${e.message}`);
-  const saveTracks = trpc.setsSaveTracks.useMutation({
-    onSuccess: () => void utils.setsList.invalidate(),
-    onError
-  });
-  const create = trpc.setsCreate.useMutation({ onError });
-  const rename = trpc.setsRename.useMutation({
-    onSuccess: () => void utils.setsList.invalidate(),
-    onError
-  });
-  const duplicate = trpc.setsDuplicate.useMutation({ onError });
-  const remove = trpc.setsDelete.useMutation({
-    onSuccess: () => void utils.setsList.invalidate(),
-    onError
-  });
+  const saveTracks = useMutation(
+    trpc.setsSaveTracks.mutationOptions({
+      onSuccess: () => void queryClient.invalidateQueries(trpc.setsList.queryFilter()),
+      onError
+    })
+  );
+  const create = useMutation(trpc.setsCreate.mutationOptions({ onError }));
+  const rename = useMutation(
+    trpc.setsRename.mutationOptions({
+      onSuccess: () => void queryClient.invalidateQueries(trpc.setsList.queryFilter()),
+      onError
+    })
+  );
+  const duplicate = useMutation(trpc.setsDuplicate.mutationOptions({ onError }));
+  const remove = useMutation(
+    trpc.setsDelete.mutationOptions({
+      onSuccess: () => void queryClient.invalidateQueries(trpc.setsList.queryFilter()),
+      onError
+    })
+  );
 
   const updateTracks = (id: string, next: string[]) => {
     setTrackIds(next);
@@ -100,7 +108,7 @@ function useActiveSet() {
       loadedFor.current = set.id;
       setTrackIds(trackIds);
       setPrefs({ activeSetId: set.id });
-      await utils.setsList.invalidate();
+      await queryClient.invalidateQueries(trpc.setsList.queryFilter());
       return set.id;
     },
     rename: (name: string) => activeSetId && rename.mutate({ id: activeSetId, name }),
@@ -111,7 +119,7 @@ function useActiveSet() {
       await saveTracks.mutateAsync({ id: activeSetId, trackIds });
       const copy = await duplicate.mutateAsync({ id: activeSetId, name });
       // the list must know the copy first, or the "remembered set was deleted" effect switches away
-      await utils.setsList.invalidate();
+      await queryClient.invalidateQueries(trpc.setsList.queryFilter());
       loadedFor.current = copy.id;
       setTrackIds(copy.trackIds);
       setPrefs({ activeSetId: copy.id });
@@ -132,25 +140,30 @@ function useActiveSet() {
  * from the hot cues, see the energy flow and drag the result into rekordbox.
  */
 export const SetBuilderPage: FC = () => {
-  const library = trpc.setsLibrary.useQuery(undefined, {
-    staleTime: Infinity,
-    refetchOnWindowFocus: false
-  });
-  const utils = trpc.useUtils();
-  const refresh = trpc.setsRefreshLibrary.useMutation({
-    onSuccess: (data) => {
-      utils.setsLibrary.setData(undefined, data);
-      void utils.setsRecommend.invalidate();
-      toast.success(`Library re-read: ${data.length} tracks`);
-    },
-    onError: (e) => toast.error(e.message)
-  });
+  const library = useQuery(
+    trpc.setsLibrary.queryOptions(undefined, {
+      staleTime: Infinity,
+      refetchOnWindowFocus: false
+    })
+  );
+  const refresh = useMutation(
+    trpc.setsRefreshLibrary.mutationOptions({
+      onSuccess: (data) => {
+        queryClient.setQueryData(trpc.setsLibrary.queryKey(undefined), data);
+        void queryClient.invalidateQueries(trpc.setsRecommend.queryFilter());
+        toast.success(`Library re-read: ${data.length} tracks`);
+      },
+      onError: (e) => toast.error(e.message)
+    })
+  );
   const set = useActiveSet();
   const [exported, setExported] = useState<XmlExportResult | null>(null);
-  const exportXml = trpc.setsExportRekordboxXml.useMutation({
-    onSuccess: setExported,
-    onError: (e) => toast.error(`The rekordbox XML could not be written: ${e.message}`)
-  });
+  const exportXml = useMutation(
+    trpc.setsExportRekordboxXml.mutationOptions({
+      onSuccess: setExported,
+      onError: (e) => toast.error(`The rekordbox XML could not be written: ${e.message}`)
+    })
+  );
   // ↑ / ↓ keep stepping through the last track list after a click on a cue button etc.
   useEffect(() => keepListKeys(), []);
   const previewId = useSetBuilderStore((s) => s.previewId);

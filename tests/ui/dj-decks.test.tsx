@@ -16,8 +16,8 @@ vi.mock("@render/utils/show-batch", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   runBatch: trpcMock.runBatch
 }));
-vi.mock("@render/utils/trpc", () => ({
-  trpc: {
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
     useUtils: () => ({
       djState: { invalidate: trpcMock.invalidate },
       ledRegionCounts: { invalidate: vi.fn() },
@@ -32,8 +32,11 @@ vi.mock("@render/utils/trpc", () => ({
     ledRegionCounts: { useQuery: () => ({ data: { "42": 12 } }) },
     wledListDevices: { useQuery: () => ({ data: [{ id: "dev" }] }) },
     wledGetCatalog: { useQuery: () => ({ data: trpcMock.catalog }) }
-  }
-}));
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
 
 const { DjDecks } = await import("@render/components/DjDecks");
 const { useDjStore, deckTimeMs } = await import("@render/store/dj.store");

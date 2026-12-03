@@ -1,8 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useBatchStore } from "../store/batch.store";
 import { useDjStore } from "../store/dj.store";
 import { autoPrepQueue, runBatch } from "./show-batch";
-import { trpc } from "./trpc";
+import { queryClient, trpc } from "./trpc";
 
 /** Deck songs a show was made for (or tried) in this session. */
 const tried = new Set<string>();
@@ -16,14 +17,15 @@ export function useAutoPrep(): void {
   const enabled = useDjStore((s) => s.enabled);
   // a string, so the effect runs when a deck loads another song, not on every push
   const deckSongs = useDjStore((s) => s.decks?.decks.map((d) => d?.songId ?? "").join("|") ?? "");
-  const counts = trpc.ledRegionCounts.useQuery(undefined, { enabled });
-  const devices = trpc.wledListDevices.useQuery(undefined, { enabled });
+  const counts = useQuery(trpc.ledRegionCounts.queryOptions(undefined, { enabled }));
+  const devices = useQuery(trpc.wledListDevices.queryOptions(undefined, { enabled }));
   const deviceId = devices.data?.[0]?.id ?? "";
-  const catalog = trpc.wledGetCatalog.useQuery(
-    { deviceId },
-    { enabled: enabled && !!deviceId, staleTime: Infinity }
+  const catalog = useQuery(
+    trpc.wledGetCatalog.queryOptions(
+      { deviceId },
+      { enabled: enabled && !!deviceId, staleTime: Infinity }
+    )
   );
-  const utils = trpc.useUtils();
   const running = useRef(false);
 
   useEffect(() => {
@@ -36,17 +38,16 @@ export function useAutoPrep(): void {
     running.current = true;
     void runBatch({
       songIds: queue,
-      utils,
       deviceId,
       catalog: catalog.data,
       useStems: false,
       useAi: false,
       signal: new AbortController().signal,
-      onProgress: () => void utils.ledRegionCounts.invalidate()
+      onProgress: () => void queryClient.invalidateQueries(trpc.ledRegionCounts.queryFilter())
     }).finally(() => {
       running.current = false;
-      void utils.ledRegionCounts.invalidate();
-      void utils.listSongSettings.invalidate();
+      void queryClient.invalidateQueries(trpc.ledRegionCounts.queryFilter());
+      void queryClient.invalidateQueries(trpc.listSongSettings.queryFilter());
     });
-  }, [enabled, deckSongs, counts.data, catalog.data, deviceId, utils]);
+  }, [enabled, deckSongs, counts.data, catalog.data, deviceId]);
 }

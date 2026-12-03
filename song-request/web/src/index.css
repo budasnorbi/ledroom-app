@@ -1,11 +1,12 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
+    system-ui, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -84,7 +85,25 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* no body background: html's color is the page's (one solid color, also what Safari
+     paints under its status bar and toolbar) */
   body {
-    @apply bg-background text-foreground antialiased;
+    @apply text-foreground antialiased;
+  }
+  /* the page's one background color */
+  html {
+    background-color: #140d1c;
+    /* an app, not a document: no text selection, no long-press menu, no grey tap flash */
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* typing must still work (iOS can't edit a field whose page disables selection) */
+  input,
+  textarea {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
   }
 }

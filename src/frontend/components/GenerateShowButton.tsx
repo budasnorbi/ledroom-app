@@ -1,4 +1,5 @@
-import { trpc } from "@render/utils/trpc";
+import { useQuery } from "@tanstack/react-query";
+import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { LucideChevronDown, LucideWandSparkles } from "lucide-react";
 import { FC, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -29,32 +30,37 @@ const CATALOG_RETRY_MS = 5000;
  * it is unavailable or answers badly. One undo step brings the old regions back.
  */
 export const GenerateShowButton: FC<{ songId: string }> = ({ songId }) => {
-  const song = trpc.getSong.useQuery({ ID: songId });
-  const devices = trpc.wledListDevices.useQuery();
+  const song = useQuery(trpc.getSong.queryOptions({ ID: songId }));
+  const devices = useQuery(trpc.wledListDevices.queryOptions());
   const deviceId = devices.data?.[0]?.id ?? "";
-  const catalog = trpc.wledGetCatalog.useQuery(
-    { deviceId },
-    {
-      enabled: !!deviceId,
-      staleTime: Infinity,
-      retry: false,
-      // a strip that was rebooting when the song opened (or is off, an offline copy of
-      // its effect list in use): ask again until it answers
-      refetchInterval: (query) =>
-        query.state.status === "error" || query.state.data?.offline ? CATALOG_RETRY_MS : false
-    }
+  const catalog = useQuery(
+    trpc.wledGetCatalog.queryOptions(
+      { deviceId },
+      {
+        enabled: !!deviceId,
+        staleTime: Infinity,
+        retry: false,
+        // a strip that was rebooting when the song opened (or is off, an offline copy of
+        // its effect list in use): ask again until it answers
+        refetchInterval: (query) =>
+          query.state.status === "error" || query.state.data?.offline ? CATALOG_RETRY_MS : false
+      }
+    )
   );
-  const analysis = trpc.songAnalysis.useQuery(
-    { title: song.data?.Title ?? "", lengthS: song.data?.Length ?? 0 },
-    { enabled: !!song.data?.Title, staleTime: Infinity }
+  const analysis = useQuery(
+    trpc.songAnalysis.queryOptions(
+      { title: song.data?.Title ?? "", lengthS: song.data?.Length ?? 0 },
+      { enabled: !!song.data?.Title, staleTime: Infinity }
+    )
   );
-  const utils = trpc.useUtils();
   // health of the local AI: shown on the button, checked again on every click
-  const directorAvailable = trpc.showDirectorAvailable.useQuery(undefined, {
-    staleTime: 30_000
-  });
+  const directorAvailable = useQuery(
+    trpc.showDirectorAvailable.queryOptions(undefined, {
+      staleTime: 30_000
+    })
+  );
   // the effect bank: its looks can dress a draft
-  const bank = trpc.looks.useQuery();
+  const bank = useQuery(trpc.looks.queryOptions());
   const marking = useSectionMarking(songId);
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -96,11 +102,11 @@ export const GenerateShowButton: FC<{ songId: string }> = ({ songId }) => {
     }
     replaceRegions(Object.fromEntries(made.regions.map((r) => [r.id, r])));
     // a new show waits for review again
-    const settings = utils.songSettings.getData({ songId });
+    const settings = queryClient.getQueryData(trpc.songSettings.queryKey({ songId }));
     if (settings?.review || settings?.counted)
-      void utils.client.updateSongSettings
+      void trpcClient.updateSongSettings
         .mutate({ songId, review: null, counted: false })
-        .then(() => utils.songSettings.invalidate({ songId }));
+        .then(() => queryClient.invalidateQueries(trpc.songSettings.queryFilter({ songId })));
     // keys back on the player, so Ctrl+Z works right away
     focusPlayer();
     toast(
@@ -112,9 +118,12 @@ export const GenerateShowButton: FC<{ songId: string }> = ({ songId }) => {
   /** The draft: one Solid region per phrase in the song's colors (draft-show.ts). */
   const draft = async (durationMs: number, fromBank = false) => {
     if (!song.data || !catalog.data || !structure) return null;
-    const settings = await utils.songSettings.fetch({ songId }).catch(() => null);
+    const settings = await queryClient
+      .fetchQuery(trpc.songSettings.queryOptions({ songId }))
+      .catch(() => null);
     const cover = await coverColors(
-      utils.getSongsList.getData()?.find((s) => s.ID === songId)?.ImagePath
+      queryClient.getQueryData(trpc.getSongsList.queryKey())?.find((s) => s.ID === songId)
+        ?.ImagePath
     );
     const pair = songPair(songId, analysis.data ?? null, cover, settings?.palette);
     const regions = draftShow({
@@ -165,7 +174,6 @@ export const GenerateShowButton: FC<{ songId: string }> = ({ songId }) => {
       durationMs: ws.getDuration() * 1000,
       bpm,
       analysis: analysis.data ?? null,
-      utils,
       useAi: true,
       onThinking: setBusy,
       // the song may have changed while the model was thinking

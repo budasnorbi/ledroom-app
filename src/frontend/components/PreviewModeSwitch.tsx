@@ -1,4 +1,5 @@
-import { trpc } from "@render/utils/trpc";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, trpc } from "@render/utils/trpc";
 import { FC } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { Segmented } from "./ui/segmented";
@@ -36,13 +37,15 @@ const MODES: { mode: PreviewMode; label: string; title: string }[] = [
 export const PreviewModeSwitch: FC = () => {
   const { selectedRegion, ledRegions, livePreview, setLivePreview, setPreviewClock } =
     useWavesurferStore();
-  const utils = trpc.useUtils();
-  const output = trpc.wledGetOutput.useQuery();
-  const setOutput = trpc.wledSetOutput.useMutation({
-    onSuccess: (enabled) => utils.wledGetOutput.setData(undefined, enabled)
-  });
-  const preview = trpc.wledPreview.useMutation();
-  const setEnabled = trpc.ledSetEnabled.useMutation();
+  const output = useQuery(trpc.wledGetOutput.queryOptions());
+  const setOutput = useMutation(
+    trpc.wledSetOutput.mutationOptions({
+      onSuccess: (enabled) =>
+        queryClient.setQueryData(trpc.wledGetOutput.queryKey(undefined), enabled)
+    })
+  );
+  const preview = useMutation(trpc.wledPreview.mutationOptions());
+  const setEnabled = useMutation(trpc.ledSetEnabled.mutationOptions());
 
   const outputOn = output.data ?? true;
   const mode: PreviewMode = !livePreview ? "off" : outputOn ? "strip" : "app";

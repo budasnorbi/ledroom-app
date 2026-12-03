@@ -1,3 +1,4 @@
+import { useMutation } from "@tanstack/react-query";
 import { isColorParam, isSteppedParam } from "@backend/nest/features/led/automation";
 import type {
   Automation,
@@ -36,8 +37,8 @@ export const AutomationLanes: FC = () => {
     beatTimesMs,
     barTimesMs
   } = useWavesurferStore();
-  const upsert = trpc.ledUpsertRegion.useMutation();
-  const preview = trpc.wledPreview.useMutation();
+  const upsert = useMutation(trpc.ledUpsertRegion.mutationOptions());
+  const preview = useMutation(trpc.wledPreview.mutationOptions());
 
   // catalogs of every device the regions use: effect names, fxdata (parameters)
   const regions = Object.values(ledRegions).sort((a, b) => a.startMs - b.startMs);

@@ -1,4 +1,5 @@
-import { trpc } from "@render/utils/trpc";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, trpc } from "@render/utils/trpc";
 import { FC, useEffect, useMemo, useRef } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { isTypingTarget } from "../utils/shortcut-target";
@@ -75,7 +76,7 @@ export function useSectionMarking(songId: string): {
 } {
   const marks = useWavesurferStore((s) => s.sectionMarks);
   const setMarks = useWavesurferStore((s) => s.setSectionMarks);
-  const saved = trpc.songMarks.useQuery({ songId }, { staleTime: Infinity });
+  const saved = useQuery(trpc.songMarks.queryOptions({ songId }, { staleTime: Infinity }));
   useEffect(() => () => setMarks(null), [songId, setMarks]);
   return {
     ready: saved.isFetched,
@@ -92,8 +93,7 @@ export function useSectionMarking(songId: string): {
 export const SectionMarksPanel: FC<{ songId: string; title: string }> = ({ songId, title }) => {
   const marks = useWavesurferStore((s) => s.sectionMarks);
   const setMarks = useWavesurferStore((s) => s.setSectionMarks);
-  const save = trpc.saveSongMarks.useMutation();
-  const utils = trpc.useUtils();
+  const save = useMutation(trpc.saveSongMarks.mutationOptions());
   const structure = useSongStructure(songId);
   const beatMs = useWavesurferStore((s) => s.songEnergy?.beatMs);
   const on = marks !== null;
@@ -119,7 +119,9 @@ export const SectionMarksPanel: FC<{ songId: string; title: string }> = ({ songI
             ? { beatMs: grid, loud: s.loud, bass: s.bass, firstBar: s.firstBar ?? 0 }
             : undefined
       };
-      save.mutate(data, { onSuccess: () => utils.songMarks.setData({ songId }, data) });
+      save.mutate(data, {
+        onSuccess: () => queryClient.setQueryData(trpc.songMarks.queryKey({ songId }), data)
+      });
     };
     pending.current = setTimeout(() => flush.current?.(), SAVE_DELAY_MS);
   };

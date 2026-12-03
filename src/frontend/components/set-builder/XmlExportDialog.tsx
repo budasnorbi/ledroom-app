@@ -1,3 +1,4 @@
+import { useMutation } from "@tanstack/react-query";
 import type { XmlExportResult } from "@backend/nest/features/set-builder/set-xml-export.service";
 import { LucideCopy, LucideFolderOpen } from "lucide-react";
 import { FC } from "react";
@@ -19,7 +20,7 @@ export const XmlExportDialog: FC<{
   result: XmlExportResult | null;
   onClose: () => void;
 }> = ({ result, onClose }) => {
-  const reveal = trpc.setsShowRekordboxXml.useMutation();
+  const reveal = useMutation(trpc.setsShowRekordboxXml.mutationOptions());
   return (
     <AlertDialog open={!!result} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="sm:max-w-xl">
