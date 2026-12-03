@@ -33,14 +33,18 @@ export class PlayedTonight {
   update(decks: readonly (DeckLike | null)[], now: number): boolean {
     const step = this.lastAt === null ? 0 : Math.max(0, Math.min(MAX_STEP_MS, now - this.lastAt));
     this.lastAt = now;
-    let added = false;
+    // A track loaded on both decks is still audible just `step` longer, not once per deck.
+    const audible = new Set<string>();
     for (const d of decks) {
-      if (!d?.songId || !d.playing || d.fader <= FADER_UP) continue;
-      const ms = (this.audibleMs.get(d.songId) ?? 0) + step;
-      this.audibleMs.set(d.songId, ms);
-      if (ms >= PLAYED_AFTER_MS && !this.has(d.songId, now)) {
-        this.played.set(d.songId, now);
-        this.audibleMs.delete(d.songId); // a later replay counts from zero again
+      if (d?.songId && d.playing && d.fader > FADER_UP) audible.add(d.songId);
+    }
+    let added = false;
+    for (const songId of audible) {
+      const ms = (this.audibleMs.get(songId) ?? 0) + step;
+      this.audibleMs.set(songId, ms);
+      if (ms >= PLAYED_AFTER_MS && !this.has(songId, now)) {
+        this.played.set(songId, now);
+        this.audibleMs.delete(songId); // a later replay counts from zero again
         added = true;
       }
     }

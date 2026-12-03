@@ -39,6 +39,17 @@ describe("played tonight", () => {
     expect(p.has("a", t + 3_610_200)).toBe(true);
   });
 
+  it("counts one audible track per reading, even loaded on both decks", () => {
+    const p = new PlayedTonight();
+    let t = 1_000_000;
+    // the same track juggled on both decks: 29 s of real time is not 58 s audible yet
+    t = feed(p, [deck("a"), deck("a")], t, 29_000).at;
+    expect(p.has("a", t)).toBe(false);
+    const r = feed(p, [deck("a"), deck("a")], t, 1_500);
+    expect(r.added).toBe(true);
+    expect(p.has("a", r.at)).toBe(true);
+  });
+
   it("forgets plays after a night and saves tonight's only", () => {
     const p = new PlayedTonight({ old: 0, fresh: NIGHT_MS });
     expect(p.has("old", NIGHT_MS + 1)).toBe(false);
