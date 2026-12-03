@@ -355,7 +355,11 @@ export function searchArgs(
   // "Song (feat. X) - Radio Edit" -> "song": its words in order, nothing that needs escaping
   const core = song.title.replace(/\s*[([].*?[)\]]/g, "").replace(/\s+-\s+.*$/, "");
   const words = core.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const avoid = UNWANTED.filter((w) => !wanted.includes(w)).map((w) => w.replace(/ /g, "\\s*"));
+  // Whole words of the request title only: "Recovery" must not lift the ban on cover versions.
+  const wantedWords = new Set(wanted.split(/[^\p{L}\p{N}]+/u));
+  const avoid = UNWANTED.filter((w) => !w.split(" ").every((part) => wantedWords.has(part))).map(
+    (w) => w.replace(/ /g, "\\s*")
+  );
   const common = [`title!~='(?i)\\b(${avoid.join("|")})\\b'`, `duration<${maxDurationSec}`];
   if (words.length) common.push(`title~='(?i)${words.join(".*")}'`);
   const dur = song.durationSec;

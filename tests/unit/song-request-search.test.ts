@@ -67,4 +67,13 @@ describe("YouTube search for Spotify / Apple Music songs", () => {
       "Avicii - Levels (Skrillex Remix)"
     );
   });
+
+  it("lifts a version ban only on whole words: 'Recovery' does not ask for cover versions", () => {
+    const recovery = { title: "Recovery", artists: ["Eminem"], durationSec: null };
+    expect(pick(recovery, [{ title: "Eminem - Recovery (Acoustic Cover)", duration: 300 }])).toBeUndefined();
+    const live = { title: "Live at Wembley", artists: ["Queen"], durationSec: null };
+    expect(pick(live, [{ title: "Queen - Live at Wembley", duration: 300 }])).toBe(
+      "Queen - Live at Wembley"
+    );
+  });
 });
