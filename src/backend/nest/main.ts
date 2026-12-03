@@ -6,7 +6,7 @@ import { LedService } from "./features/led/led.service";
 import { TrpcControllerService } from "./features/trpc/trpc.controller";
 
 export async function bootstrapNest() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.createApplicationContext(AppModule, {
     logger: ["error", "warn", "debug", "verbose", "log"]
   });
   const trpc = app.get(TrpcControllerService);

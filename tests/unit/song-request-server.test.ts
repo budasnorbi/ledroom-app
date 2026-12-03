@@ -136,6 +136,33 @@ describe("song request server", () => {
     expect(server!.listRequests().requests).toHaveLength(1);
   });
 
+  it("takes a link sent twice at once only once", async () => {
+    fs.mkdirSync(path.join(dir, "out"));
+    // its own video: getMeta caches titles per video for the whole test file
+    const video = "aaaaaaaaaaa";
+    fs.writeFileSync(path.join(dir, "out", `Song [${video}].m4a`), "");
+    // a slow library match: both sends wait in it, past the first duplicate check
+    const slowMatch = {
+      ...library(),
+      match: () => new Promise<null>((r) => setTimeout(() => r(null), 100))
+    };
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string | URL, init?: RequestInit) =>
+      String(url).startsWith("https://www.youtube.com/oembed")
+        ? Promise.resolve(new Response(JSON.stringify({ title: "Song", author_name: "Artist" })))
+        : realFetch(url, init)
+    );
+    try {
+      await make({}, "", slowMatch).start();
+      const c = await cookie();
+      const link = `https://youtu.be/${video}`;
+      await Promise.all([request(c, link), request(c, link)]);
+      expect(server!.listRequests().requests).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("marks a failed download, retries it, and hides it", async () => {
     // node rejects yt-dlp's options and exits at once: a failed download
     await make({ ytdlp: process.execPath }).start();

@@ -1,0 +1,114 @@
+import { trpcClient } from "@render/utils/trpc";
+import { toast } from "sonner";
+import type WaveSurfer from "wavesurfer.js";
+import type { Region } from "wavesurfer.js/dist/plugins/regions.js";
+import { useDjStore } from "../../store/dj.store";
+import { useWavesurferStore } from "../../store/wavesurfer.store";
+import { FOCUS_MAX_PX_PER_SEC } from "../../utils/timeline-view";
+
+/** Space left and right of a focused region (L), as a share of its length. */
+const FOCUS_MARGIN = 0.03;
+
+const logError = (err: unknown) => console.error(err);
+
+/**
+ * Focus loop (L): the region fills the view and playback repeats it. The looped
+ * region's times are read live, so edits apply; seeking outside it, Escape, its
+ * deletion or the loop band's badge (clears the store) end the loop.
+ */
+export function focusLoop(ws: WaveSurfer) {
+  /** The region playback loops over (null: no loop). */
+  let loopId: string | null = null;
+
+  /** Zoom so `region` fills the visible width (with a small margin), centred. */
+  const focusRegion = (region: Region) => {
+    const length = region.end - region.start;
+    const width = ws.getWidth();
+    const duration = ws.getDuration();
+    if (!(length > 0) || !width || !duration) return;
+    const px = Math.max(
+      width / duration,
+      Math.min(FOCUS_MAX_PX_PER_SEC, width / (length * (1 + 2 * FOCUS_MARGIN)))
+    );
+    ws.zoom(px);
+    ws.setScroll(((region.start + region.end) / 2) * px - width / 2);
+  };
+
+  /** The range last told to the backend ("" = none), which sends the loop's start ahead. */
+  let sentLoop = "";
+  const sendLoop = (range: { startMs: number; endMs: number } | null) => {
+    const key = range ? `${range.startMs}:${range.endMs}` : "";
+    if (key === sentLoop) return;
+    sentLoop = key;
+    trpcClient.ledSetLoop.mutate({ range }).catch(logError);
+  };
+
+  const stopLoop = (notify = true) => {
+    if (!loopId) return;
+    loopId = null;
+    useWavesurferStore.getState().setLoopRegionId(null);
+    sendLoop(null);
+    if (notify) toast("Loop off");
+  };
+
+  /** L: focus and loop the selected region; again (or on the looped one) stops the loop. */
+  const toggleLoop = (region: Region | null) => {
+    if (loopId && (!region || region.id === loopId)) return stopLoop();
+    if (!region) return;
+    loopId = region.id;
+    useWavesurferStore.getState().setLoopRegionId(region.id);
+    sendLoop({ startMs: region.start * 1000, endMs: region.end * 1000 });
+    focusRegion(region);
+    const t = ws.getCurrentTime();
+    if (t < region.start || t >= region.end) ws.setTime(region.start);
+    // DJ mode: rekordbox plays, this player only follows it
+    if (!ws.isPlaying() && !useDjStore.getState().enabled) ws.play().catch(logError);
+    const label = useWavesurferStore.getState().ledRegions[region.id]?.label ?? "region";
+    toast(`Looping "${label}" (L to stop)`);
+  };
+
+  // stopped from outside the player (the loop band's badge clears the store)
+  const unsubscribe = useWavesurferStore.subscribe((state) => {
+    if (state.loopRegionId === null && loopId) stopLoop();
+  });
+
+  /** The looped region's times in seconds, or null when it is gone (the loop ends). */
+  const loopRange = () => {
+    if (!loopId) return null;
+    const data = useWavesurferStore.getState().ledRegions[loopId];
+    if (!data) {
+      stopLoop(false);
+      return null;
+    }
+    // the region may have been moved or resized since
+    sendLoop({ startMs: data.startMs, endMs: data.endMs });
+    return { start: data.startMs / 1000, end: data.endMs / 1000 };
+  };
+
+  ws.on("timeupdate", (timeS) => {
+    if (!ws.isPlaying() || useDjStore.getState().enabled) return;
+    const range = loopRange();
+    if (range && timeS >= range.end) ws.setTime(range.start);
+  });
+  // a region ending at the song's end: playback finishes before it reaches the end time
+  ws.on("finish", () => {
+    const range = loopRange();
+    if (!range || useDjStore.getState().enabled) return;
+    ws.setTime(range.start);
+    ws.play().catch(logError);
+  });
+  // seeking outside the looped region (click elsewhere) ends the loop
+  ws.on("seeking", (timeS) => {
+    const range = loopRange();
+    if (range && (timeS < range.start - 0.001 || timeS > range.end + 0.001)) stopLoop();
+  });
+
+  return {
+    toggleLoop,
+    stopLoop,
+    dispose: () => {
+      unsubscribe();
+      stopLoop(false);
+    }
+  };
+}

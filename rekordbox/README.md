@@ -170,9 +170,8 @@ itself, and reads the deck state StemMixer publishes in the
 while StemMixer holds its writer lock; `getSongByID` reads
 `~/Library/Pioneer/rekordbox/master.db` there) (`src/deckstate.h`, see
 `.hermes/plans/2026-11-27_reader-on-stemmixer.md`); the 6.6.x-era
-`reader.dll` is gone. The old 6.6.x reader sources are kept in
-[legacy/6.6/](legacy/6.6/), its original readme in
-[legacy/6.6/readme.md](legacy/6.6/readme.md).
+`reader.dll` is gone. The old 6.6.x reader sources were removed on 2026-12-03;
+they are in git history (`git log -- rekordbox/legacy`).
 
 Build it and check it against a fake publisher:
 

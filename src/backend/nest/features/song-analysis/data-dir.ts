@@ -55,3 +55,14 @@ export function setting(name: string): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * Writes a file whole or not at all: a crash or power cut mid-write would leave
+ * a cut-off file that reads as "nothing saved", and the next save then replaces
+ * everything that was in it.
+ */
+export function writeFileAtomic(file: string, data: string): void {
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, file);
+}

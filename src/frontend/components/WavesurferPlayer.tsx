@@ -12,24 +12,32 @@ import Regions, { Region } from "wavesurfer.js/dist/plugins/regions.js";
 import WebAudioPlayer from "wavesurfer.js/dist/webaudio.js";
 import { useThemeStore } from "../store/theme.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
-import { deckTimeMs, useDjStore } from "../store/dj.store";
+import { useDjStore } from "../store/dj.store";
 import { lastPointerArea } from "../utils/pointer-area";
 import { isTypingTarget } from "../utils/shortcut-target";
 import { redo, resetHistory, setHistoryApplier, stopHistory, undo } from "../utils/region-history";
-import { energyBetween } from "../utils/song-structure";
 import { generatedColors } from "../utils/show-generator";
 import { useSongAudio } from "../utils/use-song-audio";
 import { useSongMainColor } from "../utils/use-song-main-color";
-import { MARK_COLOR_TOKEN } from "./SectionMarks";
-import { FOCUS_MAX_PX_PER_SEC, zoomAround } from "../utils/timeline-view";
-import { effectIssue, effectIssueText } from "../utils/effect-status";
-import { regionSpanText } from "../utils/region-span";
 import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
 import { clashes, freeLayer, packLayers } from "../utils/region-clash";
 import { gapOnLayer, laneAtY, laneCount, layerForNewRegion } from "../utils/region-lanes";
 import { copyParent, promoteChildren } from "@backend/nest/features/led/region-links";
 import TimelinePatched from "../utils/timeline-patched";
 import { LoadError, WaveformSkeleton } from "./ui/loading";
+import { beatSnap, nearestIndex } from "./waveform/beat-snap";
+import { focusLoop } from "./waveform/focus-loop";
+import { followDeck } from "./waveform/follow-deck";
+import { heardTimeOf } from "./waveform/heard-time";
+import { setupMinimap } from "./waveform/minimap";
+import {
+  labelRegion,
+  layoutRows,
+  paintLinks,
+  regionColor,
+  styleHandles
+} from "./waveform/region-look";
+import { viewFollow } from "./waveform/view-follow";
 
 const MIN_PX_PER_SEC = 100;
 
@@ -37,8 +45,6 @@ const MIN_PX_PER_SEC = 100;
 const GRID_HIDE_PX = 10;
 const GRID_FULL_PX = 40;
 
-/** Space left and right of a focused region (L), as a share of its length. */
-const FOCUS_MARGIN = 0.03;
 /** How long the "Region deleted" toast (with Undo) stays. */
 const UNDO_TOAST_MS = 6000;
 
@@ -50,9 +56,6 @@ const SYNC_INTERVAL_MS = 250;
 /** After undo/redo, its regions are saved once more after this delay (ms), past every edit debounce. */
 const HISTORY_RESAVE_MS = 400;
 
-/** Below this on-screen beat spacing (px), snapping coarsens from beats to bars. */
-const MIN_BEAT_PX = 12;
-
 /** Shortest region allowed while snapping is bypassed (Shift held), in seconds. */
 const MIN_FREE_LENGTH_S = 0.05;
 
@@ -62,107 +65,14 @@ const EDGE_SCROLL_ZONE_PX = 48;
 /** Scroll speed (px per frame) with the pointer at, or past, the view edge. */
 const EDGE_SCROLL_MAX_PX = 24;
 
-/** Width of the region resize handles; the plugin default (6px) is hard to grab. */
-const HANDLE_WIDTH = "10px";
-
 /** Waveform height (px): regions are drawn over it, one row per layer in use. */
 const WAVEFORM_HEIGHT = 200;
 
 /** Minimap height (px): the song overview, showing its detected structure instead of a waveform. */
 const MINIMAP_HEIGHT = 44;
-/** Height (px) of the minimap's top row showing the hand-marked sections (marking mode). */
-const MARKS_ROW_PX = 8;
-/** Opacity of the structure bars in the minimap: drops and builds stand out, calm parts recede. */
-const STRUCTURE_ALPHA = { calm: 0.25, build: 0.55, drop: 0.5 };
 
 /** Regions copied with Ctrl+C (their data), pasted with Ctrl+V; kept across songs while the app runs. */
 let regionClipboard: LedRegion[] = [];
-
-/** Region energy shown as calm blue (at or below the first value) to red (at or above the second). */
-const ENERGY_HUE_RANGE: [number, number] = [0.3, 0.9];
-const CALM_HUE = 230;
-
-/**
- * Region tint from the energy of the music under it: blue for calm parts over
- * green and yellow to red for the loudest. Until the song's audio is analysed,
- * a stable hue from the region id.
- */
-export const regionColor = (id: string, selected = false) => {
-  const { ledRegions, songEnergy } = useWavesurferStore.getState();
-  const region = ledRegions[id];
-  const energy =
-    region && songEnergy
-      ? energyBetween(songEnergy.beatMs, songEnergy.energy, region.startMs, region.endMs)
-      : null;
-  let h = 0;
-  if (energy !== null) {
-    const [low, high] = ENERGY_HUE_RANGE;
-    h = CALM_HUE * (1 - Math.max(0, Math.min(1, (energy - low) / (high - low))));
-  } else for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return `hsla(${h}, 75%, 55%, ${selected ? 0.5 : 0.3})`;
-};
-
-/** Index of the entry in the ascending `times` closest to `t` (binary search). */
-const nearestIndex = (times: number[], t: number) => {
-  let lo = 0;
-  let hi = times.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (times[mid] < t) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo > 0 && t - times[lo - 1] <= times[lo] - t ? lo - 1 : lo;
-};
-
-/**
- * Region name on the waveform, followed by its effect's name (when known) in a lighter
- * weight; `warning` (an effect issue) marks the effect in red. `title` = the full
- * description shown on hover (labels of narrow regions are cut off).
- */
-export const showLabel = (
-  region: Region,
-  label: string | undefined,
-  effect?: string,
-  { title, warning }: { title?: string; warning?: string } = {}
-) => {
-  if (region.element) region.element.title = title ?? "";
-  if (!label) return region.setContent("");
-  const el = document.createElement("div");
-  el.textContent = label;
-  if (effect) {
-    const fx = document.createElement("span");
-    fx.textContent = ` · ${warning ? "⚠ " : ""}${effect}`;
-    fx.style.fontWeight = "400";
-    if (warning) fx.style.color = "var(--destructive)";
-    else fx.style.opacity = "0.75";
-    el.append(fx);
-  }
-  Object.assign(el.style, {
-    // As wide as the text (at most the region): the plugin pushes labels whose boxes
-    // overlap an earlier region's label down, and a full-width box always touched
-    // the neighbour's.
-    display: "inline-block",
-    maxWidth: "100%",
-    boxSizing: "border-box",
-    padding: "6px 6px 2px",
-    fontSize: "11px",
-    fontWeight: "600",
-    color: "var(--foreground)",
-    whiteSpace: "nowrap",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    pointerEvents: "none"
-  });
-  region.setContent(el);
-};
-
-const styleHandles = (region: Region) => {
-  region.element?.querySelectorAll<HTMLElement>('[part*="region-handle"]').forEach((handle) => {
-    handle.style.width = HANDLE_WIDTH;
-    // Invisible edge lines; the handle keeps its width, so the edges stay grabbable.
-    handle.style.borderColor = "transparent";
-  });
-};
 
 interface Props {
   songId: string;
@@ -196,33 +106,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     // Passed in as external media, so ws.destroy() does not stop it: destroyed explicitly
     // in the cleanup below, or the song keeps playing after a remount / hot reload.
     const audio = new WebAudioPlayer();
-    /**
-     * Song time (ms) the listener hears now. The player's own time only advances in
-     * audio-callback steps (~10 ms on Windows) and is ahead of the speakers by the
-     * output latency (sound card, more with Bluetooth). The audio clock's output
-     * timestamp gives the moment actually being played, and performance.now()
-     * interpolates between callbacks, so the lights follow the sound smoothly.
-     */
-    const player = audio as unknown as {
-      paused: boolean;
-      playbackPosition: number;
-      playStartTime: number;
-      audioContext: AudioContext;
-    };
-    const heardTimeMs = () => {
-      if (player.paused) return audio.currentTime * 1000;
-      const ctx = player.audioContext;
-      const ts = ctx.getOutputTimestamp();
-      if (!ts.contextTime || ts.performanceTime === undefined) {
-        const latencyS = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
-        return Math.max(0, (audio.currentTime - latencyS) * 1000);
-      }
-      const songS =
-        player.playbackPosition +
-        (ts.contextTime - player.playStartTime) +
-        (performance.now() - ts.performanceTime) / 1000;
-      return Math.max(0, songS * 1000);
-    };
+    const heardTimeMs = heardTimeOf(audio);
     useWavesurferStore.getState().setHeardTimeMs(heardTimeMs);
     // Colors come from the theme tokens (style.css); applyThemeColors() below re-applies them.
     let theme = readThemeColors();
@@ -314,224 +198,12 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     setTimelineOpacity(MIN_PX_PER_SEC);
     ws.on("zoom", setTimelineOpacity);
 
-    // --- playhead follow (wavesurfer `autoScroll`) ---
-    // Following the playhead fights the user: after zooming at the mouse or scrolling away, the
-    // next playback frame throws the view back to the playhead. Like a DAW, a manual zoom/scroll
-    // detaches the view; it re-attaches once the playhead is visible again, or on play/seek.
-    // Drags (regions, minimap) also hold it off. `ws.options` is the object the renderer reads;
-    // `ws.setOptions` would re-render the whole waveform.
-    let follow = true;
-    let holdFollow = 0;
-    const applyFollow = () => (ws.options.autoScroll = follow && holdFollow === 0);
-    const setFollow = (on: boolean) => {
-      follow = on;
-      applyFollow();
-    };
-    const holdAutoScroll = (on: boolean) => {
-      holdFollow = Math.max(0, holdFollow + (on ? 1 : -1));
-      applyFollow();
-    };
-    const playheadVisible = () => {
-      const x = (ws.getCurrentTime() / (ws.getDuration() || 1)) * ws.getWrapper().scrollWidth;
-      const left = ws.getScroll();
-      return x >= left && x <= left + ws.getWidth();
-    };
-
-    ws.on("zoom", () => setFollow(false));
-    ws.on("play", () => setFollow(true));
-    ws.on("seeking", () => setFollow(true));
-    ws.on("timeupdate", () => {
-      // Not during a drag: the view may sweep over the playhead on its way elsewhere, and
-      // re-attaching then would throw it back to the playhead on release.
-      if (!follow && holdFollow === 0 && playheadVisible()) setFollow(true);
-    });
-    // Vertical wheel zooms around the pointer (animated, shared with the curve lanes);
-    // horizontal wheel / trackpad scrolling stays native scroll. Both detach the view.
-    const handleWheel = (e: WheelEvent) => {
-      setFollow(false);
-      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-      e.preventDefault();
-      const view = ws.getWrapper().parentElement?.getBoundingClientRect();
-      if (view) zoomAround(ws, e.clientX - view.left, e.deltaY, e.deltaMode);
-    };
-    containerRef.current.addEventListener("wheel", handleWheel, { passive: false });
-
-    // --- minimap: drag the visible-window overlay to scroll ---
-    // The plugin only seeks on click; its overlay ignores the pointer. Dragging inside the
-    // overlay moves the view keeping the grab point; pressing outside centres the view there
-    // and keeps dragging. A plain click still seeks, a drag never does.
-    const minimap = minimapPlugin as unknown as {
-      minimapWrapper: HTMLElement;
-      overlay: HTMLElement;
-    };
-    let minimapDrag: { pointerId: number; grab: number; moved: boolean; released: boolean } | null =
-      null;
-
-    Object.assign(minimap.overlay.style, {
-      border: `1px solid ${theme.minimapOverlayBorder}`,
-      borderRadius: "2px",
-      boxSizing: "border-box",
-      minWidth: "6px",
-      // no slide: a zoom redraws first and scrolls after, so the plugin's eased
-      // transition showed the window gliding off and back; zooms come per frame anyway
-      transition: "none"
-    });
-
-    /** Hit test against the drawn overlay (padded), so a tiny window at deep zoom stays grabbable. */
-    const overOverlay = (clientX: number) => {
-      const rect = minimap.overlay.getBoundingClientRect();
-      return clientX >= rect.left - 4 && clientX <= rect.right + 4;
-    };
-
-    /** Pointer position as a fraction of the whole song, and the visible window's fraction. */
-    const minimapMetrics = (clientX: number) => {
-      const rect = minimap.minimapWrapper.getBoundingClientRect();
-      const total = ws.getWrapper().scrollWidth || 1;
-      return {
-        at: rect.width ? (clientX - rect.left) / rect.width : 0,
-        start: ws.getScroll() / total,
-        size: ws.getWidth() / total,
-        total
-      };
-    };
-
-    const handleMinimapDown = (e: PointerEvent) => {
-      if (e.button !== 0) return;
-      const { at, start, size } = minimapMetrics(e.clientX);
-      if (size >= 1) return; // whole song visible, nothing to scroll
-      const inside = overOverlay(e.clientX);
-      minimapDrag = {
-        pointerId: e.pointerId,
-        grab: inside ? Math.max(0, Math.min(size, at - start)) : size / 2,
-        moved: false,
-        released: false
-      };
-      holdAutoScroll(true);
-      minimap.minimapWrapper.setPointerCapture(e.pointerId);
-      minimap.minimapWrapper.style.cursor = "grabbing";
-    };
-
-    const handleMinimapMove = (e: PointerEvent) => {
-      const { at, size, total } = minimapMetrics(e.clientX);
-      if (!minimapDrag) {
-        minimap.minimapWrapper.style.cursor =
-          size < 1 && overOverlay(e.clientX) ? "grab" : "pointer";
-        return;
-      }
-      if (e.pointerId !== minimapDrag.pointerId) return;
-      if (!minimapDrag.moved) setFollow(false);
-      minimapDrag.moved = true;
-      ws.setScroll(Math.max(0, Math.min(1 - size, at - minimapDrag.grab)) * total);
-    };
-
-    const handleMinimapUp = (e: PointerEvent) => {
-      if (!minimapDrag || e.pointerId !== minimapDrag.pointerId || minimapDrag.released) return;
-      minimapDrag.released = true;
-      holdAutoScroll(false);
-      minimap.minimapWrapper.style.cursor = "";
-      // Keep the flag one tick so the trailing click (seek) can be swallowed after a drag.
-      const drag = minimapDrag;
-      setTimeout(() => minimapDrag === drag && (minimapDrag = null));
-      if (!drag.moved) minimapDrag = null;
-    };
-
-    const handleMinimapClick = (e: MouseEvent) => {
-      if (!minimapDrag?.moved) return;
-      e.stopPropagation();
-      minimapDrag = null;
-    };
-
-    minimap.minimapWrapper.addEventListener("pointerdown", handleMinimapDown);
-    minimap.minimapWrapper.addEventListener("pointermove", handleMinimapMove);
-    minimap.minimapWrapper.addEventListener("pointerup", handleMinimapUp);
-    minimap.minimapWrapper.addEventListener("pointercancel", handleMinimapUp);
-    minimap.minimapWrapper.addEventListener("click", handleMinimapClick, true);
-
-    minimap.minimapWrapper.style.position = "relative";
-
-    // --- minimap: the detected structure (song-structure.ts) ---
-    // One bar per beat, as tall as its energy and colored by section (calm, build,
-    // drop); red ticks for breaks inside drops.
-    const minimapStructure = document.createElement("canvas");
-    Object.assign(minimapStructure.style, {
-      position: "absolute",
-      inset: "0",
-      width: "100%",
-      height: "100%",
-      pointerEvents: "none"
-    });
-    // under the plugin's view-window overlay
-    minimap.minimapWrapper.prepend(minimapStructure);
-    minimap.minimapWrapper.title =
-      "Song overview: bars = energy (grey calm, amber build, blue drop) · red ticks = breaks";
-    const drawMinimapStructure = () => {
-      const wrapper = minimap.minimapWrapper;
-      const dpr = window.devicePixelRatio || 1;
-      const w = wrapper.clientWidth;
-      const h = wrapper.clientHeight;
-      minimapStructure.width = Math.round(w * dpr);
-      minimapStructure.height = Math.round(h * dpr);
-      const ctx = minimapStructure.getContext("2d");
-      const song = useWavesurferStore.getState().songEnergy;
-      const duration = ws.getDuration();
-      if (!ctx) return;
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, w, h);
-      if (!song || !duration) return;
-      const { beatMs, structure } = song;
-      const css = getComputedStyle(document.documentElement);
-      const color = (token: string) => css.getPropertyValue(token).trim();
-      const kindColor = {
-        calm: color("--muted-foreground"),
-        build: color("--warning"),
-        drop: color("--primary")
-      };
-      const xOf = (ms: number) => (ms / 1000 / duration) * w;
-      const beats = Math.min(beatMs.length, structure.kind.length);
-      const nextX = (i: number) =>
-        i + 1 < beats
-          ? xOf(beatMs[i + 1])
-          : xOf(beatMs[i]) + (xOf(beatMs[i]) - xOf(beatMs[i - 1] ?? 0));
-      for (let i = 0; i < beats; i++) {
-        const kind = structure.kind[i];
-        const x = xOf(beatMs[i]);
-        const bh = Math.max(1, structure.energy[i] * h);
-        ctx.globalAlpha = STRUCTURE_ALPHA[kind];
-        ctx.fillStyle = kindColor[kind];
-        ctx.fillRect(x, h - bh, Math.max(0.5, nextX(i) - x), bh);
-      }
-      ctx.globalAlpha = 0.9;
-      ctx.fillStyle = color("--destructive");
-      for (let i = 0; i < beats; i++) {
-        if (structure.gap[i])
-          ctx.fillRect(xOf(beatMs[i]), 0, Math.max(1, nextX(i) - xOf(beatMs[i])), 3);
-      }
-      // marking mode: the hand-marked sections as a top row, a tick at each mark
-      const marks = useWavesurferStore.getState().sectionMarks;
-      if (marks) {
-        const end = xOf(duration * 1000);
-        marks.forEach((m, i) => {
-          const x = xOf(beatMs[Math.min(m.beat, beatMs.length - 1)]);
-          const next = marks[i + 1];
-          const x2 = next ? xOf(beatMs[Math.min(next.beat, beatMs.length - 1)]) : end;
-          ctx.globalAlpha = m.kind === "intro" || m.kind === "outro" ? 0.35 : 0.85;
-          ctx.fillStyle = color(MARK_COLOR_TOKEN[m.kind]);
-          ctx.fillRect(x, 0, x2 - x, MARKS_ROW_PX);
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = color("--foreground");
-          ctx.fillRect(x, 0, 1, h);
-        });
-      }
-      ctx.globalAlpha = 1;
-    };
-    ws.on("ready", drawMinimapStructure);
-    const minimapResize = new ResizeObserver(drawMinimapStructure);
-    minimapResize.observe(minimap.minimapWrapper);
-
-    const unsubscribeMinimapStructure = useWavesurferStore.subscribe((state, prev) => {
-      if (state.songEnergy !== prev.songEnergy || state.sectionMarks !== prev.sectionMarks)
-        drawMinimapStructure();
-    });
+    const {
+      setFollow,
+      holdAutoScroll,
+      dispose: stopViewFollow
+    } = viewFollow(ws, containerRef.current);
+    const minimap = setupMinimap(ws, minimapPlugin, theme, { setFollow, holdAutoScroll });
 
     // --- backend transport: the audio heard here is the master clock ---
     let lastSyncMs = 0;
@@ -659,36 +331,13 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       return true;
     };
 
-    // --- beat grid: snap targets in seconds, ascending ---
-    // The analysed beats are the source of truth (they follow tempo changes); a constant grid
-    // from the first BPM is only the fallback for songs without per-beat data.
-    const beatTimes = beatGrid.beats.map((b) => (b.offsetMs - encoderDelayMs) / 1000);
-    const barTimes = beatGrid.beats
-      .filter((b) => b.beatWithinBar === 1)
-      .map((b) => (b.offsetMs - encoderDelayMs) / 1000);
-
-    const buildFallbackGrid = (duration: number) => {
-      if (beatTimes.length || !(beatInterval > 0)) return;
-      for (let i = 0, t = timeOffset; t <= duration; i++, t = timeOffset + i * beatInterval) {
-        if (t < 0) continue;
-        beatTimes.push(t);
-        if (i % 4 === 0) barTimes.push(t);
-      }
-    };
-
-    const gridTimes = (bars: boolean) => (bars && barTimes.length ? barTimes : beatTimes);
-
-    const snapTime = (t: number, bars: boolean) => {
-      const times = gridTimes(bars);
-      return times.length ? times[nearestIndex(times, t)] : t;
-    };
-
-    /** Snap to bars instead of beats when beats are too dense on screen to aim at. */
-    const isZoomedOut = () => {
-      const duration = ws.getDuration();
-      if (!duration || !(beatInterval > 0)) return false;
-      return (ws.getWrapper().scrollWidth / duration) * beatInterval < MIN_BEAT_PX;
-    };
+    const { beatTimes, buildFallbackGrid, gridTimes, snapTime, isZoomedOut } = beatSnap(
+      ws,
+      beatGrid.beats,
+      encoderDelayMs,
+      beatInterval,
+      timeOffset
+    );
 
     // --- region positions ---
     /** Position of each region before the current gesture, to detect real changes. */
@@ -727,105 +376,9 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       region.element.dataset.selected = selected ? "1" : "";
     };
 
-    /**
-     * Link groups (an original and its linked copies) by the original's id: a
-     * letter (A, B, … by the originals' order in the song) and a color each.
-     */
-    const linkGroups = () => {
-      const regions = Object.values(useWavesurferStore.getState().ledRegions);
-      const originals = [...new Set(regions.flatMap((r) => (r.parentId ? [r.parentId] : [])))]
-        .map((id) => useWavesurferStore.getState().ledRegions[id])
-        .filter((r): r is LedRegion => !!r)
-        .sort((a, b) => a.startMs - b.startMs);
-      return new Map(
-        originals.map((r, i) => [
-          r.id,
-          {
-            letter: i < 26 ? String.fromCharCode(65 + i) : String(i + 1),
-            // golden-angle hues: neighbouring groups get far-apart colors
-            color: `hsl(${Math.round((i * 137.5 + 50) % 360)} 85% 55%)`
-          }
-        ])
-      );
-    };
-
-    /** The link group being pointed at or selected: its regions get an outline in its color. */
+    /** The link group being pointed at (null: the selected region's is outlined). */
     let shownGroup: string | null = null;
-
-    /**
-     * Shows each region's link group: a tag with the group's letter (filled on the
-     * original, outlined on its copies), a stripe in the group's color along the
-     * region's bottom (solid on the original, dashed on the copies). Regions of the
-     * group under the pointer or selected
-     * get an outline, so which regions belong together shows at a glance.
-     */
-    const refreshLinks = () => {
-      const groups = linkGroups();
-      const { ledRegions, selectedRegion } = useWavesurferStore.getState();
-      const selected = selectedRegion ? ledRegions[selectedRegion.id] : undefined;
-      const focus = shownGroup ?? (selected ? (selected.parentId ?? selected.id) : null);
-      for (const region of regionsPlugin.getRegions()) {
-        const el = region.element;
-        const data = ledRegions[region.id];
-        if (!el) continue;
-        const groupId = data?.parentId ?? (data && groups.has(data.id) ? data.id : null);
-        const group = groupId ? groups.get(groupId) : undefined;
-        const original = !!group && !data?.parentId;
-
-        let tag = el.querySelector<HTMLElement>("[data-link-tag]");
-        if (!group) tag?.remove();
-        else {
-          if (!tag) {
-            tag = document.createElement("div");
-            tag.dataset.linkTag = "1";
-            Object.assign(tag.style, {
-              position: "absolute",
-              left: `calc(${HANDLE_WIDTH} + 2px)`,
-              bottom: "6px",
-              zIndex: "3",
-              minWidth: "16px",
-              height: "16px",
-              padding: "0 4px",
-              boxSizing: "border-box",
-              borderRadius: "8px",
-              font: "700 10px/16px sans-serif",
-              textAlign: "center",
-              pointerEvents: "none"
-            });
-            el.append(tag);
-          }
-          tag.textContent = original ? group.letter : `${group.letter}↩`;
-          tag.style.background = original ? group.color : "var(--background)";
-          tag.style.color = original ? "#000" : group.color;
-          tag.style.boxShadow = original ? "" : `inset 0 0 0 1.5px ${group.color}`;
-        }
-
-        let stripe = el.querySelector<HTMLElement>("[data-link-stripe]");
-        if (!group) stripe?.remove();
-        else {
-          if (!stripe) {
-            stripe = document.createElement("div");
-            stripe.dataset.linkStripe = "1";
-            Object.assign(stripe.style, {
-              position: "absolute",
-              left: "0",
-              right: "0",
-              bottom: "0",
-              height: "3px",
-              zIndex: "2",
-              pointerEvents: "none"
-            });
-            el.append(stripe);
-          }
-          stripe.style.background = original
-            ? group.color
-            : `repeating-linear-gradient(90deg, ${group.color} 0 6px, transparent 6px 10px)`;
-        }
-
-        el.style.outline = group && groupId === focus ? `2px dashed ${group.color}` : "";
-        el.style.outlineOffset = "-2px";
-      }
-    };
+    const refreshLinks = () => paintLinks(regionsPlugin.getRegions(), shownGroup);
 
     /** Outlines the link group of the region under the pointer (null: the selected one's). */
     const showGroupOf = (regionId: string | null) => {
@@ -839,19 +392,12 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     /** Re-read the theme tokens and recolor waveform, minimap, grid and selection. */
     const applyThemeColors = () => {
       theme = readThemeColors();
-      drawMinimapStructure();
+      minimap.applyTheme(theme);
       ws.setOptions({
         waveColor: [theme.waveformTop, theme.waveformBottom],
         progressColor: [theme.waveformProgressTop, theme.waveformProgressBottom],
         cursorColor: theme.playhead
       });
-      const mini = minimapPlugin as unknown as {
-        options: Record<string, unknown>;
-        overlay: HTMLElement;
-      };
-      Object.assign(mini.options, { overlayColor: theme.minimapOverlay });
-      mini.overlay.style.backgroundColor = theme.minimapOverlay;
-      mini.overlay.style.borderColor = theme.minimapOverlayBorder;
       setTimelineOpacity(lastMinPxPerSec);
       highlightRegion(useWavesurferStore.getState().selectedRegion, true);
     };
@@ -859,51 +405,12 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       if (state.resolved !== prev.resolved) applyThemeColors();
     });
 
-    /** Name of a region's effect from its device's catalog ("Fest " left out, as in the picker). */
-    const effectName = (data: LedRegion | undefined) =>
-      data &&
-      queryClient
-        .getQueryData(trpc.wledGetCatalog.queryKey({ deviceId: data.deviceId }))
-        ?.effects[data.effect.fx]?.replace(/^Fest /, "");
-    const labelRegion = (region: Region, data: LedRegion | undefined) => {
-      if (!data) return showLabel(region, undefined);
-      const effect = effectName(data);
-      const issue = effectIssue(
-        data,
-        queryClient.getQueryData(trpc.wledGetCatalog.queryKey({ deviceId: data.deviceId }))
-      );
-      const warning = issue ? effectIssueText(issue) : undefined;
-      const title = [
-        [data.label, effect].filter(Boolean).join(" · "),
-        regionSpanText(data, useWavesurferStore.getState().barTimesMs),
-        warning && `⚠ ${warning}`
-      ]
-        .filter(Boolean)
-        .join("\n");
-      showLabel(region, data.label, effect, { title, warning });
-    };
-
-    /**
-     * Regions on higher layers (blended over the base on the strip) get rows of
-     * their own, so overlapping regions all stay visible: the base layer on top,
-     * each layer below it. Without layers a region takes the full height.
-     */
-    const layoutRows = () => {
-      const { ledRegions } = useWavesurferStore.getState();
-      const rows = 1 + Math.max(0, ...Object.values(ledRegions).map((r) => r.layer ?? 0));
-      for (const region of regionsPlugin.getRegions()) {
-        if (!region.element) continue;
-        const layer = ledRegions[region.id]?.layer ?? 0;
-        region.element.style.top = `${(layer / rows) * 100}%`;
-        region.element.style.height = `${100 / rows}%`;
-        region.element.dataset.layer = String(layer);
-      }
-    };
+    const layoutRegionRows = () => layoutRows(regionsPlugin.getRegions());
 
     // Keep region names and effects on the waveform in sync with edits (inspector, new regions).
     const unsubscribeLabels = useWavesurferStore.subscribe((state, prev) => {
       if (state.ledRegions === prev.ledRegions) return;
-      layoutRows();
+      layoutRegionRows();
       for (const region of regionsPlugin.getRegions()) {
         const now = state.ledRegions[region.id];
         const before = prev.ledRegions[region.id];
@@ -1134,92 +641,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       settle(region);
     };
 
-    // --- focus loop (L): the region fills the view and playback repeats it ---
-    /** The region playback loops over (null: no loop). Its times are read live, so edits apply. */
-    let loopId: string | null = null;
-
-    /** Zoom so `region` fills the visible width (with a small margin), centred. */
-    const focusRegion = (region: Region) => {
-      const length = region.end - region.start;
-      const width = ws.getWidth();
-      const duration = ws.getDuration();
-      if (!(length > 0) || !width || !duration) return;
-      const px = Math.max(
-        width / duration,
-        Math.min(FOCUS_MAX_PX_PER_SEC, width / (length * (1 + 2 * FOCUS_MARGIN)))
-      );
-      ws.zoom(px);
-      ws.setScroll(((region.start + region.end) / 2) * px - width / 2);
-    };
-
-    /** The range last told to the backend ("" = none), which sends the loop's start ahead. */
-    let sentLoop = "";
-    const sendLoop = (range: { startMs: number; endMs: number } | null) => {
-      const key = range ? `${range.startMs}:${range.endMs}` : "";
-      if (key === sentLoop) return;
-      sentLoop = key;
-      api.ledSetLoop.mutate({ range }).catch(logError);
-    };
-
-    const stopLoop = (notify = true) => {
-      if (!loopId) return;
-      loopId = null;
-      useWavesurferStore.getState().setLoopRegionId(null);
-      sendLoop(null);
-      if (notify) toast("Loop off");
-    };
-
-    /** L: focus and loop the selected region; again (or on the looped one) stops the loop. */
-    const toggleLoop = (region: Region | null) => {
-      if (loopId && (!region || region.id === loopId)) return stopLoop();
-      if (!region) return;
-      loopId = region.id;
-      useWavesurferStore.getState().setLoopRegionId(region.id);
-      sendLoop({ startMs: region.start * 1000, endMs: region.end * 1000 });
-      focusRegion(region);
-      const t = ws.getCurrentTime();
-      if (t < region.start || t >= region.end) ws.setTime(region.start);
-      // DJ mode: rekordbox plays, this player only follows it
-      if (!ws.isPlaying() && !useDjStore.getState().enabled) ws.play().catch(logError);
-      const label = useWavesurferStore.getState().ledRegions[region.id]?.label ?? "region";
-      toast(`Looping "${label}" (L to stop)`);
-    };
-
-    // stopped from outside the player (the loop band's badge clears the store)
-    const unsubscribeLoop = useWavesurferStore.subscribe((state) => {
-      if (state.loopRegionId === null && loopId) stopLoop();
-    });
-
-    /** The looped region's times in seconds, or null when it is gone (the loop ends). */
-    const loopRange = () => {
-      if (!loopId) return null;
-      const data = useWavesurferStore.getState().ledRegions[loopId];
-      if (!data) {
-        stopLoop(false);
-        return null;
-      }
-      // the region may have been moved or resized since
-      sendLoop({ startMs: data.startMs, endMs: data.endMs });
-      return { start: data.startMs / 1000, end: data.endMs / 1000 };
-    };
-
-    ws.on("timeupdate", (timeS) => {
-      if (!ws.isPlaying() || useDjStore.getState().enabled) return;
-      const range = loopRange();
-      if (range && timeS >= range.end) ws.setTime(range.start);
-    });
-    // a region ending at the song's end: playback finishes before it reaches the end time
-    ws.on("finish", () => {
-      const range = loopRange();
-      if (!range || useDjStore.getState().enabled) return;
-      ws.setTime(range.start);
-      ws.play().catch(logError);
-    });
-    // seeking outside the looped region (click elsewhere) ends the loop
-    ws.on("seeking", (timeS) => {
-      const range = loopRange();
-      if (range && (timeS < range.start - 0.001 || timeS > range.end + 0.001)) stopLoop();
-    });
+    const { toggleLoop, stopLoop, dispose: stopFocusLoop } = focusLoop(ws);
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
@@ -1548,7 +970,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       region.element?.addEventListener("mouseenter", () => showGroupOf(region.id));
       region.element?.addEventListener("mouseleave", () => showGroupOf(null));
       refreshLinks();
-      layoutRows();
+      layoutRegionRows();
       // Double right-click deletes the region (the browser context menu is suppressed on regions).
       let lastRightClick = 0;
       region.element?.addEventListener("contextmenu", (e) => {
@@ -1596,32 +1018,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         .catch(logError);
     });
 
-    // --- DJ mode: this player shows rekordbox deck 1, muted, its cursor at the deck's position ---
-    let followFrame = 0;
-    const followDeck = () => {
-      followFrame = requestAnimationFrame(followDeck);
-      const deck = useDjStore.getState().decks?.decks[0];
-      const t = deckTimeMs(0);
-      // until App has switched to the deck's song, the position belongs to another song
-      if (!deck || deck.songId !== songId || t === null || !ws.getDuration()) return;
-      // the deck counts on rekordbox's time line; the waveform is the decoded audio's,
-      // which runs the MP3 encoder delay earlier (like the beat grid drawn on it)
-      const s = Math.max(0, Math.min(ws.getDuration(), (t - encoderDelayMs) / 1000));
-      if (Math.abs(ws.getCurrentTime() - s) > 0.002) ws.setTime(s);
-    };
-    const applyDjMode = (on: boolean) => {
-      cancelAnimationFrame(followFrame);
-      followFrame = 0;
-      ws.setMuted(on);
-      if (on) {
-        ws.pause();
-        followFrame = requestAnimationFrame(followDeck);
-      }
-    };
-    applyDjMode(useDjStore.getState().enabled);
-    const unsubscribeDj = useDjStore.subscribe((state, prev) => {
-      if (state.enabled !== prev.enabled) applyDjMode(state.enabled);
-    });
+    const stopFollowDeck = followDeck(ws, songId, encoderDelayMs);
 
     // Undo / redo of regions: save the step and bring the waveform's regions in line.
     setHistoryApplier((from, to) => {
@@ -1701,8 +1098,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     return () => {
       disposed = true;
       stopCatalogWatch?.();
-      unsubscribeLoop();
-      stopLoop(false);
+      stopFocusLoop();
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("pointerdown", handlePointerDown, true);
@@ -1710,15 +1106,13 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       window.removeEventListener("pointerup", endGesture, true);
       window.removeEventListener("pointercancel", endGesture, true);
       endGesture();
-      containerRef.current?.removeEventListener("wheel", handleWheel);
+      stopViewFollow();
       unsubscribeSelection();
       unsubscribeLabels();
-      unsubscribeMinimapStructure();
-      minimapResize.disconnect();
+      minimap.dispose();
       stopHistory();
       setHistoryApplier(null);
-      unsubscribeDj();
-      cancelAnimationFrame(followFrame);
+      stopFollowDeck();
       unsubscribeTheme();
       api.ledStop.mutate().catch(logError);
       destroy();

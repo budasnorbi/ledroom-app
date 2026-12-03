@@ -14,6 +14,7 @@ import {
   type SongRequestSettings
 } from "./server";
 import { DeckReaderService } from "../led/deck-reader.service";
+import { writeFileAtomic } from "../song-analysis/data-dir";
 import type { LibraryTrack } from "../set-builder/set-builder.schemas";
 import { SetBuilderService } from "../set-builder/set-builder.service";
 import { matchLibrary, searchCatalog } from "./catalog";
@@ -252,7 +253,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   private save(stored = this.stored): void {
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      fs.writeFileSync(this.storeFile, JSON.stringify(stored, null, 2));
+      writeFileAtomic(this.storeFile, JSON.stringify(stored, null, 2));
     } catch (err) {
       this.logger.warn(`settings not saved: ${(err as Error).message}`);
     }

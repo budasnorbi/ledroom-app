@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import fs from "fs";
 import path from "path";
 import z from "zod";
-import { analysisDir } from "./data-dir";
+import { analysisDir, writeFileAtomic } from "./data-dir";
 
 export const SectionMarkSchema = z.object({
   beat: z.number().int().min(0),
@@ -64,6 +64,6 @@ export class SongMarksService {
     }
     fs.mkdirSync(this.dir, { recursive: true });
     const sorted = { ...marks, marks: [...marks.marks].sort((a, b) => a.beat - b.beat) };
-    fs.writeFileSync(file, JSON.stringify(sorted));
+    writeFileAtomic(file, JSON.stringify(sorted));
   }
 }

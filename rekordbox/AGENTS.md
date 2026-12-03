@@ -65,9 +65,6 @@ powershell .\uninstall.ps1 # removes them
   AI cue analysis. Their library data (backups, models, predictions, genres)
   stays out of git via the root `.gitignore`.
 - `ext-parser/` — small ESM Node parser for rekordbox phrase/extension data.
-- `legacy/6.6/` — the old rekordbox 6.6.x reader (`reader-dll`, `reader-dylib`,
-  `node-addon-mac`, `readme.md`), kept for reference, not built; its Cheat Engine
-  pointer chains are 6.6.x-only, not covered by `offsets.h`/`check_offsets.py`.
 
 ## Architecture
 

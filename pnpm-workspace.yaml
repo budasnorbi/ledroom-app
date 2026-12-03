@@ -1,5 +1,4 @@
 packages:
-  - 'packages/*'
   # StemMixer + its deck-state reader (rekordbox-reader), merged from custom-rekordbox
   - 'rekordbox/node'
   # party song requests: guest page (Song Requests tab), merged from request-song

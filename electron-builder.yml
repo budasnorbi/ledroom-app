@@ -10,7 +10,6 @@ files:
   # merged projects: the app only needs their packages (dependencies) and the built guest page (extraResources)
   - "!rekordbox/**"
   - "!song-request/**"
-  - "!packages/**"
   # tests, their results and tool settings are not part of the app
   - "!{tests,test-results,.claude}/**"
   - "!{*.tsbuildinfo,playwright.config.ts,vitest.config.ts,pnpm-workspace.yaml,.nvmrc}"

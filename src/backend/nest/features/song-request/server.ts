@@ -12,6 +12,7 @@ import type { Socket } from "net";
 import os from "os";
 import path from "path";
 import QRCode from "qrcode";
+import { writeFileAtomic } from "../song-analysis/data-dir";
 import {
   getMeta,
   parseInput,
@@ -395,7 +396,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
   function save(): void {
     try {
       fs.mkdirSync(path.dirname(o.dataFile), { recursive: true });
-      fs.writeFileSync(o.dataFile, JSON.stringify(requests, null, 2));
+      writeFileAtomic(o.dataFile, JSON.stringify(requests, null, 2));
     } catch (e) {
       log(`[warn] request list not saved: ${errorText(e)}`);
     }
@@ -841,6 +842,9 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     // A song the DJ already has: a library pick instead of a download (played tonight applies).
     const owned = await ownedTrack(song, meta);
     if (owned) return requestFromLibrary(res, owned, ip, who, now);
+    // checked again: the same link sent twice quickly passed the first check during the awaits
+    if (activeRequest(song.tag))
+      return res.json({ ok: true, duplicate: true, message: "Already on the list!" });
 
     // Party-wide limits (protect bandwidth / disk even if many guests spam at once).
     globalHits = prune(globalHits, now, RATE_WINDOW_MS);
