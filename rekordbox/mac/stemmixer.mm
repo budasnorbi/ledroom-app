@@ -1749,6 +1749,73 @@ const char* X1StringBefore(uintptr_t p) {
   return nullptr;
 }
 
+// ---- browse guard. rekordbox crashes (EXC_BAD_ACCESS at 0x100, seen live with the
+// DDJ-FLX4) when the BROWSE knob turns while the browser has no tree: every nonzero
+// turn calls exitTextEdit, which reads the BrowseTreeManager without a null check:
+//   browse::BrowseBasicView::eventRelativeValueChanged(djplay::DeviceObject*, int)+0xd4: bl browse::BrowseBasicView::exitTextEdit()
+//   browse::BrowseBasicView::exitTextEdit()+0x18: ldr x0, [x0, #0x270] /
+//   +0x1c: bl browse::BrowseTreeManager::getTree() const
+//   browse::BrowseTreeManager::getTree() const: ldr x0, [x0, #0x100]
+// The guard drops the turn while that pointer is null (nothing could happen but the
+// crash). It replaces both BrowseBasicView vtable entries for the handler: the
+// function itself and the DeviceComponent-in-BrowseBasicView thunk, which is how
+// DeviceComponent dispatches:
+//   non-virtual thunk to browse::BrowseBasicView::eventRelativeValueChanged(djplay::DeviceObject*, int): sub x0, x0, #0xf0
+constexpr uint32_t kBrowseTreeManager = 0x270, kBrowseDeviceBase = 0xf0;
+using RelValueFn = void (*)(uintptr_t self, void* obj, int delta);
+RelValueFn g_origBrowseRel = nullptr, g_origBrowseRelThunk = nullptr;
+
+bool BrowseHasTree(uintptr_t view) {
+  uintptr_t mgr = 0;
+  if (SafeRead(view + kBrowseTreeManager, &mgr) && mgr) return true;
+  static double lastLog = 0;  // a spun knob sends many turns: log at most every 5 s
+  double now = CFAbsoluteTimeGetCurrent();
+  if (now - lastLog > 5) lastLog = now, Log("browse guard: BROWSE turn dropped (the browser shows no tree)");
+  return false;
+}
+void HookBrowseRel(uintptr_t self, void* obj, int delta) {
+  if (BrowseHasTree(self)) g_origBrowseRel(self, obj, delta);
+}
+void HookBrowseRelThunk(uintptr_t base, void* obj, int delta) {
+  if (BrowseHasTree(base - kBrowseDeviceBase)) g_origBrowseRelThunk(base, obj, delta);
+}
+
+void InstallBrowseGuard() {
+  std::map<std::string, uintptr_t> s = {
+      {"__ZTVN6browse15BrowseBasicViewE", 0},
+      {"__ZN6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi", 0},
+      {"__ZThn240_N6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi", 0},
+  };
+  ResolveSymbols(&s);
+  uintptr_t vt = s["__ZTVN6browse15BrowseBasicViewE"];
+  uintptr_t fn = s["__ZN6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi"];
+  uintptr_t thunk = s["__ZThn240_N6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi"];
+  if (!vt || !fn || !thunk) {
+    Log("browse guard: BrowseBasicView symbols not found - not installed");
+    return;
+  }
+  // exactly one entry of each in the vtable group (7.2.20: +0x1e8 and +0x238), else leave it alone
+  std::vector<uintptr_t> fnSlots, thunkSlots;
+  for (uintptr_t p = vt; p < vt + 0x800; p += 8) {
+    uintptr_t v = 0;
+    if (!SafeRead(p, &v)) break;
+    if (v == fn) fnSlots.push_back(p);
+    if (v == thunk) thunkSlots.push_back(p);
+  }
+  if (fnSlots.size() != 1 || thunkSlots.size() != 1) {
+    Log("browse guard: unexpected vtable (%zu/%zu entries) - not installed", fnSlots.size(), thunkSlots.size());
+    return;
+  }
+  g_origBrowseRel = reinterpret_cast<RelValueFn>(fn);
+  g_origBrowseRelThunk = reinterpret_cast<RelValueFn>(thunk);
+  if (!WritePointer(reinterpret_cast<uintptr_t*>(fnSlots[0]), reinterpret_cast<uintptr_t>(&HookBrowseRel)) ||
+      !WritePointer(reinterpret_cast<uintptr_t*>(thunkSlots[0]), reinterpret_cast<uintptr_t>(&HookBrowseRelThunk))) {
+    Log("browse guard: vtable write refused - not installed");
+    return;
+  }
+  Log("browse guard: on (BrowseBasicView vtable +0x%lx / +0x%lx)", fnSlots[0] - vt, thunkSlots[0] - vt);
+}
+
 void InstallUpdateBlock() {
   if (!IniInt("Update", "BlockAutoCheck", 1)) {
     Log("update check: automatic Upmgr launch allowed ([Update] BlockAutoCheck=0)");
@@ -2741,6 +2808,7 @@ void StemMixerInit() {
     StartMidiReplay();
   if (!InstallLayoutPatch()) Log("mixer layout patch not installed - in-mixer stem knobs disabled");
   InstallUpdateBlock();
+  InstallBrowseGuard();
   StartDeckState();
   dispatch_async(dispatch_get_main_queue(), ^{ WaitForMainWindow(); });
 }
