@@ -25,19 +25,39 @@ if ($p -and -not [LW]::IsIconic($p.MainWindowHandle)) {
   if ([LW]::GetWindowRect($p.MainWindowHandle, [ref]$r)) { "$([int](($r.L + $r.R) / 2)),$([int](($r.T + $r.B) / 2))" }
 }`;
 
-/** The middle of rekordbox's window, or null (not running, minimized, not Windows). */
+// macOS: the middle of rekordbox's main window in points ("x,y"), via CoreGraphics from JXA.
+// Bounds need no Screen Recording / Accessibility permission. 17 = on screen only (not
+// minimized) | no desktop elements; layer 0 = normal app windows.
+const FIND_REKORDBOX_MAC = `ObjC.import("CoreGraphics");
+const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
+const w = list.find((w) => w.kCGWindowOwnerName === "rekordbox" && w.kCGWindowLayer === 0);
+w ? Math.round(w.kCGWindowBounds.X + w.kCGWindowBounds.Width / 2) + "," +
+  Math.round(w.kCGWindowBounds.Y + w.kCGWindowBounds.Height / 2) : "";`;
+
+/** The middle of rekordbox's window, or null (not running, minimized, not Windows/macOS). */
 export function rekordboxCenter(): Promise<{ x: number; y: number } | null> {
-  if (process.platform !== "win32") return Promise.resolve(null);
+  const [cmd, args] =
+    process.platform === "win32"
+      ? [
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            FIND_REKORDBOX
+          ]
+        ]
+      : process.platform === "darwin"
+        ? ["osascript", ["-l", "JavaScript", "-e", FIND_REKORDBOX_MAC]]
+        : [null, []];
+  if (!cmd) return Promise.resolve(null);
   return new Promise((resolve) => {
-    execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", FIND_REKORDBOX],
-      { windowsHide: true, timeout: 8000, encoding: "utf8" },
-      (err, stdout) => {
-        const m = /(-?\d+),(-?\d+)/.exec(stdout ?? "");
-        resolve(!err && m ? { x: Number(m[1]), y: Number(m[2]) } : null);
-      }
-    );
+    execFile(cmd, args, { windowsHide: true, timeout: 8000, encoding: "utf8" }, (err, stdout) => {
+      const m = /(-?\d+),(-?\d+)/.exec(stdout ?? "");
+      resolve(!err && m ? { x: Number(m[1]), y: Number(m[2]) } : null);
+    });
   });
 }
 

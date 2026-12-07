@@ -876,8 +876,8 @@ describe("PreviewPlayer", () => {
     expect(fetched).toEqual(["audio:///1"]);
     await vi.waitFor(() => expect(ws.loadBlob).toHaveBeenCalled());
     const [blob, peaks, duration] = ws.loadBlob.mock.calls[0];
-    expect(blob).toBeInstanceOf(Blob);
-    expect((blob as Blob).size).toBe(3);
+    // by bytes, not instanceof: the mocked Response is Node's, so its Blob isn't jsdom's Blob
+    expect(Array.from(new Uint8Array(await (blob as Blob).arrayBuffer()))).toEqual([1, 2, 3]);
     expect(peaks).toEqual([[0.2, 0.9, 0.5]]);
     expect(duration).toBe(300);
   });

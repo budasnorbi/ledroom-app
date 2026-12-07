@@ -56,7 +56,8 @@ export function sendCommand(
     sock.on("error", (e: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       reject(
-        e.code === "ENOENT"
+        // ECONNREFUSED: macOS leaves the socket file behind when rekordbox quits
+        e.code === "ENOENT" || e.code === "ECONNREFUSED"
           ? new Error("rekordbox with StemMixer is not running")
           : e.code === "EBUSY" || e.code === "EPIPE"
             ? new Error("StemMixer is busy, try again")

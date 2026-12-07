@@ -65,6 +65,21 @@ describe("rekordbox request playlist (StemMixer)", () => {
     );
   });
 
+  it.skipIf(process.platform === "win32")(
+    "reads a socket file left behind by a closed rekordbox as not running",
+    async () => {
+      const stale = path.join(os.tmpdir(), `ledroom-stale-${process.pid}-${Date.now()}.sock`);
+      // a Unix socket server killed without unlinking its file leaves exactly this behind
+      const fs = await import("fs");
+      const { execFileSync } = await import("child_process");
+      const script = `require("net").createServer().listen(${JSON.stringify(stale)}, () => process.kill(process.pid, "SIGKILL"))`;
+      expect(() => execFileSync(process.execPath, ["-e", script], { stdio: "ignore" })).toThrow();
+      expect(fs.existsSync(stale)).toBe(true);
+      await expect(sendCommand("PING", stale, 2000)).rejects.toThrow(/not running/);
+      fs.rmSync(stale, { force: true });
+    }
+  );
+
   it("sends requests that came while rekordbox was closed once it answers", async () => {
     let up = false;
     let stored: RekordboxPlaylistStored = { enabled: true, playlist: "Party Requests" };
