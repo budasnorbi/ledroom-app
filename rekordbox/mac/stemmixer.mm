@@ -1750,70 +1750,99 @@ const char* X1StringBefore(uintptr_t p) {
 }
 
 // ---- browse guard. rekordbox crashes (EXC_BAD_ACCESS at 0x100, seen live with the
-// DDJ-FLX4) when the BROWSE knob turns while the browser has no tree: every nonzero
-// turn calls exitTextEdit, which reads the BrowseTreeManager without a null check:
+// DDJ-FLX4, right after a 2/4-deck layout switch) when a controller event reaches a
+// browser that has no tree yet. A layout rebuild makes a new browser and its device
+// at once (WidgetBrowse::createObject deletes the old BrowseMain and constructs a new
+// one; the BrowseBasicView constructor calls createDevice):
+//   djplay::WidgetBrowse::createObject(djplay::WidgetBrowseParameter*)+0xcc: bl browse::BrowseMain::BrowseMain()
+//   browse::BrowseBasicView::BrowseBasicView(browse::BrowseMain&)+0x17c: bl browse::BrowseBasicView::createDevice()
+// but the tree and list managers are only set by initBrowseComponent, which only a
+// database message calls, behind a run-once flag:
+//   browse::BrowseBasicView::dbMessageUpdateItem(db::DBCommonMessage*)+0x11c: bl browse::BrowseBasicView::initBrowseComponent()
+//   browse::BrowseBasicView::initBrowseComponent()+0x3d0: str x20, [x19, #0x270]
+//   browse::BrowseBasicView::initBrowseComponent()+0x410: str x20, [x19, #0x268]
+// Every handler reads them without a null check, e.g. a BROWSE turn:
 //   browse::BrowseBasicView::eventRelativeValueChanged(djplay::DeviceObject*, int)+0xd4: bl browse::BrowseBasicView::exitTextEdit()
 //   browse::BrowseBasicView::exitTextEdit()+0x18: ldr x0, [x0, #0x270] /
 //   +0x1c: bl browse::BrowseTreeManager::getTree() const
 //   browse::BrowseTreeManager::getTree() const: ldr x0, [x0, #0x100]
-// The guard drops the turn while that pointer is null (nothing could happen but the
-// crash). It replaces both BrowseBasicView vtable entries for the handler: the
-// function itself and the DeviceComponent-in-BrowseBasicView thunk, which is how
-// DeviceComponent dispatches:
-//   non-virtual thunk to browse::BrowseBasicView::eventRelativeValueChanged(djplay::DeviceObject*, int): sub x0, x0, #0xf0
-constexpr uint32_t kBrowseTreeManager = 0x270, kBrowseDeviceBase = 0xf0;
-using RelValueFn = void (*)(uintptr_t self, void* obj, int delta);
-RelValueFn g_origBrowseRel = nullptr, g_origBrowseRelThunk = nullptr;
+// a BROWSE press or LOAD:
+//   browse::BrowseBasicView::eventForward()+0x34: ldr x0, [x19, #0x270]
+//   browse::BrowseBasicView::eventBack()+0x18: ldr x0, [x0, #0x268]
+//   browse::BrowseBasicView::eventLoad(int)+0x18: ldr x0, [x0, #0x268]
+//   browse::BrowseBasicView::getFocusedListView()+0x10: ldr x0, [x0, #0x268]
+// The guard drops the event while either pointer is null (nothing could happen but
+// the crash). It replaces both BrowseBasicView vtable entries of each of the three
+// device handlers: the function and the DeviceComponent-in-BrowseBasicView thunk
+// (how DeviceComponent dispatches), e.g.
+//   non-virtual thunk to browse::BrowseBasicView::eventOnChanged(djplay::DeviceObject*, bool): sub x0, x0, #0xf0
+constexpr uint32_t kBrowseListManager = 0x268, kBrowseTreeManager = 0x270, kBrowseDeviceBase = 0xf0;
+uintptr_t g_browseOrig[3][2] = {};  // [relative, absolute, onChanged][function, thunk]
 
-bool BrowseHasTree(uintptr_t view) {
-  uintptr_t mgr = 0;
-  if (SafeRead(view + kBrowseTreeManager, &mgr) && mgr) return true;
+bool BrowseReady(uintptr_t view) {
+  uintptr_t tree = 0, list = 0;
+  if (SafeRead(view + kBrowseTreeManager, &tree) && tree && SafeRead(view + kBrowseListManager, &list) && list)
+    return true;
   static double lastLog = 0;  // a spun knob sends many turns: log at most every 5 s
   double now = CFAbsoluteTimeGetCurrent();
-  if (now - lastLog > 5) lastLog = now, Log("browse guard: BROWSE turn dropped (the browser shows no tree)");
+  if (now - lastLog > 5) lastLog = now, Log("browse guard: controller event dropped (the browser has no tree yet)");
   return false;
 }
-void HookBrowseRel(uintptr_t self, void* obj, int delta) {
-  if (BrowseHasTree(self)) g_origBrowseRel(self, obj, delta);
-}
-void HookBrowseRelThunk(uintptr_t base, void* obj, int delta) {
-  if (BrowseHasTree(base - kBrowseDeviceBase)) g_origBrowseRelThunk(base, obj, delta);
+template <int Handler, int Thunk, typename Arg>
+void HookBrowse(uintptr_t self, void* obj, Arg value) {
+  if (BrowseReady(Thunk ? self - kBrowseDeviceBase : self))
+    reinterpret_cast<void (*)(uintptr_t, void*, Arg)>(g_browseOrig[Handler][Thunk])(self, obj, value);
 }
 
 void InstallBrowseGuard() {
-  std::map<std::string, uintptr_t> s = {
-      {"__ZTVN6browse15BrowseBasicViewE", 0},
-      {"__ZN6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi", 0},
-      {"__ZThn240_N6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi", 0},
+  const char* vtSym = "__ZTVN6browse15BrowseBasicViewE";
+  const char* names[3][2] = {
+      {"__ZN6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi",
+       "__ZThn240_N6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi"},
+      {"__ZN6browse15BrowseBasicView25eventAbsoluteValueChangedEPN6djplay12DeviceObjectEi",
+       "__ZThn240_N6browse15BrowseBasicView25eventAbsoluteValueChangedEPN6djplay12DeviceObjectEi"},
+      {"__ZN6browse15BrowseBasicView14eventOnChangedEPN6djplay12DeviceObjectEb",
+       "__ZThn240_N6browse15BrowseBasicView14eventOnChangedEPN6djplay12DeviceObjectEb"},
   };
+  const uintptr_t hooks[3][2] = {
+      {uintptr_t(&HookBrowse<0, 0, int>), uintptr_t(&HookBrowse<0, 1, int>)},
+      {uintptr_t(&HookBrowse<1, 0, int>), uintptr_t(&HookBrowse<1, 1, int>)},
+      {uintptr_t(&HookBrowse<2, 0, bool>), uintptr_t(&HookBrowse<2, 1, bool>)},
+  };
+  std::map<std::string, uintptr_t> s = {{vtSym, 0}};
+  for (auto& h : names) s[h[0]] = 0, s[h[1]] = 0;
   ResolveSymbols(&s);
-  uintptr_t vt = s["__ZTVN6browse15BrowseBasicViewE"];
-  uintptr_t fn = s["__ZN6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi"];
-  uintptr_t thunk = s["__ZThn240_N6browse15BrowseBasicView25eventRelativeValueChangedEPN6djplay12DeviceObjectEi"];
-  if (!vt || !fn || !thunk) {
-    Log("browse guard: BrowseBasicView symbols not found - not installed");
-    return;
-  }
-  // exactly one entry of each in the vtable group (7.2.20: +0x1e8 and +0x238), else leave it alone
-  std::vector<uintptr_t> fnSlots, thunkSlots;
-  for (uintptr_t p = vt; p < vt + 0x800; p += 8) {
-    uintptr_t v = 0;
-    if (!SafeRead(p, &v)) break;
-    if (v == fn) fnSlots.push_back(p);
-    if (v == thunk) thunkSlots.push_back(p);
-  }
-  if (fnSlots.size() != 1 || thunkSlots.size() != 1) {
-    Log("browse guard: unexpected vtable (%zu/%zu entries) - not installed", fnSlots.size(), thunkSlots.size());
-    return;
-  }
-  g_origBrowseRel = reinterpret_cast<RelValueFn>(fn);
-  g_origBrowseRelThunk = reinterpret_cast<RelValueFn>(thunk);
-  if (!WritePointer(reinterpret_cast<uintptr_t*>(fnSlots[0]), reinterpret_cast<uintptr_t>(&HookBrowseRel)) ||
-      !WritePointer(reinterpret_cast<uintptr_t*>(thunkSlots[0]), reinterpret_cast<uintptr_t>(&HookBrowseRelThunk))) {
-    Log("browse guard: vtable write refused - not installed");
-    return;
-  }
-  Log("browse guard: on (BrowseBasicView vtable +0x%lx / +0x%lx)", fnSlots[0] - vt, thunkSlots[0] - vt);
+  uintptr_t vt = s[vtSym];
+  uintptr_t slot[3][2] = {};
+  for (int h = 0; h < 3; ++h)
+    for (int t = 0; t < 2; ++t) {
+      uintptr_t fn = s[names[h][t]];
+      if (!vt || !fn) {
+        Log("browse guard: BrowseBasicView symbols not found - not installed");
+        return;
+      }
+      // exactly one vtable entry of each in the vtable group (7.2.20: +0x1e8 / +0x238 for
+      // the BROWSE turn), else leave it alone
+      int hits = 0;
+      for (uintptr_t p = vt; p < vt + 0x800; p += 8) {
+        uintptr_t v = 0;
+        if (!SafeRead(p, &v)) break;
+        if (v == fn) slot[h][t] = p, ++hits;
+      }
+      if (hits != 1) {
+        Log("browse guard: unexpected vtable (%d entries of %s) - not installed", hits, names[h][t]);
+        return;
+      }
+      g_browseOrig[h][t] = fn;
+    }
+  for (int h = 0; h < 3; ++h)
+    for (int t = 0; t < 2; ++t)
+      if (!WritePointer(reinterpret_cast<uintptr_t*>(slot[h][t]), hooks[h][t])) {
+        Log("browse guard: vtable write refused - not installed");
+        return;
+      }
+  Log("browse guard: on (BrowseBasicView vtable +0x%lx +0x%lx +0x%lx / +0x%lx +0x%lx +0x%lx)", slot[0][0] - vt,
+      slot[1][0] - vt, slot[2][0] - vt, slot[0][1] - vt, slot[1][1] - vt, slot[2][1] - vt);
 }
 
 void InstallUpdateBlock() {
