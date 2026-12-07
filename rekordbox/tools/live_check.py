@@ -10,9 +10,9 @@
 # Checks: tracks on deck 1/2 (loaded by MIDI Load if missing) and their content
 # IDs against master.db; play/pause deck 1 (playing flag, position grows only
 # while playing, BPM > 0); every published mixer value (fader, trim, EQ hi/mid/low
-# per deck, crossfader) follows MAX / MIN / MID replayed by MIDI; tempo slider
-# deck 1/2 moves pitchPercent. CFX is not published (DeckState leaves it invalid)
-# and is not checked. Controls end at faders MAX, knobs and tempo MID.
+# and COLOR FX per deck, crossfader) follows MAX / MIN / MID replayed by MIDI;
+# tempo slider deck 1/2 moves pitchPercent. Controls end at faders MAX, knobs and
+# tempo MID.
 import argparse, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

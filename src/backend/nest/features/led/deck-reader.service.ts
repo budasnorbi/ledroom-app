@@ -19,7 +19,7 @@ export interface DeckState {
   high: number;
   /**
    * Color FX knob, -1 (left) .. 0 (center) .. 1 (right). 0 while the reader
-   * doesn't report it (its valid bit is clear, e.g. on macOS).
+   * doesn't report it (its valid bit is clear, e.g. no COLOR FX panel).
    */
   cfx: number;
   /** performance.now() of the reading. */

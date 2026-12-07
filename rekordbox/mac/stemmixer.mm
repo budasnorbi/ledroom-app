@@ -2039,8 +2039,62 @@ void ReadContentId(int deck, DeckState& ds) {
 // EEq_Iso_Band_t per block field, and the mixer channel per deck. Live (FLX4 via
 // the replay socket, one control at a time MAX / MIN / MID): deck 1 EQ HIGH (B0 07)
 // moves only band 0, MID (B0 0B) band 1, LOW (B0 0F) band 2; deck 1 fader / gain /
-// EQ move channel 0 only, deck 2's channel 1 only. cfx stays invalid, as on Windows.
+// EQ move channel 0 only, deck 2's channel 1 only.
 constexpr int kBandHi = 0, kBandMid = 1, kBandLow = 2;
+
+// COLOR FX knobs: not in the mixer unit but in the one RbxCfxControlBehavior the
+// COLOR FX panel owns (as on Windows, kCfxPanelBehavior). Reached from MainComponent:
+//   MainComponent::MainComponent(MainAppWindow*)+0x24: mov x24, x0 /
+//   +0x1020: bl effectGui::RbxEffectPanel::RbxEffectPanel(DjSystem*) / +0x1028: str x21, [x24, #0x640]
+//   effectGui::RbxEffectPanel::RbxEffectPanel(DjSystem*)+0xec: bl effectGui::CFXPanel::CFXPanel(DjSystem*, effectGui::RbxEffectPanel*) /
+//   +0xf4: str x23, [x19, #0x168]
+//   effectGui::CFXPanel::CFXPanel(DjSystem*, effectGui::RbxEffectPanel*)+0xd4: bl effectGui::RbxCfxControlBehavior::RbxCfxControlBehavior(effectGui::CFXPanel*) /
+//   +0xdc: str x21, [x19, #0x168]
+// and read with rekordbox's own getter (channel clamped to 0..5, a plain load):
+//   effectGui::RbxCfxControlBehavior::getCfxKnobValue(int) const+0x44: add x8, x19, w1, uxtw #2 / +0x48: ldr s0, [x8, #0xe8]
+// Each object's vtable is checked first (primary address point +0x10, e.g.
+//   effectGui::CFXPanel::CFXPanel(DjSystem*, effectGui::RbxEffectPanel*)+0x54: str x8, [x0]).
+// A layout without the COLOR FX panel has none: the bit stays clear.
+constexpr uint32_t kMainEffectPanel = 0x640, kEffectPanelCfx = 0x168, kCfxPanelBehavior = 0x168;
+
+void ReadCfx(DeckStateBlock& blk) {
+  using GetKnob = float (*)(uintptr_t, int);
+  static void* (*getInstance)() = nullptr;
+  static GetKnob knob = nullptr;
+  static uintptr_t effSym = 0, panelSym = 0, behSym = 0;
+  static bool resolved = false, logged = false;
+  if (!resolved) {
+    resolved = true;
+    std::map<std::string, uintptr_t> s = {
+        {"__ZN13MainComponent11getInstanceEv", 0},
+        {"__ZNK9effectGui21RbxCfxControlBehavior15getCfxKnobValueEi", 0},
+        {"__ZTVN9effectGui14RbxEffectPanelE", 0},
+        {"__ZTVN9effectGui8CFXPanelE", 0},
+        {"__ZTVN9effectGui21RbxCfxControlBehaviorE", 0},
+    };
+    ResolveSymbols(&s);
+    getInstance = reinterpret_cast<void* (*)()>(s["__ZN13MainComponent11getInstanceEv"]);
+    knob = reinterpret_cast<GetKnob>(s["__ZNK9effectGui21RbxCfxControlBehavior15getCfxKnobValueEi"]);
+    effSym = s["__ZTVN9effectGui14RbxEffectPanelE"];
+    panelSym = s["__ZTVN9effectGui8CFXPanelE"];
+    behSym = s["__ZTVN9effectGui21RbxCfxControlBehaviorE"];
+    if (!getInstance || !knob || !effSym || !panelSym || !behSym) Log("deck state: COLOR FX symbols not found - cfx disabled");
+  }
+  if (!getInstance || !knob || !effSym || !panelSym || !behSym) return;
+  uintptr_t main = uintptr_t(getInstance()), eff = 0, panel = 0, beh = 0;
+  if (!main || !SafeRead(main + kMainEffectPanel, &eff) || !AddressPointOf(effSym, eff) ||
+      !SafeRead(eff + kEffectPanelCfx, &panel) || !AddressPointOf(panelSym, panel) ||
+      !SafeRead(panel + kCfxPanelBehavior, &beh) || !AddressPointOf(behSym, beh))
+    return;
+  if (!logged) {
+    logged = true;
+    Log("deck state: COLOR FX behavior found (MainComponent+0x%x+0x%x+0x%x)", kMainEffectPanel, kEffectPanelCfx, kCfxPanelBehavior);
+  }
+  for (int d = 0; d < kDeckStateDecks; ++d) {  // channel d = deck d, like the mixer values
+    float v = knob(beh, d);
+    if (v >= 0.f && v <= 1.f) blk.deck[d].cfx = v, blk.deck[d].valid |= kDsValidCfx;
+  }
+}
 
 // ReadMixer calls rekordbox code (the getters), so it runs only on the main
 // thread, the one rekordbox's own UI reads these getters from and that rebuilds
@@ -2070,6 +2124,7 @@ void StartMixerSnapshots() {
 void MixerSnapshotTick() {
   DeckStateBlock snap = {};
   ReadMixer(snap);
+  ReadCfx(snap);
   std::lock_guard<std::mutex> lk(g_mixerSnapMx);
   g_mixerSnap = snap;
 }
@@ -2155,11 +2210,11 @@ void PublishDeckState() {
   }
   {  // mixer values: the main thread's latest snapshot (MixerSnapshotTick)
     std::lock_guard<std::mutex> lk(g_mixerSnapMx);
-    constexpr uint32_t kMixerBits = kDsValidFader | kDsValidTrim | kDsValidEqHi | kDsValidEqMid | kDsValidEqLow;
+    constexpr uint32_t kMixerBits = kDsValidFader | kDsValidTrim | kDsValidEqHi | kDsValidEqMid | kDsValidEqLow | kDsValidCfx;
     for (int d = 0; d < kDeckStateDecks; ++d) {
       const DeckState& m = g_mixerSnap.deck[d];
       DeckState& ds = blk.deck[d];
-      ds.fader = m.fader, ds.trim = m.trim, ds.eqHi = m.eqHi, ds.eqMid = m.eqMid, ds.eqLow = m.eqLow;
+      ds.fader = m.fader, ds.trim = m.trim, ds.eqHi = m.eqHi, ds.eqMid = m.eqMid, ds.eqLow = m.eqLow, ds.cfx = m.cfx;
       ds.valid |= m.valid & kMixerBits;
     }
     blk.crossfader = g_mixerSnap.crossfader;

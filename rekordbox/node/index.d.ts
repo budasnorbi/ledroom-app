@@ -63,7 +63,7 @@ export interface DeckStateInfo {
   eqHi: number;
   eqMid: number;
   eqLow: number;
-  /** Color FX knob 0..1, 0.5 = centre (Windows; macOS leaves its valid bit clear). */
+  /** Color FX knob 0..1, 0.5 = centre; valid bit clear when the layout has no COLOR FX panel. */
   cfx: number;
   /** StemMixer's stem levels 0..1 (128/255 = 0 dB), order VOCAL, INST, BASS, DRUMS. */
   stems: [vocal: number, inst: number, bass: number, drums: number];
