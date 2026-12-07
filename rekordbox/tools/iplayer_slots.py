@@ -2,7 +2,7 @@
 # target RVA, direct call count (call_refs) and first 4 instructions, marking the
 # trivial field getters: movsd/mov/movzx/mov-rax from [rcx+X] then ret, or one
 # indirection (mov rax,[rcx+Y]; movsd xmm0|movzx eax,[rax+X]; ret) - B2-B4
-# candidates in .hermes/plans/2026-11-27_reader-on-stemmixer.md.
+# candidates in ../.hermes/plans/2026-11-27_reader-on-stemmixer.md.
 # Full report -> work/iplayer_slots.txt; stdout gets the summary and getter lines.
 # Usage (from repo root): py tools/iplayer_slots.py
 import os, re, sys

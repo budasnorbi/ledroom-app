@@ -1,7 +1,111 @@
+# LEDroom
+
+LED light shows synced to rekordbox. An Electron app for a DJ's laptop: it reads your
+rekordbox collection, plans and lights LED strips (WLED) in time with the music, plans
+DJ sets, and lets party guests request songs from their phones.
+
+Three tabs (top left):
+
+- **LED Show**: a show per song, laid out as regions on the song's waveform. Pick a song,
+  Generate (rules, or a local LLM for the looks), tune it on the timeline, play it out to
+  your WLED strips.
+- **Set Builder**: build DJ sets from the rekordbox collection with track-by-track
+  recommendations (Camelot key, BPM, MIK energy), an energy/BPM curve, a preview player,
+  and an XML export that brings the sets back into rekordbox.
+- **Song Requests**: a guest page behind a QR code. Guests paste a YouTube / Spotify /
+  Apple Music / SoundCloud link; LEDroom downloads the audio into a folder that StemMixer
+  imports into rekordbox.
+
+**DJ mode** (top bar) drives the lights from the rekordbox decks themselves instead of the
+in-app player: it follows both decks (fader, EQ, Color FX, position) through the
+StemMixer reader, so deck 2's show mixes over deck 1's on the same LEDs. Songs without a
+show get a generic look immediately and a generated show in the background.
+
+## Requirements
+
+- **Node 22** (`.nvmrc`) and **pnpm** (workspace repo).
+- **rekordbox 7.2.19 / 7.2.20** installed for this user: the app opens its
+  `master.db` (SQLCipher) read-only. `rekordbox/README.md` covers StemMixer, the
+  `version.dll` proxy that adds per-stem faders and exposes deck state to LEDroom
+  (required for DJ mode and for library picks in Song Requests).
+- **WLED** on ESP32 strips, ideally with the custom firmware in `firmware/WLED`
+  (a gitignored clone of a WLED fork with the `festival_fx` usermod and a UDP state
+  stream; standard WLED also works over HTTP/WebSocket with less precision).
+- Song Requests needs `yt-dlp` and `ffmpeg` on PATH; Tailscale is optional (public
+  guest page over mobile data through Tailscale Funnel).
+- Optional: a local LLM (OpenAI-compatible, `MAIN_VITE_LLM_URL` / `_KEY`) for the
+  Show Director's look choices. Everything works without it, from rules.
+
+## Setup
+
+```
+pnpm install
+copy .env.sample .env   # then fill in at least the rekordbox DB decrypt key
+pnpm dev                # electron-vite dev with reload
+```
+
+One `.env` serves the whole repo (LEDroom, StemMixer's tools, the song request server);
+`.env.sample` documents every key. Never commit it. The rekordbox decrypt key
+(`MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY`) is the one required setting for the library.
+
+On Windows, native modules (sqlcipher, the deck reader addon) build with MSVC; if
+`pnpm install` can't find MSBuild, add it to the machine PATH once:
+
+```powershell
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path","Machine") + ";C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin", "Machine")
+```
+
+## Commands
+
+| Command                                        | What it does                                                                                                                                          |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`                                     | dev app with hot reload                                                                                                                               |
+| `pnpm build`                                   | web guest page + typecheck + app bundles (`out/`)                                                                                                     |
+| `pnpm build:win` / `build:mac` / `build:linux` | installers via electron-builder                                                                                                                       |
+| `pnpm test`                                    | vitest: `tests/unit`, `tests/ui` (jsdom), `tests/integration`                                                                                         |
+| `pnpm test:watch`                              | vitest watch mode                                                                                                                                     |
+| `pnpm typecheck`                               | node + web tsconfigs                                                                                                                                  |
+| `pnpm lint` / `pnpm format`                    | eslint / prettier                                                                                                                                     |
+| `pnpm exec playwright test`                    | e2e: the built app (`pnpm exec electron-vite build` first) driven through Electron against a fake WLED device; needs this machine's rekordbox library |
+
+Tests cover a lot of the hard parts (WLED timing, the show generator, firmware parity
+between the app's effect tables and `firmware/WLED`, set builder scoring, request
+matching). Run `pnpm test` after changes.
+
+## Architecture
+
+- **Electron main** (`src/backend/index.ts`): window, `audio:`/`image:` protocols for
+  local playback and covers, file drag-out to rekordbox, and it boots the backend
+  in-process.
+- **NestJS backend** (`src/backend/nest/`): feature services wired through
+  `app.module.ts`, reached from the UI over **tRPC** bridged onto Electron IPC
+  (`trpc-bridge.ts`, `features/trpc/`). No network port; only the song request server
+  listens, and only for guests.
+  - `features/led/`: the show engine. A main-process transport clock ticks a 10 ms
+    region scheduler; commands go to devices over a persistent WLED WebSocket, or over
+    UDP binary frames (25 ms cadence) to devices with the custom firmware. Discovery via
+    mDNS + a /24 sweep tracks devices by MAC; a UDP ping measures each device's delay so
+    light changes land on the beat (plus a per-device ms offset for long runs).
+  - `features/show-director/`: generation - section detection, rules, and the optional
+    LLM pass for looks.
+  - `features/rekordbox-db/`: opens `master.db` with the decrypt key (Windows
+    `%APPDATA%\Pioneer\rekordbox`, macOS `~/Library/Pioneer/rekordbox`), cached and
+    refreshed on demand.
+  - `features/set-builder/`: sets in SQLite, recommendation scoring, rekordbox XML export.
+  - `features/song-request/`: the guest server and its rekordbox/catalog glue
+    (see `song-request/README.md`).
+  - `features/song-analysis/`: optional per-song analysis files (AudioMuse-AI exports,
+    stems, section marks) under `analysis-import/` or `LEDROOM_DATA_DIR`.
+- **React frontend** (`src/frontend/`): Zustand stores, TanStack Query over tRPC,
+  Tailwind, wavesurfer.js timeline, Konva stage editor.
+- App state lives in Electron's user data folder (SQLite + JSON settings); an installed
+  app reads `.env` and data from there, during development from the repo.
 
 ## Repository layout
 
 - `src/`: LEDroom (Electron + NestJS backend + React frontend): LED Show, Set Builder and Song Requests tabs.
-- `rekordbox/`: StemMixer (rekordbox stem faders, proxy `version.dll`) and its deck-state reader `rekordbox/node` (workspace package `rekordbox-reader`, which LEDroom's DJ mode reads). Merged from custom-rekordbox with history; see `rekordbox/AGENTS.md` and run its tools from `rekordbox/`.
+- `rekordbox/`: StemMixer (rekordbox stem faders, proxy `version.dll`) and its deck-state reader `rekordbox/node` (workspace package `rekordbox-reader`, which LEDroom's DJ mode reads). Merged from custom-rekordbox with history; see `rekordbox/README.md`, `rekordbox/AGENTS.md` and run its tools from `rekordbox/`.
 - `song-request/`: the party song request server (`song-request`) and its guest page (`song-request/web`, `song-request-web`), run by the Song Requests tab. Merged from request-song with history; see `song-request/README.md`.
+- `firmware/WLED/`: the receiver firmware: a local clone of a WLED fork with the `festival_fx` usermod (custom "Fest" effects and the UDP stream). Gitignored, its own repo; `tests/unit/firmware-parity.test.ts` keeps the app's effect tables in sync with it.
+- `tools/`: helper scripts (icon build, `section-score.ts` for tuning section detection, `stems/` for the optional Demucs stem analysis).
+- `tests/`: `unit/`, `ui/`, `integration/` (vitest) and `e2e/` (Playwright, with a fake WLED device that records what the app would send to the strips).

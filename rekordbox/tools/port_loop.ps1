@@ -2,9 +2,9 @@
 # run with a fresh context (the plan file and the commits carry the progress).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\port_loop.ps1 `
-#     -Plan .hermes\plans\2026-11-26_port-rekordbox-7-2-20.md
+#     -Plan ..\.hermes\plans\2026-11-26_port-rekordbox-7-2-20.md
 #   powershell -ExecutionPolicy Bypass -File tools\port_loop.ps1 -Mode live `
-#     -Plan .hermes\plans\2026-11-26_live-test-7-2-20.md
+#     -Plan ..\.hermes\plans\2026-11-26_live-test-7-2-20.md
 #
 # -Mode port (default): until the static checker is green.
 # -Mode live: drives the installed rekordbox through tools/live.ps1 and tools/ui.py

@@ -1372,7 +1372,7 @@ void StartWatchFolders() {
 // ADD imports the file (rekordbox skips a track it already has) into the first
 // normal playlist with that name. Creating, removing from and reordering
 // playlists need rekordbox functions that are not in the offset tables yet
-// (plan .hermes/plans/2026-12-01_request-playlist.md).
+// (plan ../.hermes/plans/2026-12-01_request-playlist.md).
 
 UINT g_wmRequest = 0;
 

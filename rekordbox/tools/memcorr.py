@@ -1,6 +1,6 @@
 # Analyses a tools/memrec.py recording: which memory fields follow which control.
 #   py tools/memcorr.py work/rec/<stamp> [--top 8] [--control deck1.fader] [--ptrscan] [--loose]
-# Offline: needs no rekordbox. Plan: .hermes/plans/2026-11-27_memory-recording.md
+# Offline: needs no rekordbox. Plan: ../.hermes/plans/2026-11-27_memory-recording.md
 #
 # A field passes when, for its control, it
 #  1. decodes as f32 / f64 / i32 / u8 with finite values (floats),

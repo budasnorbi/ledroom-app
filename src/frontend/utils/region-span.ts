@@ -1,8 +1,9 @@
 /** Song time as m:ss.s. */
 export function formatSongTime(ms: number): string {
-  const s = Math.max(0, ms) / 1000;
-  const m = Math.floor(s / 60);
-  return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
+  // round to tenths first, so 59.99 s carries into 1:00.0 instead of showing 0:60.0
+  const tenths = Math.max(0, Math.round(ms / 100));
+  const m = Math.floor(tenths / 600);
+  return `${m}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
 }
 
 /** Slack (ms) for a region edge on a bar line: snapped edges sit within a frame of it. */

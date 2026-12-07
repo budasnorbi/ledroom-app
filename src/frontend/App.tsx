@@ -36,6 +36,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { VolumeControl } from "./components/VolumeControl";
 import { SetBuilderPage } from "./components/set-builder/SetBuilderPage";
 import { SongRequestsPage } from "./components/song-requests/SongRequestsPage";
+import { RemixDigestPage } from "./components/remix-digest/RemixDigestPage";
 import { Segmented } from "./components/ui/segmented";
 import { Button } from "./components/ui/button";
 import {
@@ -66,13 +67,13 @@ const readLastSong = (): SongsList[number] | null => {
   }
 };
 
-/** The app's pages: the LED show editor, the DJ set builder and the party song requests. */
-type Page = "show" | "sets" | "requests";
+/** The app's pages: the LED show editor, the DJ set builder, the party song requests and Remix Digest. */
+type Page = "show" | "sets" | "requests" | "digest";
 const PAGE_KEY = "ledroom.page";
 const readPage = (): Page => {
   try {
     const stored = localStorage.getItem(PAGE_KEY);
-    return stored === "sets" || stored === "requests" ? stored : "show";
+    return stored === "sets" || stored === "requests" || stored === "digest" ? stored : "show";
   } catch {
     return "show";
   }
@@ -224,7 +225,8 @@ function App() {
           options={[
             { value: "show", label: "LED Show" },
             { value: "sets", label: "Set Builder" },
-            { value: "requests", label: "Song Requests" }
+            { value: "requests", label: "Song Requests" },
+            { value: "digest", label: "Remix Digest" }
           ]}
         />
         {page !== "show" && <div className="flex-1" />}
@@ -326,6 +328,8 @@ function App() {
         <SetBuilderPage />
       ) : page === "requests" ? (
         <SongRequestsPage />
+      ) : page === "digest" ? (
+        <RemixDigestPage />
       ) : (
         <main ref={mainRef} className="flex flex-col flex-1 min-h-0 p-3">
           {/* timeline: song and region settings, waveform, minimap, curve lanes */}

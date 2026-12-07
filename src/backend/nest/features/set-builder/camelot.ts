@@ -35,7 +35,8 @@ export function parseKey(raw: string | null | undefined): Camelot | null {
     };
   }
 
-  const classic = /^([A-Ga-g])\s*([#♯b♭]?)\s*(m|min|minor|maj|major)?$/.exec(s);
+  // music APIs also write "C#-Minor", "Bb Major"
+  const classic = /^([A-Ga-g])\s*([#♯b♭]?)[\s-]*(m|[Mm]in|[Mm]inor|[Mm]aj|[Mm]ajor)?$/.exec(s);
   if (classic) {
     const accidental = classic[2];
     const pc =
@@ -52,6 +53,12 @@ export function parseKey(raw: string | null | undefined): Camelot | null {
 }
 
 export const formatCamelot = (key: Camelot): string => `${key.num}${key.letter}`;
+
+/** The key N semitones up (down when negative): one semitone is 7 steps on the wheel. */
+export const shiftKey = (key: Camelot, semitones: number): Camelot => ({
+  num: ((((key.num - 1 + 7 * semitones) % 12) + 12) % 12) + 1,
+  letter: key.letter
+});
 
 /** Note names of Camelot 1-12, minor (A) and major (B), as DJ software writes them. */
 const KEY_NAMES: Record<"A" | "B", string[]> = {

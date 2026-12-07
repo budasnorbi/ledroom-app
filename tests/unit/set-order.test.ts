@@ -1,4 +1,4 @@
-import { insertTrack } from "@render/utils/set-order";
+import { insertTrack, visibleRows } from "@render/utils/set-order";
 import { describe, expect, it } from "vitest";
 
 describe("insertTrack", () => {
@@ -11,5 +11,32 @@ describe("insertTrack", () => {
   });
   it("adds at the end when the picked track is no longer in the set", () => {
     expect(insertTrack(["a", "b"], "gone", "x")).toEqual(["a", "b", "x"]);
+  });
+});
+
+describe("visibleRows", () => {
+  const byId = new Map([
+    ["a", "Track A"],
+    ["b", "Track B"],
+    ["c", "Track C"]
+  ]);
+
+  it("keeps every row with its own position when the library knows all ids", () => {
+    expect(visibleRows(["a", "b", "c"], byId)).toEqual({
+      rows: ["Track A", "Track B", "Track C"],
+      positions: [0, 1, 2]
+    });
+  });
+  it("skips ids the library lost and keeps the positions of the rest", () => {
+    expect(visibleRows(["a", "gone", "b", "c"], byId)).toEqual({
+      rows: ["Track A", "Track B", "Track C"],
+      positions: [0, 2, 3]
+    });
+  });
+  it("removes the row the user sees, not the one before it", () => {
+    const ids = ["a", "gone", "b", "c"];
+    const { rows, positions } = visibleRows(ids, byId);
+    const last = rows.length - 1;
+    expect(ids.filter((_, j) => j !== positions[last])).toEqual(["a", "gone", "b"]);
   });
 });

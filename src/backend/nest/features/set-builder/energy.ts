@@ -1,4 +1,5 @@
-const LABELLED_ENERGY = /\benergy\s*[:=-]?\s*(10|[1-9])\b/i;
+// the separator must be whitespace: in "energy-5" (a URL slug) the hyphen is not one
+const LABELLED_ENERGY = /\benergy\s+[:=-]?\s*(10|[1-9])\b/i;
 
 /**
  * The Mixed In Key energy level (1-10) of a track, from its rekordbox comment.

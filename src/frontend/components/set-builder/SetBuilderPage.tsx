@@ -1,5 +1,4 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import type { LibraryTrack } from "@backend/nest/features/set-builder/set-builder.schemas";
 import type { XmlExportResult } from "@backend/nest/features/set-builder/set-xml-export.service";
 import { XmlExportDialog } from "./XmlExportDialog";
 import { LucideEyeOff } from "lucide-react";
@@ -8,7 +7,7 @@ import { toast } from "sonner";
 import { useSetBuilderStore } from "../../store/set-builder.store";
 import { cn } from "../../utils/cn";
 import { keepListKeys } from "../../utils/list-nav";
-import { insertTrack } from "../../utils/set-order";
+import { insertTrack, visibleRows } from "../../utils/set-order";
 import { queryClient, trpc } from "../../utils/trpc";
 import { EqualizerLoader, LoadError } from "../ui/loading";
 import { EnergyCurve } from "./EnergyCurve";
@@ -190,8 +189,8 @@ export const SetBuilderPage: FC = () => {
     () => new Map((library.data ?? []).map((t) => [t.id, t] as const)),
     [library.data]
   );
-  const tracks = useMemo(
-    () => set.trackIds.map((id) => byId.get(id)).filter((t): t is LibraryTrack => !!t),
+  const { rows: tracks, positions: rowPositions } = useMemo(
+    () => visibleRows(set.trackIds, byId),
     [set.trackIds, byId]
   );
   const inSet = useMemo(() => new Set(set.trackIds), [set.trackIds]);
@@ -274,11 +273,11 @@ export const SetBuilderPage: FC = () => {
             insertAfterId={following ? (from?.id ?? null) : null}
             onMove={(from, to) => {
               const next = [...set.trackIds];
-              const [moved] = next.splice(from, 1);
-              next.splice(to, 0, moved);
+              const [moved] = next.splice(rowPositions[from], 1);
+              next.splice(rowPositions[to], 0, moved);
               set.setTracks(next);
             }}
-            onRemove={(i) => set.setTracks(set.trackIds.filter((_, j) => j !== i))}
+            onRemove={(i) => set.setTracks(set.trackIds.filter((_, j) => j !== rowPositions[i]))}
             onExportXml={() => exportXml.mutate()}
             exporting={exportXml.isPending}
           />

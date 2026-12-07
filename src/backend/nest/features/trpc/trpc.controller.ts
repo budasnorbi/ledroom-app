@@ -29,6 +29,25 @@ import { SongAudioService } from "../song-analysis/song-audio.service";
 import { SongMarksSchema, SongMarksService } from "../song-analysis/song-marks.service";
 import { SongStemsService } from "../song-analysis/song-stems.service";
 import { SongRequestService } from "../song-request/song-request.service";
+import { CollectorService } from "../remix-digest/collector/collector.service";
+import {
+  addSeedSchema,
+  feedInputSchema,
+  playlistMatchSchema,
+  playlistUrlSchema,
+  ratingSchema,
+  removeSongSchema,
+  settingsSchema as digestSettingsSchema
+} from "../remix-digest/digest.schemas";
+import { FeedbackService } from "../remix-digest/feed/feedback.service";
+import { FollowingService } from "../remix-digest/following/following.service";
+import { RankingService } from "../remix-digest/feed/ranking.service";
+import { RemovedSongsService } from "../remix-digest/feed/removed-songs.service";
+import { PlaylistService } from "../remix-digest/playlist/playlist.service";
+import { HistoricService } from "../remix-digest/seeds/historic.service";
+import { seedDto, SeedsService } from "../remix-digest/seeds/seeds.service";
+import { SettingsService as DigestSettingsService } from "../remix-digest/settings/settings.service";
+import { SongKeyService } from "../remix-digest/songkey/songkey.service";
 
 /** Song request settings the Song Requests tab may save (song-request/server.ts). */
 const SongRequestSettingsSchema = z
@@ -102,7 +121,18 @@ export class TrpcControllerService {
     private setBuilder: SetBuilderService,
     private sets: SetRepository,
     private setXml: SetXmlExportService,
-    private songRequests: SongRequestService
+    private songRequests: SongRequestService,
+    // Remix Digest
+    private digestCollector: CollectorService,
+    private digestFeedback: FeedbackService,
+    private digestFollowing: FollowingService,
+    private digestHistoric: HistoricService,
+    private digestPlaylist: PlaylistService,
+    private digestRanking: RankingService,
+    private digestRemoved: RemovedSongsService,
+    private digestSeeds: SeedsService,
+    private digestSettings: DigestSettingsService,
+    private digestKeys: SongKeyService
   ) {}
   trpc = initTRPC.create();
   procedure = this.trpc.procedure;
@@ -523,7 +553,74 @@ export class TrpcControllerService {
       .input(z.object({ paused: z.boolean() }))
       .mutation(({ input }) => this.songRequests.setPaused(input.paused)),
     songRequestOpenFolder: this.trpc.procedure.mutation(() => this.songRequests.openFolder()),
-    songRequestUpdateYtdlp: this.trpc.procedure.mutation(() => this.songRequests.updateYtdlp())
+    songRequestUpdateYtdlp: this.trpc.procedure.mutation(() => this.songRequests.updateYtdlp()),
+    // --- Remix Digest: downloadable SoundCloud remixes of songs worth playing (daily request budget) ---
+    digestFeed: this.trpc.procedure
+      .input(feedInputSchema)
+      .query(({ input }) => this.digestRanking.feed(input)),
+    /** Undo of a like/skip is rating "new". */
+    digestRate: this.trpc.procedure
+      .input(z.object({ id: z.string().min(1).max(40), rating: ratingSchema }))
+      .mutation(({ input }) => {
+        this.digestFeedback.rate(input.id, input.rating);
+        return {
+          hiddenTrackIds:
+            input.rating === "like" ? this.digestRanking.hiddenAfterLike(input.id) : []
+        };
+      }),
+    /** "I have this song already": hide all its versions, now and later. */
+    digestRemoveSong: this.trpc.procedure
+      .input(removeSongSchema)
+      .mutation(({ input }) => this.digestRemoved.remove(input)),
+    /** Undo of a remove. */
+    digestRestoreSong: this.trpc.procedure
+      .input(z.object({ key: z.string().min(1).max(500) }))
+      .mutation(({ input }) => this.digestRemoved.restore(input.key)),
+    /** Following tab: remixes from the people the user follows, minus own likes/reposts. */
+    digestFollowing: this.trpc.procedure.mutation(() => this.digestFollowing.load()),
+    digestWeights: this.trpc.procedure.query(() => this.digestFeedback.weights()),
+    digestResetWeights: this.trpc.procedure.mutation(() => this.digestFeedback.resetWeights()),
+    digestRunNow: this.trpc.procedure.mutation(() => ({ id: this.digestCollector.start() })),
+    digestLookupFeedKeys: this.trpc.procedure.mutation(() => this.digestKeys.lookupFeedKeys()),
+    digestStatus: this.trpc.procedure.query(() => this.digestCollector.status()),
+    digestClearBackoff: this.trpc.procedure.mutation(() =>
+      this.digestSettings.updateState({ backoffUntil: null })
+    ),
+    digestSeeds: this.trpc.procedure
+      .input(
+        z.object({
+          q: z.string().max(200).optional(),
+          source: z.string().max(40).optional(),
+          take: z.number().int().min(1).max(500).optional()
+        })
+      )
+      .query(async ({ input }) => (await this.digestSeeds.list(input)).map(seedDto)),
+    digestAddSeed: this.trpc.procedure
+      .input(addSeedSchema)
+      .mutation(async ({ input }) => seedDto(await this.digestSeeds.add(input))),
+    digestRemoveSeed: this.trpc.procedure
+      .input(z.object({ id: z.number().int() }))
+      .mutation(({ input }) => this.digestSeeds.deactivate(input.id)),
+    digestRefreshCharts: this.trpc.procedure.mutation(async () => ({
+      created: await this.digestSeeds.refreshCharts()
+    })),
+    digestBuildHistoric: this.trpc.procedure.mutation(() => ({
+      started: this.digestHistoric.start()
+    })),
+    digestSettings: this.trpc.procedure.query(() => this.digestSettings.get()),
+    digestSaveSettings: this.trpc.procedure
+      .input(digestSettingsSchema)
+      .mutation(async ({ input }) => {
+        const saved = this.digestSettings.save(input);
+        await this.digestSeeds.syncGenreSeeds();
+        return saved;
+      }),
+    digestLoadPlaylist: this.trpc.procedure
+      .input(playlistUrlSchema)
+      .mutation(({ input }) => this.digestPlaylist.load(input.url)),
+    digestMatchPlaylist: this.trpc.procedure
+      .input(playlistMatchSchema)
+      .mutation(({ input }) => this.digestPlaylist.match(input.tracks, input.offset, input.limit))
   });
   caller: DecorateRouterRecord<TrpcControllerService["appRouter"]["_def"]["record"]> =
     this.trpc.createCallerFactory(this.appRouter)({});

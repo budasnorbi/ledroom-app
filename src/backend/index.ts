@@ -82,7 +82,8 @@ async function init() {
     });
 
     mainWindow.webContents.setWindowOpenHandler((details) => {
-      shell.openExternal(details.url);
+      // links can carry third-party URLs (Remix Digest): never hand file:, ms-*: etc. to the OS
+      if (/^https?:\/\//i.test(details.url)) void shell.openExternal(details.url);
       return { action: "deny" };
     });
 

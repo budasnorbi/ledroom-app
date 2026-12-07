@@ -1,0 +1,6 @@
+{
+  "$schema": "https://charm.land/crush.json",
+  "options": {
+    "disable_auto_summarize": true
+  }
+}

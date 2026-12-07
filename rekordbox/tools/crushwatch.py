@@ -1,5 +1,5 @@
 # Watch what Crush (the unattended model) is doing, live, from its own session
-# database (.crush/crush.db, opened read-only). One line per step: time, seconds
+# database (<repo root>/.crush/crush.db, opened read-only). One line per step: time, seconds
 # since the previous step, reasoning (first line), tool call (name + short input),
 # tool result (size, error flag).
 #
@@ -13,7 +13,7 @@
 # for the working tree; stop one (tools/loop_stop.ps1).
 import argparse, json, os, sqlite3, sys, time
 
-DB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.crush', 'crush.db')
+DB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), '.crush', 'crush.db')  # repo root
 
 
 def conn():

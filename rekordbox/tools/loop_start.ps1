@@ -4,7 +4,7 @@
 # and its timeout. Watch it with tools\loop_status.ps1 / py tools\crushwatch.py,
 # stop it with tools\loop_stop.ps1.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\loop_start.ps1 -Plan .hermes\plans\<plan>.md
+#   powershell -ExecutionPolicy Bypass -File tools\loop_start.ps1 -Plan ..\.hermes\plans\<plan>.md
 #     [-Mode feature|live|port] [-RunTimeoutMinutes 45] [-MaxIdle 2] [-GhidraProject <gpr>]
 param(
   [Parameter(Mandatory = $true)][string]$Plan,

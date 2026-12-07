@@ -169,7 +169,7 @@ itself, and reads the deck state StemMixer publishes in the
 `Local\StemMixerDeckState` shared memory (macOS: `/StemMixerDeckState`, only
 while StemMixer holds its writer lock; `getSongByID` reads
 `~/Library/Pioneer/rekordbox/master.db` there) (`src/deckstate.h`, see
-`.hermes/plans/2026-11-27_reader-on-stemmixer.md`); the 6.6.x-era
+`../.hermes/plans/2026-11-27_reader-on-stemmixer.md`); the 6.6.x-era
 `reader.dll` is gone. The old 6.6.x reader sources were removed on 2026-12-03;
 they are in git history (`git log -- rekordbox/legacy`).
 

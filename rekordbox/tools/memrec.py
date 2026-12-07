@@ -1,7 +1,7 @@
 # Guided memory recorder: finds which heap fields follow which DJ control.
 # READ ONLY toward the target: OpenProcess(VM_READ | QUERY_INFORMATION),
 # VirtualQueryEx, ReadProcessMemory. No debugger, no thread suspension, no
-# writes (AGENTS.md evidence rule 8). Plan: .hermes/plans/2026-11-27_memory-recording.md
+# writes (AGENTS.md evidence rule 8). Plan: ../.hermes/plans/2026-11-27_memory-recording.md
 #
 #   py tools/memrec.py session            the guided session with the user (rekordbox running)
 #   py tools/memrec.py session --dry-run  every step without prompts, short holds (timing only)

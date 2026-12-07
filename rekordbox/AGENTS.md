@@ -308,7 +308,7 @@ A supervising agent (Hermes) or a person only starts, watches and stops it:
 - **Watch**: `tools\loop_status.ps1` (loop/crush running, heartbeat age, last
   summary lines, next open task, last commits, last Crush steps) and
   `py tools\crushwatch.py` (live: every step of the running Crush session from
-  `.crush/crush.db` - reasoning, tool call, result size, seconds per step). The
+  `../.crush/crush.db` - reasoning, tool call, result size, seconds per step). The
   loop writes a heartbeat to `summary.txt` every 5 min; older than ~7 min while
   "running" = stuck or dead.
 - **Stop**: `tools\loop_stop.ps1` (crush, then the loop, then removes a leftover
@@ -316,7 +316,7 @@ A supervising agent (Hermes) or a person only starts, watches and stops it:
 - Do not edit a plan while its loop runs. Enable a plan's LIVE batch only when the
   PC can stay awake and unlocked for the batch.
 - Keep plans short: when tasks are ticked, move their evidence verbatim into
-  `.hermes/plans/evidence/<plan>.md` and leave heading + box + a pointer. The
+  `../.hermes/plans/evidence/<plan>.md` and leave heading + box + a pointer. The
   executor reads its task, not the whole file (a 1140-line plan cost a whole run
   of reading on 2026-11-28). Give live tasks a ready-made script
   (`tools/live_check.py`) instead of a recipe the model has to script itself.
@@ -337,7 +337,7 @@ A supervising agent (Hermes) or a person only starts, watches and stops it:
 
 ## Reverse engineering & plans
 
-- Implementation plans live in `.hermes/plans/`. When asked to implement, follow
+- Implementation plans live in `../.hermes/plans/` (repo root). When asked to implement, follow
   the latest plan there and tick off completed steps.
 - For information from the rekordbox binary (offsets, functions, structures), use
   the reverse-engineer-anything skill (REA with Ghidra) alongside the `tools/`
