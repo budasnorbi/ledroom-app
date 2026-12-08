@@ -2,16 +2,20 @@ import type {
   DjSetSummary,
   LibraryTrack
 } from "@backend/nest/features/set-builder/set-builder.schemas";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
+  LucideCheck,
   LucideCopy,
-  LucideFileOutput,
-  LucideFolderInput,
   LucidePencil,
+  LucideRefreshCw,
+  LucideTriangleAlert,
   LucidePlus,
   LucideTrash2,
   LucideX
 } from "lucide-react";
-import { FC, useState } from "react";
+import { FC, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { trpc } from "../../utils/trpc";
 import { cn } from "../../utils/cn";
 import { rowId, TRACK_LIST_ATTR, trackListKeys } from "../../utils/list-nav";
 import { Button } from "../ui/button";
@@ -28,14 +32,14 @@ import {
   AlertDialogTrigger
 } from "../ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { DragOut, fmtLength, TrackLine } from "./TrackBits";
+import { fmtLength, TrackLine } from "./TrackBits";
 
 const DRAG_TYPE = "application/x-ledroom-set-index";
 
 /**
  * The set being built: pick / create / rename / delete sets, its tracks in play
- * order (drag a row to reorder, × to remove), each and all of them draggable out
- * to a rekordbox playlist.
+ * order (drag a row to reorder, × to remove, each draggable out as a file), and
+ * the state of their rekordbox playlist sync.
  */
 export const SetPanel: FC<{
   sets: DjSetSummary[];
@@ -54,9 +58,6 @@ export const SetPanel: FC<{
   insertAfterId?: string | null;
   onMove: (from: number, to: number) => void;
   onRemove: (index: number) => void;
-  /** Writes the sets as a rekordbox XML, with NEXT memory cues. */
-  onExportXml?: () => void;
-  exporting?: boolean;
 }> = ({
   sets,
   activeSetId,
@@ -70,9 +71,7 @@ export const SetPanel: FC<{
   onPreview,
   insertAfterId = null,
   onMove,
-  onRemove,
-  onExportXml,
-  exporting = false
+  onRemove
 }) => {
   const [naming, setNaming] = useState<"new" | "rename" | "duplicate" | null>(null);
   const [name, setName] = useState("");
@@ -208,7 +207,8 @@ export const SetPanel: FC<{
       </div>
 
       <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground border-b">
-        <span className="tabular-nums">
+        {/* one line: the sync label changes length, a wrap would shift the rows mid-drag */}
+        <span className="tabular-nums min-w-0 truncate">
           {tracks.length} tracks · {fmtLength(totalS)}
           {tracks.length > 0 && (
             <>
@@ -223,27 +223,7 @@ export const SetPanel: FC<{
           )}
         </span>
         <span className="flex-1" />
-        {onExportXml && (
-          <button
-            type="button"
-            onClick={onExportXml}
-            disabled={!tracks.length || exporting}
-            title="Write the sets as a rekordbox XML: each track gets a memory cue “NEXT” where the next one comes in"
-            className="flex items-center gap-1 px-2 py-1 rounded-md border text-foreground disabled:opacity-40"
-          >
-            <LucideFileOutput className="size-3.5" /> {exporting ? "Exporting…" : "XML + cues"}
-          </button>
-        )}
-        <DragOut
-          paths={tracks.map((t) => t.filePath)}
-          title="Drag the whole set onto a rekordbox playlist"
-          className={cn(
-            "px-2 py-1 rounded-md border text-foreground",
-            !tracks.length && "pointer-events-none opacity-40"
-          )}
-        >
-          <LucideFolderInput className="size-3.5" /> Drag set to rekordbox
-        </DragOut>
+        <RekordboxSyncButton />
       </div>
 
       <div
@@ -269,8 +249,8 @@ export const SetPanel: FC<{
           <p className="p-4 text-sm text-muted-foreground">Create a set with + to start.</p>
         ) : !tracks.length ? (
           <p className="p-4 text-sm text-muted-foreground">
-            Add a first track from the library (double-click or +). Recommendations follow the track
-            picked here (else the last one), and new tracks go in right after it.
+            Add a first track from the library (double-click or +). New tracks go in right after the
+            track picked here (else the last one).
           </p>
         ) : (
           tracks.map((t, i) => (
@@ -342,5 +322,60 @@ export const SetPanel: FC<{
         )}
       </div>
     </div>
+  );
+};
+
+const SYNC_LABEL = {
+  synced: "Synced to rekordbox",
+  pending: "Syncing soon…",
+  waiting: "Waiting for rekordbox to close…",
+  syncing: "Syncing…",
+  error: "Sync failed, retry"
+} as const;
+
+/**
+ * The rekordbox playlist sync: its state, and a click to sync now (with a backup of
+ * the library first). While rekordbox is open the sync waits for it to quit.
+ */
+const RekordboxSyncButton: FC = () => {
+  const status = useQuery(trpc.setsSyncStatus.queryOptions(undefined, { refetchInterval: 1000 }));
+  const syncNow = useMutation(trpc.setsSyncNow.mutationOptions());
+  const state = status.data?.state ?? "pending";
+  const busy = state === "waiting" || state === "syncing" || state === "pending";
+
+  // a toast for each failure and each sync that left tracks out, not every poll
+  const last = useRef(status.data);
+  useEffect(() => {
+    const prev = last.current;
+    const now = status.data;
+    last.current = now;
+    if (!now || !prev || prev.state === now.state) return;
+    if (now.state === "error") toast.error(`Syncing the sets to rekordbox failed: ${now.error}`);
+    if (now.state === "synced" && now.skipped)
+      toast.warning(
+        `${now.skipped} set tracks are no longer in the rekordbox collection and were left out`
+      );
+  }, [status.data]);
+
+  return (
+    <button
+      type="button"
+      onClick={() => syncNow.mutate()}
+      title={`The rekordbox folder “LedRoom Sets” mirrors these sets, one playlist each (edits made there are overwritten). Click to back up the library and sync now.${status.data?.error ? `\n${status.data.error}` : ""}`}
+      className={cn(
+        "flex shrink-0 items-center gap-1 px-2 py-1 rounded-md border text-foreground whitespace-nowrap",
+        state === "waiting" && "animate-pulse border-amber-500/60",
+        state === "error" && "border-destructive text-destructive"
+      )}
+    >
+      {state === "synced" ? (
+        <LucideCheck className="size-3.5" />
+      ) : state === "error" ? (
+        <LucideTriangleAlert className="size-3.5" />
+      ) : (
+        <LucideRefreshCw className={cn("size-3.5", busy && "animate-spin")} />
+      )}
+      {SYNC_LABEL[state]}
+    </button>
   );
 };

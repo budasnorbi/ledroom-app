@@ -8,11 +8,20 @@ import type { DjSet, DjSetSummary } from "./set-builder.schemas";
 export abstract class SetRepository {
   abstract list(): DjSetSummary[];
   abstract get(id: string): DjSet | null;
-  abstract create(name: string): DjSet;
+  /** `createdAt` orders the sets (newest first); given when importing a known order. */
+  abstract create(name: string, createdAt?: number): DjSet;
+  /**
+   * Whether this store has ever held a set: an empty store that never did is fresh
+   * data (new machine, wiped app data), the only case the sets come back from rekordbox.
+   */
+  abstract hadSets(): boolean;
   abstract rename(id: string, name: string): void;
   abstract delete(id: string): void;
   abstract saveTracks(id: string, trackIds: string[]): void;
   abstract saveTarget(id: string, target: (number | null)[]): void;
+  /** Set id → the rekordbox playlist it is synced to. */
+  abstract playlistIds(): Record<string, string>;
+  abstract savePlaylistIds(ids: Record<string, string>): void;
 
   /** A new set with the tracks and energy target of `id`; null for an unknown set. */
   duplicate(id: string, name: string): DjSet | null {
@@ -28,6 +37,8 @@ export abstract class SetRepository {
 /** Fallback when better-sqlite3 can't load: sets live until the app closes. */
 export class InMemorySetRepository extends SetRepository {
   private sets = new Map<string, DjSet>();
+  private playlists: Record<string, string> = {};
+  private created = false;
 
   list(): DjSetSummary[] {
     return [...this.sets.values()]
@@ -43,10 +54,14 @@ export class InMemorySetRepository extends SetRepository {
     const s = this.sets.get(id);
     return s ? { ...s, trackIds: [...s.trackIds], target: [...s.target] } : null;
   }
-  create(name: string): DjSet {
-    const set: DjSet = { id: randomUUID(), name, createdAt: Date.now(), trackIds: [], target: [] };
+  create(name: string, createdAt = Date.now()): DjSet {
+    const set: DjSet = { id: randomUUID(), name, createdAt, trackIds: [], target: [] };
     this.sets.set(set.id, set);
+    this.created = true;
     return this.get(set.id)!;
+  }
+  hadSets(): boolean {
+    return this.created;
   }
   rename(id: string, name: string): void {
     const s = this.sets.get(id);
@@ -62,6 +77,12 @@ export class InMemorySetRepository extends SetRepository {
   saveTarget(id: string, target: (number | null)[]): void {
     const s = this.sets.get(id);
     if (s) s.target = [...target];
+  }
+  playlistIds(): Record<string, string> {
+    return Object.fromEntries(Object.entries(this.playlists).filter(([id]) => this.sets.has(id)));
+  }
+  savePlaylistIds(ids: Record<string, string>): void {
+    Object.assign(this.playlists, ids);
   }
 }
 
@@ -105,6 +126,12 @@ export class SqliteSetRepository extends SetRepository {
         PRIMARY KEY (setId, position)
       );
     `);
+    const columns = this.db.prepare("PRAGMA table_info(sets)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "rekordboxPlaylistId"))
+      this.db.exec("ALTER TABLE sets ADD COLUMN rekordboxPlaylistId TEXT");
+    this.db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    // a store from before the marker: holding sets is proof enough
+    if (this.db.prepare("SELECT 1 FROM sets LIMIT 1").get()) this.markHadSets();
   }
 
   /** Null when better-sqlite3 can't be loaded; a file that fails to open throws. */
@@ -156,12 +183,21 @@ export class SqliteSetRepository extends SetRepository {
     };
   }
 
-  create(name: string): DjSet {
+  create(name: string, createdAt = Date.now()): DjSet {
     const id = randomUUID();
     this.db
       .prepare("INSERT INTO sets (id, name, createdAt, target) VALUES (?, ?, ?, '[]')")
-      .run(id, name, Date.now());
+      .run(id, name, createdAt);
+    this.markHadSets();
     return this.get(id)!;
+  }
+
+  hadSets(): boolean {
+    return !!this.db.prepare("SELECT 1 FROM meta WHERE key = 'hadSets'").get();
+  }
+
+  private markHadSets() {
+    this.db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('hadSets', '1')").run();
   }
 
   rename(id: string, name: string): void {
@@ -185,5 +221,19 @@ export class SqliteSetRepository extends SetRepository {
 
   saveTarget(id: string, target: (number | null)[]): void {
     this.db.prepare("UPDATE sets SET target = ? WHERE id = ?").run(JSON.stringify(target), id);
+  }
+
+  playlistIds(): Record<string, string> {
+    const rows = this.db
+      .prepare("SELECT id, rekordboxPlaylistId FROM sets WHERE rekordboxPlaylistId IS NOT NULL")
+      .all() as { id: string; rekordboxPlaylistId: string }[];
+    return Object.fromEntries(rows.map((r) => [r.id, r.rekordboxPlaylistId]));
+  }
+
+  savePlaylistIds(ids: Record<string, string>): void {
+    const update = this.db.prepare("UPDATE sets SET rekordboxPlaylistId = ? WHERE id = ?");
+    this.db.transaction(() => {
+      for (const [id, playlistId] of Object.entries(ids)) update.run(playlistId, id);
+    })();
   }
 }

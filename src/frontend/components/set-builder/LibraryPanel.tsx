@@ -71,7 +71,7 @@ const queryWords = (query: string) => query.toLowerCase().split(/\s+/).filter(Bo
  */
 export const LibraryPanel: FC<{
   library: LibraryTrack[];
-  /** The track recommendations follow (picked in the set, else its last), offered as a one-click key pick. */
+  /** The picked set track (else the last one), offered as a one-click key pick. */
   last?: LibraryTrack | null;
   /** What that one-click pick is called. */
   lastLabel?: string;

@@ -1,7 +1,4 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import type { XmlExportResult } from "@backend/nest/features/set-builder/set-xml-export.service";
-import { XmlExportDialog } from "./XmlExportDialog";
-import { LucideEyeOff } from "lucide-react";
 import { FC, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useSetBuilderStore } from "../../store/set-builder.store";
@@ -13,7 +10,6 @@ import { EqualizerLoader, LoadError } from "../ui/loading";
 import { EnergyCurve } from "./EnergyCurve";
 import { LibraryPanel } from "./LibraryPanel";
 import { PreviewPlayer } from "./PreviewPlayer";
-import { RecommendPanel } from "./RecommendPanel";
 import { SetPanel } from "./SetPanel";
 
 const Card: FC<{ title: ReactNode; className?: string; children: ReactNode }> = ({
@@ -47,6 +43,19 @@ function useActiveSet() {
   );
   const [trackIds, setTrackIds] = useState<string[]>([]);
   const loadedFor = useRef<string | null>(null);
+  // the start-up sync imported sets from rekordbox or dropped tracks gone from it: reload
+  const setsVersion = useQuery(
+    trpc.setsSyncStatus.queryOptions(undefined, {
+      refetchInterval: 1000,
+      select: (s) => s.setsVersion
+    })
+  ).data;
+  useEffect(() => {
+    if (!setsVersion) return;
+    loadedFor.current = null;
+    void queryClient.invalidateQueries(trpc.setsList.queryFilter());
+    void queryClient.invalidateQueries(trpc.setsGet.queryFilter());
+  }, [setsVersion]);
 
   // the remembered set was deleted (or none chosen yet): open the newest one
   useEffect(() => {
@@ -134,9 +143,8 @@ function useActiveSet() {
 }
 
 /**
- * Set builder: build a DJ set from the rekordbox collection with recommendations
- * for what comes next (BPM / key / energy, scenarios; can be turned off), pre-listen
- * from the hot cues, see the energy flow and drag the result into rekordbox.
+ * Set builder: build a DJ set from the rekordbox collection, pre-listen
+ * from the hot cues and see the energy flow. Sets sync to rekordbox playlists on their own.
  */
 export const SetBuilderPage: FC = () => {
   const library = useQuery(
@@ -149,20 +157,12 @@ export const SetBuilderPage: FC = () => {
     trpc.setsRefreshLibrary.mutationOptions({
       onSuccess: (data) => {
         queryClient.setQueryData(trpc.setsLibrary.queryKey(undefined), data);
-        void queryClient.invalidateQueries(trpc.setsRecommend.queryFilter());
         toast.success(`Library re-read: ${data.length} tracks`);
       },
       onError: (e) => toast.error(e.message)
     })
   );
   const set = useActiveSet();
-  const [exported, setExported] = useState<XmlExportResult | null>(null);
-  const exportXml = useMutation(
-    trpc.setsExportRekordboxXml.mutationOptions({
-      onSuccess: setExported,
-      onError: (e) => toast.error(`The rekordbox XML could not be written: ${e.message}`)
-    })
-  );
   // ↑ / ↓ keep stepping through the last track list after a click on a cue button etc.
   useEffect(() => keepListKeys(), []);
   const previewId = useSetBuilderStore((s) => s.previewId);
@@ -170,15 +170,6 @@ export const SetBuilderPage: FC = () => {
   const previewPlaying = useSetBuilderStore((s) => s.previewPlaying);
   const anchorId = useSetBuilderStore((s) => s.anchorId);
   const setAnchor = useSetBuilderStore((s) => s.setAnchor);
-  const showRecommendations = useSetBuilderStore((s) => s.showRecommendations);
-  const setPrefs = useSetBuilderStore((s) => s.set);
-  const hideRecommendations = () => {
-    setPrefs({ showRecommendations: false });
-    toast("Recommendations hidden", {
-      description: "Turn them back on in Settings › Set Builder.",
-      action: { label: "Undo", onClick: () => setPrefs({ showRecommendations: true }) }
-    });
-  };
   /** A set track picked: it is played and becomes the insert point. */
   const pickInSet = (id: string) => {
     setAnchor(id);
@@ -194,8 +185,7 @@ export const SetBuilderPage: FC = () => {
     [set.trackIds, byId]
   );
   const inSet = useMemo(() => new Set(set.trackIds), [set.trackIds]);
-  // Recommendations follow the picked set track (else the last one); added tracks go
-  // in right after it, so a track can be put between two others.
+  // Added tracks go in right after the picked set track (else the last one), so a track can be put between two others.
   const anchorIndex = anchorId ? tracks.findIndex((t) => t.id === anchorId) : -1;
   const picked = anchorIndex >= 0;
   const fromIndex = picked ? anchorIndex : tracks.length - 1;
@@ -244,14 +234,7 @@ export const SetBuilderPage: FC = () => {
 
   return (
     <main className="flex flex-col flex-1 min-h-0 gap-3 p-3">
-      <div
-        className={cn(
-          "grid flex-1 min-h-0 gap-3",
-          showRecommendations
-            ? "grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1fr)]"
-            : "grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]"
-        )}
-      >
+      <div className="grid flex-1 min-h-0 gap-3 grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <Card title="Set">
           <SetPanel
             sets={set.sets}
@@ -278,41 +261,8 @@ export const SetBuilderPage: FC = () => {
               set.setTracks(next);
             }}
             onRemove={(i) => set.setTracks(set.trackIds.filter((_, j) => j !== rowPositions[i]))}
-            onExportXml={() => exportXml.mutate()}
-            exporting={exportXml.isPending}
           />
-          <XmlExportDialog result={exported} onClose={() => setExported(null)} />
         </Card>
-        {/* off: not mounted, so no recommendations are computed either */}
-        {showRecommendations && (
-          <Card
-            title={
-              <span className="flex items-center gap-2">
-                <span className="flex-1 truncate">
-                  {following ? `Insert after #${fromIndex + 1}` : "Next track"}
-                </span>
-                <button
-                  type="button"
-                  onClick={hideRecommendations}
-                  aria-label="Hide recommendations"
-                  title="Hide recommendations (back on in Settings)"
-                  className="-my-1 rounded p-0.5 hover:bg-accent hover:text-foreground"
-                >
-                  <LucideEyeOff className="size-3.5" />
-                </button>
-              </span>
-            }
-          >
-            <RecommendPanel
-              last={from}
-              next={following}
-              excludeIds={set.trackIds}
-              previewId={previewId}
-              onPreview={setPreview}
-              onAdd={(id) => void add(id)}
-            />
-          </Card>
-        )}
         <Card title={`Library (${library.data?.length ?? 0})`}>
           <LibraryPanel
             library={library.data ?? []}

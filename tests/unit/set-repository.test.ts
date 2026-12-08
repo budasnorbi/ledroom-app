@@ -51,6 +51,16 @@ function contract(name: string, make: () => SetRepository) {
       expect(repo.list()[0].trackCount).toBe(2);
     });
 
+    it("remembers each set's rekordbox playlist, forgetting it with the set", () => {
+      const repo = make();
+      const a = repo.create("A");
+      const b = repo.create("B");
+      repo.savePlaylistIds({ [a.id]: "111", [b.id]: "222" });
+      expect(repo.playlistIds()).toEqual({ [a.id]: "111", [b.id]: "222" });
+      repo.delete(a.id);
+      expect(repo.playlistIds()).toEqual({ [b.id]: "222" });
+    });
+
     it("stores the target curve with its gaps", () => {
       const repo = make();
       const { id } = repo.create("Set");
@@ -99,6 +109,23 @@ function contract(name: string, make: () => SetRepository) {
     it("answers null for an unknown set", () => {
       expect(make().get("nope")).toBeNull();
     });
+
+    it("remembers it once had sets, even after all are deleted", () => {
+      const repo = make();
+      expect(repo.hadSets()).toBe(false);
+      repo.delete(repo.create("Gone").id);
+      expect(repo.list()).toEqual([]);
+      expect(repo.hadSets()).toBe(true);
+    });
+
+    it("orders by a given creation time, newest first", () => {
+      const repo = make();
+      const t = Date.now();
+      repo.create("Second", t - 1);
+      repo.create("First", t);
+      repo.create("Third", t - 2);
+      expect(repo.list().map((s) => s.name)).toEqual(["First", "Second", "Third"]);
+    });
   });
 }
 
@@ -115,5 +142,17 @@ describe.skipIf(!sqliteAvailable)("SqliteSetRepository", () => {
     first.saveTarget(id, [6]);
     const again = SqliteSetRepository.tryOpen(file)!;
     expect(again.get(id)).toMatchObject({ name: "Saved", trackIds: ["9", "8"], target: [6] });
+    expect(again.hadSets()).toBe(true);
+  });
+
+  it("marks a store from before the marker that holds sets", () => {
+    const file = path.join(tmpDir, "old.db");
+    const old = SqliteSetRepository.tryOpen(file)!;
+    old.create("Old");
+    // as written before the marker existed
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded like the store loads it
+    const Database = require("better-sqlite3");
+    new Database(file).exec("DROP TABLE meta");
+    expect(SqliteSetRepository.tryOpen(file)!.hadSets()).toBe(true);
   });
 });

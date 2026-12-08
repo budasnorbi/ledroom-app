@@ -1,17 +1,10 @@
 /** @vitest-environment jsdom */
-import type {
-  HotCue,
-  LibraryTrack,
-  RecommendOptions,
-  Recommendation
-} from "@backend/nest/features/set-builder/set-builder.schemas";
+import type { HotCue, LibraryTrack } from "@backend/nest/features/set-builder/set-builder.schemas";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const backend = vi.hoisted(() => ({
-  recommendInput: null as RecommendOptions | null,
-  recommendations: [] as Recommendation[],
   cues: [] as HotCue[],
   /** rekordbox's waveform of the track (null: none, the player decodes the song). */
   waveform: { peaks: [0.2, 0.9, 0.5], durationS: 300 } as {
@@ -23,22 +16,30 @@ const backend = vi.hoisted(() => ({
   song: null as null | {
     encoderDelayMs: number;
     beatGrid: { beats: { offsetMs: number; beatWithinBar: number; bpm: number }[] };
-  }
+  },
+  /** The rekordbox playlist sync's state. */
+  sync: { state: "synced", error: null, skipped: 0, setsVersion: 0 } as {
+    state: string;
+    error: string | null;
+    skipped: number;
+    setsVersion: number;
+  },
+  syncNow: vi.fn()
 }));
 
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
-    setsRecommend: {
-      useQuery: (input: RecommendOptions) => {
-        backend.recommendInput = input;
-        return { data: backend.recommendations, error: null };
-      }
-    },
     setsHotCues: {
       useQuery: () => ({ data: backend.cues, isLoading: false })
     },
     getSong: {
       useQuery: () => ({ data: backend.song, isLoading: false })
+    },
+    setsSyncStatus: {
+      useQuery: () => ({ data: backend.sync })
+    },
+    setsSyncNow: {
+      useMutation: () => ({ mutate: backend.syncNow })
     },
     setsWaveform: {
       useQuery: () => ({
@@ -114,12 +115,10 @@ vi.mock("wavesurfer.js", () => ({
 }));
 
 const { SetPanel } = await import("@render/components/set-builder/SetPanel");
-const { RecommendPanel } = await import("@render/components/set-builder/RecommendPanel");
 const { LibraryPanel } = await import("@render/components/set-builder/LibraryPanel");
 const { EnergyCurve } = await import("@render/components/set-builder/EnergyCurve");
 const { PreviewPlayer } = await import("@render/components/set-builder/PreviewPlayer");
 const { useSetBuilderStore } = await import("@render/store/set-builder.store");
-const { SetBuilderSettings } = await import("@render/components/set-builder/SetBuilderSettings");
 
 const track = (id: string, p: Partial<LibraryTrack> = {}): LibraryTrack => ({
   id,
@@ -174,48 +173,24 @@ beforeEach(() => {
   localStorage.clear();
   useSetBuilderStore.setState({
     activeSetId: null,
-    criteria: { bpm: true, key: true, energy: true },
-    bpmTolerancePct: 4,
-    scenario: "normal",
-    rampTargetBpm: 130,
-    rampStepBpm: 2,
     outputDeviceId: "",
     volume: 0.8,
     librarySort: { by: "default", desc: false },
-    recommendSort: { by: "default", desc: false },
-    recommendPhases: [],
     libraryKeys: [],
     libraryKeysCompatible: false,
     libraryKeysEnergy: false,
-    showRecommendations: true,
     previewId: null,
     previewRequest: 0,
     anchorId: null
   });
-  backend.recommendInput = null;
-  backend.recommendations = [];
+  backend.sync = { state: "synced", error: null, skipped: 0, setsVersion: 0 };
+  backend.syncNow.mockClear();
   backend.cues = [];
   backend.waveform = { peaks: [0.2, 0.9, 0.5], durationS: 300 };
   backend.waveformLoading = false;
   player.instances = [];
   fetched.length = 0;
   player.sinks = [];
-});
-
-describe("SetBuilderSettings", () => {
-  it("turns the recommendations off and on, and keeps the choice", async () => {
-    render(<SetBuilderSettings />);
-    const toggle = screen.getByRole("switch", { name: "Track recommendations" });
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-
-    await userEvent.click(toggle);
-    expect(useSetBuilderStore.getState().showRecommendations).toBe(false);
-    expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(JSON.parse(localStorage.getItem("ledroom.setBuilder")!).showRecommendations).toBe(false);
-
-    await userEvent.click(toggle);
-    expect(useSetBuilderStore.getState().showRecommendations).toBe(true);
-  });
 });
 
 describe("SetPanel", () => {
@@ -338,16 +313,22 @@ describe("SetPanel", () => {
     expect(p.onMove).toHaveBeenCalledWith(0, 2);
   });
 
-  it("drags one track or the whole set out as files", () => {
+  it("drags one track out as a file", () => {
     render(<SetPanel {...props()} />);
-    fireEvent.dragStart(screen.getByLabelText("Drag the whole set onto a rekordbox playlist"));
-    expect(startFileDrag).toHaveBeenLastCalledWith([
-      "D:\\Music\\1.mp3",
-      "D:\\Music\\2.mp3",
-      "D:\\Music\\3.mp3"
-    ]);
     fireEvent.dragStart(within(rows()[1]).getByLabelText("Drag to rekordbox"));
     expect(startFileDrag).toHaveBeenLastCalledWith(["D:\\Music\\2.mp3"]);
+  });
+
+  it("shows the rekordbox sync state and syncs on click", () => {
+    const { rerender } = render(<SetPanel {...props()} />);
+    expect(screen.queryByRole("button", { name: /XML/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Synced to rekordbox" }));
+    expect(backend.syncNow).toHaveBeenCalledOnce();
+
+    backend.sync = { ...backend.sync, state: "waiting" };
+    rerender(<SetPanel {...props()} />);
+    const waiting = screen.getByRole("button", { name: "Waiting for rekordbox to close…" });
+    expect(waiting.className).toContain("animate-pulse");
   });
 
   it("also gives the mixed length: B to the last hot cue, the whole track without", () => {
@@ -373,166 +354,6 @@ describe("SetPanel", () => {
     const marker = screen.getByTestId("insert-point");
     expect(marker).toHaveTextContent("new tracks go in here");
     expect(rows()[0].parentElement).toContainElement(marker);
-  });
-});
-
-describe("RecommendPanel", () => {
-  const last = track("last", { title: "Last One" });
-  const rec = (id: string, score: number): Recommendation => ({
-    track: track(id),
-    score,
-    reasons: [
-      { kind: "key", label: "8A→9A +1", good: true },
-      { kind: "energy", label: "E7→E9", good: false }
-    ]
-  });
-  const props = () => ({
-    last,
-    excludeIds: ["a", "last"],
-    previewId: null,
-    onPreview: vi.fn(),
-    onAdd: vi.fn()
-  });
-
-  it("asks for what follows the last track, minus the set's tracks", () => {
-    render(<RecommendPanel {...props()} />);
-    expect(backend.recommendInput).toMatchObject({
-      lastId: "last",
-      excludeIds: ["a", "last"],
-      nextId: null,
-      targetEnergy: null,
-      scenario: "normal",
-      criteria: { bpm: true, key: true, energy: true },
-      rampTargetBpm: null
-    });
-  });
-
-  it("suggests from the picked phase playlists, several at once; off for the surprise", async () => {
-    render(<RecommendPanel {...props()} />);
-    expect(backend.recommendInput).toMatchObject({ phases: [] });
-    expect(screen.getByText("any playlist")).toBeInTheDocument();
-    const group = within(screen.getByRole("toolbar", { name: "Recommend from phase" }));
-    await userEvent.click(group.getByRole("button", { name: "Building" }));
-    await userEvent.click(group.getByRole("button", { name: "Peak" }));
-    expect(backend.recommendInput).toMatchObject({ phases: ["building", "peak"] });
-    expect(group.getByRole("button", { name: "Peak" })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(group.getByRole("button", { name: "Building" }));
-    expect(backend.recommendInput).toMatchObject({ phases: ["peak"] });
-
-    await pick("Scenario", /Surprise/);
-    expect(group.getByRole("button", { name: "Peak" })).toBeDisabled();
-    expect(screen.getByText("Hard (surprise)")).toBeInTheDocument();
-  });
-
-  it("between two tracks, also asks for what leads into the next one", () => {
-    render(<RecommendPanel {...props()} next={track("nxt", { title: "Next One" })} />);
-    expect(backend.recommendInput).toMatchObject({ lastId: "last", nextId: "nxt" });
-    expect(screen.getByText(/After/)).toHaveTextContent("After Last One, before Next One");
-  });
-
-  it("shows each suggestion with its score and reasons; + or double-click adds it", async () => {
-    backend.recommendations = [rec("x", 0.93), rec("y", 0.5)];
-    const p = props();
-    render(<RecommendPanel {...p} />);
-    const list = within(screen.getByRole("listbox", { name: "Recommendations" }));
-    const options = list.getAllByRole("option");
-    expect(options).toHaveLength(2);
-    expect(within(options[0]).getByText("93")).toBeInTheDocument();
-    expect(within(options[0]).getByText("8A→9A +1")).toBeInTheDocument();
-    await userEvent.click(within(options[1]).getByRole("button", { name: "Add to set" }));
-    expect(p.onAdd).toHaveBeenCalledWith("y");
-    await userEvent.dblClick(options[0]);
-    expect(p.onAdd).toHaveBeenCalledWith("x");
-    expect(p.onPreview).toHaveBeenCalledWith("x");
-  });
-
-  it("↓ previews the next suggestion, Enter adds the one picked", async () => {
-    backend.recommendations = [rec("x", 0.9), rec("y", 0.8), rec("z", 0.7)];
-    const p = props();
-    const { rerender } = render(<RecommendPanel {...p} previewId="x" />);
-    const listbox = screen.getByRole("listbox", { name: "Recommendations" });
-    listbox.focus();
-    await userEvent.keyboard("{ArrowDown}");
-    expect(p.onPreview).toHaveBeenLastCalledWith("y");
-    rerender(<RecommendPanel {...p} previewId="y" />);
-    await userEvent.keyboard("{Enter}");
-    expect(p.onAdd).toHaveBeenCalledWith("y");
-  });
-
-  it("switches criteria on and off", async () => {
-    render(<RecommendPanel {...props()} />);
-    const criteria = within(screen.getByRole("toolbar", { name: "Match on" }));
-    expect(criteria.getByRole("button", { name: "Key" })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(criteria.getByRole("button", { name: "Key" }));
-    expect(useSetBuilderStore.getState().criteria).toEqual({ bpm: true, key: false, energy: true });
-    expect(backend.recommendInput?.criteria.key).toBe(false);
-    expect(criteria.getByRole("button", { name: "Key" })).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("picks a scenario; the BPM ramp asks for its target", async () => {
-    render(<RecommendPanel {...props()} />);
-    expect(screen.getByRole("combobox", { name: "Scenario" })).toHaveTextContent("Smooth flow");
-    await pick("Scenario", /^BPM ramp/);
-    expect(screen.getByRole("combobox", { name: "Scenario" })).toHaveTextContent("BPM ramp");
-    expect(backend.recommendInput).toMatchObject({ scenario: "bpm-ramp", rampTargetBpm: 130 });
-    const target = screen.getByRole("spinbutton", { name: "Ramp target BPM" });
-    await userEvent.clear(target);
-    await userEvent.type(target, "136");
-    expect(backend.recommendInput?.rampTargetBpm).toBe(136);
-    await userEvent.click(screen.getByRole("button", { name: "Increase Ramp step" }));
-    expect(backend.recommendInput?.rampStepBpm).toBe(2.5);
-  });
-
-  it("sets the BPM tolerance with the number field, kept in range", async () => {
-    render(<RecommendPanel {...props()} />);
-    const field = screen.getByRole("spinbutton", { name: "BPM tolerance" });
-    await userEvent.click(screen.getByRole("button", { name: "Increase BPM tolerance" }));
-    expect(backend.recommendInput?.bpmTolerancePct).toBe(4.5);
-    field.focus();
-    await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
-    expect(backend.recommendInput?.bpmTolerancePct).toBe(9.5);
-    await userEvent.clear(field);
-    await userEvent.type(field, "35"); // "3" is taken as typed, "35" is out of range
-    expect(backend.recommendInput?.bpmTolerancePct).toBe(3);
-    await userEvent.tab(); // leaving clamps it to the top of the range
-    expect(backend.recommendInput?.bpmTolerancePct).toBe(20);
-    expect(field).toHaveValue("20");
-    await userEvent.clear(field);
-    await userEvent.type(field, "abc");
-    await userEvent.tab(); // not a number: the value stays
-    expect(field).toHaveValue("20");
-  });
-
-  it("sorts the suggestions by BPM, key or energy, back to best match", async () => {
-    backend.recommendations = [
-      { ...rec("x", 0.9), track: track("x", { energy: 6, bpm: 130 }) },
-      { ...rec("y", 0.8), track: track("y", { energy: 9, bpm: 126 }) },
-      { ...rec("z", 0.7), track: track("z", { energy: 8, bpm: 128 }) }
-    ];
-    render(<RecommendPanel {...props()} />);
-    const shown = () =>
-      within(screen.getByRole("listbox", { name: "Recommendations" }))
-        .getAllByRole("option")
-        .map((o) => o.querySelector(".text-sm")?.textContent);
-    const sort = (name: string) =>
-      userEvent.click(
-        within(screen.getByRole("radiogroup", { name: "Sort" })).getByRole("radio", { name })
-      );
-    expect(shown()).toEqual(["Track x", "Track y", "Track z"]);
-    await sort("Energy");
-    await sort("Energy");
-    expect(shown()).toEqual(["Track y", "Track z", "Track x"]);
-    await sort("BPM");
-    expect(shown()).toEqual(["Track y", "Track z", "Track x"]);
-    await sort("Match");
-    expect(shown()).toEqual(["Track x", "Track y", "Track z"]);
-  });
-
-  it("says when nothing fits, and asks for a first track without one", () => {
-    const { rerender } = render(<RecommendPanel {...props()} />);
-    expect(screen.getByText(/Nothing fits/)).toBeInTheDocument();
-    rerender(<RecommendPanel {...props()} last={null} />);
-    expect(screen.getByText("Add a track to the set to get recommendations")).toBeInTheDocument();
   });
 });
 

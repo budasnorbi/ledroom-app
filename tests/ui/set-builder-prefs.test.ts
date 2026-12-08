@@ -36,12 +36,9 @@ describe("set builder prefs", () => {
       KEY,
       JSON.stringify({
         v: 2,
-        librarySort: { by: "title", desc: false },
-        recommendSort: { by: "title", desc: true }
+        librarySort: { by: "title", desc: false }
       })
     );
-    const s = await freshStore();
-    expect(s.librarySort).toEqual({ by: "key", desc: false });
-    expect(s.recommendSort).toEqual({ by: "default", desc: false });
+    expect((await freshStore()).librarySort).toEqual({ by: "key", desc: false });
   });
 });

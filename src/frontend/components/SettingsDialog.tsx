@@ -5,7 +5,6 @@ import { FC } from "react";
 import { ThemePreference, useThemeStore } from "../store/theme.store";
 import { learnedTaste } from "../utils/learned-taste";
 import { withTaste } from "./EffectTasteButtons";
-import { SetBuilderSettings } from "./set-builder/SetBuilderSettings";
 import { Button } from "./ui/button";
 import { Segmented } from "./ui/segmented";
 
@@ -54,7 +53,6 @@ export const SettingsDialog: FC = () => {
           System follows the Windows light/dark setting and switches with it.
         </span>
       </div>
-      <SetBuilderSettings />
       <EffectTasteList />
       <LearnedTasteList />
       <p className="text-muted-foreground">

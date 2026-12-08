@@ -4,7 +4,7 @@ import path from "path";
 import { RekordboxDbModule } from "../rekordbox-db/rekordbox-db.module";
 import { InMemorySetRepository, SetRepository, SqliteSetRepository } from "./set.repository";
 import { SetBuilderService } from "./set-builder.service";
-import { SetXmlExportService } from "./set-xml-export.service";
+import { RekordboxSyncService } from "./rekordbox-sync.service";
 
 const setRepositoryProvider = {
   provide: SetRepository,
@@ -25,7 +25,7 @@ const setRepositoryProvider = {
 
 @Module({
   imports: [RekordboxDbModule],
-  providers: [SetBuilderService, setRepositoryProvider, SetXmlExportService],
-  exports: [SetBuilderService, SetRepository, SetXmlExportService]
+  providers: [SetBuilderService, setRepositoryProvider, RekordboxSyncService],
+  exports: [SetBuilderService, SetRepository, RekordboxSyncService]
 })
 export class SetBuilderModule {}

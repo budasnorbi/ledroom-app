@@ -1,7 +1,7 @@
 import { parseKey } from "@backend/nest/features/set-builder/camelot";
 import type { LibraryTrack } from "@backend/nest/features/set-builder/set-builder.schemas";
 
-/** "default": the list's own order (library order, or best match for recommendations). */
+/** "default": the list's own order. */
 export type SortBy = "default" | "bpm" | "energy" | "key";
 
 /** Whether a stored value is a sort this version knows (an old "title" one isn't). */

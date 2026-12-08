@@ -1,0 +1,207 @@
+import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import { execFile } from "child_process";
+import { app } from "electron";
+import fs from "fs";
+import path from "path";
+import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
+import { readSyncFolder, writeSyncFolder } from "./rekordbox-playlists";
+import type { DjSet } from "./set-builder.schemas";
+import { SetBuilderService } from "./set-builder.service";
+import { SetRepository } from "./set.repository";
+
+/** Edits this close together become one write. */
+const DEBOUNCE_MS = 2000;
+/** How often to look whether rekordbox has quit. */
+const POLL_MS = 3000;
+const KEEP_BACKUPS = 5;
+
+export interface SyncStatus {
+  state: "synced" | "pending" | "waiting" | "syncing" | "error";
+  error: string | null;
+  /** Set tracks the last sync left out: not in the collection. */
+  skipped: number;
+  /** Bumped when the startup import or prune changed the sets: the page reloads them. */
+  setsVersion: number;
+}
+
+/**
+ * Whether rekordbox is open: it holds the library in memory and would overwrite
+ * (or miss) what we write. When the check itself fails, it counts as open.
+ */
+export function rekordboxRunning(platform = process.platform): Promise<boolean> {
+  return new Promise((res) => {
+    if (platform === "win32") {
+      execFile("tasklist", ["/FI", "IMAGENAME eq rekordbox.exe", "/NH"], (error, out) =>
+        res(!!error || /rekordbox\.exe/i.test(out))
+      );
+    } else {
+      // pgrep exits 1 when nothing matches
+      execFile("pgrep", ["-x", "rekordbox"], (error) => res(!error || error.code !== 1));
+    }
+  });
+}
+
+function backupRoot(): string {
+  let dir = process.cwd();
+  try {
+    dir = app.getPath("userData");
+  } catch {
+    // not running under Electron
+  }
+  return path.join(dir, "rekordbox-backups");
+}
+
+/**
+ * Keeps rekordbox's "LedRoom Sets" folder a mirror of the app's sets: one playlist
+ * per set. Edits sync a moment after they stop; while rekordbox is open they wait
+ * until it quits. The app wins: hand edits to those playlists are overwritten.
+ */
+@Injectable()
+export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger(RekordboxSyncService.name);
+  private status: SyncStatus = { state: "synced", error: null, skipped: 0, setsVersion: 0 };
+  private timer: NodeJS.Timeout | null = null;
+  private busy = false;
+  private pending = false;
+  /** Asked for with the button: backs up first. */
+  private manual = false;
+  /** One backup before the first write after each app start. */
+  private backedUp = false;
+  private destroyed = false;
+
+  constructor(
+    private readonly rekordbox: RekordboxDBService,
+    private readonly sets: SetRepository,
+    private readonly setBuilder: SetBuilderService
+  ) {}
+
+  onApplicationBootstrap() {
+    void this.startup();
+  }
+
+  onModuleDestroy() {
+    this.destroyed = true;
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  getStatus(): SyncStatus {
+    return { ...this.status };
+  }
+
+  /** A sync soon (after the edits stop), or right away with the button. */
+  request(manual = false) {
+    this.pending = true;
+    this.manual ||= manual;
+    if (this.status.state !== "waiting" && !this.busy) this.status.state = "pending";
+    this.schedule(manual ? 0 : DEBOUNCE_MS);
+  }
+
+  private schedule(ms: number) {
+    if (this.destroyed) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.tick(), ms);
+  }
+
+  private async tick() {
+    this.timer = null;
+    if (this.busy || !this.pending) return;
+    if (await rekordboxRunning()) {
+      this.status = { ...this.status, state: "waiting" };
+      this.schedule(POLL_MS);
+      return;
+    }
+    this.busy = true;
+    this.pending = false;
+    const manual = this.manual;
+    this.manual = false;
+    this.status = { ...this.status, state: "syncing" };
+    try {
+      const skipped = await this.sync(manual);
+      this.status = { ...this.status, state: "synced", error: null, skipped };
+    } catch (error) {
+      this.logger.error(`Syncing the sets to rekordbox failed: ${(error as Error).message}`);
+      this.status = { ...this.status, state: "error", error: (error as Error).message };
+    } finally {
+      this.busy = false;
+      if (this.pending) this.schedule(0);
+    }
+  }
+
+  private async sync(manual: boolean): Promise<number> {
+    if (manual || !this.backedUp) {
+      await this.backup();
+      this.backedUp = true;
+    }
+    const ids = this.sets.playlistIds();
+    const sets = this.sets
+      .list()
+      .map((s) => this.sets.get(s.id))
+      .filter((s): s is DjSet => !!s)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        trackIds: s.trackIds,
+        playlistId: ids[s.id] ?? null
+      }));
+    const result = await this.rekordbox.withOwnConnection((db) => writeSyncFolder(db, sets));
+    this.sets.savePlaylistIds(result.playlistIds);
+    if (result.changed) this.logger.log(`Synced ${sets.length} sets to rekordbox`);
+    return result.skipped.length;
+  }
+
+  /** A copy of master.db (with its WAL) under the app's data, the newest few kept. */
+  private async backup() {
+    const source = this.rekordbox.databasePath;
+    const root = backupRoot();
+    const dir = path.join(root, new Date().toISOString().replace(/[:.]/g, "-"));
+    await fs.promises.mkdir(dir, { recursive: true });
+    for (const suffix of ["", "-wal", "-shm"]) {
+      await fs.promises
+        .copyFile(source + suffix, path.join(dir, path.basename(source) + suffix))
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT" || !suffix) throw error; // no WAL is fine, no database is not
+        });
+    }
+    const old = (await fs.promises.readdir(root)).sort().slice(0, -KEEP_BACKUPS);
+    for (const name of old)
+      await fs.promises.rm(path.join(root, name), { recursive: true, force: true });
+  }
+
+  /**
+   * At start: an app that never had sets takes them from the rekordbox folder (a new
+   * machine, wiped data; not one whose sets were all deleted); set tracks gone from the
+   * collection are dropped; then a sync.
+   */
+  private async startup() {
+    let changed = false;
+    try {
+      if (!this.sets.hadSets()) {
+        const playlists = await this.rekordbox.withOwnConnection(readSyncFolder);
+        // list() is newest first: the folder's first playlist gets the newest time
+        const now = Date.now();
+        for (const [i, p] of playlists.entries()) {
+          const set = this.sets.create(p.name, now - i);
+          this.sets.saveTracks(set.id, p.trackIds);
+          this.sets.savePlaylistIds({ [set.id]: p.id });
+          changed = true;
+        }
+      }
+      const library = new Set((await this.setBuilder.getLibrary()).map((t) => t.id));
+      for (const { id } of this.sets.list()) {
+        const trackIds = this.sets.get(id)?.trackIds ?? [];
+        const kept = trackIds.filter((t) => library.has(t));
+        if (kept.length !== trackIds.length) {
+          this.sets.saveTracks(id, kept);
+          changed = true;
+        }
+      }
+    } catch (error) {
+      this.logger.warn(`rekordbox sync start-up skipped: ${(error as Error).message}`);
+      this.status = { ...this.status, state: "error", error: (error as Error).message };
+      return;
+    } finally {
+      if (changed) this.status = { ...this.status, setsVersion: this.status.setsVersion + 1 };
+    }
+    this.request();
+  }
+}

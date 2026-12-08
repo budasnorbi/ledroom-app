@@ -7,7 +7,6 @@ import type {
 } from "@backend/nest/features/rekordbox-db/rekordbox-db.repository";
 import { RekordboxDBService } from "@backend/nest/features/rekordbox-db/rekordbox-db.service";
 import type { DjmdContent } from "@backend/nest/features/rekordbox-db/table.types";
-import type { RecommendOptions } from "@backend/nest/features/set-builder/set-builder.schemas";
 import { SetBuilderService } from "@backend/nest/features/set-builder/set-builder.service";
 import fs from "fs";
 import os from "os";
@@ -49,21 +48,6 @@ function fakeRepo(data: {
     getPlaylistMembers: ReturnType<typeof vi.fn>;
   };
 }
-
-const opts = (p: Partial<RecommendOptions> = {}): RecommendOptions => ({
-  lastId: null,
-  criteria: { bpm: true, key: true, energy: true },
-  nextId: null,
-  bpmTolerancePct: 4,
-  scenario: "normal",
-  phases: [],
-  targetEnergy: null,
-  rampTargetBpm: null,
-  rampStepBpm: 2,
-  excludeIds: [],
-  limit: 50,
-  ...p
-});
 
 describe("SetBuilderService (the collection as the set builder sees it)", () => {
   it("resolves BPM, Camelot key, MIK energy, phases and app URLs", async () => {
@@ -129,24 +113,6 @@ describe("SetBuilderService (the collection as the set builder sees it)", () => 
     const service = new SetBuilderService(new RekordboxDBService(repo));
     await expect(service.getLibrary()).rejects.toThrow("could not be read");
     await expect(service.getLibrary()).resolves.toHaveLength(1);
-  });
-
-  it("recommends after the track named by lastId", async () => {
-    const repo = fakeRepo({
-      rows: [row("last"), row("match"), row("clash", { KeyName: "2B" })]
-    });
-    const service = new SetBuilderService(new RekordboxDBService(repo));
-    const recs = await service.recommend(opts({ lastId: "last" }));
-    expect(recs.map((r) => r.track.id)).toEqual(["match"]);
-    expect(await service.recommend(opts({ lastId: "unknown" }))).toEqual([]);
-  });
-
-  it("leaves out and scores against the track named by nextId", async () => {
-    const repo = fakeRepo({ rows: [row("last"), row("match"), row("next")] });
-    const service = new SetBuilderService(new RekordboxDBService(repo));
-    const recs = await service.recommend(opts({ lastId: "last", nextId: "next" }));
-    expect(recs.map((r) => r.track.id)).toEqual(["match"]);
-    expect(recs[0].reasons.some((r) => r.kind === "next")).toBe(true);
   });
 });
 

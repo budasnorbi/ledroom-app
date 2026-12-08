@@ -4,19 +4,12 @@ import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { toCamelot } from "./camelot";
 import { trackEnergy } from "./energy";
 import { mixPoints } from "./mix-points";
-import { recommend } from "./recommend";
-import {
-  PHASE_PLAYLISTS,
-  PHASES,
-  type LibraryTrack,
-  type Phase,
-  type RecommendOptions
-} from "./set-builder.schemas";
+import { PHASE_PLAYLISTS, PHASES, type LibraryTrack, type Phase } from "./set-builder.schemas";
 
 /**
  * The rekordbox collection as the set builder sees it (key on the Camelot wheel,
  * MIK energy, phase playlists), cached until refreshed: reading it opens the
- * encrypted database, too slow for every recommendation.
+ * encrypted database, too slow for every request.
  */
 @Injectable()
 export class SetBuilderService implements OnApplicationBootstrap {
@@ -48,12 +41,6 @@ export class SetBuilderService implements OnApplicationBootstrap {
   refresh(): Promise<LibraryTrack[]> {
     this.library = null;
     return this.getLibrary();
-  }
-
-  async recommend(options: RecommendOptions) {
-    const library = await this.getLibrary();
-    const find = (id: string | null) => (id ? (library.find((t) => t.id === id) ?? null) : null);
-    return recommend(find(options.lastId), library, options, find(options.nextId));
   }
 
   private async load(): Promise<LibraryTrack[]> {

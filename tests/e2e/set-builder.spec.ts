@@ -1,9 +1,9 @@
 /**
  * End to end: the Set Builder page on this machine's rekordbox collection. It
- * builds a set from a Building-playlist track, checks the recommendations and
- * scenarios against the backend, pre-listens from the hot cues, edits the set and
+ * builds a set from a Building-playlist track, pre-listens from the hot cues, edits the set and
  * checks it was saved. The user data (sets, shows) is a
- * temp dir, so the real sets are untouched. Dragging out to rekordbox is a
+ * temp dir, so the real sets are untouched, and the playlist sync writes to a copy
+ * of master.db there, never the real one. Dragging a track out to rekordbox is a
  * native OS drag and not covered here.
  *
  * Run with `pnpm exec electron-vite build && pnpm exec playwright test set-builder`.
@@ -11,8 +11,7 @@
 import type {
   DjSet,
   HotCue,
-  LibraryTrack,
-  Recommendation
+  LibraryTrack
 } from "@backend/nest/features/set-builder/set-builder.schemas";
 import {
   _electron as electron,
@@ -21,9 +20,13 @@ import {
   type ElectronApplication,
   type Page
 } from "@playwright/test";
+import sqlite3 from "@journeyapps/sqlcipher";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { rekordboxDbKey } from "../../src/backend/nest/features/rekordbox-db/rekordbox-db.repository";
+import { rekordboxDir } from "../../src/backend/nest/features/rekordbox-db/rekordbox-paths";
+import { readSyncFolder } from "../../src/backend/nest/features/set-builder/rekordbox-playlists";
 
 function appEnv(): Record<string, string> {
   const env = Object.fromEntries(
@@ -47,11 +50,8 @@ const call = <T>(win: Page, procedure: string, input: unknown = null): Promise<T
 
 const list = (win: Page, name: string) => win.getByRole("listbox", { name });
 const options = (win: Page, name: string) => list(win, name).getByRole("option");
-/** Opens a (Radix) dropdown by its label and picks an option. */
-async function pick(win: Page, label: string, option: string | RegExp) {
-  await win.getByRole("combobox", { name: label }).click();
-  await win.getByRole("option", { name: option }).click();
-}
+/** Library rows not in the set yet (those are faded). */
+const fresh = (win: Page) => list(win, "Library").locator('[role="option"]:not(.opacity-50)');
 /** The library's match count ("12 of 1034", or "1034 tracks" unfiltered); the list itself only renders what is in view. */
 const libraryCount = (win: Page) => win.getByText(/^\d+ (of \d+|tracks)$/);
 
@@ -63,16 +63,21 @@ test.describe.serial("Set Builder", () => {
   /** The set's first track: in the Building playlist, with key and energy (and hot cue B when the library has one). */
   let first: LibraryTrack;
   let firstCues: HotCue[];
-  /** The library has a Building track with hot cue B: the pre-listen / XML cue tests need one. */
+  /** The library has a Building track with hot cue B: the pre-listen tests need one. */
   let hasHotCueB = false;
   const NO_CUE_B = "no Building track with a hot cue B in this rekordbox library";
 
   test.beforeAll(async () => {
     userData = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-sets-"));
+    // the app writes the sets into master.db: give it a copy
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const from = path.join(rekordboxDir(), "master.db" + suffix);
+      if (fs.existsSync(from)) fs.copyFileSync(from, path.join(userData, "master.db" + suffix));
+    }
     app = await electron.launch({
       args: [".", `--user-data-dir=${userData}`],
       cwd: path.resolve(__dirname, "../.."),
-      env: { ...appEnv(), LEDROOM_REKORDBOX_XML: path.join(userData, "rekordbox.xml") }
+      env: { ...appEnv(), LEDROOM_REKORDBOX_DB: path.join(userData, "master.db") }
     });
     win = await app.firstWindow();
   });
@@ -204,86 +209,6 @@ test.describe.serial("Set Builder", () => {
     await win.getByRole("textbox", { name: "Search library" }).fill("");
   });
 
-  test("recommends harmonic, in-tempo tracks after the last one", async () => {
-    const recs = options(win, "Recommendations");
-    await expect(recs.first()).toBeVisible({ timeout: 20_000 });
-    await expect(win.getByText(`After ${first.title}`, { exact: false })).toBeVisible();
-    const top = await recs.first().innerText();
-    expect(top).toMatch(/BPM/);
-    expect(top).toMatch(new RegExp(`${first.camelot}→`));
-    expect(top).not.toContain(" clash");
-
-    // the backend agrees, and leaves the set's track out
-    const backend = await call<Recommendation[]>(win, "setsRecommend", {
-      lastId: first.id,
-      criteria: { bpm: true, key: true, energy: true },
-      bpmTolerancePct: 4,
-      scenario: "normal",
-      targetEnergy: null,
-      rampTargetBpm: null,
-      rampStepBpm: 2,
-      excludeIds: [first.id],
-      limit: 60
-    });
-    expect(backend.length).toBeGreaterThan(0);
-    for (const r of backend) {
-      expect(r.track.id).not.toBe(first.id);
-      expect(r.track.bpm).not.toBeNull();
-    }
-  });
-
-  test("switching the key criterion off widens the choice", async () => {
-    const count = async () =>
-      Number(/(\d+) matches/.exec((await win.getByText(/matches/).innerText()) ?? "")?.[1] ?? 0);
-    const before = await count();
-    await win
-      .getByRole("toolbar", { name: "Match on" })
-      .getByRole("button", { name: "Key" })
-      .click();
-    await expect.poll(count).toBeGreaterThanOrEqual(before);
-    await win
-      .getByRole("toolbar", { name: "Match on" })
-      .getByRole("button", { name: "Key" })
-      .click();
-    await expect.poll(count).toBe(before);
-  });
-
-  test("the phase picker suggests only from the picked playlists", async () => {
-    const phases = win.getByRole("toolbar", { name: "Recommend from phase" });
-    await phases.getByRole("button", { name: "Peak" }).click();
-    await phases.getByRole("button", { name: "Hard" }).click();
-    const recs = options(win, "Recommendations");
-    const picked = new Set(
-      library.filter((t) => t.phases.some((p) => p === "peak" || p === "hard")).map((t) => t.id)
-    );
-    // rows are `rec-row-<track id>`: the ones outside Peak / Hard
-    const outside = async () =>
-      (await recs.evaluateAll((els) => els.map((e) => e.id.replace(/^rec-row-/, "")))).filter(
-        (id) => !picked.has(id)
-      );
-    await expect(recs.first()).toBeVisible();
-    await expect.poll(outside).toEqual([]);
-    // both off again: any playlist
-    await phases.getByRole("button", { name: "Peak" }).click();
-    await phases.getByRole("button", { name: "Hard" }).click();
-    await expect(win.getByText("any playlist")).toBeVisible();
-  });
-
-  test("the surprise scenario jumps only into the Hard playlist", async () => {
-    await pick(win, "Scenario", /^Surprise: go Hard/);
-    const recs = options(win, "Recommendations");
-    await expect(recs.first()).toContainText("Hard surprise", { timeout: 10_000 });
-    const hardIds = new Set(library.filter((t) => t.phases.includes("hard")).map((t) => t.id));
-    const titles = await recs.locator(".text-sm").allInnerTexts();
-    for (const title of titles) {
-      expect(
-        library.some((t) => t.title === title && hardIds.has(t.id)),
-        title
-      ).toBe(true);
-    }
-    await pick(win, "Scenario", /^Smooth flow/);
-  });
-
   test("pre-listens from hot cue B; the cue buttons follow rekordbox", async () => {
     test.skip(!hasHotCueB, NO_CUE_B);
     await options(win, "Set tracks").first().click();
@@ -341,8 +266,10 @@ test.describe.serial("Set Builder", () => {
     expect(await cursorPct()).toBeLessThan(atPct(last.timeS + 8));
   });
 
-  test("↓ in the suggestions moves on and plays the next track from its hot cue B", async () => {
-    const recs = options(win, "Recommendations");
+  test("↓ in the library moves on and plays the next track from its hot cue B", async () => {
+    // the search cleared by the test before: the whole library, not its last match
+    await expect(libraryCount(win)).toHaveText(`${library.length} tracks`);
+    const recs = options(win, "Library");
     const titleOf = async (i: number) => (await recs.nth(i).locator(".text-sm").innerText()).trim();
     await recs.nth(0).click();
     await expect(win.getByRole("button", { name: "Pause" })).toBeVisible({ timeout: 30_000 });
@@ -402,12 +329,11 @@ test.describe.serial("Set Builder", () => {
     await expect(win.getByRole("button", { name: "Play" })).toBeVisible();
   });
 
-  test("adds recommendations, reorders, removes; the set is saved", async () => {
-    const recs = options(win, "Recommendations");
+  test("adds library tracks, reorders, removes; the set is saved", async () => {
+    const recs = fresh(win);
     const second = (await recs.first().locator(".text-sm").innerText()).trim();
     await recs.first().getByRole("button", { name: "Add to set" }).click();
     await expect(options(win, "Set tracks")).toHaveCount(2);
-    await expect(win.getByText(`After ${second}`, { exact: false })).toBeVisible();
     const third = (await recs.first().locator(".text-sm").innerText()).trim();
     await recs.first().getByRole("button", { name: "Add to set" }).click();
     await expect(options(win, "Set tracks")).toHaveCount(3);
@@ -432,17 +358,12 @@ test.describe.serial("Set Builder", () => {
     );
   });
 
-  test("a picked set track gets the recommendations; adding inserts right after it", async () => {
+  test("adding inserts right after a picked set track", async () => {
     const rows = options(win, "Set tracks");
-    const first = (await rows.nth(0).locator(".text-sm").innerText()).trim();
     const following = (await rows.nth(1).locator(".text-sm").innerText()).trim();
     await rows.nth(0).click();
-    await expect(win.getByText("Insert after #1")).toBeVisible();
-    await expect(win.getByText(`After ${first}, before ${following}`)).toBeVisible();
     await expect(win.getByTestId("insert-point")).toBeVisible();
-    const recs = options(win, "Recommendations");
-    await expect(recs.first()).toBeVisible();
-    await expect(recs.first().getByText(/^then /)).toBeVisible(); // scored into the next track too
+    const recs = fresh(win);
 
     const inserted = (await recs.first().locator(".text-sm").innerText()).trim();
     await recs.first().getByRole("button", { name: "Add to set" }).click();
@@ -450,21 +371,19 @@ test.describe.serial("Set Builder", () => {
     await expect(rows.nth(1)).toContainText(inserted);
     await expect(rows.nth(2)).toContainText(following);
     // the inserted track is the new insert point
-    await expect(win.getByText("Insert after #2")).toBeVisible();
-    await expect(win.getByText(`After ${inserted}, before ${following}`)).toBeVisible();
+    await expect(win.getByTestId("insert-point")).toBeVisible();
 
     // removing it goes back to following the last track
     await rows.nth(1).hover();
     await rows.nth(1).getByRole("button", { name: "Remove from set" }).click();
     await expect(rows).toHaveCount(2);
-    await expect(win.getByText("Next track")).toBeVisible();
     await expect(win.getByTestId("insert-point")).toHaveCount(0);
   });
 
-  test("a suggestion in the player shows on the energy flow, pulsing while it plays", async () => {
+  test("a library track in the player shows on the energy flow, pulsing while it plays", async () => {
     await options(win, "Set tracks").nth(0).click(); // insert after #1
     await expect(win.getByTestId("energy-ghost")).toHaveCount(0); // a set track: no ghost
-    await options(win, "Recommendations").first().click();
+    await fresh(win).first().click();
     const ghost = win.getByTestId("energy-ghost");
     await expect(ghost).toBeVisible();
     await expect(win.getByRole("button", { name: "Pause" })).toBeVisible({ timeout: 30_000 });
@@ -479,8 +398,11 @@ test.describe.serial("Set Builder", () => {
     await expect(win.getByRole("button", { name: "Play" })).toBeVisible();
     await expect(pulsing).toHaveCount(0);
     // back to following the last track, for the steps below
-    await options(win, "Set tracks").last().click();
-    await expect(win.getByText("Next track")).toBeVisible();
+    const lastRow = options(win, "Set tracks").last();
+    await lastRow.click();
+    await expect(win.getByRole("region", { name: "Pre-listen" })).toContainText(
+      (await lastRow.locator(".text-sm").innerText()).trim()
+    );
     await expect(win.getByRole("button", { name: "Pause" })).toBeVisible({ timeout: 30_000 });
     await win.keyboard.press("Space");
   });
@@ -494,69 +416,47 @@ test.describe.serial("Set Builder", () => {
     await expect(marker).toHaveAccessibleName(`Next track starts here: ${next}`);
     // back to following the last track, for the steps below
     await rows.last().click();
-    await expect(win.getByText("Next track")).toBeVisible();
+    await expect(win.getByRole("region", { name: "Pre-listen" })).toContainText(
+      (await rows.last().locator(".text-sm").innerText()).trim()
+    );
     await expect(win.getByRole("button", { name: "Pause" })).toBeVisible({ timeout: 30_000 });
     await win.keyboard.press("Space");
     await expect(win.getByRole("button", { name: "Play" })).toBeVisible();
   });
 
-  test("exports the sets as rekordbox XML with a NEXT memory cue on each followed track", async () => {
-    test.skip(!hasHotCueB, NO_CUE_B);
-    await win.getByRole("button", { name: /XML \+ cues/ }).click();
-    const dialog = win.getByRole("alertdialog");
-    await expect(dialog).toContainText("Sets exported for rekordbox");
-    const xmlPath = path.join(userData, "rekordbox.xml");
-    await expect(dialog).toContainText(xmlPath);
-    const xml = fs.readFileSync(xmlPath, "utf8");
-    const [summary] = await call<{ id: string }[]>(win, "setsList");
-    const set = await call<DjSet>(win, "setsGet", { id: summary.id });
-    // every set track is in the collection, by its file
-    for (const id of set.trackIds) {
-      const t = library.find((x) => x.id === id)!;
-      const location =
-        "file://localhost/" +
-        t.filePath
-          .replace(/\\/g, "/")
-          .replace(/^\/+/, "") // a macOS path: one slash after localhost
-          .split("/")
-          .map((p, i) => (i === 0 ? p : encodeURIComponent(p)))
-          .join("/");
-      expect(xml).toContain(`Location="${location.replace(/&/g, "&amp;")}"`);
+  test("syncs the sets into the rekordbox folder, one playlist each in set order", async () => {
+    const button = win.getByRole("button", {
+      name: /Synced to rekordbox|Syncing|Waiting for rekordbox|Sync failed/
+    });
+    await button.click();
+    // settles on one of the two once the rekordbox check has answered
+    const settled = win.getByRole("button", {
+      name: /^(Synced to rekordbox|Waiting for rekordbox)/
+    });
+    await expect(settled).toBeVisible({ timeout: 30_000 });
+    test.skip(
+      (await settled.innerText()).includes("Waiting"),
+      "rekordbox is open: the sync waits for it to quit"
+    );
+
+    const summaries = await call<{ id: string; name: string }[]>(win, "setsList");
+    const sets = await Promise.all(summaries.map((s) => call<DjSet>(win, "setsGet", { id: s.id })));
+    const db = new sqlite3.Database(path.join(userData, "master.db"), sqlite3.OPEN_READONLY);
+    try {
+      await new Promise<void>((res, rej) =>
+        db.exec(`PRAGMA cipher_compatibility = 4; PRAGMA key = '${rekordboxDbKey()}';`, (e) =>
+          e ? rej(e) : res()
+        )
+      );
+      const folder = await readSyncFolder(db);
+      expect(folder.map((p) => [p.name, p.trackIds])).toEqual(
+        sets.map((s) => [s.name, s.trackIds])
+      );
+    } finally {
+      db.close();
     }
-    // the first track (followed by the second) has a NEXT cue at a downbeat after its hot cue B
-    const firstTrack = xml.split("<TRACK ").find((t) => t.includes(`Name="`) && t.includes("NEXT"));
-    expect(firstTrack).toBeTruthy();
-    const next = Number(/Name="NEXT" Type="0" Start="([\d.]+)" Num="-1"/.exec(xml)![1]);
-    const t0 = library.find((x) => x.id === set.trackIds[0])!;
-    expect(next).toBeGreaterThan(t0.mix?.mixInS ?? 0);
-    expect(next).toBeLessThan(t0.lengthS!);
-    // the grid and the hot cues go along, so the import keeps them
-    expect(firstTrack).toMatch(/<TEMPO Inizio="[\d.]+" Bpm="[\d.]+" Metro="4\/4" Battito="\d"\/>/);
-    expect(firstTrack).toMatch(/Num="1"\/>/);
-    await dialog.getByRole("button", { name: "Done" }).click();
-    await expect(dialog).toHaveCount(0);
-  });
-
-  test("the recommendations can be hidden and turned back on in Settings", async () => {
-    const recs = win.getByRole("listbox", { name: "Recommendations" });
-    await expect(recs).toBeVisible();
-    await win.getByRole("button", { name: "Hide recommendations" }).click();
-    await expect(recs).toHaveCount(0);
-    await expect(win.getByRole("listbox", { name: "Library" })).toBeVisible();
-    await expect(win.getByRole("listbox", { name: "Set tracks" })).toBeVisible();
-    // remembered for the next start
-    expect(
-      await win.evaluate(
-        () => JSON.parse(localStorage.getItem("ledroom.setBuilder")!).showRecommendations
-      )
-    ).toBe(false);
-
-    await win.getByRole("button", { name: "Settings" }).click();
-    const toggle = win.getByRole("switch", { name: "Track recommendations" });
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await toggle.click();
-    await win.keyboard.press("Escape");
-    await expect(recs).toBeVisible();
+    // a backup of the copy went to the app's data folder first
+    expect(fs.readdirSync(path.join(userData, "rekordbox-backups")).length).toBeGreaterThan(0);
   });
 
   test("sets are named, renamed, kept over a reload and deleted", async () => {

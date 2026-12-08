@@ -14,8 +14,9 @@ export function rekordboxDir(platform: NodeJS.Platform = process.platform): stri
   return path.join(appData, "Pioneer", "rekordbox");
 }
 
-/** The encrypted collection database. */
-export const masterDbPath = () => path.join(rekordboxDir(), "master.db");
+/** The encrypted collection database (tests point LEDROOM_REKORDBOX_DB at a copy: the app writes playlists). */
+export const masterDbPath = () =>
+  process.env.LEDROOM_REKORDBOX_DB || path.join(rekordboxDir(), "master.db");
 
 /** Root that djmdContent.AnalysisDataPath and ImagePath ("/PIONEER/...") are relative to. */
 export const shareDir = () => path.join(rekordboxDir(), "share");

@@ -139,15 +139,6 @@ export function keyRelation(from: Camelot, to: Camelot): KeyRelation {
   };
 }
 
-/** Moves that lift the energy of the mix (for the "key jump" scenario), best first. */
-export const POWER_MOVES: Partial<Record<KeyMove, number>> = {
-  up2: 1,
-  "semitone-up": 1,
-  up1: 0.8,
-  relative: 0.6,
-  diagonal: 0.5
-};
-
 /** Moves that mix without a clash: same key, ±1, relative major / minor. */
 export const COMPATIBLE_MOVES: readonly KeyMove[] = ["same", "down1", "up1", "relative"];
 /** The bigger harmonic moves DJs use on purpose: energy boosts and drops, diagonal. */

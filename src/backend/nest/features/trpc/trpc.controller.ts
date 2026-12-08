@@ -19,9 +19,8 @@ import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { DjmdContentSchema, SongsListSchema } from "../rekordbox-db/table.types";
 import { SetRepository } from "../set-builder/set.repository";
 import { SetBuilderService } from "../set-builder/set-builder.service";
-import { defaultXmlPath, SetXmlExportService } from "../set-builder/set-xml-export.service";
-import { shell } from "electron";
-import { RecommendOptionsSchema, TargetCurveSchema } from "../set-builder/set-builder.schemas";
+import { RekordboxSyncService } from "../set-builder/rekordbox-sync.service";
+import { TargetCurveSchema } from "../set-builder/set-builder.schemas";
 import { ShowDirectorService } from "../show-director/show-director.service";
 import { SongAnalysisService } from "../song-analysis/song-analysis.service";
 import { AUDIO_SIGNALS, EnvelopeFileSchema, encodeLane } from "../led/audio-signals";
@@ -120,7 +119,7 @@ export class TrpcControllerService {
     private songAudio: SongAudioService,
     private setBuilder: SetBuilderService,
     private sets: SetRepository,
-    private setXml: SetXmlExportService,
+    private rekordboxSync: RekordboxSyncService,
     private songRequests: SongRequestService,
     // Remix Digest
     private digestCollector: CollectorService,
@@ -134,6 +133,13 @@ export class TrpcControllerService {
     private digestSettings: DigestSettingsService,
     private digestKeys: SongKeyService
   ) {}
+
+  /** A set change: the rekordbox playlists follow it. */
+  private synced<T>(result: T): T {
+    this.rekordboxSync.request();
+    return result;
+  }
+
   trpc = initTRPC.create();
   procedure = this.trpc.procedure;
   router = this.trpc.router;
@@ -487,39 +493,33 @@ export class TrpcControllerService {
     setsWaveform: this.trpc.procedure
       .input(z.object({ id: z.string() }))
       .query(({ input }) => this.rekordboxDBService.getPreviewWaveform(input.id)),
-    setsRecommend: this.trpc.procedure
-      .input(RecommendOptionsSchema)
-      .query(({ input }) => this.setBuilder.recommend(input)),
     setsList: this.trpc.procedure.query(() => this.sets.list()),
-    /** Every set as a rekordbox XML playlist, memory cues where the next track comes in. */
-    setsExportRekordboxXml: this.trpc.procedure.mutation(() => this.setXml.export()),
-    /** Shows the exported XML in Explorer (only that file). */
-    setsShowRekordboxXml: this.trpc.procedure.mutation(() => {
-      shell.showItemInFolder(defaultXmlPath());
-      return true;
-    }),
+    /** The rekordbox playlist sync: state for the button. */
+    setsSyncStatus: this.trpc.procedure.query(() => this.rekordboxSync.getStatus()),
+    /** Syncs now (backing up master.db first), or as soon as rekordbox quits. */
+    setsSyncNow: this.trpc.procedure.mutation(() => this.rekordboxSync.request(true)),
     setsGet: this.trpc.procedure
       .input(z.object({ id: z.string() }))
       .query(({ input }) => this.sets.get(input.id)),
     setsCreate: this.trpc.procedure
       .input(z.object({ name: z.string().trim().min(1).max(100) }))
-      .mutation(({ input }) => this.sets.create(input.name)),
+      .mutation(({ input }) => this.synced(this.sets.create(input.name))),
     setsRename: this.trpc.procedure
       .input(z.object({ id: z.string(), name: z.string().trim().min(1).max(100) }))
-      .mutation(({ input }) => this.sets.rename(input.id, input.name)),
+      .mutation(({ input }) => this.synced(this.sets.rename(input.id, input.name))),
     setsDuplicate: this.trpc.procedure
       .input(z.object({ id: z.string(), name: z.string().trim().min(1).max(100) }))
       .mutation(({ input }) => {
         const copy = this.sets.duplicate(input.id, input.name);
         if (!copy) throw new TRPCError({ code: "NOT_FOUND", message: "The set no longer exists" });
-        return copy;
+        return this.synced(copy);
       }),
     setsDelete: this.trpc.procedure
       .input(z.object({ id: z.string() }))
-      .mutation(({ input }) => this.sets.delete(input.id)),
+      .mutation(({ input }) => this.synced(this.sets.delete(input.id))),
     setsSaveTracks: this.trpc.procedure
       .input(z.object({ id: z.string(), trackIds: z.array(z.string()).max(1000) }))
-      .mutation(({ input }) => this.sets.saveTracks(input.id, input.trackIds)),
+      .mutation(({ input }) => this.synced(this.sets.saveTracks(input.id, input.trackIds))),
     setsSaveTarget: this.trpc.procedure
       .input(z.object({ id: z.string(), target: TargetCurveSchema }))
       .mutation(({ input }) => this.sets.saveTarget(input.id, input.target)),

@@ -1,0 +1,209 @@
+import type sqlite3 from "@journeyapps/sqlcipher";
+import { randomInt, randomUUID } from "crypto";
+
+/** The rekordbox folder the sets are mirrored into; nothing outside it is touched. */
+export const SYNC_FOLDER = "LedRoom Sets";
+
+export interface SyncSet {
+  id: string;
+  name: string;
+  trackIds: string[];
+  /** The rekordbox playlist this set was last written to, null before the first sync. */
+  playlistId: string | null;
+}
+
+export interface SyncResult {
+  /** False when rekordbox already matched: nothing was written. */
+  changed: boolean;
+  /** Set id → its rekordbox playlist id. */
+  playlistIds: Record<string, string>;
+  /** Set track ids not (or no longer) in the collection, left out. */
+  skipped: string[];
+}
+
+export interface FolderPlaylist {
+  id: string;
+  name: string;
+  trackIds: string[];
+}
+
+const run = (db: sqlite3.Database, sql: string, params: unknown[] = []) =>
+  new Promise<void>((res, rej) => db.run(sql, params, (e) => (e ? rej(e) : res())));
+const get = <T>(db: sqlite3.Database, sql: string, params: unknown[] = []) =>
+  new Promise<T | undefined>((res, rej) =>
+    db.get(sql, params, (e, row) => (e ? rej(e) : res(row as T | undefined)))
+  );
+const all = <T>(db: sqlite3.Database, sql: string, params: unknown[] = []) =>
+  new Promise<T[]>((res, rej) => db.all(sql, params, (e, rows) => (e ? rej(e) : res(rows as T[]))));
+
+/** rekordbox's own timestamp format: UTC with milliseconds and an explicit offset. */
+const now = () => new Date().toISOString().replace("T", " ").replace("Z", " +00:00");
+
+const FOLDER_SQL = `SELECT ID FROM djmdPlaylist
+  WHERE ParentID = 'root' AND Attribute = 1 AND Name = ? AND rb_local_deleted = 0
+  ORDER BY Seq LIMIT 1`;
+const CHILDREN_SQL = `SELECT ID, Name, Seq FROM djmdPlaylist
+  WHERE ParentID = ? AND Attribute = 0 AND rb_local_deleted = 0 ORDER BY Seq`;
+const TRACKS_SQL = `SELECT ContentID FROM djmdSongPlaylist
+  WHERE PlaylistID = ? AND rb_local_deleted = 0 ORDER BY TrackNo`;
+/** The sync bookkeeping columns, as rekordbox fills them for a local change. */
+const SYNC_COLUMNS =
+  "rb_data_status, rb_local_data_status, rb_local_deleted, rb_local_synced, usn, rb_local_usn, created_at, updated_at";
+const SYNC_VALUES = "0, 0, 0, 0, NULL, ?, ?, ?";
+
+/** The playlists in the LedRoom Sets folder with their tracks, in rekordbox's order. */
+export async function readSyncFolder(db: sqlite3.Database): Promise<FolderPlaylist[]> {
+  const folder = await get<{ ID: string }>(db, FOLDER_SQL, [SYNC_FOLDER]);
+  if (!folder) return [];
+  const children = await all<{ ID: string; Name: string }>(db, CHILDREN_SQL, [folder.ID]);
+  return Promise.all(
+    children.map(async (c) => ({
+      id: c.ID,
+      name: c.Name,
+      trackIds: (await all<{ ContentID: string }>(db, TRACKS_SQL, [c.ID])).map((t) => t.ContentID)
+    }))
+  );
+}
+
+/** A random decimal ID, as rekordbox gives playlists, not yet used in the table. */
+async function newId(db: sqlite3.Database, table: string): Promise<string> {
+  for (;;) {
+    const id = String(randomInt(1, 2 ** 32 - 1));
+    if (!(await get(db, `SELECT 1 FROM ${table} WHERE ID = ?`, [id]))) return id;
+  }
+}
+
+/**
+ * Makes the LedRoom Sets folder mirror `sets`, in their order: one playlist per set,
+ * its tracks cleared and added again when they differ (so no duplicates, nothing left
+ * over), playlists of deleted sets removed. One transaction: all or nothing. Rows are
+ * written the way rekordbox writes them (checked against its own on 2026-12-08): every
+ * changed row takes the next value of agentRegistry's localUpdateCount as rb_local_usn,
+ * deletes are real DELETEs that bump the counter once per playlist.
+ */
+export async function writeSyncFolder(db: sqlite3.Database, sets: SyncSet[]): Promise<SyncResult> {
+  await run(db, "BEGIN IMMEDIATE");
+  try {
+    const counter = await get<{ int_1: number }>(
+      db,
+      "SELECT int_1 FROM agentRegistry WHERE registry_id = 'localUpdateCount'"
+    );
+    if (typeof counter?.int_1 !== "number")
+      throw new Error("Not a rekordbox library (no localUpdateCount)");
+    let usn = counter.int_1;
+    const nextUsn = () => ++usn;
+    const t = now();
+
+    let folderId = (await get<{ ID: string }>(db, FOLDER_SQL, [SYNC_FOLDER]))?.ID;
+    if (!folderId && sets.length) {
+      folderId = await newId(db, "djmdPlaylist");
+      const { seq } = (await get<{ seq: number }>(
+        db,
+        "SELECT COALESCE(MAX(Seq), 0) AS seq FROM djmdPlaylist WHERE ParentID = 'root' AND rb_local_deleted = 0"
+      ))!;
+      await run(
+        db,
+        `INSERT INTO djmdPlaylist (ID, Seq, Name, ImagePath, Attribute, ParentID, SmartList, UUID, ${SYNC_COLUMNS})
+         VALUES (?, ?, ?, NULL, 1, 'root', NULL, ?, ${SYNC_VALUES})`,
+        [folderId, seq + 1, SYNC_FOLDER, randomUUID(), nextUsn(), t, t]
+      );
+    }
+
+    const playlistIds: Record<string, string> = {};
+    const skipped: string[] = [];
+    if (folderId) {
+      const children = new Map(
+        (await all<{ ID: string; Name: string; Seq: number }>(db, CHILDREN_SQL, [folderId])).map(
+          (c) => [c.ID, c] as const
+        )
+      );
+      const wanted = [...new Set(sets.flatMap((s) => s.trackIds))];
+      const inCollection = new Set(
+        wanted.length
+          ? (
+              await all<{ ID: string }>(
+                db,
+                `SELECT ID FROM djmdContent WHERE rb_local_deleted = 0 AND ID IN (${wanted.map(() => "?").join(",")})`,
+                wanted
+              )
+            ).map((r) => r.ID)
+          : []
+      );
+
+      for (const [i, set] of sets.entries()) {
+        const seq = i + 1;
+        const tracks = set.trackIds.filter((id) => inCollection.has(id));
+        skipped.push(...set.trackIds.filter((id) => !inCollection.has(id)));
+        const existing = set.playlistId ? children.get(set.playlistId) : undefined;
+        let id: string;
+        if (existing) {
+          id = existing.ID;
+          children.delete(id);
+          if (existing.Name !== set.name || existing.Seq !== seq) {
+            await run(
+              db,
+              "UPDATE djmdPlaylist SET Name = ?, Seq = ?, rb_local_usn = ?, updated_at = ? WHERE ID = ?",
+              [set.name, seq, nextUsn(), t, id]
+            );
+          }
+        } else {
+          id = await newId(db, "djmdPlaylist");
+          const uuid = randomUUID();
+          await run(
+            db,
+            `INSERT INTO djmdPlaylist (ID, Seq, Name, ImagePath, Attribute, ParentID, SmartList, UUID, ${SYNC_COLUMNS})
+             VALUES (?, ?, ?, NULL, 0, ?, NULL, ?, ${SYNC_VALUES})`,
+            [id, seq, set.name, folderId, uuid, nextUsn(), t, t]
+          );
+          // rekordbox adds this row with every new playlist
+          await run(
+            db,
+            `INSERT INTO djmdCloudFilterPlaylist (ID, PlaylistUUID, Seq, ParentID, UUID, ${SYNC_COLUMNS})
+             VALUES (?, ?, 0, NULL, ?, ${SYNC_VALUES})`,
+            [await newId(db, "djmdCloudFilterPlaylist"), uuid, randomUUID(), nextUsn(), t, t]
+          );
+        }
+        playlistIds[set.id] = id;
+
+        const current = (await all<{ ContentID: string }>(db, TRACKS_SQL, [id])).map(
+          (r) => r.ContentID
+        );
+        if (current.length === tracks.length && current.every((c, j) => c === tracks[j])) continue;
+        await run(db, "DELETE FROM djmdSongPlaylist WHERE PlaylistID = ?", [id]);
+        for (const [j, contentId] of tracks.entries()) {
+          await run(
+            db,
+            `INSERT INTO djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo, UUID, ${SYNC_COLUMNS})
+             VALUES (?, ?, ?, ?, ?, ${SYNC_VALUES})`,
+            [randomUUID(), id, contentId, j + 1, randomUUID(), nextUsn(), t, t]
+          );
+        }
+        await run(db, "UPDATE djmdPlaylist SET rb_local_usn = ?, updated_at = ? WHERE ID = ?", [
+          nextUsn(),
+          t,
+          id
+        ]);
+      }
+
+      // playlists of sets deleted in the app (rekordbox leaves the cloud filter row too)
+      for (const gone of children.keys()) {
+        await run(db, "DELETE FROM djmdSongPlaylist WHERE PlaylistID = ?", [gone]);
+        await run(db, "DELETE FROM djmdPlaylist WHERE ID = ?", [gone]);
+        nextUsn();
+      }
+    }
+
+    if (usn === counter.int_1) {
+      await run(db, "ROLLBACK");
+      return { changed: false, playlistIds, skipped };
+    }
+    await run(db, "UPDATE agentRegistry SET int_1 = ? WHERE registry_id = 'localUpdateCount'", [
+      usn
+    ]);
+    await run(db, "COMMIT");
+    return { changed: true, playlistIds, skipped };
+  } catch (error) {
+    await run(db, "ROLLBACK").catch(() => undefined);
+    throw error;
+  }
+}

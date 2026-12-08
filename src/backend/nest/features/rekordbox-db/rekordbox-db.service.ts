@@ -1,3 +1,4 @@
+import type sqlite3 from "@journeyapps/sqlcipher";
 import { Injectable } from "@nestjs/common";
 import { TRPCError } from "@trpc/server";
 import fs from "fs";
@@ -12,7 +13,7 @@ import {
   type FirstFrame
 } from "./encoder-delay";
 import { RekordboxRepository } from "./rekordbox-db.repository";
-import { shareDir } from "./rekordbox-paths";
+import { masterDbPath, shareDir } from "./rekordbox-paths";
 import { DjmdContent } from "./table.types";
 
 /** `image://` URL for a local file, served by the protocol handler in `src/backend/index.ts`. */
@@ -190,6 +191,15 @@ export class RekordboxDBService {
     }));
   }
 
+  /** The database file, for backups. */
+  get databasePath() {
+    return masterDbPath();
+  }
+
+  withOwnConnection<T>(fn: (db: sqlite3.Database) => Promise<T>) {
+    return this.rekordboxRepository.withOwnConnection<T>(fn);
+  }
+
   getPlaylistMembers(names: string[]) {
     return this.rekordboxRepository.getPlaylistMembers(names);
   }
@@ -206,25 +216,6 @@ export class RekordboxDBService {
       cues.push({ kind: r.Kind, timeS: r.InMsec / 1000 });
     }
     return byTrack;
-  }
-
-  getXmlTrackRows(ids: string[]) {
-    return this.rekordboxRepository.getXmlTrackRows(ids);
-  }
-
-  getFullCueRows(ids: string[]) {
-    return this.rekordboxRepository.getFullCueRows(ids);
-  }
-
-  /** rekordbox's beat grid of a track (its .DAT analysis, rekordbox's time), null without one. */
-  async getBeatGrid(analysisDataPath: string | null) {
-    if (!analysisDataPath) return null;
-    try {
-      const file = await fs.promises.readFile(path.join(shareDir(), analysisDataPath));
-      return RekordboxAnalysisService.datParser(file);
-    } catch {
-      return null;
-    }
   }
 
   /**

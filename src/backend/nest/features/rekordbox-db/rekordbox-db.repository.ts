@@ -85,48 +85,6 @@ export interface CueRow {
   Comment: string | null;
 }
 
-/** A track with every tag a rekordbox XML import would overwrite (names resolved). */
-export interface XmlTrackRow {
-  ID: string;
-  Title: string | null;
-  Artist: string | null;
-  Composer: string | null;
-  Album: string | null;
-  Genre: string | null;
-  Label: string | null;
-  Remixer: string | null;
-  KeyName: string | null;
-  FileType: number | null;
-  FileSize: number | null;
-  Length: number | null;
-  DiscNo: number | null;
-  TrackNo: number | null;
-  ReleaseYear: number | null;
-  /** BPM × 100. */
-  BPM: number | null;
-  StockDate: string | null;
-  BitRate: number | null;
-  SampleRate: number | null;
-  Commnt: string | null;
-  DJPlayCount: number | null;
-  Rating: number | null;
-  ColorID: string | null;
-  Subtitle: string | null;
-  FolderPath: string;
-  AnalysisDataPath: string | null;
-}
-
-/** Any cue of a track (memory cues Kind 0, hot cues, loops), as stored. */
-export interface FullCueRow {
-  ContentID: string;
-  Kind: number;
-  InMsec: number;
-  OutMsec: number | null;
-  Color: number | null;
-  ColorTableIndex: number | null;
-  Comment: string | null;
-}
-
 export interface HotCueTimeRow {
   ContentID: string;
   Kind: number;
@@ -200,6 +158,20 @@ export class RekordboxRepository implements OnModuleDestroy {
     if (db) await new Promise<void>((res) => db.close(() => res()));
   }
 
+  /**
+   * Runs `fn` on a connection of its own, closed after: for writes (the playlist
+   * sync), which must not share a transaction with the reads running meanwhile.
+   */
+  async withOwnConnection<T>(fn: (db: sqlite3.Database) => Promise<T>): Promise<T> {
+    if (this.closed) throw new Error("The rekordbox database is closed");
+    const db = await this.openDB();
+    try {
+      return await fn(db);
+    } finally {
+      await new Promise<void>((res) => db.close(() => res()));
+    }
+  }
+
   async getSong(id: DjmdContent["ID"]) {
     const db = await this.db();
     return new Promise<DjmdContent | null>((res, rej) => {
@@ -264,40 +236,6 @@ export class RekordboxRepository implements OnModuleDestroy {
     return this.all<HotCueTimeRow>(
       `SELECT ContentID, Kind, InMsec FROM djmdCue
        WHERE rb_local_deleted = 0 AND Kind > 0 AND Kind <> 4 AND InMsec IS NOT NULL`
-    );
-  }
-
-  /** These tracks with all their tags, for a rekordbox XML export. */
-  getXmlTrackRows(ids: string[]) {
-    if (!ids.length) return Promise.resolve([]);
-    return this.all<XmlTrackRow>(
-      `SELECT c.ID, c.Title, a.Name AS Artist, cp.Name AS Composer, al.Name AS Album,
-              g.Name AS Genre, l.Name AS Label, r.Name AS Remixer, k.ScaleName AS KeyName,
-              c.FileType, c.FileSize, c.Length, c.DiscNo, c.TrackNo, c.ReleaseYear, c.BPM,
-              c.StockDate, c.BitRate, c.SampleRate, c.Commnt, c.DJPlayCount, c.Rating,
-              c.ColorID, c.Subtitle, c.FolderPath, c.AnalysisDataPath
-       FROM djmdContent c
-       LEFT JOIN djmdArtist a ON a.ID = c.ArtistID
-       LEFT JOIN djmdArtist cp ON cp.ID = c.ComposerID
-       LEFT JOIN djmdArtist r ON r.ID = c.RemixerID
-       LEFT JOIN djmdAlbum al ON al.ID = c.AlbumID
-       LEFT JOIN djmdGenre g ON g.ID = c.GenreID
-       LEFT JOIN djmdLabel l ON l.ID = c.LabelID
-       LEFT JOIN djmdKey k ON k.ID = c.KeyID
-       WHERE c.rb_local_deleted = 0 AND c.ID IN (${ids.map(() => "?").join(",")})`,
-      ids
-    );
-  }
-
-  /** Every cue of these tracks (memory cues, hot cues, loops). */
-  getFullCueRows(ids: string[]) {
-    if (!ids.length) return Promise.resolve([]);
-    return this.all<FullCueRow>(
-      `SELECT ContentID, Kind, InMsec, OutMsec, Color, ColorTableIndex, Comment FROM djmdCue
-       WHERE rb_local_deleted = 0 AND InMsec IS NOT NULL
-         AND ContentID IN (${ids.map(() => "?").join(",")})
-       ORDER BY ContentID, InMsec`,
-      ids
     );
   }
 

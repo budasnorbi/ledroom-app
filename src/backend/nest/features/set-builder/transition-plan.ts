@@ -1,7 +1,6 @@
 /**
  * Where the next track comes in on a track: on the downbeat of its mix-out point
- * (its last hot cue, the start of the outro). The player's NEXT marker and the
- * rekordbox XML's NEXT memory cue both sit there.
+ * (its last hot cue, the start of the outro). The player's NEXT marker sits there.
  *
  * All track times here are rekordbox's (beat grid, hot cues); the decoded audio
  * starts `delayS` earlier (MP3 encoder delay).
