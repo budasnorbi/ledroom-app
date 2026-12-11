@@ -615,7 +615,8 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
   let warnedNoForwardedIp = false;
   function clientIp(req: Request): string {
     if (!viaTunnel(req)) return socketIp(req);
-    const cf = req.headers["cf-connecting-ip"];
+    // Cloudflare sets this itself; Tailscale Funnel passes a guest's own copy through unchanged
+    const cf = s.tunnel === "tailscale" ? undefined : req.headers["cf-connecting-ip"];
     if (cf) return String(cf).trim();
     // Proxies append the address they saw, so the last entry is the one the tunnel added.
     const xff = String(req.headers["x-forwarded-for"] || "")

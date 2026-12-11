@@ -1,5 +1,8 @@
 import { RekordboxSyncService } from "@backend/nest/features/set-builder/rekordbox-sync.service";
-import type { FolderPlaylist } from "@backend/nest/features/set-builder/rekordbox-playlists";
+import {
+  readSyncFolder,
+  type FolderPlaylist
+} from "@backend/nest/features/set-builder/rekordbox-playlists";
 import { InMemorySetRepository } from "@backend/nest/features/set-builder/set.repository";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -8,9 +11,11 @@ afterEach(() => services.splice(0).forEach((s) => s.onModuleDestroy()));
 
 /** The service's start-up against a rekordbox folder and collection, no real database. */
 async function startup(sets: InMemorySetRepository, folder: FolderPlaylist[], library: string[]) {
-  const rekordbox = { withOwnConnection: async () => folder } as never;
-  const setBuilder = { getLibrary: async () => library.map((id) => ({ id })) } as never;
-  const service = new RekordboxSyncService(rekordbox, sets, setBuilder);
+  // the folder read, else the collection check
+  const rekordbox = {
+    withOwnConnection: async (fn: unknown) => (fn === readSyncFolder ? folder : new Set(library))
+  } as never;
+  const service = new RekordboxSyncService(rekordbox, sets);
   services.push(service);
   await (service as unknown as { startup(): Promise<void> }).startup();
   service.onModuleDestroy(); // no sync: only the start-up is under test
@@ -51,5 +56,14 @@ describe("RekordboxSyncService start-up", () => {
     sets.saveTracks(id, ["a", "gone", "b"]);
     await startup(sets, [], ["a", "b"]);
     expect(sets.get(id)?.trackIds).toEqual(["a", "b"]);
+  });
+
+  it("keeps the set tracks when none of them are in the collection (wrong master.db)", async () => {
+    const sets = new InMemorySetRepository();
+    const { id } = sets.create("Set");
+    sets.saveTracks(id, ["a", "b"]);
+    const service = await startup(sets, [], []);
+    expect(sets.get(id)?.trackIds).toEqual(["a", "b"]);
+    expect(service.getStatus().state).toBe("error");
   });
 });

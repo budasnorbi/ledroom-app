@@ -25,8 +25,8 @@ export class SetBuilderService implements OnApplicationBootstrap {
 
   getLibrary(): Promise<LibraryTrack[]> {
     if (!this.library) {
-      this.library = this.load().catch((error) => {
-        this.library = null; // the next call tries again
+      const loading: Promise<LibraryTrack[]> = this.load().catch((error) => {
+        if (this.library === loading) this.library = null; // the next call tries again (not a newer refresh)
         this.logger.error(`Reading the rekordbox library failed: ${(error as Error).message}`);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
@@ -34,6 +34,7 @@ export class SetBuilderService implements OnApplicationBootstrap {
           cause: error
         });
       });
+      this.library = loading;
     }
     return this.library;
   }

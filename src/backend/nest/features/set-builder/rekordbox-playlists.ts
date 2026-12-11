@@ -65,6 +65,18 @@ export async function readSyncFolder(db: sqlite3.Database): Promise<FolderPlayli
   );
 }
 
+/** Which of these track ids are in the collection (any track not deleted, streaming ones too). */
+export async function collectionIds(db: sqlite3.Database, ids: string[]): Promise<Set<string>> {
+  const wanted = [...new Set(ids)];
+  if (!wanted.length) return new Set();
+  const rows = await all<{ ID: string }>(
+    db,
+    `SELECT ID FROM djmdContent WHERE rb_local_deleted = 0 AND ID IN (${wanted.map(() => "?").join(",")})`,
+    wanted
+  );
+  return new Set(rows.map((r) => r.ID));
+}
+
 /** A random decimal ID, as rekordbox gives playlists, not yet used in the table. */
 async function newId(db: sqlite3.Database, table: string): Promise<string> {
   for (;;) {
@@ -117,18 +129,13 @@ export async function writeSyncFolder(db: sqlite3.Database, sets: SyncSet[]): Pr
           (c) => [c.ID, c] as const
         )
       );
-      const wanted = [...new Set(sets.flatMap((s) => s.trackIds))];
-      const inCollection = new Set(
-        wanted.length
-          ? (
-              await all<{ ID: string }>(
-                db,
-                `SELECT ID FROM djmdContent WHERE rb_local_deleted = 0 AND ID IN (${wanted.map(() => "?").join(",")})`,
-                wanted
-              )
-            ).map((r) => r.ID)
-          : []
+      const inCollection = await collectionIds(
+        db,
+        sets.flatMap((s) => s.trackIds)
       );
+      // none found: a wrong or fresh master.db, which would empty every playlist
+      if (!inCollection.size && sets.some((s) => s.trackIds.length))
+        throw new Error("None of the set tracks are in this rekordbox collection");
 
       for (const [i, set] of sets.entries()) {
         const seq = i + 1;

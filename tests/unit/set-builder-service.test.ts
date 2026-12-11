@@ -114,6 +114,21 @@ describe("SetBuilderService (the collection as the set builder sees it)", () => 
     await expect(service.getLibrary()).rejects.toThrow("could not be read");
     await expect(service.getLibrary()).resolves.toHaveLength(1);
   });
+
+  it("keeps a refresh that started while an older read was failing", async () => {
+    const repo = fakeRepo({ rows: [row("1")] });
+    let fail!: (e: Error) => void;
+    repo.getLibraryRows.mockImplementationOnce(() => new Promise((_, rej) => (fail = rej)));
+    const service = new SetBuilderService(new RekordboxDBService(repo));
+    const old = service.getLibrary();
+    await vi.waitFor(() => expect(fail).toBeDefined()); // the old read is waiting on the database
+    const fresh = service.refresh();
+    fail(new Error("database locked"));
+    await expect(old).rejects.toThrow("could not be read");
+    await expect(fresh).resolves.toHaveLength(1);
+    await service.getLibrary();
+    expect(repo.getLibraryRows).toHaveBeenCalledTimes(2); // the refresh's read stayed cached
+  });
 });
 
 describe("RekordboxDBService.getHotCues", () => {

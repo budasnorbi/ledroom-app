@@ -12,7 +12,7 @@ import {
 import type { SongGrid } from "@backend/nest/features/led/region-links";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { LucideLibrary, LucidePlus, LucideX } from "lucide-react";
-import { FC, useEffect, useMemo, useRef, useState } from "react";
+import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { cn } from "../utils/cn";
@@ -105,7 +105,8 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
     )
   );
   const selectedEffect = selected && selectedCatalog.data?.effects[selected.effect.fx];
-  useEffect(() => {
+  // before paint: the box appears with the name in it, so typing can't land before the name does
+  useLayoutEffect(() => {
     if (!open || !selected) return;
     setKind(kindOf(selected));
     setName(selectedEffect ? freeLookName(looks.data ?? [], shortEffect(selectedEffect)) : "");

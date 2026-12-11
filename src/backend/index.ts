@@ -195,7 +195,13 @@ async function init() {
       optimizer.watchWindowShortcuts(window);
     });
 
-    const mainWindow = createWindow();
+    // reassigned when macOS reopens the window from the dock: the pushes below read the current one
+    let mainWindow = createWindow();
+    // A reload (Ctrl+R, dev reload) drops the renderer's audio without any cleanup
+    // reaching the backend, so stop the show here or the strip keeps playing.
+    const stopOnReload = (win: BrowserWindow) =>
+      win.webContents.on("did-start-loading", () => led.stop());
+    stopOnReload(mainWindow);
 
     // Live LED frames (main -> renderer). The IPC tRPC bridge is request/response
     // only, so streamed data goes over a dedicated push channel.
@@ -229,14 +235,13 @@ async function init() {
       );
     });
 
-    // A reload (Ctrl+R, dev reload) drops the renderer's audio without any cleanup
-    // reaching the backend, so stop the show here or the strip keeps playing.
-    mainWindow.webContents.on("did-start-loading", () => led.stop());
-
     app.on("activate", function () {
       // On macOS it's common to re-create a window in the app when the
       // dock icon is clicked and there are no other windows open.
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (BrowserWindow.getAllWindows().length === 0) {
+        mainWindow = createWindow();
+        stopOnReload(mainWindow);
+      }
     });
   });
 

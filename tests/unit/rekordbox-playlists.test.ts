@@ -172,6 +172,16 @@ describe("writeSyncFolder", () => {
     expect((await readSyncFolder(db))[0].trackIds).toEqual(["a"]);
   });
 
+  it("writes nothing when none of the set tracks are in the collection (wrong master.db)", async () => {
+    const { ids } = await sync([{ id: "s1", name: "Friday", trackIds: ["a", "b"] }]);
+    const before = await counter();
+    await expect(sync([{ id: "s1", name: "Friday", trackIds: ["x", "y"] }], ids)).rejects.toThrow(
+      "None of the set tracks"
+    );
+    expect(await counter()).toBe(before);
+    expect((await readSyncFolder(db))[0].trackIds).toEqual(["a", "b"]);
+  });
+
   it("changes nothing when the write fails halfway", async () => {
     const before = await all("SELECT * FROM djmdPlaylist");
     await new Promise<void>((res) => db.exec("DROP TABLE djmdCloudFilterPlaylist", () => res()));

@@ -198,6 +198,23 @@ describe("song request server", () => {
     expect((await request(c, "no link")).status).toBe(429);
   });
 
+  it("ignores a made-up CF-Connecting-IP behind Tailscale Funnel", async () => {
+    await make({ rateAttempts: 3, tunnel: "tailscale" }).start();
+    const c = await cookie();
+    const send = (i: number) =>
+      fetch(`${base()}/api/request`, {
+        method: "POST",
+        headers: {
+          cookie: c,
+          "content-type": "application/json",
+          "cf-connecting-ip": `9.9.9.${i}`
+        },
+        body: JSON.stringify({ url: "no link" })
+      });
+    for (let i = 0; i < 3; i++) expect((await send(i)).status).toBe(400);
+    expect((await send(3)).status).toBe(429);
+  });
+
   it("keeps the list across a restart", async () => {
     fs.mkdirSync(path.join(dir, "out"));
     fs.writeFileSync(path.join(dir, "out", `Song [${VIDEO}].m4a`), "");

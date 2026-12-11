@@ -4,9 +4,8 @@ import { app } from "electron";
 import fs from "fs";
 import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
-import { readSyncFolder, writeSyncFolder } from "./rekordbox-playlists";
+import { collectionIds, readSyncFolder, writeSyncFolder } from "./rekordbox-playlists";
 import type { DjSet } from "./set-builder.schemas";
-import { SetBuilderService } from "./set-builder.service";
 import { SetRepository } from "./set.repository";
 
 /** Edits this close together become one write. */
@@ -71,8 +70,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
 
   constructor(
     private readonly rekordbox: RekordboxDBService,
-    private readonly sets: SetRepository,
-    private readonly setBuilder: SetBuilderService
+    private readonly sets: SetRepository
   ) {}
 
   onApplicationBootstrap() {
@@ -186,14 +184,24 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
           changed = true;
         }
       }
-      const library = new Set((await this.setBuilder.getLibrary()).map((t) => t.id));
-      for (const { id } of this.sets.list()) {
-        const trackIds = this.sets.get(id)?.trackIds ?? [];
-        const kept = trackIds.filter((t) => library.has(t));
-        if (kept.length !== trackIds.length) {
-          this.sets.saveTracks(id, kept);
-          changed = true;
+      const tracks = new Map(
+        this.sets.list().map(({ id }) => [id, this.sets.get(id)?.trackIds ?? []])
+      );
+      // the writer's own test of "in the collection", so the two never disagree
+      const inCollection = await this.rekordbox.withOwnConnection((db) =>
+        collectionIds(db, [...tracks.values()].flat())
+      );
+      // none of the set tracks found: a wrong or fresh master.db, not tracks deleted by hand
+      if (inCollection.size || ![...tracks.values()].some((t) => t.length)) {
+        for (const [id, trackIds] of tracks) {
+          const kept = trackIds.filter((t) => inCollection.has(t));
+          if (kept.length !== trackIds.length) {
+            this.sets.saveTracks(id, kept);
+            changed = true;
+          }
         }
+      } else {
+        throw new Error("none of the set tracks are in this rekordbox collection");
       }
     } catch (error) {
       this.logger.warn(`rekordbox sync start-up skipped: ${(error as Error).message}`);
