@@ -6,7 +6,8 @@ Usage:
       Writes <out.json> in the same format as `hotcues.py snapshot`, so
       `hotcues.py restore <out.json>` can put the cues into rekordbox, plus a
       readable <out>.txt. Nothing is written to rekordbox by this command.
-      The outro cue (pad E) is a 32-beat loop (16 near the track end).
+      The outro cue (pad E) is a 32-beat loop (16 near the track end). The start cue
+      (pad A) is a 32/16/8-beat loop when pad B follows within 64 beats (see intro_loops.py).
 
   python cue_playlist.py review <master.db> <out.json>
       Compare the cues now in rekordbox with the predicted ones: per slot, how
@@ -22,7 +23,7 @@ from collections import Counter
 from datetime import datetime
 
 import predict2 as P
-from phrases import KIND_TO_SLOT, OUTRO_SLOT, load_tracks
+from phrases import INTRO_SLOT, KIND_TO_SLOT, OUTRO_SLOT, load_tracks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SLOT_TO_KIND = {s: k for k, s in KIND_TO_SLOT.items()}
@@ -68,14 +69,20 @@ def predict(db_path, playlist, out_path, model_path=None):
         if P.USE_AI and not P.ai_data(t):
             no_ai.append(t.name)
         pred = P.predict(t, m["models"])
-        loops = {s: t.loop_fields(b) for s, b in pred.items() if s == OUTRO_SLOT}
+        lengths = {OUTRO_SLOT: None}  # None = outro default (32, 16 near the end)
+        if INTRO_SLOT in pred and INTRO_SLOT + 1 in pred:
+            n = t.intro_loop_beats(pred[INTRO_SLOT], pred[INTRO_SLOT + 1])
+            if n:
+                lengths[INTRO_SLOT] = n
+        loops = {s: t.loop_fields(b, beats=lengths[s]) for s, b in pred.items() if s in lengths}
         cues = [cue_record(s, int(round(t.sec_of(b) * 1000)), loops.get(s)) for s, b in sorted(pred.items())]
         out.append({"ContentID": t.content.ID, "ContentUUID": t.content.UUID, "Title": t.content.Title,
                     "Artist": t.content.ArtistName, "FolderPath": t.content.FolderPath, "cues": cues,
                     "pred_beats": {str(s): b for s, b in pred.items()}})
         def loop_note(s, b):
-            end = t.loop_end_beat(b) if loops.get(s) else None
-            return f" loop {end - b}" if end else ""
+            if not loops.get(s):
+                return ""
+            return f" loop {lengths[s] or t.loop_end_beat(b) - b}"
 
         bars = "  ".join(f"{s} {P.NAMES[s]} @bar {(b - 1) // 4 + 1}{loop_note(s, b)}"
                          for s, b in sorted(pred.items(), key=lambda x: x[1]))

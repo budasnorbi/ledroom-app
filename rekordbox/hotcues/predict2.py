@@ -26,7 +26,7 @@ from collections import Counter
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from phrases import load_tracks
+from phrases import VOCAL_FPS, load_tracks
 
 BAR = 4
 LABELS = ["intro", "up", "down", "chorus", "outro", "verse", "bridge"]
@@ -148,7 +148,6 @@ def ai_features(t, b):
 
 
 USE_RB_EXTRA = False
-VOCAL_FPS = 44100 / 2048
 
 
 def rb_extra_features(t, b):

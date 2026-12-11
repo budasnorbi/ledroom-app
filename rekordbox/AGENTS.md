@@ -62,7 +62,7 @@ powershell .\uninstall.ps1 # removes them
   `Local\StemMixerDeckState` (`src/deckstate.h`); the bundled `reader.dll`
   (6.6.x pointer chains) is gone.
 - `hotcues/` — Python tools (pyrekordbox): hot cue snapshot/restore, phrase and
-  AI cue analysis. Their library data (backups, models, predictions, genres)
+  AI cue analysis, intro/outro hot cue loops (`intro_loops.py`, `outro_loops.py`). Their library data (backups, models, predictions, genres)
   stays out of git via the root `.gitignore`.
 - `ext-parser/` — small ESM Node parser for rekordbox phrase/extension data.
 

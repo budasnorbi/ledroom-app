@@ -16,6 +16,17 @@ KIND_TO_SLOT = {1: 1, 2: 2, 3: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8}
 # or 16 when 32 would run past the end of the beat grid; shorter = plain hot cue.
 OUTRO_SLOT = 5
 LOOP_BEATS = (32, 16)
+# The start hot cue (slot 1 = pad A, the mix-in point) is saved as a loop when the next
+# cue follows within 64 beats: the longest of these lengths that stays before that cue.
+INTRO_SLOT = 1
+INTRO_MAX_GAP = 64
+INTRO_LOOP_BEATS = (32, 16, 8)
+VOCAL_FPS = 44100 / 2048  # rekordbox vocal detection (PVDI) values per second
+# A loop needs a kick: no kick = low band (PWV7) under 0.4 of the track average and no
+# on-beat low pulse (40 ms after the beat vs. the half-beat, under 1.2x). Tuned 2026-12-09
+# on the 77 intro loops: the no-kick intros sat at 0.08-0.34 low, pulse 0.79-0.94.
+KICK_LOW_MIN = 0.4
+KICK_PULSE_MIN = 1.2
 SHARE = os.path.join(os.environ["APPDATA"], "Pioneer", "rekordbox", "share")
 
 # Normalised phrase labels. PSSI kind meaning depends on the track mood.
@@ -75,12 +86,45 @@ class Track:
         """End beat of the outro loop starting at `beat`: 32 beats on, 16 near the track end, else None."""
         return next((beat + n for n in LOOP_BEATS if beat + n <= len(self.beat_times)), None)
 
-    def loop_fields(self, beat, in_msec=None):
+    def intro_loop_beats(self, a, b):
+        """Loop length for the start cue at beat `a` when the next cue is at beat `b`, or None.
+
+        None when b is 64+ beats on, no length fits before b, the loop has more vocals
+        than the track's average (a looped vocal sounds stuck) or has no kick."""
+        if not 0 < b - a < INTRO_MAX_GAP:
+            return None
+        n = next((n for n in INTRO_LOOP_BEATS if n <= b - a and a + n <= len(self.beat_times)), None)
+        if n is None:
+            return None
+        if self.vocal is not None and len(self.vocal):
+            seg = self.vocal[int(self.sec_of(a) * VOCAL_FPS):int(self.sec_of(a + n) * VOCAL_FPS)]
+            if len(seg) and seg.mean() > max(self.vocal.mean(), 1e-6):
+                return None
+        return n if self.has_kick(a, n) else None
+
+    def has_kick(self, a, n):
+        """Whether the `n` beats from beat `a` carry a kick (True when PWV7 is missing)."""
+        if self.bands3 is None or not len(self.bands3):
+            return True
+        low = self.bands3[:, 0]
+        loop = low[int(self.sec_of(a) * 150):int(self.sec_of(a + n) * 150)]
+        if len(loop) and loop.mean() >= KICK_LOW_MIN * max(low.mean(), 1e-6):
+            return True
+        on, off = [], []
+        for b in range(a, a + n):
+            s0, s1 = self.sec_of(b), self.sec_of(b + 1)
+            i, m = int(s0 * 150), int((s0 + s1) / 2 * 150)
+            on.append(low[i:i + 6].mean() if i < len(low) else 0.0)
+            off.append(low[m:m + 6].mean() if m < len(low) else 0.0)
+        return float(np.mean(on)) >= KICK_PULSE_MIN * max(float(np.mean(off)), 1e-6)
+
+    def loop_fields(self, beat, in_msec=None, beats=None):
         """djmdCue fields that make the hot cue at `beat` a saved loop ({} when no loop fits).
 
-        The loop is the grid's length of those beats, from the cue's own start `in_msec`
-        (default: the beat itself), so a cue slightly off the grid still loops whole beats."""
-        end = self.loop_end_beat(beat)
+        The loop is the grid's length of those beats (`beats`, default: the outro length),
+        from the cue's own start `in_msec` (default: the beat itself), so a cue slightly off
+        the grid still loops whole beats."""
+        end = beat + beats if beats else self.loop_end_beat(beat)
         if end is None:
             return {}
         start = self.sec_of(beat) * 1000 if in_msec is None else in_msec
