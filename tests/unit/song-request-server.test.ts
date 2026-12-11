@@ -215,6 +215,23 @@ describe("song request server", () => {
     expect((await send(3)).status).toBe(429);
   });
 
+  it("tells guests apart by CF-Connecting-IP behind another tunnel (Cloudflare)", async () => {
+    await make({ rateAttempts: 3, tunnel: "none", publicUrl: "https://party.example" }).start();
+    const c = await cookie();
+    const send = (i: number) =>
+      fetch(`${base()}/api/request`, {
+        method: "POST",
+        headers: {
+          cookie: c,
+          "content-type": "application/json",
+          "cf-connecting-ip": `9.9.9.${i}`
+        },
+        body: JSON.stringify({ url: "no link" })
+      });
+    // four guests, one try each: nobody reaches the limit of 3
+    for (let i = 0; i < 4; i++) expect((await send(i)).status).toBe(400);
+  });
+
   it("keeps the list across a restart", async () => {
     fs.mkdirSync(path.join(dir, "out"));
     fs.writeFileSync(path.join(dir, "out", `Song [${VIDEO}].m4a`), "");

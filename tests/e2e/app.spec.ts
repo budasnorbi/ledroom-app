@@ -552,4 +552,48 @@ test.describe.serial("LEDroom", () => {
     await expect(win.locator("html")).not.toHaveClass(/dark/);
     await win.keyboard.press("Escape");
   });
+
+  // last: it closes the session's window
+  test("a window reopened from the dock still gets the backend's pushes (macOS)", async () => {
+    test.skip(process.platform !== "darwin", "elsewhere closing the last window quits the app");
+    await win.close();
+    const reopened = app.waitForEvent("window");
+    await app.evaluate(({ app }) => app.emit("activate"));
+    win = await reopened;
+    await expect(win.getByText("LEDroom").first()).toBeVisible();
+
+    // removing the strip and adding it back moves its regions to the new id: a push
+    const pushed = win.evaluate(
+      () =>
+        new Promise<string>((resolve) =>
+          (
+            window as unknown as { electron: { onWledCatalog: (cb: (id: string) => void) => void } }
+          ).electron.onWledCatalog(resolve)
+        )
+    );
+    const [old] = await call<{ id: string }[]>(win, "wledListDevices");
+    await call(win, "wledDeleteDevice", { id: old.id });
+    const added = await call<{ id: string }>(win, "wledUpsertDevice", {
+      name: "Fake strip",
+      host: strip.host,
+      mac: "aa00bb11cc22",
+      latencyMs: 0,
+      idle: "off",
+      x: 0,
+      y: 0,
+      rotation: 0
+    });
+    const late = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("no push reached the reopened window")), 10_000)
+    );
+    expect(await Promise.race([pushed, late])).toBe(added.id);
+
+    // and a reload of the new window stops the show, as it did for the first one
+    await call(win, "ledPlay", { fromMs: 0 });
+    expect((await call<{ status: string }>(win, "ledState")).status).toBe("playing");
+    await win.reload();
+    await expect
+      .poll(async () => (await call<{ status: string }>(win, "ledState")).status)
+      .toBe("stopped");
+  });
 });
