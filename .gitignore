@@ -16,3 +16,6 @@ tools/stems/.venv/
 # test and build artifacts
 test-results/
 *.tsbuildinfo
+
+# graphify generated graph (rebuild: graphify update .)
+graphify-out/
