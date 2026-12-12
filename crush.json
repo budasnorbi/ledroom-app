@@ -1,5 +1,13 @@
 {
   "$schema": "https://charm.land/crush.json",
+  "mcp": {
+    "graphify": {
+      "type": "stdio",
+      "command": "graphify-mcp",
+      "args": ["graphify-out/graph.json"],
+      "timeout": 30
+    }
+  },
   "options": {
     "disable_auto_summarize": true
   }
