@@ -1,7 +1,7 @@
 import { alignToBars } from "@backend/nest/features/led/automation";
 import type { Automation, Region as LedRegion } from "@backend/nest/features/led/led.types";
 import type { EffectControlsInfo } from "@backend/nest/features/show-director/show-plan";
-import { previewAnchor } from "../components/RegionEditor";
+import { previewAnchor } from "./preview-anchor";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { generatedColors, lookPeriod, stemDigits, withSongColorsOnly } from "./show-generator";
 import type { SectionKind } from "./song-structure";

@@ -36,10 +36,11 @@ interface RegionRow {
 }
 
 /**
- * Bump when the table layout changes. Older layouts only ever held throwaway
- * dev data, so an outdated `regions` table is dropped and recreated.
+ * Databases below this version have the first dev-only `regions` layout, which is
+ * dropped and recreated once. NEVER raise it: every database below it loses all its
+ * saved shows. Change the layout with the ALTER TABLE checks in the constructor.
  */
-const SCHEMA_VERSION = 2;
+const RESET_BELOW_VERSION = 2;
 
 /**
  * SQLite-backed timeline store via better-sqlite3 (synchronous, fast, no server).
@@ -54,8 +55,8 @@ export class SqliteTimelineRepository extends TimelineRepository {
     super();
     this.db.pragma("journal_mode = WAL");
     const version = this.db.pragma("user_version", { simple: true }) as number;
-    if (version < SCHEMA_VERSION) {
-      this.db.exec(`DROP TABLE IF EXISTS regions; PRAGMA user_version = ${SCHEMA_VERSION};`);
+    if (version < RESET_BELOW_VERSION) {
+      this.db.exec(`DROP TABLE IF EXISTS regions; PRAGMA user_version = ${RESET_BELOW_VERSION};`);
     }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS regions (

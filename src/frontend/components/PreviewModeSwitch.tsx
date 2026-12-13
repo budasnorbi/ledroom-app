@@ -3,7 +3,7 @@ import { queryClient, trpc } from "@render/utils/trpc";
 import { FC } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { Segmented } from "./ui/segmented";
-import { previewAnchor } from "./RegionEditor";
+import { previewAnchor } from "../utils/preview-anchor";
 
 /**
  * Show modes, for playback and editing alike:

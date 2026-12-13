@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type WaveSurfer from "wavesurfer.js";
 import { beatSnap, nearestIndex } from "@renderer/components/waveform/beat-snap";
 

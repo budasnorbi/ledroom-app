@@ -6,6 +6,7 @@ import path from "path";
 import {
   createSongRequestServer,
   DEFAULT_SETTINGS,
+  expandHome,
   type CatalogPage,
   type QrInfo,
   type RequestList,
@@ -619,7 +620,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   }
 
   async openFolder(): Promise<void> {
-    const dir = this.server?.outDir ?? this.stored.settings.outDir;
+    const dir = this.server?.outDir ?? expandHome(this.stored.settings.outDir);
     fs.mkdirSync(dir, { recursive: true });
     await shell.openPath(dir);
   }

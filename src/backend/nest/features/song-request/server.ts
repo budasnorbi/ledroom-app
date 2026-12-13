@@ -226,10 +226,8 @@ h1{font-size:56px;margin:0 0 12px}p{margin:0 auto;max-width:18rem;font-size:17px
 
 /** Defaults of every setting. */
 export const DEFAULT_SETTINGS: SongRequestSettings = {
-  outDir:
-    process.platform === "win32"
-      ? "D:\\Music\\PartyRequests"
-      : path.join(os.homedir(), "Music", "PartyRequests"),
+  // saved settings keep their own folder; this is only for a first run (a PC may have no D: drive)
+  outDir: path.join(os.homedir(), "Music", "PartyRequests"),
   guestPort: 3000,
   tunnel: "tailscale",
   publicUrl: "",
@@ -255,7 +253,17 @@ function newPartyKey(): string {
 
 function readCookie(req: Request, name: string): string | null {
   const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
-  return m ? decodeURIComponent(m[1]) : null;
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null; // malformed (e.g. a lone "%"): treated as no cookie, not a 500
+  }
+}
+
+/** A folder setting with a leading "~" pointing at the home folder. */
+export function expandHome(dir: string): string {
+  return String(dir).replace(/^~(?=$|[/\\])/, os.homedir());
 }
 
 function prune(list: number[], now: number, windowMs: number): number[] {
@@ -314,7 +322,7 @@ function lanIps(): string[] {
 export function createSongRequestServer(o: SongRequestServerOptions): SongRequestServer {
   const s: SongRequestSettings = { ...DEFAULT_SETTINGS, ...o.settings };
   const log = o.log || ((m: string) => console.log(m));
-  const OUT_DIR = String(s.outDir).replace(/^~(?=$|[/\\])/, os.homedir());
+  const OUT_DIR = expandHome(s.outDir);
   const PUBLIC_URL =
     String(s.publicUrl || "")
       .trim()

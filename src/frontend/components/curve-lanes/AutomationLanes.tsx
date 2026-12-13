@@ -9,7 +9,7 @@ import { trpc } from "@render/utils/trpc";
 import { FC, useEffect, useRef, useState } from "react";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
 import { useIsPlaying, useRegionCatalogs, useTimelineView } from "../../utils/timeline-view";
-import { previewAnchor } from "../RegionEditor";
+import { previewAnchor } from "../../utils/preview-anchor";
 import { ColorPopover, ColorTarget } from "./ColorPopover";
 import { anchored, snapGrid, snapTo, subdivide } from "./curve-keys";
 import { ALL_PARAMS, baseValue, effectParams, formatValue, laneScale } from "./lane-params";

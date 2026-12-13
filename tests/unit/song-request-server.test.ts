@@ -4,6 +4,7 @@ import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createSongRequestServer,
+  expandHome,
   type RequestAlert,
   type SongCatalog,
   type SongRequestServer,
@@ -64,6 +65,16 @@ const waitFor = async (ok: () => boolean, ms = 10_000) => {
   }
 };
 
+describe("expandHome", () => {
+  it("puts the home folder in for a leading ~ only", () => {
+    expect(expandHome("~")).toBe(os.homedir());
+    expect(expandHome("~/Music")).toBe(`${os.homedir()}/Music`);
+    expect(expandHome("~\\Music")).toBe(`${os.homedir()}\\Music`);
+    expect(expandHome("~music")).toBe("~music");
+    expect(expandHome("D:\\Music\\PartyRequests")).toBe("D:\\Music\\PartyRequests");
+  });
+});
+
 describe("song request server", () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "song-request-"));
@@ -105,6 +116,18 @@ describe("song request server", () => {
     expect(key).not.toBe(old);
     expect((await fetch(`${base()}/`, { headers: { cookie: c } })).status).toBe(403);
     expect((await fetch(`${base()}/?k=${old}`, { redirect: "manual" })).status).toBe(403);
+  });
+
+  it("treats a cookie it can't decode as no cookie, not a server error", async () => {
+    await make().start();
+    const name = (await cookie()).split("=")[0];
+    const r = await fetch(`${base()}/`, { headers: { cookie: `${name}=%E0%A4%A` } });
+    expect(r.status).toBe(403);
+    // a valid party key next to a broken device cookie still gets in
+    const ok = await fetch(`${base()}/`, {
+      headers: { cookie: `${await cookie()}; party_dev=%` }
+    });
+    expect(ok.status).toBe(200);
   });
 
   it("rejects text that is no song link", async () => {

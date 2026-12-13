@@ -145,7 +145,10 @@ export const toAppState = (r: Row): AppState =>
 export const toHistoric = (r: Row): HistoricCandidate => mapRow(r, [], ["lookedUp"]);
 export const toRemovedSong = (r: Row): RemovedSong => mapRow(r, ["removedAt"]);
 
-/** `?, ?, ?` for an IN list (an empty list matches nothing). */
+/**
+ * `?, ?, ?` for an IN list (an empty list matches nothing). Not for NOT IN: an
+ * empty list gives `NOT IN (NULL)`, which also matches nothing; check for empty first.
+ */
 export const placeholders = (n: number): string => (n ? Array(n).fill("?").join(", ") : "NULL");
 
 // Dates are epoch ms (bindable), booleans 0/1.

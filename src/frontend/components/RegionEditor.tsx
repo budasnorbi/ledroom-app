@@ -33,6 +33,7 @@ import { FC, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { enhanceRegion } from "../utils/ai-enhance";
+import { previewAnchor } from "../utils/preview-anchor";
 import { cn } from "../utils/cn";
 import { focusPlayer } from "../utils/player-focus";
 import { clashes } from "../utils/region-clash";
@@ -49,28 +50,6 @@ import { effectParams } from "./curve-lanes/lane-params";
 import { PumpSelect } from "./PumpSelect";
 import { EffectTasteButtons } from "./EffectTasteButtons";
 import { WledEffectSelect } from "./WledEffectSelect";
-
-/**
- * Preview start position: the playhead if it is inside the region (so the effect
- * shows the phase it has there), else the region start.
- */
-export function previewAnchor(region: LedRegion): {
-  regionStartMs: number;
-  atMs: number;
-  notes?: number[];
-} {
-  const store = useWavesurferStore.getState();
-  const playheadMs = (store.ws?.getCurrentTime() ?? 0) * 1000;
-  const inside = playheadMs >= region.startMs && playheadMs < region.endMs;
-  const atMs = inside ? playheadMs : region.startMs;
-  // Record the anchor so the Stage view can follow the device's preview clock.
-  store.setPreviewClock({ regionId: region.id, atMs });
-  return {
-    regionStartMs: region.startMs,
-    atMs,
-    notes: region.effect.follow ? region.notes : undefined
-  };
-}
 
 /** Delay before an edit is saved (and previewed), so slider drags don't flood the device. */
 const SEND_DEBOUNCE_MS = 100;

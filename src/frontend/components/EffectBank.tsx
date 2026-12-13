@@ -30,7 +30,7 @@ import { showColors } from "../utils/recolor";
 import { isTypingTarget } from "../utils/shortcut-target";
 import { useSongColors } from "../utils/use-song-main-color";
 import { cachedSongStructure } from "../utils/use-song-structure";
-import { previewAnchor } from "./RegionEditor";
+import { previewAnchor } from "../utils/preview-anchor";
 import { Button } from "./ui/button";
 import { NativeSelect } from "./ui/native-select";
 
