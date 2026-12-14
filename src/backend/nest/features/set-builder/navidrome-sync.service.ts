@@ -1,0 +1,244 @@
+import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import { randomUUID } from "crypto";
+import { app, safeStorage } from "electron";
+import fs from "fs";
+import path from "path";
+import z from "zod";
+import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
+import { writeFileAtomic } from "../song-analysis/data-dir";
+import { login, allSongs, playlists, scanLibrary, songMatcher, subsonic } from "./navidrome";
+import { SYNC_FOLDER } from "./rekordbox-playlists";
+import type { DjSet } from "./set-builder.schemas";
+import { SetRepository } from "./set.repository";
+
+const DEBOUNCE_MS = 2000;
+
+/** A server as the settings dialog sends it; an empty password keeps the saved one. */
+export const NavidromeServerInputSchema = z.object({
+  id: z.string().max(100).optional(),
+  url: z
+    .string()
+    .trim()
+    .url()
+    .regex(/^https?:\/\//i, "http:// or https:// address"),
+  username: z.string().trim().min(1).max(200),
+  password: z.string().max(500)
+});
+export type NavidromeServerInput = z.infer<typeof NavidromeServerInputSchema>;
+
+/** A server as the dialog shows it: never the password. */
+export interface NavidromeServerView {
+  id: string;
+  url: string;
+  username: string;
+  hasPassword: boolean;
+}
+
+interface StoredServer {
+  id: string;
+  url: string;
+  username: string;
+  /** Encrypted with the OS key store (safeStorage), base64. */
+  password: string;
+  /** Set id → the Navidrome playlist it is synced to: only these are ever changed or deleted. */
+  playlists: Record<string, string>;
+}
+
+export interface NavidromeSyncStatus {
+  state: "off" | "synced" | "pending" | "syncing" | "error";
+  error: string | null;
+  /** Set tracks no server could find in its library (by file path). */
+  skipped: number;
+  servers: number;
+}
+
+function storeFile(): string {
+  let dir = process.cwd();
+  try {
+    dir = app.getPath("userData");
+  } catch {
+    // not running under Electron
+  }
+  return path.join(dir, "navidrome.json");
+}
+
+/**
+ * Mirrors the app's sets to every configured Navidrome server, one playlist per set
+ * ("LedRoom Sets / name"), as the rekordbox folder does. Tracks are matched by file
+ * path, so the server must scan the same music files. The app wins: playlists it
+ * made are overwritten, and deleted with their set; other playlists are never touched.
+ */
+@Injectable()
+export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger(NavidromeSyncService.name);
+  private servers: StoredServer[] = [];
+  private status: NavidromeSyncStatus = { state: "off", error: null, skipped: 0, servers: 0 };
+  private timer: NodeJS.Timeout | null = null;
+  private busy = false;
+  private pending = false;
+  private destroyed = false;
+
+  constructor(
+    private readonly rekordbox: RekordboxDBService,
+    private readonly sets: SetRepository
+  ) {
+    try {
+      this.servers = JSON.parse(fs.readFileSync(storeFile(), "utf8")).servers ?? [];
+    } catch {
+      // no servers saved yet
+    }
+    this.status.servers = this.servers.length;
+  }
+
+  onApplicationBootstrap() {
+    // edits made while a server was unreachable go up at the next start
+    this.request();
+  }
+
+  onModuleDestroy() {
+    this.destroyed = true;
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  getStatus(): NavidromeSyncStatus {
+    return { ...this.status };
+  }
+
+  listServers(): NavidromeServerView[] {
+    return this.servers.map(({ id, url, username, password }) => ({
+      id,
+      url,
+      username,
+      hasPassword: !!password
+    }));
+  }
+
+  /** Replaces the server list; a server left out is forgotten (its playlists stay on it). */
+  saveServers(input: NavidromeServerInput[]): NavidromeServerView[] {
+    if (input.some((s) => s.password) && !safeStorage.isEncryptionAvailable())
+      throw new Error("The system key store is unavailable: the password can't be saved safely");
+    this.servers = input.map((s) => {
+      const old = this.servers.find((o) => o.id === s.id);
+      // another server or account: the old playlist ids mean nothing there
+      const same = old && old.url === s.url && old.username === s.username;
+      return {
+        id: old?.id ?? randomUUID(),
+        url: s.url,
+        username: s.username,
+        password: s.password
+          ? safeStorage.encryptString(s.password).toString("base64")
+          : (old?.password ?? ""),
+        playlists: same ? old.playlists : {}
+      };
+    });
+    this.save();
+    this.status.servers = this.servers.length;
+    this.request(true);
+    return this.listServers();
+  }
+
+  /** A sync after the edits stop, or right away. */
+  request(now = false) {
+    if (!this.servers.length) {
+      this.status = { state: "off", error: null, skipped: 0, servers: 0 };
+      return;
+    }
+    this.pending = true;
+    if (!this.busy) this.status = { ...this.status, state: "pending" };
+    if (this.destroyed) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.tick(), now ? 0 : DEBOUNCE_MS);
+  }
+
+  private save() {
+    fs.mkdirSync(path.dirname(storeFile()), { recursive: true });
+    writeFileAtomic(storeFile(), JSON.stringify({ servers: this.servers }, null, 2));
+  }
+
+  private async tick() {
+    this.timer = null;
+    if (this.busy || !this.pending) return;
+    this.busy = true;
+    this.pending = false;
+    this.status = { ...this.status, state: "syncing" };
+    try {
+      const paths = new Map(
+        (await this.rekordbox.getLibrary()).map((t) => [String(t.ID), t.FolderPath])
+      );
+      const sets = this.sets
+        .list()
+        .map((s) => this.sets.get(s.id))
+        .filter((s): s is DjSet => !!s);
+      const errors: string[] = [];
+      let skipped = 0;
+      for (const server of this.servers) {
+        try {
+          skipped = Math.max(skipped, await this.syncServer(server, sets, paths));
+        } catch (error) {
+          const message = `${server.url}: ${(error as Error).message}`;
+          this.logger.error(`Syncing the sets to Navidrome failed: ${message}`);
+          errors.push(message);
+        } finally {
+          this.save(); // playlist ids made before a failure are kept
+        }
+      }
+      this.status = {
+        ...this.status,
+        state: errors.length ? "error" : "synced",
+        error: errors.join("\n") || null,
+        skipped
+      };
+    } catch (error) {
+      this.status = { ...this.status, state: "error", error: (error as Error).message };
+    } finally {
+      this.busy = false;
+      if (this.pending) this.request(true);
+    }
+  }
+
+  private async syncServer(
+    server: StoredServer,
+    sets: DjSet[],
+    paths: Map<string, string>
+  ): Promise<number> {
+    if (!server.password) throw new Error("no password saved");
+    const password = safeStorage.decryptString(Buffer.from(server.password, "base64"));
+    const session = await login(server.url, server.username, password);
+    let match = songMatcher(await allSongs(session));
+    const missing = () =>
+      sets.some((s) => s.trackIds.some((t) => paths.has(t) && !match(paths.get(t)!)));
+    // tracks new to rekordbox may not be scanned yet: scan, then look again
+    if (missing() && (await scanLibrary(session, this.logger)))
+      match = songMatcher(await allSongs(session));
+    const existing = new Map((await playlists(session)).map((p) => [p.id, p.name]));
+    let skipped = 0;
+    for (const set of sets) {
+      const songId = set.trackIds.flatMap((t) => {
+        const id = paths.has(t) ? match(paths.get(t)!) : null;
+        if (!id) skipped++;
+        return id ? [id] : [];
+      });
+      const name = `${SYNC_FOLDER} / ${set.name}`;
+      const playlistId = server.playlists[set.id];
+      if (playlistId && existing.has(playlistId)) {
+        // with a playlistId, createPlaylist replaces the songs
+        await subsonic(session, "createPlaylist", { playlistId, songId });
+        if (existing.get(playlistId) !== name)
+          await subsonic(session, "updatePlaylist", { playlistId, name });
+      } else {
+        const made = await subsonic<{ playlist: { id: string } }>(session, "createPlaylist", {
+          name,
+          songId
+        });
+        server.playlists[set.id] = made.playlist.id;
+      }
+    }
+    const kept = new Set(sets.map((s) => s.id));
+    for (const [setId, playlistId] of Object.entries(server.playlists)) {
+      if (kept.has(setId)) continue;
+      if (existing.has(playlistId)) await subsonic(session, "deletePlaylist", { id: playlistId });
+      delete server.playlists[setId];
+    }
+    return skipped;
+  }
+}

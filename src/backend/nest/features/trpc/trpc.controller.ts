@@ -20,6 +20,10 @@ import { DjmdContentSchema, SongsListSchema } from "../rekordbox-db/table.types"
 import { SetRepository } from "../set-builder/set.repository";
 import { SetBuilderService } from "../set-builder/set-builder.service";
 import { RekordboxSyncService } from "../set-builder/rekordbox-sync.service";
+import {
+  NavidromeServerInputSchema,
+  NavidromeSyncService
+} from "../set-builder/navidrome-sync.service";
 import { TargetCurveSchema } from "../set-builder/set-builder.schemas";
 import { ShowDirectorService } from "../show-director/show-director.service";
 import { SongAnalysisService } from "../song-analysis/song-analysis.service";
@@ -120,6 +124,7 @@ export class TrpcControllerService {
     private setBuilder: SetBuilderService,
     private sets: SetRepository,
     private rekordboxSync: RekordboxSyncService,
+    private navidromeSync: NavidromeSyncService,
     private songRequests: SongRequestService,
     // Remix Digest
     private digestCollector: CollectorService,
@@ -134,9 +139,10 @@ export class TrpcControllerService {
     private digestKeys: SongKeyService
   ) {}
 
-  /** A set change: the rekordbox playlists follow it. */
+  /** A set change: the rekordbox and Navidrome playlists follow it. */
   private synced<T>(result: T): T {
     this.rekordboxSync.request();
+    this.navidromeSync.request();
     return result;
   }
 
@@ -498,6 +504,12 @@ export class TrpcControllerService {
     setsSyncStatus: this.trpc.procedure.query(() => this.rekordboxSync.getStatus()),
     /** Syncs now (backing up master.db first), or as soon as rekordbox quits. */
     setsSyncNow: this.trpc.procedure.mutation(() => this.rekordboxSync.request(true)),
+    /** The Navidrome playlist sync: servers (no passwords; saving syncs) and state. */
+    navidromeServers: this.trpc.procedure.query(() => this.navidromeSync.listServers()),
+    navidromeSaveServers: this.trpc.procedure
+      .input(z.object({ servers: z.array(NavidromeServerInputSchema).max(20) }))
+      .mutation(({ input }) => this.navidromeSync.saveServers(input.servers)),
+    navidromeSyncStatus: this.trpc.procedure.query(() => this.navidromeSync.getStatus()),
     setsGet: this.trpc.procedure
       .input(z.object({ id: z.string() }))
       .query(({ input }) => this.sets.get(input.id)),

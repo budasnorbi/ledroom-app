@@ -5,6 +5,7 @@ import { RekordboxDbModule } from "../rekordbox-db/rekordbox-db.module";
 import { InMemorySetRepository, SetRepository, SqliteSetRepository } from "./set.repository";
 import { SetBuilderService } from "./set-builder.service";
 import { RekordboxSyncService } from "./rekordbox-sync.service";
+import { NavidromeSyncService } from "./navidrome-sync.service";
 
 const setRepositoryProvider = {
   provide: SetRepository,
@@ -25,7 +26,7 @@ const setRepositoryProvider = {
 
 @Module({
   imports: [RekordboxDbModule],
-  providers: [SetBuilderService, setRepositoryProvider, RekordboxSyncService],
-  exports: [SetBuilderService, SetRepository, RekordboxSyncService]
+  providers: [SetBuilderService, setRepositoryProvider, RekordboxSyncService, NavidromeSyncService],
+  exports: [SetBuilderService, SetRepository, RekordboxSyncService, NavidromeSyncService]
 })
 export class SetBuilderModule {}

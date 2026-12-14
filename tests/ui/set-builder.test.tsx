@@ -41,6 +41,9 @@ vi.mock("@render/utils/trpc", async () =>
     setsSyncNow: {
       useMutation: () => ({ mutate: backend.syncNow })
     },
+    navidromeSyncStatus: {
+      useQuery: () => ({ data: { state: "off", error: null, skipped: 0, servers: 0 } })
+    },
     setsWaveform: {
       useQuery: () => ({
         data: backend.waveformLoading ? undefined : backend.waveform,
