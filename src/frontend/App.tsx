@@ -2,13 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SongsList } from "@backend/nest/features/rekordbox-db/table.types";
-import {
-  LucideAudioWaveform,
-  LucideFileQuestion,
-  LucideListChecks,
-  LucideMusic,
-  LucideSettings
-} from "lucide-react";
+import { LucideAudioWaveform, LucideFileQuestion, LucideMusic, LucideSettings } from "lucide-react";
 import { useDebounce } from "use-debounce";
 import {
   LayoutSplitter,
@@ -23,11 +17,7 @@ import { DjDecks } from "./components/DjDecks";
 import { EffectBank } from "./components/EffectBank";
 import { useDjStore } from "./store/dj.store";
 import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
-import { GenerateShowButton } from "./components/GenerateShowButton";
-import { SectionMarksPanel } from "./components/SectionMarks";
-import { ReviewDialog } from "./components/ReviewDialog";
-import { RefineShowButton } from "./components/RefineShowButton";
-import { ReviewStatus } from "./components/ReviewStatus";
+import { SectionMarksButton, SectionMarksPanel } from "./components/SectionMarks";
 import { SongPalette } from "./components/SongPalette";
 import { StripHealth } from "./components/StripHealth";
 import { LoopBand } from "./components/LoopBand";
@@ -36,7 +26,6 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { VolumeControl } from "./components/VolumeControl";
 import { SetBuilderPage } from "./components/set-builder/SetBuilderPage";
 import { SongRequestsPage } from "./components/song-requests/SongRequestsPage";
-import { RemixDigestPage } from "./components/remix-digest/RemixDigestPage";
 import { Segmented } from "./components/ui/segmented";
 import { Button } from "./components/ui/button";
 import {
@@ -47,12 +36,20 @@ import {
   ComboboxList
 } from "./components/ui/combobox";
 import { Dialog, DialogContent, DialogTrigger } from "./components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from "./components/ui/select";
 import { Toaster } from "./components/ui/sonner";
 import { EqualizerLoader, LoadError } from "./components/ui/loading";
 import { WavesurferPlayer } from "./components/WavesurferPlayer";
 import { useWavesurferStore } from "./store/wavesurfer.store";
 import { cn } from "./utils/cn";
 import { focusPlayer, PLAYER_FOCUS_ID } from "./utils/player-focus";
+import { useShowLog } from "./utils/show-log";
 import { songMatches } from "./utils/song-search";
 import { queryClient, trpc } from "./utils/trpc";
 
@@ -67,13 +64,16 @@ const readLastSong = (): SongsList[number] | null => {
   }
 };
 
-/** The app's pages: the LED show editor, the DJ set builder, the party song requests and Remix Digest. */
-type Page = "show" | "sets" | "requests" | "digest";
+/** The playlist picker's value for the whole library (Select items can't be empty). */
+const ALL_SONGS = "all";
+
+/** The app's pages: the LED show editor, the DJ set builder and the party song requests. */
+type Page = "show" | "sets" | "requests";
 const PAGE_KEY = "ledroom.page";
 const readPage = (): Page => {
   try {
     const stored = localStorage.getItem(PAGE_KEY);
-    return stored === "sets" || stored === "requests" || stored === "digest" ? stored : "show";
+    return stored === "sets" || stored === "requests" ? stored : "show";
   } catch {
     return "show";
   }
@@ -139,8 +139,9 @@ function App() {
   const mainRef = useRef<HTMLElement>(null);
   const [stageHeight, setStageHeight, saveStageHeight] = useStageHeight();
 
-  const [reviewOpen, setReviewOpen] = useState(false);
   const [selectedSong, setSelectedSong] = useState<SongsList[number] | null>(readLastSong);
+  // the open song's regions are logged as training data (show-log.ts)
+  useShowLog(selectedSong?.ID ?? null);
   const selectSong = (song: SongsList[number]) => {
     setSelectedSong(song);
     try {
@@ -150,14 +151,26 @@ function App() {
     }
   };
 
+  // the song search can be narrowed to a rekordbox playlist (ALL_SONGS: the whole library)
+  const playlists = useQuery(trpc.getPlaylists.queryOptions());
+  const [playlistId, setPlaylistId] = useState(ALL_SONGS);
+  const playlist = playlists.data?.find((p) => p.id === playlistId);
+
   const comboboxItems = useMemo(() => {
     if (!songsList.data) return [];
+    if (playlist) {
+      // the whole playlist, in its own order
+      const byId = new Map(songsList.data.map((song) => [song.ID, song]));
+      const songs = playlist.songIds.flatMap((id) => byId.get(id) ?? []);
+      const query = debouncedSearchValue.toLowerCase();
+      return query ? songs.filter((song) => songMatches(song, query)) : songs;
+    }
 
     const query = debouncedSearchValue.toLowerCase();
     if (!query) return songsList.data.slice(0, 100); // show first 100 when empty
 
     return songsList.data.filter((song) => songMatches(song, query)).slice(0, 100); // cap results
-  }, [songsList.data, debouncedSearchValue]);
+  }, [songsList.data, debouncedSearchValue, playlist]);
 
   // The remembered song as the library has it now (artist, artwork); a track removed
   // from rekordbox since is no longer opened.
@@ -225,12 +238,26 @@ function App() {
           options={[
             { value: "show", label: "LED Show" },
             { value: "sets", label: "Set Builder" },
-            { value: "requests", label: "Song Requests" },
-            { value: "digest", label: "Remix Digest" }
+            { value: "requests", label: "Song Requests" }
           ]}
         />
         {page !== "show" && <div className="flex-1" />}
-        <div className={cn("flex-1 min-w-0 flex justify-center", page !== "show" && "hidden")}>
+        <div
+          className={cn("flex-1 min-w-0 flex justify-center gap-2", page !== "show" && "hidden")}
+        >
+          <Select value={playlist ? playlistId : ALL_SONGS} onValueChange={setPlaylistId}>
+            <SelectTrigger size="sm" aria-label="Playlist" className="w-44 shrink-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_SONGS}>All songs</SelectItem>
+              {playlists.data?.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <div className="w-full min-w-0">
             <Combobox
               items={comboboxItems}
@@ -251,7 +278,7 @@ function App() {
               value={selectedSong?.Title ?? ""}
             >
               <ComboboxInput
-                placeholder="Search songs or artists…"
+                placeholder={playlist ? `Search ${playlist.name}…` : "Search songs or artists…"}
                 aria-label="Search songs or artists"
               />
               <ComboboxContent>
@@ -284,28 +311,6 @@ function App() {
               <PreviewModeSwitch />
             </>
           )}
-          <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
-            <DialogTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className={cn(page !== "show" && "hidden")}
-                title="Review the library's shows, generate many at once"
-              >
-                <LucideListChecks /> Review
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="p-0 overflow-hidden sm:max-w-xl">
-              <ReviewDialog
-                openSongId={selectedSong?.ID ?? null}
-                onOpen={(song) => {
-                  selectSong(song);
-                  setReviewOpen(false);
-                  focusPlayer();
-                }}
-              />
-            </DialogContent>
-          </Dialog>
           <Dialog>
             <DialogTrigger asChild>
               <Button variant="ghost" size="icon-sm" title="Settings" aria-label="Settings">
@@ -328,8 +333,6 @@ function App() {
         <SetBuilderPage />
       ) : page === "requests" ? (
         <SongRequestsPage />
-      ) : page === "digest" ? (
-        <RemixDigestPage />
       ) : (
         <main ref={mainRef} className="flex flex-col flex-1 min-h-0 p-3">
           {/* timeline: song and region settings, waveform, minimap, curve lanes */}
@@ -351,11 +354,9 @@ function App() {
                   <div className="flex-1" />
                   <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
                     <StripHealth />
-                    <ReviewStatus songId={selectedSong.ID} />
                     <SongPalette songId={selectedSong.ID} />
                     <EffectBank songId={selectedSong.ID} />
-                    <GenerateShowButton songId={selectedSong.ID} />
-                    <RefineShowButton songId={selectedSong.ID} />
+                    <SectionMarksButton songId={selectedSong.ID} />
                     <CurveHelp />
                   </div>
                 </div>

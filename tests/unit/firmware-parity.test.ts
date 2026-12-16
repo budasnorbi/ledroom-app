@@ -1,7 +1,6 @@
 import { EFFECTS } from "@backend/nest/features/led/effect-catalog";
 import { LOOKS } from "@backend/nest/features/led/fest-looks-table";
-import { EFFECT_GUIDE } from "@backend/nest/features/show-director/show-plan";
-import { DEFAULT_WLED_EFFECT, parseEffectControls } from "@render/utils/wled-fxdata";
+import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
 import { PREVIEW_COLORS, previewFrame } from "@render/utils/effect-preview";
 import fs from "fs";
 import path from "path";
@@ -22,7 +21,6 @@ const LOOK_TABLE = path.resolve(
   __dirname,
   "../../firmware/WLED/usermods/festival_fx/fest_looks_table.h"
 );
-const GENERATOR = path.resolve(__dirname, "../../src/frontend/utils/show-generator.ts");
 const hasFirmware = fs.existsSync(FIRMWARE);
 
 /** Effect names and slider defaults from the firmware's PROGMEM metadata strings. */
@@ -73,27 +71,5 @@ describe.skipIf(!hasFirmware)("app ↔ festival_fx firmware", () => {
       (name) => previewFrame(name, effect, 36, 0.3, true) === null
     );
     expect(missing).toEqual([]);
-  });
-
-  it("generates only effects the firmware has", () => {
-    const source = fs.readFileSync(GENERATOR, "utf8");
-    const used = new Set([...source.matchAll(/"((?:Fest|Beat) [A-Za-z ]+)"/g)].map((m) => m[1]));
-    expect([...used].filter((name) => !firmware.has(name))).toEqual([]);
-  });
-
-  it("lets the AI pick only effects the firmware has", () => {
-    expect(EFFECT_GUIDE.map((e) => e.name).filter((name) => !firmware.has(name))).toEqual([]);
-  });
-
-  it("generates only effects that take the song's colors", () => {
-    const source = fs.readFileSync(GENERATOR, "utf8");
-    const used = new Set([...source.matchAll(/"((?:Fest|Beat) [A-Za-z ]+)"/g)].map((m) => m[1]));
-    const ids = [...firmware.keys()];
-    // a color slot, or a palette (the generator sets "* Colors Only" for those)
-    const colorless = [...used].filter((name) => {
-      const controls = parseEffectControls(firmware.get(name), 200 + ids.indexOf(name));
-      return !controls.colors.length && !controls.palette;
-    });
-    expect(colorless).toEqual([]);
   });
 });

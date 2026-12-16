@@ -1,0 +1,239 @@
+import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
+import {
+  PLAN_SPEEDS,
+  type EffectControlsInfo,
+  type ExampleRegion,
+  type PhraseKind,
+  type PlanCurveParam,
+  type PlanLook,
+  type ShowRegion
+} from "@backend/nest/features/led/show-example";
+import { useEffect } from "react";
+import { useWavesurferStore } from "../store/wavesurfer.store";
+import { labelsFromMarks, labelsFromStructure, type MarkKind } from "./section-score";
+import type { SongStructure, StemBeats } from "./song-structure";
+import { queryClient, trpc, trpcClient } from "./trpc";
+import { parseEffectControls } from "./wled-fxdata";
+import { defaultClockPeriod, isClockEffect } from "./wled-timing";
+
+/**
+ * Show log: the regions the DJ made, with the music under each one (section
+ * kind, energy, bass, stems), kept per song as training data for a future model
+ * that learns the DJ's looks. The open song is logged a few seconds after its
+ * regions (or its analysis) last changed.
+ */
+
+/** Wait after the last region change before the song is logged (ms). */
+const LOG_DELAY_MS = 5000;
+/** Most curve points per lane logged (long lanes are thinned out evenly). */
+const MAX_CURVE_POINTS = 6;
+const CURVE_PARAMS: PlanCurveParam[] = ["bri", "ix", "c1", "c2", "c3"];
+
+/** The music the show is cut on: beat times, structure and section kind per beat. */
+export interface ShowMusic {
+  beatMs: number[];
+  structure: Pick<SongStructure, "energy" | "bass" | "stems">;
+  labels: MarkKind[];
+}
+
+/** The open song's music, or null while it is still analysed. */
+export function currentMusic(): ShowMusic | null {
+  const { songEnergy, sectionMarks } = useWavesurferStore.getState();
+  if (!songEnergy) return null;
+  const { beatMs, structure } = songEnergy;
+  const beats = Math.min(beatMs.length, structure.kind.length);
+  const labels = sectionMarks?.length
+    ? labelsFromMarks(sectionMarks, beats)
+    : labelsFromStructure(structure).slice(0, beats);
+  return { beatMs: beatMs.slice(0, beats), structure, labels };
+}
+
+/** The beat (0..beat count) a region edge at `ms` falls on; the song's end is the beat count. */
+export function beatAt(beatMs: number[], ms: number): number {
+  const n = beatMs.length;
+  if (!n) return 0;
+  const last = beatMs[n - 1] - (beatMs[n - 2] ?? beatMs[n - 1] - 500);
+  if (ms >= beatMs[n - 1] + last / 2) return n;
+  let best = 0;
+  for (let i = 1; i < n; i++) if (Math.abs(beatMs[i] - ms) < Math.abs(beatMs[best] - ms)) best = i;
+  return best;
+}
+
+const mean = (xs: number[], from: number, to: number) => {
+  let s = 0;
+  for (let i = from; i < to; i++) s += xs[i] ?? 0;
+  return to > from ? s / (to - from) : 0;
+};
+
+/** Stem levels of beats [from, to) per 4 bars, one digit 0-9 each, per lane. */
+export function stemDigits(stems: StemBeats, from: number, to: number): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [lane, values] of Object.entries(stems)) {
+    let digits = "";
+    for (let b = from; b < to; b += 16)
+      digits += Math.round(mean(values, b, Math.min(to, b + 16)) * 9);
+    out[lane] = digits;
+  }
+  return out;
+}
+
+/** The section kind under most of beats [from, to). */
+function kindOf(labels: MarkKind[], from: number, to: number): PhraseKind {
+  const counts = new Map<MarkKind, number>();
+  for (let i = from; i < to && i < labels.length; i++)
+    counts.set(labels[i], (counts.get(labels[i]) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "calm";
+}
+
+/**
+ * The beat-synced effects of the device with their logged settings: sliders
+ * other than speed, checkboxes other than the palette one (a song keeps to its
+ * two colors).
+ */
+export function clockControls(
+  effects: string[],
+  fxdata: string[]
+): Record<string, EffectControlsInfo> {
+  const out: Record<string, EffectControlsInfo> = {};
+  effects.forEach((name, id) => {
+    if (!isClockEffect(name)) return;
+    const c = parseEffectControls(fxdata[id], id);
+    out[name] = {
+      sliders: c.sliders.flatMap((s) => (s.key === "sx" ? [] : [{ key: s.key, label: s.label }])),
+      options: c.options.flatMap((o) => (o.key === "o1" ? [] : [{ key: o.key, label: o.label }]))
+    };
+  });
+  return out;
+}
+
+/**
+ * A region's look: its effect, the settings the effect has (by `controls`) and
+ * its curves; null while it is a plain Solid.
+ */
+export function regionLook(
+  region: LedRegion,
+  effects: string[],
+  controls: Record<string, EffectControlsInfo>
+): PlanLook | null {
+  const name = effects[region.effect.fx];
+  if (!name || (name === "Solid" && !region.automation)) return null;
+  const c = controls[name];
+  const params: PlanLook["params"] = {};
+  for (const s of c?.sliders ?? []) params[s.key] = region.effect[s.key];
+  const options: PlanLook["options"] = {};
+  for (const o of c?.options ?? []) options[o.key] = region.effect[o.key];
+  const lengthMs = Math.max(1, region.endMs - region.startMs);
+  const curves: PlanLook["curves"] = [];
+  for (const param of CURVE_PARAMS) {
+    const keys = region.automation?.[param];
+    if (!keys || keys.length < 2) continue;
+    // long lanes are thinned out evenly, keeping both ends
+    const step = (keys.length - 1) / (Math.min(keys.length, MAX_CURVE_POINTS) - 1);
+    const picked = Array.from(
+      { length: Math.min(keys.length, MAX_CURVE_POINTS) },
+      (_, i) => keys[Math.round(i * step)]
+    );
+    curves.push({
+      param,
+      points: picked.flatMap((k) =>
+        typeof k.v === "number"
+          ? [{ at: Math.round((k.t / lengthMs) * 100) / 100, v: k.v, bend: k.bend }]
+          : []
+      )
+    });
+  }
+  return { effect: name, params, options, curves: curves.filter((x) => x.points.length >= 2) };
+}
+
+/** A clock effect's speed against its usual cycle (0.5, 1 or 2, the nearest); else 1. */
+export function regionSpeed(region: LedRegion, name: string | undefined): number {
+  if (!name || !region.effect.clock || !region.effect.period || !isClockEffect(name)) return 1;
+  const ratio = defaultClockPeriod(name) / region.effect.period;
+  return PLAN_SPEEDS.reduce((best, s) =>
+    Math.abs(Math.log(s / ratio)) < Math.abs(Math.log(best / ratio)) ? s : best
+  );
+}
+
+/** The base layer's regions in time order (upper layers are not logged). */
+const baseRegions = (regions: Record<string, LedRegion>) =>
+  Object.values(regions)
+    .filter((r) => !r.layer)
+    .sort((a, b) => a.startMs - b.startMs);
+
+/** The show with the music under each region. */
+export function describeShow(
+  regions: LedRegion[],
+  music: ShowMusic,
+  effects: string[],
+  controls: Record<string, EffectControlsInfo>
+): ShowRegion[] {
+  return regions.map((r, index) => {
+    const from = beatAt(music.beatMs, r.startMs);
+    const to = Math.max(from, beatAt(music.beatMs, r.endMs));
+    const { energy, bass, stems } = music.structure;
+    return {
+      index,
+      kind: kindOf(music.labels, from, to),
+      startBeat: from,
+      beats: to - from,
+      energy: mean(energy, from, to),
+      bass: mean(bass, from, to),
+      ...(stems && to > from ? { stems: stemDigits(stems, from, to) } : {}),
+      look: regionLook(r, effects, controls),
+      speed: regionSpeed(r, effects[r.effect.fx])
+    };
+  });
+}
+
+/** The regions the DJ set (not a plain Solid), as logged. */
+export function examplesOf(show: ShowRegion[]): ExampleRegion[] {
+  return show.flatMap(({ index: _, look, ...rest }) =>
+    look && rest.beats > 0 ? [{ ...rest, look }] : []
+  );
+}
+
+/** Logs the open song's regions with the music under them. */
+export async function saveShowExample(songId: string): Promise<void> {
+  const music = currentMusic();
+  const song = queryClient.getQueryData(trpc.getSong.queryKey({ ID: songId }));
+  const regions = baseRegions(useWavesurferStore.getState().ledRegions);
+  // the store may hold another song's regions while songs switch
+  if (!music || !song || regions.some((r) => r.songId !== songId)) return;
+  const deviceId = regions[0]?.deviceId;
+  const catalog = deviceId
+    ? await queryClient.fetchQuery(
+        trpc.wledGetCatalog.queryOptions({ deviceId }, { staleTime: Infinity })
+      )
+    : { effects: [], fxdata: [] };
+  const controls = clockControls(catalog.effects, catalog.fxdata);
+  await trpcClient.saveShowExample.mutate({
+    songId,
+    title: song.Title ?? "",
+    regions: examplesOf(describeShow(regions, music, catalog.effects, controls))
+  });
+}
+
+/** Logs the open song LOG_DELAY_MS after its regions last changed, and when it is closed. */
+export function useShowLog(songId: string | null): void {
+  useEffect(() => {
+    if (!songId) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const save = () => {
+      timer = undefined;
+      void saveShowExample(songId).catch(() => undefined);
+    };
+    const unsubscribe = useWavesurferStore.subscribe((state, prev) => {
+      // the music arrives after the regions while a song is analysed
+      if (state.ledRegions === prev.ledRegions && state.songEnergy === prev.songEnergy) return;
+      clearTimeout(timer);
+      timer = setTimeout(save, LOG_DELAY_MS);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        save();
+      }
+    };
+  }, [songId]);
+}

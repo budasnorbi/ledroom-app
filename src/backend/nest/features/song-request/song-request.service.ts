@@ -22,6 +22,29 @@ import { matchLibrary, searchCatalog } from "./catalog";
 import { PlayedTonight } from "./played-tonight";
 import { DEFAULT_REKORDBOX_PLAYLIST, RekordboxPlaylist } from "./rekordbox-playlist";
 import { RequestOverlay } from "./request-overlay";
+import z from "zod";
+
+/** Song request settings the Song Requests tab may save (server.ts). */
+export const SongRequestSettingsSchema = z
+  .object({
+    outDir: z.string().trim().min(1).max(500),
+    guestPort: z.number().int().min(1024).max(65535),
+    tunnel: z.enum(["tailscale", "none"]),
+    publicUrl: z.union([z.literal(""), z.string().trim().url().startsWith("https://")]),
+    guestHost: z.string().trim().max(100),
+    maxDurationSec: z.number().int().min(60).max(7200),
+    rateMax: z.number().int().min(1).max(1000),
+    rateAttempts: z.number().int().min(1).max(1000),
+    rateGlobal: z.number().int().min(1).max(10000),
+    ratePreview: z.number().int().min(1).max(1000),
+    ratePreviewGlobal: z.number().int().min(1).max(10000),
+    maxQueued: z.number().int().min(1).max(1000),
+    downloadTimeoutSec: z.number().int().min(30).max(3600),
+    ytdlp: z.string().trim().min(1).max(500),
+    rateLibrary: z.number().int().min(1).max(1000),
+    alertOverlay: z.boolean()
+  })
+  .partial();
 
 /** What LEDroom keeps for the song request server (user data, song-request.json). */
 interface Stored {

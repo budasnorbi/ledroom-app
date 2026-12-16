@@ -1,4 +1,5 @@
-import type { WledCatalog, WledDevice } from "@backend/nest/features/led/led.types";
+import { isAppSegment } from "@backend/nest/features/led/led.constants";
+import type { StageObject, WledCatalog, WledDevice } from "@backend/nest/features/led/led.types";
 
 /**
  * Stage plan geometry, shared by the Stage block (Konva) and the Region strips
@@ -42,9 +43,84 @@ export function nextStripY(lowestY: number): number {
   return Math.min(WORLD_HEIGHT - GRID_SIZE, Math.round(y / GRID_SIZE) * GRID_SIZE);
 }
 
+/**
+ * A stage object's lines in its own frame (centered on 0,0, before rotation):
+ * each line starts where the one before ends, turned by its `turn` (degrees,
+ * clockwise: screen y points down). `ux`, `uy` is a line's direction, one LED
+ * pitch long; `width` × `height` the size of the whole shape.
+ */
+export function objectLines(lines: readonly StageObject["lines"][number][]): {
+  lines: { line: StageObject["lines"][number]; x: number; y: number; ux: number; uy: number }[];
+  width: number;
+  height: number;
+} {
+  let angle = 0;
+  let x = 0;
+  let y = 0;
+  const placed = lines.map((line) => {
+    angle += (line.turn * Math.PI) / 180;
+    // whole steps stay exact (cos 90° is not quite 0)
+    // (+ 0 turns -0 into 0)
+    const ux = (Math.round(Math.cos(angle) * 1e9) / 1e9) * LED_PITCH + 0;
+    const uy = (Math.round(Math.sin(angle) * 1e9) / 1e9) * LED_PITCH + 0;
+    const start = { line, x, y, ux, uy };
+    x += ux * line.count;
+    y += uy * line.count;
+    return start;
+  });
+  const xs = [0, ...placed.map((l) => l.x + l.ux * l.line.count)];
+  const ys = [0, ...placed.map((l) => l.y + l.uy * l.line.count)];
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  return {
+    lines: placed.map((l) => ({ ...l, x: l.x - cx, y: l.y - cy })),
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys)
+  };
+}
+
+/**
+ * A strip's own WLED segments (not the app's layer segments) as lines, in LED
+ * order: one line per segment, each turning right from the one before; LEDs
+ * no segment covers become a line of their own, straight on.
+ */
+export function segmentLines(
+  deviceId: string,
+  segments: WledCatalog["segments"]
+): StageObject["lines"] {
+  const own = segments
+    .filter((s) => !isAppSegment(s.name) && s.stop > s.start)
+    .sort((a, b) => a.start - b.start);
+  const lines: StageObject["lines"] = [];
+  let at = own[0]?.start ?? 0;
+  for (const s of own) {
+    if (s.start > at) lines.push({ deviceId, start: at, count: s.start - at, turn: 0 });
+    // overlapping segments: only the LEDs not drawn yet
+    const from = Math.max(s.start, at);
+    if (s.stop > from) lines.push({ deviceId, start: from, count: s.stop - from, turn: 90 });
+    at = Math.max(at, s.stop);
+  }
+  return lines.map((l, i) => (i ? l : { ...l, turn: 0 }));
+}
+
+/**
+ * Chains the lines' first LEDs: a line goes on where the line before it on the
+ * same strip ended; a strip's first line keeps its own start. Gaps are skipped.
+ */
+export function chainLines(lines: readonly StageObject["lines"][number][]): StageObject["lines"] {
+  const next = new Map<string, number>();
+  return lines.map((line) => {
+    if (!line.deviceId) return line;
+    const start = next.get(line.deviceId) ?? line.start;
+    next.set(line.deviceId, start + line.count);
+    return { ...line, start };
+  });
+}
+
 /** Axis-aligned bounds of all strips (rotation included), or null when there are none. */
 export function stripsBounds(
-  strips: { x: number; y: number; rotation: number; length: number }[]
+  /** `height`: a stage object's (objectLines), whose lines stick out by half their thickness */
+  strips: { x: number; y: number; rotation: number; length: number; height?: number }[]
 ): { minX: number; minY: number; maxX: number; maxY: number } | null {
   if (strips.length === 0) return null;
   let minX = Infinity;
@@ -53,8 +129,8 @@ export function stripsBounds(
   let maxY = -Infinity;
   for (const s of strips) {
     const a = (s.rotation * Math.PI) / 180;
-    const hx = s.length / 2;
-    const hy = STRIP_THICKNESS / 2;
+    const hx = s.length / 2 + (s.height === undefined ? 0 : STRIP_THICKNESS / 2);
+    const hy = (s.height ?? 0) / 2 + STRIP_THICKNESS / 2;
     for (const [lx, ly] of [
       [-hx, -hy],
       [hx, -hy],
@@ -70,4 +146,48 @@ export function stripsBounds(
     }
   }
   return { minX, minY, maxX, maxY };
+}
+
+/** One LED's center on the stage plan (world px). */
+export type LedPosition = { deviceId: string; led: number; x: number; y: number };
+
+/**
+ * Where every LED is on the plan, as the Stage block draws it: strips in an
+ * object follow the object's lines, the other strips lie straight.
+ */
+export function ledPositions(
+  strips: readonly { id: string; x: number; y: number; rotation: number; ledCount: number }[],
+  objects: readonly Pick<StageObject, "x" | "y" | "rotation" | "lines">[]
+): LedPosition[] {
+  const out: LedPosition[] = [];
+  const place = (
+    deviceId: string,
+    led: number,
+    lx: number,
+    ly: number,
+    at: { x: number; y: number; rotation: number }
+  ) => {
+    const a = (at.rotation * Math.PI) / 180;
+    out.push({
+      deviceId,
+      led,
+      x: at.x + lx * Math.cos(a) - ly * Math.sin(a),
+      y: at.y + lx * Math.sin(a) + ly * Math.cos(a)
+    });
+  };
+  const inObjects = new Set(objects.flatMap((o) => o.lines.map((l) => l.deviceId)));
+  for (const s of strips) {
+    if (inObjects.has(s.id)) continue;
+    for (let i = 0; i < s.ledCount; i++)
+      place(s.id, i, (i + 0.5 - s.ledCount / 2) * LED_PITCH, 0, s);
+  }
+  for (const o of objects) {
+    for (const { line, x, y, ux, uy } of objectLines(o.lines).lines) {
+      if (!line.deviceId) continue;
+      for (let j = 0; j < line.count; j++) {
+        place(line.deviceId, line.start + j, x + ux * (j + 0.5), y + uy * (j + 0.5), o);
+      }
+    }
+  }
+  return out;
 }

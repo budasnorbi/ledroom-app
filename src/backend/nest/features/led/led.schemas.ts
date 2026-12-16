@@ -117,6 +117,8 @@ export const RegionPlacementSchema = z.object({
   segId: z.number().int().min(0),
   /** Plays on segment `segId` of every device, not only on `deviceId` (see region-targets.ts). */
   allStrips: z.boolean().optional(),
+  /** Plays on every one of the strip's own WLED segments, not only on `segId` (see region-targets.ts). */
+  allSegments: z.boolean().optional(),
   /**
    * Layer: 0 (or none) plays on the segment itself; higher layers play on overlay
    * segments over the same LEDs, blended (screen), so regions on different
@@ -220,6 +222,54 @@ export const WledDeviceSchema = z.object({
 export const WledDeviceInputSchema = WledDeviceSchema.extend({ id: z.string().optional() });
 
 /**
+ * One line of a stage object: LEDs `start`..`start + count` of a device's strip,
+ * or, with no device (""), a gap: empty space `count` LEDs long.
+ */
+export const StageLineSchema = z.object({
+  deviceId: z.string(),
+  start: z.number().int().min(0),
+  count: z.number().int().min(1),
+  /** Degrees this line turns from the one before (clockwise; the first: from the object's rotation). */
+  turn: z.number()
+});
+
+/**
+ * A shape on the stage plan built from lines (e.g. a room's 4 walls), each a
+ * strip or part of one, from any devices. Only how the stage plan draws them:
+ * the strips play as they always do.
+ */
+export const StageObjectSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1),
+  /** Center on the stage plan (world px) and rotation in degrees. */
+  x: z.number(),
+  y: z.number(),
+  rotation: z.number(),
+  lines: z.array(StageLineSchema).min(1).max(32)
+});
+
+/** A saved stage (the room, a club): the strips the show plays on there and its plan's objects. */
+export const StageSchema = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(60),
+  deviceIds: z.array(z.string()),
+  /** Where each strip hangs on this stage's plan (a strip on several stages has a place on each). */
+  placements: z
+    .record(
+      z.string(),
+      z.object({ x: z.number().nullable(), y: z.number().nullable(), rotation: z.number() })
+    )
+    .default({}),
+  objects: z.array(StageObjectSchema)
+});
+
+/** The saved stages and the one the app plays on. */
+export const StagesSchema = z.object({
+  activeId: z.string(),
+  stages: z.array(StageSchema).min(1)
+});
+
+/**
  * Per-song settings the user keeps: the song's own colors (over the cover's and
  * the generator's) and where its show is in the review.
  */
@@ -232,12 +282,6 @@ export const SongSettingsSchema = z.object({
   note: z.string().optional(),
   /** The approved show's effects were counted as kept (EditStats), once per show. */
   counted: z.boolean().optional()
-});
-
-/** Effects the user likes (generated more often) or never wants generated, by name. */
-export const EffectTasteSchema = z.object({
-  favorites: z.array(z.string()),
-  bans: z.array(z.string())
 });
 
 /** Calm, build or drop: the music under a region, as the generator sees it. */
@@ -253,4 +297,32 @@ export const EditStatsSchema = z.object({
   kept: z.partialRecord(SectionKindSchema, EffectCounts),
   replaced: z.partialRecord(SectionKindSchema, EffectCounts),
   chosen: z.partialRecord(SectionKindSchema, EffectCounts)
+});
+
+const PhraseKindSchema = z.enum(["intro", "calm", "build", "drop", "break", "outro"]);
+const PlanParamSchema = z.enum(["ix", "c1", "c2", "c3"]);
+
+/** A look of a region (effect, settings, curves) as it is logged (show-example.ts). */
+const PlanLookSchema = z.object({
+  effect: z.string(),
+  params: z.partialRecord(PlanParamSchema, z.number()),
+  options: z.partialRecord(z.enum(["o2", "o3"]), z.boolean()),
+  curves: z.array(
+    z.object({
+      param: z.enum(["bri", "ix", "c1", "c2", "c3"]),
+      points: z.array(z.object({ at: z.number(), v: z.number(), bend: z.number() }))
+    })
+  )
+});
+
+/** A region the DJ made, with the music under it (logged as training data, show-log.ts). */
+export const ExampleRegionSchema = z.object({
+  kind: PhraseKindSchema,
+  startBeat: z.number().int().optional(),
+  beats: z.number(),
+  energy: z.number(),
+  bass: z.number(),
+  stems: z.record(z.string(), z.string()).optional(),
+  look: PlanLookSchema,
+  speed: z.number()
 });

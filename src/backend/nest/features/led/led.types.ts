@@ -2,7 +2,6 @@ import z from "zod";
 import {
   AutomationParamSchema,
   EditStatsSchema,
-  EffectTasteSchema,
   SectionKindSchema,
   AutomationSchema,
   KeyframeSchema,
@@ -14,6 +13,9 @@ import {
   StoredRegionSchema,
   WledCatalogSchema,
   SongSettingsSchema,
+  StageObjectSchema,
+  StageSchema,
+  StagesSchema,
   WledDeviceSchema,
   WledEffectSchema
 } from "./led.schemas";
@@ -39,11 +41,13 @@ export type StoredRegion = z.infer<typeof StoredRegionSchema>;
 export type RegionInput = z.infer<typeof RegionInputSchema>;
 
 export type SongSettings = z.infer<typeof SongSettingsSchema>;
-export type EffectTaste = z.infer<typeof EffectTasteSchema>;
 export type EditStats = z.infer<typeof EditStatsSchema>;
 export type SectionKindName = z.infer<typeof SectionKindSchema>;
 
 export type WledDevice = z.infer<typeof WledDeviceSchema>;
+export type StageObject = z.infer<typeof StageObjectSchema>;
+export type Stage = z.infer<typeof StageSchema>;
+export type Stages = z.infer<typeof StagesSchema>;
 export type WledDeviceInput = Omit<WledDevice, "id"> & { id?: string };
 
 /** Effect/palette/segment metadata read from a WLED device's JSON API. */

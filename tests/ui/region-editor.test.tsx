@@ -15,10 +15,8 @@ const FXDATA = [
 const backend = vi.hoisted(() => ({
   upsert: vi.fn(),
   preview: vi.fn(),
-  saveTaste: vi.fn(),
   recordEdits: vi.fn(),
   structure: null as unknown,
-  taste: { favorites: [] as string[], bans: [] as string[] } as unknown,
   devices: [
     { id: "d1", name: "Left strip" },
     { id: "d2", name: "Right strip" }
@@ -44,10 +42,8 @@ vi.mock("@render/utils/trpc", async () =>
       })
     },
     ledUpsertRegion: { useMutation: () => ({ mutate: backend.upsert }) },
-    effectTaste: { useQuery: () => ({ data: backend.taste }) },
-    saveEffectTaste: { useMutation: () => ({ mutate: backend.saveTaste }) },
     recordEdits: { useMutation: () => ({ mutate: backend.recordEdits }) },
-    useUtils: () => ({ effectTaste: { setData: (_: unknown, t: unknown) => (backend.taste = t) } }),
+    useUtils: () => ({}),
     wledPreview: { useMutation: () => ({ mutate: backend.preview }) },
     songStems: { useQuery: () => ({ data: null }) }
   })
@@ -136,11 +132,23 @@ describe("RegionEditor", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     show(region());
     expect(screen.getByText("Strip")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("switch"));
+    await userEvent.click(screen.getByRole("switch", { name: /all strips/i }));
     expect(current().allStrips).toBe(true);
     expect(screen.queryByText("Strip")).not.toBeInTheDocument();
     act(() => void vi.advanceTimersByTime(1000));
     expect(backend.upsert).toHaveBeenCalledWith(expect.objectContaining({ allStrips: true }));
+    vi.useRealTimers();
+  });
+
+  it("plays a region on all segments: the segment picker goes, and the change is saved", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    show(region());
+    expect(screen.getByText("Segment")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: /all segments/i }));
+    expect(current().allSegments).toBe(true);
+    expect(screen.queryByText("Segment")).not.toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(backend.upsert).toHaveBeenCalledWith(expect.objectContaining({ allSegments: true }));
     vi.useRealTimers();
   });
 
@@ -150,7 +158,7 @@ describe("RegionEditor", () => {
       region({ id: "r2", deviceId: "d2", startMs: 4000, endMs: 12000, label: "Other" })
     );
     expect(screen.getByText("All strips (occupied)")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("switch"));
+    await userEvent.click(screen.getByRole("switch", { name: /all strips/i }));
     expect(current().allStrips).toBe(false);
   });
 
@@ -197,20 +205,6 @@ describe("RegionEditor", () => {
     await userEvent.type(name, "Big drop");
     await userEvent.tab();
     expect(current().label).toBe("Big drop");
-  });
-
-  it("stars and bans the region's effect (never both)", async () => {
-    backend.taste = { favorites: [], bans: [] };
-    const { rerender } = show(region());
-    await userEvent.click(screen.getByTitle(/^Favorite/));
-    expect(backend.saveTaste).toHaveBeenLastCalledWith({ favorites: ["Fest Strobe"], bans: [] });
-    rerender(<Editor id="r1" />);
-    expect(screen.getByTitle(/^Favorite \(click to undo\)/)).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-    await userEvent.click(screen.getByTitle(/^Ban/));
-    expect(backend.saveTaste).toHaveBeenLastCalledWith({ favorites: [], bans: ["Fest Strobe"] });
   });
 
   it("counts an effect swap as replaced and chosen for the music under the region", async () => {

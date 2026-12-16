@@ -114,10 +114,16 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
   }
 
   /** Replaces the server list; a server left out is forgotten (its playlists stay on it). */
-  saveServers(input: NavidromeServerInput[]): NavidromeServerView[] {
-    if (input.some((s) => s.password) && !safeStorage.isEncryptionAvailable())
+  async saveServers(input: NavidromeServerInput[]): Promise<NavidromeServerView[]> {
+    if (input.some((s) => s.password) && !(await safeStorage.isAsyncEncryptionAvailable()))
       throw new Error("The system key store is unavailable: the password can't be saved safely");
-    this.servers = input.map((s) => {
+    // encrypt before reading this.servers, so a save running meanwhile is not lost
+    const encrypted = await Promise.all(
+      input.map(async (s) =>
+        s.password ? (await safeStorage.encryptStringAsync(s.password)).toString("base64") : null
+      )
+    );
+    this.servers = input.map((s, i) => {
       const old = this.servers.find((o) => o.id === s.id);
       // another server or account: the old playlist ids mean nothing there
       const same = old && old.url === s.url && old.username === s.username;
@@ -125,9 +131,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
         id: old?.id ?? randomUUID(),
         url: s.url,
         username: s.username,
-        password: s.password
-          ? safeStorage.encryptString(s.password).toString("base64")
-          : (old?.password ?? ""),
+        password: encrypted[i] ?? old?.password ?? "",
         playlists: same ? old.playlists : {}
       };
     });
@@ -202,7 +206,12 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     paths: Map<string, string>
   ): Promise<number> {
     if (!server.password) throw new Error("no password saved");
-    const password = safeStorage.decryptString(Buffer.from(server.password, "base64"));
+    const { result: password, shouldReEncrypt } = await safeStorage.decryptStringAsync(
+      Buffer.from(server.password, "base64")
+    );
+    // the OS key was rotated: store it under the new key (tick() saves after each server)
+    if (shouldReEncrypt)
+      server.password = (await safeStorage.encryptStringAsync(password)).toString("base64");
     const session = await login(server.url, server.username, password);
     let match = songMatcher(await allSongs(session));
     const missing = () =>

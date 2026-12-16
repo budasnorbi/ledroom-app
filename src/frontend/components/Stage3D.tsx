@@ -1,0 +1,184 @@
+import type { StageObject, WledCatalog } from "@backend/nest/features/led/led.types";
+import { ledPositions, PlacedDevice, stripLedCount } from "@render/utils/stage";
+import type { Frame } from "@render/utils/stage-frames";
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+
+/** World px per metre: 4 px per LED makes a 60 LEDs/m strip. */
+const PX_PER_M = 240;
+/** LED dot radius (m). */
+const LED_RADIUS = 0.01;
+/** Lit LEDs are drawn this much brighter than white, so the bloom catches them. */
+const HDR_BOOST = 4;
+/** An unlit LED: barely there, so the strips' shapes still show. */
+const LED_OFF = new THREE.Color(0.012, 0.012, 0.012);
+
+/**
+ * The stage in 3D: every LED a glowing dot, lit with its strip's live colors,
+ * floating in the dark. Drag to orbit, scroll to zoom, right-drag to pan.
+ */
+export function Stage3D({
+  strips,
+  objects,
+  catalogs,
+  live,
+  fitCount
+}: {
+  strips: PlacedDevice[];
+  objects: StageObject[];
+  catalogs: Map<string, WledCatalog>;
+  live: { current: Map<string, Frame> };
+  /** Bumped by the Fit button: aim the camera at the strips again. */
+  fitCount: number;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  /** `fitted`: per scene, as React's dev double-mount builds the scene twice. */
+  const sceneRef = useRef<{
+    scene: THREE.Scene;
+    fit: (box: THREE.Box3) => void;
+    fitted: boolean;
+  } | null>(null);
+  const ledsRef = useRef<{
+    mesh: THREE.InstancedMesh;
+    leds: { deviceId: string; led: number }[];
+  } | null>(null);
+
+  // renderer, camera, bloom and the frame loop: once
+  useEffect(() => {
+    const container = containerRef.current!;
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 200);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.9, 0.3, 0.15);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+
+    const fit = (box: THREE.Box3) => {
+      const center = box.getCenter(new THREE.Vector3());
+      const size = Math.max(1, box.getSize(new THREE.Vector3()).length());
+      controls.target.copy(center);
+      // from the front, a little above: the strips as the crowd sees them
+      camera.position.set(center.x, center.y + size * 0.3, center.z + size * 0.7);
+      controls.update();
+    };
+    sceneRef.current = { scene, fit, fitted: false };
+
+    const resize = () => {
+      const { clientWidth: w, clientHeight: h } = container;
+      if (!w || !h) return;
+      renderer.setSize(w, h);
+      composer.setSize(w, h);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(container);
+    resize();
+
+    const color = new THREE.Color();
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const leds = ledsRef.current;
+      if (leds) {
+        const { mesh } = leds;
+        for (let n = 0; n < leds.leds.length; n++) {
+          const { deviceId, led } = leds.leds[n];
+          const rgb = live.current.get(deviceId)?.rgb;
+          const ledCount = stripLedCount(catalogsRef.current.get(deviceId));
+          // a long strip's live view arrives downsampled: each frame pixel covers several LEDs
+          const pixels = rgb ? rgb.length / 3 : 0;
+          const p = pixels < ledCount ? Math.floor((led * pixels) / ledCount) : led;
+          const r = rgb?.[p * 3] ?? 0;
+          const g = rgb?.[p * 3 + 1] ?? 0;
+          const b = rgb?.[p * 3 + 2] ?? 0;
+          if (r + g + b === 0) color.copy(LED_OFF);
+          else
+            color.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace).multiplyScalar(HDR_BOOST);
+          mesh.setColorAt(n, color);
+        }
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
+      controls.update();
+      composer.render();
+    };
+    raf = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      controls.dispose();
+      composer.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+      sceneRef.current = null;
+    };
+  }, []);
+
+  const catalogsRef = useRef(catalogs);
+  catalogsRef.current = catalogs;
+
+  // the LED dots: rebuilt when the layout changes (not on every re-render); the camera fits the first one of each scene
+  const layout = strips.map((s) => ({
+    id: s.id,
+    x: s.x,
+    y: s.y,
+    rotation: s.rotation,
+    ledCount: stripLedCount(catalogs.get(s.id))
+  }));
+  const layoutKey = JSON.stringify([layout, objects]);
+  useEffect(() => {
+    const view = sceneRef.current;
+    if (!view) return;
+    const leds = ledPositions(layout, objects);
+    const mesh = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(LED_RADIUS, 10, 6),
+      new THREE.MeshBasicMaterial({ toneMapped: false }),
+      Math.max(1, leds.length)
+    );
+    mesh.count = leds.length;
+    const m = new THREE.Matrix4();
+    leds.forEach((l, n) => {
+      // plan x/y become the floor's x/z
+      m.setPosition(l.x / PX_PER_M, 0, l.y / PX_PER_M);
+      mesh.setMatrixAt(n, m);
+      mesh.setColorAt(n, LED_OFF);
+    });
+    mesh.computeBoundingSphere();
+    view.scene.add(mesh);
+    ledsRef.current = { mesh, leds };
+    if (!view.fitted && leds.length) {
+      view.fitted = true;
+      view.fit(new THREE.Box3().setFromObject(mesh));
+    }
+    return () => {
+      view.scene.remove(mesh);
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      mesh.dispose();
+      ledsRef.current = null;
+    };
+  }, [layoutKey]);
+
+  useEffect(() => {
+    const mesh = ledsRef.current?.mesh;
+    if (fitCount && mesh) sceneRef.current?.fit(new THREE.Box3().setFromObject(mesh));
+  }, [fitCount]);
+
+  return <div ref={containerRef} className="absolute inset-0" />;
+}

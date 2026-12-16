@@ -203,17 +203,3 @@ export const LOOK_KINDS = ["drop", "build", "calm", null] as const;
 export function orderedLooks(looks: readonly SavedLook[]): SavedLook[] {
   return LOOK_KINDS.flatMap((kind) => looks.filter((l) => (l.kind ?? null) === kind));
 }
-
-/**
- * The look for the `index`th region of kind `kind` when a whole show is dressed
- * from the bank: the kind's looks in turn, so a song's drops don't all look the
- * same; a kind without looks of its own gets none.
- */
-export function lookForKind(
-  looks: readonly SavedLook[],
-  kind: SavedLook["kind"],
-  index: number
-): SavedLook | null {
-  const pool = looks.filter((l) => l.kind === kind && kind !== null);
-  return pool.length ? pool[index % pool.length] : null;
-}

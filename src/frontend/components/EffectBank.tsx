@@ -199,7 +199,8 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
           anchor: previewAnchor(shown),
           automation: shown.automation,
           allStrips: shown.allStrips,
-          layer: shown.layer
+          layer: shown.layer,
+          allSegments: shown.allSegments
         })
         .catch((error) => console.error(error));
     }

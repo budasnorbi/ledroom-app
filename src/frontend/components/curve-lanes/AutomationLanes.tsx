@@ -101,7 +101,8 @@ export const AutomationLanes: FC = () => {
             anchor: previewAnchor(next),
             automation: next.automation,
             allStrips: next.allStrips,
-            layer: next.layer
+            layer: next.layer,
+            allSegments: next.allSegments
           });
         }
       }, SAVE_DEBOUNCE_MS)

@@ -9,12 +9,7 @@ const trpcMock = vi.hoisted(() => ({
   mutate: vi.fn(),
   setCfx: vi.fn(),
   invalidate: vi.fn(),
-  catalog: undefined as unknown,
-  runBatch: vi.fn(async () => undefined)
-}));
-vi.mock("@render/utils/show-batch", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  runBatch: trpcMock.runBatch
+  catalog: undefined as unknown
 }));
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
@@ -57,7 +52,6 @@ describe("DjDecks", () => {
     useDjStore.setState({ enabled: false, decks: null, receivedAt: 0 });
     trpcMock.djState.data = { enabled: false, connected: false, decks: [null, null] };
     trpcMock.mutate.mockReset();
-    trpcMock.runBatch.mockClear();
     trpcMock.catalog = undefined;
     onDjDecks = undefined;
     (window as unknown as { electron: unknown }).electron = {
@@ -120,17 +114,10 @@ describe("deckTimeMs (renderer)", () => {
     expect(deckTimeMs(1, 1500)).toBeNull();
   });
 
-  it("marks a deck song without a show and makes one in the background, once", async () => {
-    trpcMock.catalog = { effects: [], fxdata: [], palettes: [] };
+  it("marks a deck song without a show as playing the generic look", () => {
     useDjStore.setState({ enabled: true });
-    const { rerender } = render(<DjDecks />);
+    render(<DjDecks />);
     act(() => useDjStore.getState().setDecks(push()));
     expect(screen.getAllByText("generic")).toHaveLength(1);
-    expect(trpcMock.runBatch).toHaveBeenCalledTimes(1);
-    expect(trpcMock.runBatch.mock.calls[0][0]).toMatchObject({ songIds: ["7"], useAi: false });
-    await act(async () => undefined);
-    act(() => useDjStore.getState().setDecks(push({ decks: [...push().decks].reverse() })));
-    rerender(<DjDecks />);
-    expect(trpcMock.runBatch).toHaveBeenCalledTimes(1);
   });
 });

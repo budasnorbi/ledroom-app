@@ -51,6 +51,19 @@ describe("clashes on all strips", () => {
   });
 });
 
+describe("clashes on all segments", () => {
+  const regions = byId(region("a", 0, 1000, 2, "d1"), region("b", 0, 1000, 1, "d2"));
+  it("overlaps a region on any segment of the same strip", () => {
+    expect(clashes(regions, { ...region("x", 500, 800, 0), allSegments: true })).toBe(true);
+    expect(
+      clashes(byId({ ...region("a", 0, 1000), allSegments: true }), region("x", 500, 800, 3))
+    ).toBe(true);
+  });
+  it("leaves other strips free", () => {
+    expect(clashes(regions, { ...region("x", 500, 800, 0, "d3"), allSegments: true })).toBe(false);
+  });
+});
+
 describe("clashes", () => {
   const regions = byId(region("a", 0, 1000), region("b", 2000, 3000));
   it("finds an overlap on the same strip segment", () => {

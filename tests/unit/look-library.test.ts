@@ -4,7 +4,6 @@ import { RegionSchema } from "@backend/nest/features/led/led.schemas";
 import type { Automation, Region, Rgb, WledEffect } from "@backend/nest/features/led/led.types";
 import {
   applyLook,
-  lookForKind,
   lookFromRegion,
   lookPalette,
   orderedLooks,
@@ -14,13 +13,7 @@ import {
   type LookTarget,
   type SavedLook
 } from "@backend/nest/features/led/look-library";
-import {
-  applyLookTo,
-  bankPalette,
-  dressFromBank,
-  freeLookName,
-  lookTargets
-} from "@render/utils/effect-bank";
+import { applyLookTo, bankPalette, freeLookName, lookTargets } from "@render/utils/effect-bank";
 import { describe, expect, it } from "vitest";
 
 const RED: Rgb = [255, 0, 0];
@@ -351,16 +344,6 @@ describe("the bank's order and its looks per kind", () => {
     expect(orderedLooks(looks).map((l) => l.id)).toEqual(["d1", "d2", "b1", "c1", "any"]);
   });
 
-  it("hands out a kind's looks in turn", () => {
-    expect([0, 1, 2].map((i) => lookForKind(looks, "drop", i)?.id)).toEqual(["d1", "d2", "d1"]);
-    expect(lookForKind(looks, "build", 5)?.id).toBe("b1");
-  });
-
-  it("has nothing for music without a kind, or a kind without looks", () => {
-    expect(lookForKind(looks, null, 0)).toBeNull();
-    expect(lookForKind([look("d1", "drop")], "calm", 0)).toBeNull();
-  });
-
   it("validates what is stored", () => {
     expect(SavedLooksSchema.safeParse(looks).success).toBe(true);
     expect(SavedLooksSchema.safeParse([{ ...looks[0], name: "  " }]).success).toBe(false);
@@ -409,33 +392,6 @@ describe("effect bank in the editor", () => {
     expect(bankPalette(oneColor, [BLUE, PINK])).toEqual([BLUE, PINK]);
     expect(bankPalette([], [BLUE, PINK])).toEqual([BLUE, PINK]);
     expect(bankPalette([], null)).toBeNull();
-  });
-
-  it("dresses a draft: each phrase in a look for its music, the looks in turn", () => {
-    const strobe = saved(region("a", 0, 4000), { id: "d1", effectName: "Fest Strobe" });
-    const comet = saved(region("a", 0, 4000), { id: "d2", effectName: "Fest Comet" });
-    const draft = [
-      region("p1", 0, 4000),
-      region("p2", 4000, 8000),
-      region("p3", 8000, 12000),
-      region("p4", 12000, 16000)
-    ];
-    const kinds: Record<string, SavedLook["kind"]> = {
-      p1: "drop",
-      p2: "calm",
-      p3: "drop",
-      p4: "drop"
-    };
-    const { regions, dressed } = dressFromBank(draft, [strobe, comet], (r) => kinds[r.id], {
-      effects: new Map([["d", NAMES]]),
-      palette: [BLUE, PINK],
-      grid
-    });
-    expect(dressed).toBe(3);
-    expect(regions.map((r) => r.effect.fx)).toEqual([1, 7, 2, 1]);
-    // the calm phrase has no look: it stays as drafted
-    expect(regions[1]).toBe(draft[1]);
-    expect(regions[0].effect.col[0]).toEqual(BLUE);
   });
 
   it("names a new look so that no two looks share a name", () => {

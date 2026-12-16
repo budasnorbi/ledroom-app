@@ -204,6 +204,17 @@ export class RekordboxDBService {
     return this.rekordboxRepository.getPlaylistMembers(names);
   }
 
+  /** rekordbox's playlists with their track ids in playlist order (empty ones left out). */
+  async getPlaylists() {
+    const byId = new Map<string, { id: string; name: string; songIds: string[] }>();
+    for (const row of await this.rekordboxRepository.getPlaylistTrackRows()) {
+      const list = byId.get(row.ID) ?? { id: row.ID, name: row.Name, songIds: [] };
+      list.songIds.push(row.ContentID);
+      byId.set(row.ID, list);
+    }
+    return [...byId.values()];
+  }
+
   /**
    * Hot cue times (s, rekordbox's own time: no encoder delay, fine for lengths) of
    * every track, by track id.

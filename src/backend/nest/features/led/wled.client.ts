@@ -3,6 +3,7 @@ import { createSocket, Socket } from "node:dgram";
 import fs from "fs";
 import path from "path";
 import {
+  isAppSegment,
   WLED_DEFAULT_FPS,
   WLED_DEFAULT_MAX_SEGMENTS,
   WLED_DEFAULT_FRAME_MS,
@@ -72,7 +73,27 @@ interface Connection {
   streamPort: number | null;
   /** The stream takes audio levels (LRF3; `faud` in the WLED state). */
   streamAudio: boolean;
+  /** JSON commands sent over the socket lately, kept to resend when WLED drops one (see resendDropped). */
+  recent: { body: string; at: number }[];
+  /** Resends in a row without a command going through. */
+  resends: number;
+  resendTimer: NodeJS.Timeout | null;
 }
+
+/**
+ * WLED answers a WebSocket command with {"error":3} and drops it while its one
+ * JSON buffer is busy, e.g. sending a large HTTP JSON reply on the same task.
+ * The commands sent within this window are sent again, in order (they set state,
+ * so a second copy changes nothing), after a short wait, up to WS_MAX_RESENDS times.
+ */
+const WS_RESEND_WINDOW_MS = 500;
+const WS_RESEND_DELAY_MS = 30;
+const WS_MAX_RESENDS = 5;
+const WS_DROPPED = '{"error":3}';
+
+/** Tries of a JSON GET that WLED refuses as busy (503), and the wait between them (ms). */
+const WLED_BUSY_ATTEMPTS = 4;
+const WLED_BUSY_RETRY_MS = 150;
 
 /** Segment fields WLED reads as one byte each (wled00/json.cpp: getVal). */
 const BYTE_FIELDS = ["bri", "sx", "ix", "c1", "c2", "c3", "pal", "fx"] as const;
@@ -135,8 +156,12 @@ export class WledClient implements OnModuleDestroy {
   private readonly catalogListeners = new Set<(host: string, catalog: WledCatalog) => void>();
   /** Pending delayed freezes per "host:segment" (see ApplyOptions.hold). */
   private readonly freezeTimers = new Map<string, NodeJS.Timeout>();
+  /** Hosts whose last state POST failed: warned once per outage, not once per state change. */
+  private readonly postFailing = new Set<string>();
   private readonly liveListeners = new Set<(host: string, leds: LiveLeds) => void>();
   private readonly segmentListeners = new Set<(host: string, segments: SeenSegment[]) => void>();
+  /** The segments each device reported last (its state over the WebSocket). */
+  private readonly seenSegments = new Map<string, SeenSegment[]>();
   /** LED output muted (festival_fx `fmute`): devices render, the strip stays dark. */
   private muted = false;
   private udp: Socket | null = null;
@@ -447,6 +472,7 @@ export class WledClient implements OnModuleDestroy {
   forget(host: string): void {
     const conn = this.connections.get(host);
     this.delays.delete(host);
+    this.postFailing.delete(host);
     // a pending freeze would send to the host again, reopening its connection for good
     for (const [key, timer] of this.freezeTimers) {
       if (key.slice(0, key.lastIndexOf(":")) !== host) continue;
@@ -457,11 +483,22 @@ export class WledClient implements OnModuleDestroy {
     if (conn) {
       conn.closed = true;
       if (conn.retryTimer) clearTimeout(conn.retryTimer);
+      if (conn.resendTimer) clearTimeout(conn.resendTimer);
       conn.ws?.close();
       this.connections.delete(host);
     }
     this.catalogs.delete(host);
     this.catalogDevices.delete(host);
+    this.seenSegments.delete(host);
+  }
+
+  /**
+   * Ids of the strip's own segments (not the app's overlays), as the device last
+   * reported them, else from its cached catalog; empty while neither is known.
+   */
+  ownSegmentIds(host: string): number[] {
+    const segments = this.seenSegments.get(host) ?? this.catalogs.get(host)?.segments ?? [];
+    return segments.filter((s) => !isAppSegment(s.name)).map((s) => s.id);
   }
 
   /** The device's effect catalog if it was fetched before (no request). */
@@ -481,8 +518,11 @@ export class WledClient implements OnModuleDestroy {
     } catch (error) {
       // the strip is off (prepping songs at home): the last effect list it gave
       const saved = this.savedCatalog(device);
-      if (saved) return { ...saved, offline: true };
-      throw error;
+      if (!saved) throw error;
+      this.logger.warn(
+        `WLED ${device.host}: catalog not read (${(error as Error).message}), using the saved copy`
+      );
+      return { ...saved, offline: true };
     }
   }
 
@@ -506,9 +546,15 @@ export class WledClient implements OnModuleDestroy {
       if (fresh.offline) return retry("no answer");
       const same = (a: readonly string[], b: readonly string[]) =>
         a.length === b.length && a.every((v, i) => v === b[i]);
-      if (same(old.effects, fresh.effects) && same(old.fxdata, fresh.fxdata)) return;
+      // the LED count too: the stage plan draws the strip that long
+      if (
+        same(old.effects, fresh.effects) &&
+        same(old.fxdata, fresh.fxdata) &&
+        old.ledCount === fresh.ledCount
+      )
+        return;
       this.logger.log(
-        `WLED ${host}: effect list changed (${old.effects.length} -> ${fresh.effects.length})`
+        `WLED ${host}: catalog changed (effects ${old.effects.length} -> ${fresh.effects.length}, LEDs ${old.ledCount} -> ${fresh.ledCount})`
       );
       for (const listener of this.catalogListeners) listener(host, fresh);
     } catch (err) {
@@ -559,23 +605,22 @@ export class WledClient implements OnModuleDestroy {
   /** A strip's effect list, palettes and segments, read from its JSON API. */
   private async fetchCatalog(device: WledDevice): Promise<WledCatalog> {
     const base = `http://${device.host}/json`;
-    const [effects, fxdata, palettes, si, fps] = await Promise.all([
-      this.getJson<string[]>(`${base}/eff`),
-      this.getJson<string[]>(`${base}/fxdata`),
-      this.getJson<string[]>(`${base}/pal`),
-      this.getJson<{
-        state: { seg: { id: number; start: number; stop: number; n?: string }[] };
-        info: {
-          name: string;
-          ver: string;
-          leds: { count: number; maxseg?: number; matrix?: { w: number; h: number } };
-        };
-      }>(`${base}/si`),
-      // Only the target fps is needed from the (large) config; tolerate failure.
-      this.getJson<{ hw?: { led?: { fps?: number } } }>(`${base}/cfg`)
-        .then((cfg) => cfg.hw?.led?.fps ?? WLED_DEFAULT_FPS)
-        .catch(() => WLED_DEFAULT_FPS)
-    ]);
+    // one at a time: WLED answers JSON from one buffer and refuses (503) requests that find it busy
+    const effects = await this.getJson<string[]>(`${base}/eff`);
+    const fxdata = await this.getJson<string[]>(`${base}/fxdata`);
+    const palettes = await this.getJson<string[]>(`${base}/pal`);
+    const si = await this.getJson<{
+      state: { seg: { id: number; start: number; stop: number; n?: string }[] };
+      info: {
+        name: string;
+        ver: string;
+        leds: { count: number; maxseg?: number; matrix?: { w: number; h: number } };
+      };
+    }>(`${base}/si`);
+    // Only the target fps is needed from the (large) config; tolerate failure.
+    const fps = await this.getJson<{ hw?: { led?: { fps?: number } } }>(`${base}/cfg`)
+      .then((cfg) => cfg.hw?.led?.fps ?? WLED_DEFAULT_FPS)
+      .catch(() => WLED_DEFAULT_FPS);
 
     const catalog: WledCatalog = {
       name: si.info.name,
@@ -611,9 +656,13 @@ export class WledClient implements OnModuleDestroy {
 
   private send(host: string, payload: object): void {
     const body = JSON.stringify({ ...payload, fmute: this.muted });
-    const ws = this.getConnection(host).ws;
+    const conn = this.getConnection(host);
+    const ws = conn.ws;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(body);
+      const now = performance.now();
+      conn.recent = conn.recent.filter((r) => now - r.at < WS_RESEND_WINDOW_MS);
+      conn.recent.push({ body, at: now });
       return;
     }
     fetch(`http://${host}/json/state`, {
@@ -621,7 +670,16 @@ export class WledClient implements OnModuleDestroy {
       headers: { "Content-Type": "application/json" },
       body,
       signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS)
-    }).catch((err: Error) => this.logger.warn(`WLED ${host}: state POST failed: ${err.message}`));
+    }).then(
+      () => {
+        if (this.postFailing.delete(host)) this.logger.log(`WLED ${host}: reachable again`);
+      },
+      (err: Error) => {
+        if (this.postFailing.has(host)) return;
+        this.postFailing.add(host);
+        this.logger.warn(`WLED ${host}: state POST failed: ${err.message} (offline? not repeated)`);
+      }
+    );
   }
 
   private getConnection(host: string): Connection {
@@ -635,7 +693,10 @@ export class WledClient implements OnModuleDestroy {
         closed: false,
         live: false,
         streamPort: null,
-        streamAudio: false
+        streamAudio: false,
+        recent: [],
+        resends: 0,
+        resendTimer: null
       };
       this.connections.set(host, conn);
       this.open(conn);
@@ -662,7 +723,11 @@ export class WledClient implements OnModuleDestroy {
     });
     // Text messages are state echoes (read for stream support); binary ones are live LED frames.
     ws.addEventListener("message", (event) => {
-      if (typeof event.data === "string") return this.readState(conn, event.data);
+      if (event.data === WS_DROPPED) return this.resendDropped(conn);
+      if (typeof event.data === "string") {
+        conn.resends = 0; // a command went through
+        return this.readState(conn, event.data);
+      }
       if (!(event.data instanceof ArrayBuffer) || this.liveListeners.size === 0) return;
       const leds = parseLiveFrame(event.data);
       if (leds) for (const listener of this.liveListeners) listener(conn.host, leds);
@@ -679,6 +744,28 @@ export class WledClient implements OnModuleDestroy {
     });
     // Errors are always followed by "close", which handles the retry.
     ws.addEventListener("error", () => undefined);
+  }
+
+  /** WLED dropped a command (WS_DROPPED): sends the recent ones again, in order, once things calm down. */
+  private resendDropped(conn: Connection): void {
+    if (conn.resendTimer || conn.resends >= WS_MAX_RESENDS) return;
+    conn.resends++;
+    conn.resendTimer = setTimeout(() => {
+      conn.resendTimer = null;
+      const ws = conn.ws;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const now = performance.now();
+      const bodies = conn.recent.filter(
+        (r) => now - r.at < WS_RESEND_WINDOW_MS + WS_RESEND_DELAY_MS
+      );
+      this.logger.debug(
+        `WLED ${conn.host}: a command was dropped (busy), resending ${bodies.length}`
+      );
+      for (const r of bodies) {
+        ws.send(r.body);
+        r.at = now;
+      }
+    }, WS_RESEND_DELAY_MS);
   }
 
   /** Pick the stream port out of a state message; messages without a state are acks. */
@@ -700,6 +787,7 @@ export class WledClient implements OnModuleDestroy {
     const segments = msg.state.seg;
     if (Array.isArray(segments)) {
       const seen = segments.map((s) => ({ id: s.id, name: s.n ?? "" }));
+      this.seenSegments.set(conn.host, seen);
       for (const listener of this.segmentListeners) listener(conn.host, seen);
     }
   }
@@ -709,10 +797,11 @@ export class WledClient implements OnModuleDestroy {
     type Page = { m: number; p: WledCatalog["paletteDefs"] };
     try {
       const first = await this.getJson<Page>(`${base}/palx?page=0`);
-      const rest = await Promise.all(
-        Array.from({ length: first.m }, (_, k) => this.getJson<Page>(`${base}/palx?page=${k + 1}`))
-      );
-      return Object.assign({}, first.p, ...rest.map((r) => r.p));
+      const defs = { ...first.p };
+      for (let page = 1; page <= first.m; page++) {
+        Object.assign(defs, (await this.getJson<Page>(`${base}/palx?page=${page}`)).p);
+      }
+      return defs;
     } catch (err) {
       this.logger.warn(`WLED palette colors unavailable: ${(err as Error).message}`);
       return {};
@@ -725,8 +814,13 @@ export class WledClient implements OnModuleDestroy {
     return WLED_FREEZE_FRAMES * frameMs + WLED_FREEZE_MARGIN_MS;
   }
 
-  private async getJson<T>(url: string): Promise<T> {
+  private async getJson<T>(url: string, attempt = 1): Promise<T> {
     const res = await fetch(url, { signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS) });
+    // 503: WLED's JSON buffer was busy (e.g. sending a state echo over the WebSocket)
+    if (res.status === 503 && attempt < WLED_BUSY_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, WLED_BUSY_RETRY_MS));
+      return this.getJson<T>(url, attempt + 1);
+    }
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
     return (await res.json()) as T;
   }

@@ -79,6 +79,12 @@ export interface PlaylistMemberRow {
   ContentID: string;
 }
 
+export interface PlaylistTrackRow {
+  ID: string;
+  Name: string;
+  ContentID: string;
+}
+
 export interface CueRow {
   Kind: number;
   InMsec: number;
@@ -218,6 +224,22 @@ export class RekordboxRepository implements OnModuleDestroy {
        JOIN djmdSongPlaylist sp ON sp.PlaylistID = p.ID AND sp.rb_local_deleted = 0
        WHERE p.rb_local_deleted = 0 AND lower(p.Name) IN (${names.map(() => "?").join(",")})`,
       names.map((n) => n.toLowerCase())
+    );
+  }
+
+  /**
+   * Every plain playlist's tracks in playlist order (folders and smart playlists left
+   * out), named "Folder / Playlist" when it sits in a folder.
+   */
+  getPlaylistTrackRows() {
+    return this.all<PlaylistTrackRow>(
+      `SELECT p.ID, CASE WHEN f.Name IS NULL THEN p.Name ELSE f.Name || ' / ' || p.Name END AS Name,
+              sp.ContentID
+       FROM djmdPlaylist p
+       LEFT JOIN djmdPlaylist f ON f.ID = p.ParentID AND f.rb_local_deleted = 0
+       JOIN djmdSongPlaylist sp ON sp.PlaylistID = p.ID AND sp.rb_local_deleted = 0
+       WHERE p.Attribute = 0 AND p.rb_local_deleted = 0
+       ORDER BY Name COLLATE NOCASE, p.ID, sp.TrackNo`
     );
   }
 

@@ -7,8 +7,9 @@ DJ sets, and lets party guests request songs from their phones.
 Three tabs (top left):
 
 - **LED Show**: a show per song, laid out as regions on the song's waveform. Pick a song,
-  Generate (rules, or a local LLM for the looks), tune it on the timeline, play it out to
-  your WLED strips.
+  build its show on the timeline (looks saved in the effect bank go on other regions with
+  one key), play it out to your WLED strips. Every show is logged with the music under
+  its regions, as training data for a future model of your looks.
 - **Set Builder**: build DJ sets from the rekordbox collection with track-by-track
   recommendations (Camelot key, BPM, MIK energy), an energy/BPM curve, a preview player,
   and an XML export that brings the sets back into rekordbox.
@@ -19,7 +20,7 @@ Three tabs (top left):
 **DJ mode** (top bar) drives the lights from the rekordbox decks themselves instead of the
 in-app player: it follows both decks (fader, EQ, Color FX, position) through the
 StemMixer reader, so deck 2's show mixes over deck 1's on the same LEDs. Songs without a
-show get a generic look immediately and a generated show in the background.
+show get a generic look.
 
 ## Requirements
 
@@ -33,8 +34,6 @@ show get a generic look immediately and a generated show in the background.
   stream; standard WLED also works over HTTP/WebSocket with less precision).
 - Song Requests needs `yt-dlp` and `ffmpeg` on PATH; Tailscale is optional (public
   guest page over mobile data through Tailscale Funnel).
-- Optional: a local LLM (OpenAI-compatible, `MAIN_VITE_LLM_URL` / `_KEY`) for the
-  Show Director's look choices. Everything works without it, from rules.
 
 ## Setup
 
@@ -68,7 +67,7 @@ On Windows, native modules (sqlcipher, the deck reader addon) build with MSVC; i
 | `pnpm lint` / `pnpm format`                    | eslint / prettier                                                                                                                                     |
 | `pnpm exec playwright test`                    | e2e: the built app (`pnpm exec electron-vite build` first) driven through Electron against a fake WLED device; needs this machine's rekordbox library |
 
-Tests cover a lot of the hard parts (WLED timing, the show generator, firmware parity
+Tests cover a lot of the hard parts (WLED timing, region editing, firmware parity
 between the app's effect tables and `firmware/WLED`, set builder scoring, request
 matching). Run `pnpm test` after changes.
 
@@ -86,8 +85,6 @@ matching). Run `pnpm test` after changes.
     UDP binary frames (25 ms cadence) to devices with the custom firmware. Discovery via
     mDNS + a /24 sweep tracks devices by MAC; a UDP ping measures each device's delay so
     light changes land on the beat (plus a per-device ms offset for long runs).
-  - `features/show-director/`: generation - section detection, rules, and the optional
-    LLM pass for looks.
   - `features/rekordbox-db/`: opens `master.db` with the decrypt key (Windows
     `%APPDATA%\Pioneer\rekordbox`, macOS `~/Library/Pioneer/rekordbox`), cached and
     refreshed on demand.

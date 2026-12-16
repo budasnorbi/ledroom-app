@@ -6,7 +6,11 @@ import {
   nextStripY,
   placeDevices,
   stripLedCount,
-  stripsBounds
+  stripsBounds,
+  objectLines,
+  chainLines,
+  segmentLines,
+  ledPositions
 } from "@renderer/utils/stage";
 
 const device = (id: string, x: number | null, y: number | null) =>
@@ -70,5 +74,94 @@ describe("stripsBounds", () => {
     expect(Math.round(b.maxY)).toBe(100);
     expect(Math.round(b.minX)).toBe(-7);
     expect(Math.round(b.maxX)).toBe(7);
+  });
+});
+
+describe("stage objects", () => {
+  it("makes a line per own WLED segment, in LED order, with uncovered LEDs as lines too", () => {
+    const seg = (id: number, start: number, stop: number, name?: string) => ({
+      id,
+      start,
+      stop,
+      name
+    });
+    expect(
+      segmentLines("room", [
+        seg(1, 91, 279),
+        seg(0, 0, 91),
+        seg(4, 0, 499, "LEDroom layer 2"),
+        seg(2, 279, 380),
+        seg(3, 400, 499)
+      ])
+    ).toEqual([
+      { deviceId: "room", start: 0, count: 91, turn: 0 },
+      { deviceId: "room", start: 91, count: 188, turn: 90 },
+      { deviceId: "room", start: 279, count: 101, turn: 90 },
+      { deviceId: "room", start: 380, count: 20, turn: 0 },
+      { deviceId: "room", start: 400, count: 99, turn: 90 }
+    ]);
+  });
+
+  it("chains each strip's lines from its first line's start, skipping gaps", () => {
+    const line = (deviceId: string, start: number, count: number) => ({
+      deviceId,
+      start,
+      count,
+      turn: 90
+    });
+    expect(
+      chainLines([
+        line("room", 10, 91),
+        line("", 0, 40),
+        line("room", 0, 188),
+        line("desk", 5, 30),
+        line("room", 999, 101)
+      ]).map((l) => l.start)
+    ).toEqual([10, 0, 101, 5, 289]);
+  });
+
+  it("joins the lines end to start, turning clockwise, centered on the shape", () => {
+    const shape = objectLines(
+      [150, 300, 150, 300].map((count, i) => ({
+        deviceId: "room",
+        start: 0,
+        count,
+        turn: i ? 90 : 0
+      }))
+    );
+    expect(shape.width).toBe(600);
+    expect(shape.height).toBe(1200);
+    expect(shape.lines.map(({ x, y, ux, uy }) => [x, y, ux, uy])).toEqual([
+      [-300, -600, 4, 0],
+      [300, -600, 0, 4],
+      [300, 600, -4, 0],
+      [-300, 600, 0, -4]
+    ]);
+  });
+
+  it("bounds an object by its size plus the line thickness", () => {
+    const b = stripsBounds([{ x: 0, y: 0, rotation: 0, length: 600, height: 1200 }])!;
+    expect(b).toEqual({ minX: -307, minY: -607, maxX: 307, maxY: 607 });
+  });
+});
+
+describe("ledPositions", () => {
+  it("lays a strip's LEDs along it, centered and rotated", () => {
+    const leds = ledPositions([{ id: "a", x: 100, y: 50, rotation: 90, ledCount: 2 }], []);
+    expect(leds.map((l) => [l.led, Math.round(l.x), Math.round(l.y)])).toEqual([
+      [0, 100, 48],
+      [1, 100, 52]
+    ]);
+  });
+
+  it("puts a strip in an object along the object's lines, not on its own", () => {
+    const leds = ledPositions(
+      [{ id: "a", x: 0, y: 0, rotation: 0, ledCount: 10 }],
+      [{ x: 0, y: 0, rotation: 0, lines: [{ deviceId: "a", start: 3, count: 2, turn: 0 }] }]
+    );
+    expect(leds.map((l) => [l.led, l.x, l.y])).toEqual([
+      [3, -2, 0],
+      [4, 2, 0]
+    ]);
   });
 });

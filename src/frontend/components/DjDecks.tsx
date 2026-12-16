@@ -5,7 +5,6 @@ import { FC, useEffect, useMemo, useRef, useState } from "react";
 import { deckTimeMs, useDjStore } from "../store/dj.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { cn } from "../utils/cn";
-import { useAutoPrep } from "../utils/use-auto-prep";
 
 /** Deck time as m:ss.t */
 const clock = (ms: number) => {
@@ -18,7 +17,7 @@ const clock = (ms: number) => {
  * DJ mode switch and live readout of the two rekordbox decks. In DJ mode the
  * strips follow both decks (each deck's song plays its regions, mixed by the
  * channel faders) instead of the in-app player. Also feeds the DJ store with the
- * deck updates the backend pushes. Songs without a show get one made (useAutoPrep).
+ * deck updates the backend pushes.
  */
 export const DjDecks: FC = () => {
   // on/off and the first deck state; afterwards the backend pushes deck updates
@@ -31,7 +30,6 @@ export const DjDecks: FC = () => {
   const live = useDjStore((s) => s.decks);
   const enabled = useDjStore((s) => s.enabled);
   const counts = useQuery(trpc.ledRegionCounts.queryOptions(undefined, { enabled }));
-  useAutoPrep();
 
   // optional: after a hot reload the preload may still be the one from before this channel
   useEffect(() => window.electron.onDjDecks?.((s) => useDjStore.getState().setDecks(s)), []);

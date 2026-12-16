@@ -25,7 +25,7 @@ function appEnv(): Record<string, string> {
     Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)
   );
   delete env.ELECTRON_RUN_AS_NODE;
-  return { ...env, MAIN_VITE_LLM_URL: "http://127.0.0.1:9" };
+  return env;
 }
 
 test.describe.serial("Song Requests", () => {

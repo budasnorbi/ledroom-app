@@ -1,6 +1,6 @@
 /**
  * End to end: the whole app on fresh data with a fake WLED strip (fake-wled.ts),
- * one session, step by step: open a song, generate a show, edit it on the
+ * one session, step by step: open a song, give it a show, edit it on the
  * waveform and in the editor, play it, and check what reaches the strip.
  *
  * Needs this machine's rekordbox library (and the song's stems for the Stems
@@ -40,8 +40,7 @@ function appEnv(): Record<string, string> {
   );
   // VS Code runs Electron as Node for its tools
   delete env.ELECTRON_RUN_AS_NODE;
-  // the offline rules: an unreachable AI is "offline" at once
-  return { ...env, MAIN_VITE_LLM_URL: "http://127.0.0.1:9", LEDROOM_MARKS_DIR: marksDir };
+  return { ...env, LEDROOM_MARKS_DIR: marksDir };
 }
 
 /** Calls a backend procedure through the app's own bridge (window.electron). */
@@ -68,8 +67,6 @@ async function zoomOut(win: Page) {
   for (let i = 0; i < 30; i++) await win.mouse.wheel(0, 400);
   await win.waitForTimeout(300);
 }
-/** The open song's review state. */
-let review: () => Promise<string | null | undefined>;
 const stored = (win: Page, songId: string) =>
   call<StoredRegion[]>(win, "ledListRegions", { songId });
 
@@ -89,8 +86,6 @@ test.describe.serial("LEDroom", () => {
       env: appEnv()
     });
     win = await app.firstWindow();
-    review = async () =>
-      (await call<{ review?: string | null }>(win, "songSettings", { songId })).review;
   });
 
   test.afterAll(async () => {
@@ -119,45 +114,73 @@ test.describe.serial("LEDroom", () => {
     await win.getByRole("option", { name: SONG }).first().click();
     const songs = await call<{ ID: string; Title: string }[]>(win, "getSongsList");
     songId = songs.find((s) => s.Title?.startsWith(SONG))!.ID;
-    const generate = win.getByRole("button", { name: "Generate", exact: true });
-    await expect
-      .poll(
-        async () =>
-          (await generate.isEnabled())
-            ? "ready"
-            : await generate.locator("xpath=..").getAttribute("title"),
-        { timeout: 120_000 }
-      )
-      .toBe("ready");
+    await expect(win.getByRole("button", { name: /Mark sections/ })).toBeEnabled({
+      timeout: 120_000
+    });
   });
 
-  test("generates a show, and undo / redo switch it off and on", async () => {
-    // the full show (the rules' looks): the plain Generate makes an all-Solid draft
-    await win.getByRole("button", { name: "More ways to generate" }).click();
-    await win.getByRole("button", { name: /^Full show/ }).click();
-    await expect(win.getByText(/Generated \d+ regions with rules/)).toBeVisible({
-      timeout: 60_000
+  test("shows the song's regions on the waveform, and logs them as training data", async () => {
+    // a show made by hand: phrases of 16 beats, back to back, beat-synced looks
+    const song = await call<{
+      beatGrid: { beats: { offsetMs: number }[] };
+      encoderDelayMs: number;
+    }>(win, "getSong", { ID: songId });
+    const beatMs = song.beatGrid.beats.map((b) => b.offsetMs - song.encoderDelayMs);
+    const [device] = await call<{ id: string }[]>(win, "wledListDevices");
+    const { effects } = await call<{ effects: string[] }>(win, "wledGetCatalog", {
+      deviceId: device.id
     });
-    await expect.poll(async () => (await stored(win, songId)).length).toBeGreaterThan(5);
-    const count = (await stored(win, songId)).length;
+    const looks = ["Fest Strobe", "Fest Gate", "Fest Laser", "Fest Comet"];
+    const labels = ["Intro", "Build 1", "Drop 1", "Break", "Build 2", "Drop 2", "Outro", "End"];
+    const regions = labels.map((label, i) => ({
+      songId,
+      label,
+      startMs: Math.max(0, beatMs[i * 16]),
+      endMs: beatMs[(i + 1) * 16],
+      deviceId: device.id,
+      segId: 0,
+      allStrips: true,
+      effect: {
+        fx: effects.indexOf(looks[i % looks.length]),
+        sx: 128,
+        ix: 128,
+        c1: 128,
+        c2: 128,
+        c3: 16,
+        o1: false,
+        o2: false,
+        o3: false,
+        pal: 0,
+        col: [
+          [255, 0, 80],
+          [0, 0, 0],
+          [0, 0, 0]
+        ],
+        clock: true,
+        period: 1
+      }
+    }));
+    await call(win, "ledReplaceSongRegions", { songId, regions });
+    // the open song comes back after a reload, with its regions
+    await win.reload();
+    await expect(regionEls(win).first()).toBeAttached({ timeout: 60_000 });
     await zoomOut(win);
-    await expect.poll(() => regionEls(win).count()).toBe(count);
+    await expect.poll(() => regionEls(win).count()).toBe(labels.length);
     await expect(
       regionEls(win)
         .filter({ hasText: /^Drop 1 · / })
         .first()
     ).toBeAttached();
-    await expect(regionEls(win).filter({ hasText: "·" }).first()).toBeAttached();
-    await expect.poll(async () => (await stored(win, songId)).length).toBe(count);
-
-    await win.keyboard.press("ControlOrMeta+z");
-    await expect.poll(() => regionEls(win).count()).toBe(0);
-    await win.keyboard.press("ControlOrMeta+y");
-    await expect.poll(() => regionEls(win).count()).toBe(count);
-    await expect.poll(async () => (await stored(win, songId)).length).toBe(count);
-    // a generated show waits for review: loading and undo / redo are no edits
-    await win.waitForTimeout(800);
-    expect((await review()) ?? null).toBeNull();
+    // the open song's regions are logged with the music under them
+    await expect
+      .poll(
+        async () =>
+          (await call<{ songId: string; regions: unknown[] }[]>(win, "showExamples")).find(
+            (e) => e.songId === songId
+          )?.regions.length,
+        { timeout: 20_000 }
+      )
+      .toBe(labels.length);
   });
 
   test("selecting a region opens it in the editor and previews it on the strip", async () => {
@@ -275,7 +298,8 @@ test.describe.serial("LEDroom", () => {
     const box = (await el.boundingBox())!;
     await win.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await win.mouse.down();
-    await win.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 10 });
+    // less than the freed phrase (16 beats), so the move stays inside the free space
+    await win.mouse.move(box.x + box.width / 2 + 20, box.y + box.height / 2, { steps: 10 });
     await win.mouse.up();
     await expect
       .poll(async () => (await stored(win, songId)).find((r) => r.id === target.id)?.startMs ?? 0)
@@ -289,8 +313,6 @@ test.describe.serial("LEDroom", () => {
       .toBe(target.startMs);
     await win.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await stored(win, songId)).length).toBe(regions.length);
-    // editing a generated show by hand marks it edited
-    expect(await review()).toBe("edited");
   });
 
   test("a region on layer 2 may overlap others and gets its own row", async () => {
@@ -357,16 +379,6 @@ test.describe.serial("LEDroom", () => {
       .not.toBe("playing");
   });
 
-  // the AI look button is hidden for now (RegionEditor SHOW_AI_LOOK)
-  test.skip("AI enhance says when the local AI is offline", async () => {
-    await zoomOut(win);
-    const [, , third] = (await stored(win, songId)).sort((a, b) => a.startMs - b.startMs);
-    // select the region, then the editor's button (no buttons on the waveform: no misclicks)
-    await win.locator(`[part~="region"][part~="${third.id}"]`).click();
-    await win.getByRole("button", { name: "AI look" }).click();
-    await expect(win.getByText("The local AI is offline.")).toBeVisible({ timeout: 20_000 });
-  });
-
   test("the minimap shows the song's structure", async () => {
     await expect(win.locator("canvas").first()).toBeAttached();
   });
@@ -401,17 +413,13 @@ test.describe.serial("LEDroom", () => {
   });
 
   test("marking sections scores the detection and saves the marks", async () => {
-    // marking is switched on and off from Generate's menu
-    const toggleMarking = async (label: RegExp) => {
-      await win.getByRole("button", { name: "More ways to generate" }).click();
-      await win.getByRole("button", { name: label }).click();
-    };
+    const toggleMarking = (label: RegExp) => win.getByRole("button", { name: label }).click();
     await toggleMarking(/^Mark sections/);
     await expect(win.getByText("Mark at the playhead:")).toBeVisible();
     // a drop where the detection has its first one
     const drop = (await stored(win, songId))
       .sort((a, b) => a.startMs - b.startMs)
-      .find((r) => r.label.startsWith("Drop 1"))!;
+      .find((r) => r.label.startsWith("Drop"))!;
     // Alt + click on a region puts the playhead at its start
     await win.keyboard.press("Escape");
     await win.locator(`[part~="region"][part~="${drop.id}"]`).click({ modifiers: ["Alt"] });
@@ -426,61 +434,6 @@ test.describe.serial("LEDroom", () => {
     expect(saved.features.loud.length).toBe(saved.features.beatMs.length);
     await toggleMarking(/^Stop marking/);
     await expect(win.getByText("Mark at the playhead:")).toBeHidden();
-  });
-
-  test("approving the open song's show, and finding it in the review list", async () => {
-    await win.getByLabel("Review", { exact: true }).selectOption("approved");
-    await expect
-      .poll(async () => (await call<{ review?: string }>(win, "songSettings", { songId })).review)
-      .toBe("approved");
-    // approving counts the show's effects as kept, for what the generator learns
-    await expect
-      .poll(async () => {
-        const stats = await call<{ kept: Record<string, Record<string, number>> }>(
-          win,
-          "editStats"
-        );
-        return Object.values(stats.kept)
-          .flatMap((c) => Object.values(c))
-          .reduce((a, b) => a + b, 0);
-      })
-      .toBeGreaterThan(0);
-    await win.getByRole("button", { name: "Review" }).click();
-    await win.getByRole("radio", { name: /^Approved \d+/ }).click();
-    await expect(win.getByRole("list").getByText(SONG)).toBeVisible();
-    await win.keyboard.press("Escape");
-  });
-
-  test("a batch run generates and saves shows for songs without one, and stops", async () => {
-    await win.getByRole("button", { name: "Review" }).click();
-    const before = await call<Record<string, number>>(win, "ledRegionCounts");
-    await win.getByRole("button", { name: /^Generate \d+ shows$/ }).click();
-    await expect(win.getByText(/^Generating \d+ of \d+/)).toBeVisible();
-    // the first songs are decoded, analysed and saved
-    await expect
-      .poll(
-        async () =>
-          Object.keys(await call<Record<string, number>>(win, "ledRegionCounts")).length >
-          Object.keys(before).length,
-        { timeout: 60_000 }
-      )
-      .toBe(true);
-    await win.getByRole("button", { name: "Stop" }).click();
-    await expect(win.locator("[data-batch-result]")).toContainText(
-      /Last run: \d+ of \d+ generated/,
-      {
-        timeout: 60_000
-      }
-    );
-    // the approved song was left alone
-    const after = await call<Record<string, number>>(win, "ledRegionCounts");
-    expect(after[songId]).toBe(before[songId]);
-    const generated = Object.keys(after).find((id) => !before[id])!;
-    expect(
-      (await call<{ review?: string | null }>(win, "songSettings", { songId: generated })).review ??
-        null
-    ).toBeNull();
-    await win.keyboard.press("Escape");
   });
 
   test("the effect bank saves a look and puts it on other regions with a number key", async () => {

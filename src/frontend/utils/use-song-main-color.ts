@@ -3,7 +3,7 @@ import type { Rgb } from "@backend/nest/features/led/led.types";
 import { trpc } from "@render/utils/trpc";
 import { useEffect, useState } from "react";
 import { coverColors } from "./cover-colors";
-import { songPair } from "./show-generator";
+import { songPair } from "./song-colors";
 
 /**
  * The song's two colors (main first), as Generate picks them: the song's own

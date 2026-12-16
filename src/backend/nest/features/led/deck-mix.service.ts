@@ -17,7 +17,7 @@ import {
 } from "./led.constants";
 import { Region, WledCatalog, WledDevice, WledEffect } from "./led.types";
 import { NO_GRID, resolveRegions, songGrid, type SongGrid } from "./region-links";
-import { playsOn } from "./region-targets";
+import { playsOn, segIdsOf } from "./region-targets";
 import { TimelineRepository } from "./timeline.repository";
 import { WledClient } from "./wled.client";
 import { withVariation } from "./variation";
@@ -203,19 +203,21 @@ export class DeckMixService implements OnModuleDestroy {
       // one region per segment and region layer: the one that started last, like the
       // app scheduler. Deck 1 plays its region layers on their overlay segments; deck 2
       // plays its base layer on its own overlay segments (its upper layers are left out).
-      const owners = new Map<string, Region>();
+      const owners = new Map<string, { region: Region; segId: number }>();
+      const ownSegIds = this.wled.ownSegmentIds(device.host);
       for (const r of regions) {
         const layer = r.layer ?? 0;
         if (index > 0 && layer > 0) continue;
-        if (playsOn(r, device.id) && t >= r.startMs && t < r.endMs)
-          owners.set(`${r.segId}:${layer}`, r);
+        if (!playsOn(r, device.id) || t < r.startMs || t >= r.endMs) continue;
+        for (const segId of segIdsOf(r, ownSegIds))
+          owners.set(`${segId}:${layer}`, { region: r, segId });
       }
-      for (const region of owners.values()) {
+      for (const { region, segId } of owners.values()) {
         const layer = region.layer ?? 0;
         const name = index > 0 ? LAYER_NAME : layer > 0 ? regionLayerSegmentName(layer) : null;
         if (name) this.overlays.ensure(device, name);
         // overlay segments are created on the first ticks
-        const layerId = name ? this.overlays.get(device.host, name, region.segId) : region.segId;
+        const layerId = name ? this.overlays.get(device.host, name, segId) : segId;
         if (layerId === undefined) continue;
         out.set(layerId, this.layerState(layerId, region, t, deck, this.cfxOf(index, deck)));
         const songBpm = this.gridOf(deck.songId!)?.bpm ?? deck.bpm;

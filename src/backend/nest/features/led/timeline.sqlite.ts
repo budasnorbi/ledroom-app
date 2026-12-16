@@ -28,6 +28,7 @@ interface RegionRow {
   deviceId: string;
   segId: number;
   allStrips: number;
+  allSegments: number;
   layer: number;
   effect: string;
   automation: string | null;
@@ -102,6 +103,9 @@ export class SqliteTimelineRepository extends TimelineRepository {
     if (!regionColumns.some((c) => c.name === "allStrips")) {
       this.db.exec("ALTER TABLE regions ADD COLUMN allStrips INTEGER NOT NULL DEFAULT 0;");
     }
+    if (!regionColumns.some((c) => c.name === "allSegments")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN allSegments INTEGER NOT NULL DEFAULT 0;");
+    }
     if (!regionColumns.some((c) => c.name === "layer")) {
       this.db.exec("ALTER TABLE regions ADD COLUMN layer INTEGER NOT NULL DEFAULT 0;");
     }
@@ -114,6 +118,19 @@ export class SqliteTimelineRepository extends TimelineRepository {
       this.db.exec("ALTER TABLE regions ADD COLUMN parentId TEXT;");
     }
     if (regionColumns.some((c) => c.name === "linkId")) this.migrateLinkGroups();
+    // Regions play on every segment by default since version 3: move the older ones over,
+    // except where that would make them clash with a region on another segment.
+    if ((this.db.pragma("user_version", { simple: true }) as number) < 3) {
+      this.db.exec(`
+        UPDATE regions SET allSegments = 1 WHERE NOT EXISTS (
+          SELECT 1 FROM regions o
+          WHERE o.songId = regions.songId AND o.id <> regions.id AND o.layer = regions.layer
+            AND o.segId <> regions.segId AND o.startMs < regions.endMs AND regions.startMs < o.endMs
+            AND (o.deviceId = regions.deviceId OR o.allStrips = 1 OR regions.allStrips = 1)
+        );
+        PRAGMA user_version = 3;
+      `);
+    }
     // Devices saved before they had a stage position: add the columns (unplaced).
     const columns = this.db.prepare("PRAGMA table_info(devices)").all() as { name: string }[];
     if (!columns.some((c) => c.name === "x")) {
@@ -184,6 +201,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
       deviceId: row.deviceId,
       segId: row.segId,
       allStrips: row.allStrips === 1 || undefined,
+      allSegments: row.allSegments === 1 || undefined,
       layer: row.layer || undefined
     };
     let raw: unknown;
@@ -241,11 +259,11 @@ export class SqliteTimelineRepository extends TimelineRepository {
           };
     this.db
       .prepare(
-        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, layer, effect, automation, notes, parentId)
-         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @layer, @effect, @automation, @notes, @parentId)
+        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, allSegments, layer, effect, automation, notes, parentId)
+         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @allSegments, @layer, @effect, @automation, @notes, @parentId)
          ON CONFLICT(id) DO UPDATE SET
            songId=@songId, label=@label, startMs=@startMs, endMs=@endMs, deviceId=@deviceId,
-           segId=@segId, allStrips=@allStrips, layer=@layer, effect=@effect, automation=@automation, notes=@notes,
+           segId=@segId, allStrips=@allStrips, allSegments=@allSegments, layer=@layer, effect=@effect, automation=@automation, notes=@notes,
            parentId=@parentId`
       )
       .run({
@@ -256,6 +274,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
         deviceId: stored.deviceId,
         segId: stored.segId,
         allStrips: stored.allStrips ? 1 : 0,
+        allSegments: stored.allSegments ? 1 : 0,
         layer: stored.layer ?? 0,
         ...look
       });

@@ -1,10 +1,11 @@
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
-import type { WledCatalog, WledDevice } from "@backend/nest/features/led/led.types";
+import type { StageObject, WledCatalog, WledDevice } from "@backend/nest/features/led/led.types";
 import { useLiveDevices } from "@render/utils/live-devices";
 import {
   GRID_SIZE,
   LED_PITCH,
   nextStripY,
+  objectLines,
   PlacedDevice,
   placeDevices,
   STRIP_THICKNESS,
@@ -27,6 +28,10 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Switch } from "./ui/switch";
+import { StageObjectBuilder } from "./StageObjectBuilder";
+import { StageSelector } from "./StageSelector";
+import { Stage3D } from "./Stage3D";
+import { Segmented } from "./ui/segmented";
 
 const ZOOM_MAX = 2.5;
 const ZOOM_FACTOR = 1.1;
@@ -55,12 +60,56 @@ function clampStagePos(x: number, y: number, scale: number, viewW: number, viewH
 /** Live LED colors per device, shared by all strip shapes and refreshed every frame. */
 type LiveFrames = { current: Map<string, Frame> };
 
+const STAGE_VIEW_KEY = "ledroom.stage.view";
+type StageView = "plan" | "realistic" | "3d";
+const STAGE_VIEWS: { value: StageView; label: string; title: string }[] = [
+  { value: "plan", label: "Plan", title: "Grid and strip outlines, for laying out the stage" },
+  {
+    value: "realistic",
+    label: "Realistic",
+    title: "Dark room, LEDs glowing as on the real strips"
+  },
+  { value: "3d", label: "3D", title: "The strips as glowing lights in 3D: drag to look around" }
+];
+/** Realistic view: the room is dark, an unlit strip barely shows. */
+const DARK_ROOM = { bg: "#000", body: "#050505", edge: "#0e0e0e", label: "#3a3a3a" };
+/** Bloom blur radii (world px): a tight halo and a wide spill of light. */
+const BLOOM_NEAR = 3;
+const BLOOM_FAR = 14;
+
+/**
+ * One lit LED at `x` of a strip whose top edge is `top`. Flat: a colored cell.
+ * Realistic: light spilling over the strip, and a core that burns towards white
+ * when bright, as a lit LED looks to the eye (the bloom pass adds the glow).
+ */
+function drawLed(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  top: number,
+  r: number,
+  g: number,
+  b: number,
+  realistic: boolean
+) {
+  if (!realistic) {
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(x, top + 2, LED_PITCH, STRIP_THICKNESS - 4);
+    return;
+  }
+  ctx.fillStyle = `rgba(${r},${g},${b},0.5)`;
+  ctx.fillRect(x, top, LED_PITCH, STRIP_THICKNESS);
+  const hot = (Math.max(r, g, b) / 255) ** 2 * 0.3;
+  ctx.fillStyle = `rgb(${r + (255 - r) * hot},${g + (255 - g) * hot},${b + (255 - b) * hot})`;
+  ctx.fillRect(x + 0.5, top + STRIP_THICKNESS / 2 - 2, LED_PITCH - 1, 4);
+}
+
 function LedStripShape({
   device,
   catalog,
   live,
   isSelected,
   colors,
+  realistic,
   onSelect,
   onDragEnd
 }: {
@@ -69,6 +118,7 @@ function LedStripShape({
   live: LiveFrames;
   isSelected: boolean;
   colors: ThemeColors;
+  realistic: boolean;
   onSelect: () => void;
   onDragEnd: (x: number, y: number) => void;
 }) {
@@ -96,8 +146,8 @@ function LedStripShape({
       <Rect
         width={length}
         height={STRIP_THICKNESS}
-        fill={colors.ledOff}
-        stroke={isSelected ? colors.primary : colors.mutedForeground}
+        fill={realistic ? DARK_ROOM.body : colors.ledOff}
+        stroke={isSelected ? colors.primary : realistic ? DARK_ROOM.edge : colors.mutedForeground}
         strokeWidth={isSelected ? 2 : 1}
         cornerRadius={3}
         shadowColor={isSelected ? colors.primary : "transparent"}
@@ -119,8 +169,7 @@ function LedStripShape({
             const g = rgb[p * 3 + 1] ?? 0;
             const b = rgb[p * 3 + 2] ?? 0;
             if (r + g + b === 0) continue;
-            ctx.fillStyle = `rgb(${r},${g},${b})`;
-            ctx.fillRect(i * LED_PITCH, 2, LED_PITCH, STRIP_THICKNESS - 4);
+            drawLed(ctx, i * LED_PITCH, 0, r, g, b, realistic);
           }
         }}
       />
@@ -129,7 +178,116 @@ function LedStripShape({
         y={STRIP_THICKNESS + 4}
         text={`${device.name} · ${catalog ? `${ledCount} LEDs` : "offline"}`}
         fontSize={12}
-        fill={isSelected ? colors.primary : colors.mutedForeground}
+        fill={isSelected ? colors.primary : realistic ? DARK_ROOM.label : colors.mutedForeground}
+        fontFamily="monospace"
+        listening={false}
+      />
+    </Group>
+  );
+}
+
+/** A stage object: its lines (strips or parts of them) drawn joined, lit with their strips' live colors. */
+function StageObjectShape({
+  object,
+  catalogs,
+  live,
+  isSelected,
+  colors,
+  realistic,
+  onSelect,
+  onDragEnd
+}: {
+  object: StageObject;
+  catalogs: Map<string, WledCatalog>;
+  live: LiveFrames;
+  isSelected: boolean;
+  colors: ThemeColors;
+  realistic: boolean;
+  onSelect: () => void;
+  onDragEnd: (x: number, y: number) => void;
+}) {
+  const shape = useMemo(() => objectLines(object.lines), [object.lines]);
+  const halfW = shape.width / 2 + STRIP_THICKNESS / 2;
+  const halfH = shape.height / 2 + STRIP_THICKNESS / 2;
+  const clampX = (x: number) => Math.max(halfW, Math.min(WORLD_WIDTH - halfW, x));
+  const clampY = (y: number) => Math.max(halfH, Math.min(WORLD_HEIGHT - halfH, y));
+  // gaps take up space in the shape but draw nothing
+  const ends = shape.lines.filter((l) => l.line.deviceId).map((l) => [
+    l.x,
+    l.y,
+    l.x + l.ux * l.line.count,
+    l.y + l.uy * l.line.count
+  ]);
+  return (
+    <Group
+      x={object.x}
+      y={object.y}
+      rotation={object.rotation}
+      draggable
+      onClick={onSelect}
+      onTap={onSelect}
+      onDragMove={(e) => {
+        e.target.x(clampX(snapToGrid(e.target.x())));
+        e.target.y(clampY(snapToGrid(e.target.y())));
+      }}
+      onDragEnd={(e) => onDragEnd(e.target.x(), e.target.y())}
+    >
+      {/* outlines first, then the dark bodies over them, so joins stay clean */}
+      {ends.map((points, i) => (
+        <Line
+          key={`o${i}`}
+          points={points}
+          stroke={isSelected ? colors.primary : realistic ? DARK_ROOM.edge : colors.mutedForeground}
+          strokeWidth={STRIP_THICKNESS + (isSelected ? 4 : 2)}
+          lineCap="square"
+          shadowColor={isSelected ? colors.primary : "transparent"}
+          shadowBlur={isSelected ? 8 : 0}
+          shadowOpacity={0.6}
+        />
+      ))}
+      {ends.map((points, i) => (
+        <Line
+          key={`b${i}`}
+          points={points}
+          stroke={realistic ? DARK_ROOM.body : colors.ledOff}
+          strokeWidth={STRIP_THICKNESS}
+          lineCap="square"
+          listening={false}
+        />
+      ))}
+      {/* live LED cells of each line's strip, read from `live` on every redraw of the layer */}
+      <Shape
+        listening={false}
+        sceneFunc={(context) => {
+          const ctx = (context as unknown as { _context: CanvasRenderingContext2D })._context;
+          for (const { line, x, y, ux, uy } of shape.lines) {
+            const rgb = live.current.get(line.deviceId)?.rgb;
+            if (!rgb) continue;
+            const ledCount = stripLedCount(catalogs.get(line.deviceId));
+            // a long strip's live view arrives downsampled: each frame pixel covers several LEDs
+            const pixels = rgb.length / 3;
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(Math.atan2(uy, ux));
+            for (let j = 0; j < line.count; j++) {
+              const i = line.start + j;
+              const p = pixels < ledCount ? Math.floor((i * pixels) / ledCount) : i;
+              const r = rgb[p * 3] ?? 0;
+              const g = rgb[p * 3 + 1] ?? 0;
+              const b = rgb[p * 3 + 2] ?? 0;
+              if (r + g + b === 0) continue;
+              drawLed(ctx, j * LED_PITCH, -STRIP_THICKNESS / 2, r, g, b, realistic);
+            }
+            ctx.restore();
+          }
+        }}
+      />
+      <Text
+        x={-shape.width / 2}
+        y={shape.height / 2 + STRIP_THICKNESS / 2 + 4}
+        text={object.name}
+        fontSize={12}
+        fill={isSelected ? colors.primary : realistic ? DARK_ROOM.label : colors.mutedForeground}
         fontFamily="monospace"
         listening={false}
       />
@@ -183,6 +341,61 @@ export function LedStageEditor() {
     if (devices.data) setStrips(placeDevices(devices.data));
   }, [devices.data]);
 
+  // --- objects built from lines (StageObjectBuilder); saved as one list ---
+  const savedObjects = useQuery(trpc.stageObjects.queryOptions());
+  const [objects, setObjects] = useState<StageObject[]>([]);
+  useEffect(() => {
+    if (savedObjects.data) setObjects(savedObjects.data);
+  }, [savedObjects.data]);
+  const storeObjects = useMutation(
+    trpc.stageSaveObjects.mutationOptions({
+      onSuccess: (saved) => queryClient.setQueryData(trpc.stageObjects.queryKey(), saved),
+      onError: (error) => toast.error(`Saving the objects failed: ${error.message}`)
+    })
+  );
+  const saveObjects = (next: StageObject[]) => {
+    setObjects(next);
+    storeObjects.mutate({ objects: next });
+  };
+  const saveObject = (object: StageObject) =>
+    saveObjects(objects.map((o) => (o.id === object.id ? object : o)));
+  /** Strips drawn as part of an object, not on their own. */
+  const inObjects = new Set(objects.flatMap((o) => o.lines.map((l) => l.deviceId)));
+  const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
+  const selectedObject = objects.find((o) => o.id === selectedObjectId) ?? null;
+  /** The object open in the builder (no id: a new one), or null. */
+  const [building, setBuilding] = useState<
+    (Pick<StageObject, "name" | "lines"> & { id?: string }) | null
+  >(null);
+  const saveBuilt = ({ name, lines }: Pick<StageObject, "name" | "lines">) => {
+    const id = building?.id;
+    if (id) saveObject({ ...objects.find((o) => o.id === id)!, name, lines });
+    else {
+      const created = {
+        id: crypto.randomUUID(),
+        name,
+        lines,
+        x: snapToGrid(WORLD_WIDTH / 2),
+        y: snapToGrid(WORLD_HEIGHT / 2),
+        rotation: 0
+      };
+      saveObjects([...objects, created]);
+      setSelectedId(null);
+      setSelectedObjectId(created.id);
+    }
+    setBuilding(null);
+  };
+  const removeSelectedObject = () => {
+    if (!selectedObject) return;
+    const before = objects;
+    saveObjects(objects.filter((o) => o.id !== selectedObject.id));
+    setSelectedObjectId(null);
+    toast(`Object "${selectedObject.name}" removed`, {
+      duration: UNDO_TOAST_MS,
+      action: { label: "Undo", onClick: () => saveObjects(before) }
+    });
+  };
+
   // --- live colors: device frames (+ locally rendered Fest effects), redrawn every frame ---
   useLiveDevices(strips.map((s) => s.id));
   const live = useRef(new Map<string, Frame>());
@@ -191,6 +404,20 @@ export function LedStageEditor() {
   const stripsRef = useRef(strips);
   stripsRef.current = strips;
   const liveLayerRef = useRef<Konva.Layer>(null);
+  const [stageView, setStageViewState] = useState<StageView>(() => {
+    const stored = localStorage.getItem(STAGE_VIEW_KEY);
+    return STAGE_VIEWS.some((v) => v.value === stored) ? (stored as StageView) : "realistic";
+  });
+  const setStageView = (next: StageView) => {
+    localStorage.setItem(STAGE_VIEW_KEY, next);
+    setStageViewState(next);
+  };
+  const realistic = stageView !== "plan";
+  /** Bumped by Fit: the 3D view aims its camera at the strips again. */
+  const [fitCount, setFitCount] = useState(0);
+  /** Bloom overlay: the live layer, blurred, screened over the stage (realistic view only). */
+  const glowRef = useRef<HTMLCanvasElement>(null);
+  const scaleRef = useRef(1);
   useEffect(() => {
     const received = new Map<string, Frame>();
     const unsubscribe = window.electron.onWledLive((frame) => received.set(frame.deviceId, frame));
@@ -205,7 +432,28 @@ export function LedStageEditor() {
         if (composed) next.set(id, composed);
       }
       live.current = next;
-      liveLayerRef.current?.batchDraw();
+      const layer = liveLayerRef.current;
+      if (!layer) return;
+      // drawn now (not batched), so the bloom below copies this frame
+      layer.draw();
+      const glow = glowRef.current;
+      const g = glow?.getContext("2d");
+      if (!glow || !g) return;
+      // half resolution: the blur hides it and costs a quarter
+      const src = layer.getNativeCanvasElement();
+      const w = Math.ceil(src.width / 2);
+      const h = Math.ceil(src.height / 2);
+      if (glow.width !== w || glow.height !== h) {
+        glow.width = w;
+        glow.height = h;
+      }
+      const px = (scaleRef.current * src.width) / 2 / Math.max(1, layer.getStage().width());
+      g.clearRect(0, 0, w, h);
+      g.globalCompositeOperation = "lighter";
+      g.filter = `blur(${BLOOM_NEAR * px}px)`;
+      g.drawImage(src, 0, 0, w, h);
+      g.filter = `blur(${BLOOM_FAR * px}px)`;
+      g.drawImage(src, 0, 0, w, h);
     };
     raf = requestAnimationFrame(tick);
     return () => {
@@ -220,14 +468,20 @@ export function LedStageEditor() {
   const stageRef = useRef<Konva.Stage>(null);
   const [view, setView] = useState({ w: 0, h: 0 });
   const minScale = view.w && view.h ? Math.max(view.w / WORLD_WIDTH, view.h / WORLD_HEIGHT) : 1;
-  const bounds = stripsBounds(
-    strips.map((s) => ({
-      x: s.x,
-      y: s.y,
-      rotation: s.rotation,
-      length: stripLedCount(catalogs.get(s.id)) * LED_PITCH
-    }))
-  );
+  const bounds = stripsBounds([
+    ...strips
+      .filter((s) => !inObjects.has(s.id))
+      .map((s) => ({
+        x: s.x,
+        y: s.y,
+        rotation: s.rotation,
+        length: stripLedCount(catalogs.get(s.id)) * LED_PITCH
+      })),
+    ...objects.map((o) => {
+      const { width, height } = objectLines(o.lines);
+      return { x: o.x, y: o.y, rotation: o.rotation, length: width, height };
+    })
+  ]);
   const fitted = (() => {
     if (!bounds || !view.w || !view.h) return { scale: minScale, x: 0, y: 0 };
     const w = bounds.maxX - bounds.minX + 2 * FIT_PADDING;
@@ -243,6 +497,7 @@ export function LedStageEditor() {
   const [scale, setScale] = useState<number | null>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const currentScale = Math.max(minScale, scale ?? fitted.scale);
+  scaleRef.current = currentScale;
   const shownPos = clampStagePos(
     scale === null ? fitted.x : pos.x,
     scale === null ? fitted.y : pos.y,
@@ -360,16 +615,23 @@ export function LedStageEditor() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // only after a click on the stage (Delete on the timeline removes a region)
-      if (isTypingTarget(e.target) || !selected || lastPointerArea() !== "stage") return;
+      if (isTypingTarget(e.target) || lastPointerArea() !== "stage" || building) return;
       // Backspace too: a Mac keyboard's "delete" key sends Backspace (like the timeline)
-      if (e.key === "Delete" || e.key === "Backspace") removeSelected();
-      else if (e.key === "r" || e.key === "R") {
-        save({ ...selected, rotation: (selected.rotation + 45) % 360 });
+      const del = e.key === "Delete" || e.key === "Backspace";
+      const rotate = e.key === "r" || e.key === "R";
+      if (selectedObject) {
+        if (del) removeSelectedObject();
+        else if (rotate)
+          saveObject({ ...selectedObject, rotation: (selectedObject.rotation + 45) % 360 });
+        return;
       }
+      if (!selected) return;
+      if (del) removeSelected();
+      else if (rotate) save({ ...selected, rotation: (selected.rotation + 45) % 360 });
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [selected]);
+  }, [selected, selectedObject, objects, building]);
 
   const gridLines: React.ReactNode[] = [];
   for (let x = 0; x <= WORLD_WIDTH; x += GRID_SIZE) {
@@ -409,6 +671,12 @@ export function LedStageEditor() {
     >
       {/* toolbar: add form, or the selected strip's settings inline */}
       <div className="flex flex-wrap items-center gap-2">
+        {!adding && (
+          <>
+            <StageSelector />
+            <ToolbarDivider />
+          </>
+        )}
         {adding ? (
           <form
             className="flex flex-wrap items-center gap-2"
@@ -467,18 +735,14 @@ export function LedStageEditor() {
         )}
         {!adding && (
           <>
-            <Button size="sm" variant="destructive" onClick={removeSelected} disabled={!selected}>
-              Remove
-            </Button>
             <Button
               size="sm"
               variant="outline"
-              onClick={() => {
-                setScale(null);
-                setPos({ x: 0, y: 0 });
-              }}
+              disabled={strips.length === 0}
+              onClick={() => setBuilding({ name: `Object ${objects.length + 1}`, lines: [] })}
+              title="Build a shape from lines of strips, e.g. a room's 4 walls"
             >
-              Fit
+              + Object
             </Button>
             <Button
               size="sm"
@@ -489,8 +753,35 @@ export function LedStageEditor() {
             >
               Vary strips
             </Button>
+            <Button size="sm" variant="destructive" onClick={removeSelected} disabled={!selected}>
+              Remove
+            </Button>
           </>
         )}
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            title="Show all strips"
+            onClick={() => {
+              setScale(null);
+              setPos({ x: 0, y: 0 });
+              setFitCount((c) => c + 1);
+            }}
+          >
+            Fit
+          </Button>
+          <Segmented
+            aria-label="Stage view"
+            value={stageView}
+            onChange={setStageView}
+            options={STAGE_VIEWS}
+          />
+        </div>
+      </div>
+
+      {/* the selected strip's or object's settings */}
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {selected && !adding && (
           <>
             <Input
@@ -558,19 +849,55 @@ export function LedStageEditor() {
             <span className="text-xs text-muted-foreground">{selectedStatus}</span>
           </>
         )}
-        <span className="ml-auto text-xs text-muted-foreground">
-          {strips.length === 0
-            ? "Add a strip: one per WLED controller"
-            : "Scroll: zoom · Drag: pan / move · R: rotate · Del: remove"}
-        </span>
+        {selectedObject && !adding && (
+          <>
+            <span className="font-medium">{selectedObject.name}</span>
+            <Button size="sm" variant="outline" onClick={() => setBuilding(selectedObject)}>
+              Edit lines
+            </Button>
+            <NativeSelect
+              className="w-20"
+              value={selectedObject.rotation}
+              onChange={(e) => saveObject({ ...selectedObject, rotation: Number(e.target.value) })}
+              aria-label="Object rotation"
+            >
+              {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+                <option key={deg} value={deg}>
+                  {deg}°
+                </option>
+              ))}
+            </NativeSelect>
+            <Button size="sm" variant="destructive" onClick={removeSelectedObject}>
+              Remove object
+            </Button>
+          </>
+        )}
+        {building && (
+          <StageObjectBuilder
+            object={building}
+            devices={strips}
+            catalogs={catalogs}
+            onSave={saveBuilt}
+            onClose={() => setBuilding(null)}
+          />
+        )}
       </div>
 
       <div
         ref={containerRef}
         className="relative flex-1 min-h-0 overflow-hidden rounded-lg"
-        style={{ background: colors.stageBg }}
+        style={{ background: realistic ? DARK_ROOM.bg : colors.stageBg }}
       >
-        {view.w > 0 && view.h > 0 && (
+        {stageView === "3d" && (
+          <Stage3D
+            strips={strips}
+            objects={objects}
+            catalogs={catalogs}
+            live={live}
+            fitCount={fitCount}
+          />
+        )}
+        {stageView !== "3d" && view.w > 0 && view.h > 0 && (
           <Stage
             ref={stageRef}
             width={view.w}
@@ -584,7 +911,9 @@ export function LedStageEditor() {
             draggable
             onWheel={handleWheel}
             onClick={(e) => {
-              if (e.target === e.target.getStage()) setSelectedId(null);
+              if (e.target !== e.target.getStage()) return;
+              setSelectedId(null);
+              setSelectedObjectId(null);
             }}
             dragBoundFunc={(p) => clampStagePos(p.x, p.y, currentScale, view.w, view.h)}
             onDragEnd={(e) => {
@@ -595,33 +924,81 @@ export function LedStageEditor() {
               setPos({ x: stage.x(), y: stage.y() });
             }}
           >
-            <Layer listening={false}>{gridLines}</Layer>
+            {!realistic && <Layer listening={false}>{gridLines}</Layer>}
             <Layer ref={liveLayerRef}>
-              {strips.map((device) => (
-                <LedStripShape
-                  key={device.id}
-                  device={device}
-                  catalog={catalogs.get(device.id)}
+              {objects.map((object) => (
+                <StageObjectShape
+                  key={object.id}
+                  object={object}
+                  catalogs={catalogs}
                   live={live}
                   colors={colors}
-                  isSelected={device.id === selectedId}
-                  onSelect={() => setSelectedId(device.id)}
+                  realistic={realistic}
+                  isSelected={object.id === selectedObjectId}
+                  onSelect={() => {
+                    setSelectedId(null);
+                    setSelectedObjectId(object.id);
+                  }}
                   onDragEnd={(x, y) => {
-                    // the view stays where it is (a fitted one would jump to the new strip spread)
+                    // the view stays where it is (a fitted one would jump to the new spread)
                     if (scale === null) {
                       setScale(currentScale);
                       setPos(shownPos);
                     }
-                    save({ ...device, x, y });
+                    saveObject({ ...object, x, y });
                   }}
                 />
               ))}
+              {strips
+                .filter((device) => !inObjects.has(device.id))
+                .map((device) => (
+                  <LedStripShape
+                    key={device.id}
+                    device={device}
+                    catalog={catalogs.get(device.id)}
+                    live={live}
+                    colors={colors}
+                    realistic={realistic}
+                    isSelected={device.id === selectedId}
+                    onSelect={() => {
+                      setSelectedObjectId(null);
+                      setSelectedId(device.id);
+                    }}
+                    onDragEnd={(x, y) => {
+                      // the view stays where it is (a fitted one would jump to the new strip spread)
+                      if (scale === null) {
+                        setScale(currentScale);
+                        setPos(shownPos);
+                      }
+                      save({ ...device, x, y });
+                    }}
+                  />
+                ))}
             </Layer>
           </Stage>
         )}
+        {stageView === "realistic" && (
+          <canvas
+            ref={glowRef}
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            style={{ mixBlendMode: "screen" }}
+          />
+        )}
+        <span className="pointer-events-none absolute bottom-2 left-3 text-xs text-muted-foreground/70">
+          {strips.length === 0
+            ? "Add a strip: one per WLED controller"
+            : stageView === "3d"
+              ? "Drag: orbit · Right-drag: pan · Scroll: zoom"
+              : "Scroll: zoom · Drag: pan / move · R: rotate · Del: remove"}
+        </span>
       </div>
     </div>
   );
+}
+
+/** Separates the toolbar's groups. */
+function ToolbarDivider() {
+  return <div aria-hidden className="mx-1 h-5 w-px bg-border" />;
 }
 
 const NO_VARIATION = { mirror: false, offset: 0, swapColors: false };

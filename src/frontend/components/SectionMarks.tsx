@@ -1,7 +1,9 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { LucideFlag } from "lucide-react";
 import { queryClient, trpc } from "@render/utils/trpc";
 import { FC, useEffect, useMemo, useRef } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
+import { Button } from "./ui/button";
 import { isTypingTarget } from "../utils/shortcut-target";
 import {
   describeScore,
@@ -64,9 +66,9 @@ export function editMarks(
 }
 
 /**
- * Marking mode (in the Generate menu): mark where the song's sections really
- * start, as the reference the detection is scored against (section-score.ts,
- * tools/section-score.ts); a draft show cuts at the marks. Marking is on while
+ * Marking mode: mark where the song's sections really start, as the reference
+ * the detection is scored against (section-score.ts, tools/section-score.ts)
+ * and the section kinds the show log records (show-log.ts). Marking is on while
  * the store holds marks; another song starts with it off.
  */
 export function useSectionMarking(songId: string): {
@@ -84,6 +86,23 @@ export function useSectionMarking(songId: string): {
     toggle: () => setMarks(marks !== null ? null : (saved.data?.marks ?? []))
   };
 }
+
+/** Turns marking mode on and off. */
+export const SectionMarksButton: FC<{ songId: string }> = ({ songId }) => {
+  const marking = useSectionMarking(songId);
+  return (
+    <Button
+      variant={marking.on ? "secondary" : "outline"}
+      size="sm"
+      disabled={!marking.ready}
+      aria-pressed={marking.on}
+      onClick={marking.toggle}
+      title="Tap where sections really start: the detection is scored and the show log uses them"
+    >
+      <LucideFlag /> {marking.on ? "Stop marking" : "Mark sections"}
+    </Button>
+  );
+};
 
 /**
  * While marking: keys 1–6 mark a section start at the playhead, 0 removes the

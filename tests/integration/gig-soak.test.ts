@@ -97,6 +97,7 @@ describe("gig rehearsal (DJ mode soak)", () => {
         };
       },
       setLayerSegments: vi.fn(),
+      ownSegmentIds: () => [0, 1],
       onSegments: () => () => {}
     };
     const overlays = new LayerSegments(wled as never);

@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import type { WledDevice } from "@backend/nest/features/led/led.types";
 import { WledClient } from "@backend/nest/features/led/wled.client";
@@ -180,6 +181,68 @@ describe("WledClient", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://10.0.0.2/json/state");
     expect(JSON.parse(init.body).seg).toEqual([{ id: 1, on: false }]);
+  });
+
+  it("sends the recent commands again when WLED drops one (busy JSON buffer)", () => {
+    const d = device("10.0.0.3");
+    client.connect(d);
+    const socket = socketsOf("10.0.0.3")[0];
+    socket.open();
+    client.segmentOff(d, 0);
+    client.segmentOff(d, 1);
+    const sent = socket.sent.length;
+    socket.emit("message", { data: '{"error":3}' });
+    socket.emit("message", { data: '{"error":3}' }); // one resend for a burst of drops
+    vi.advanceTimersByTime(50);
+    const resent = socket.sent.slice(sent).map((s) => JSON.parse(s).seg);
+    expect(resent).toEqual([[{ id: 0, on: false }], [{ id: 1, on: false }]]);
+
+    // gives up after a few tries in a row, so a stuck device isn't flooded
+    for (let i = 0; i < 10; i++) {
+      socket.emit("message", { data: '{"error":3}' });
+      vi.advanceTimersByTime(50);
+    }
+    expect(socket.sent.length).toBeLessThan(sent + 2 * 6);
+  });
+
+  it("warns once while a device is offline, and again only after it came back", async () => {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+    const log = vi.spyOn(Logger.prototype, "log").mockImplementation(() => {});
+    fetchMock.mockRejectedValue(new Error("timeout"));
+    const d = device("10.0.0.2");
+    for (let i = 0; i < 3; i++) client.segmentOff(d, 1);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await Promise.resolve();
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) });
+    client.segmentOff(d, 1);
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith("WLED 10.0.0.2: reachable again"));
+    fetchMock.mockRejectedValue(new Error("timeout"));
+    client.segmentOff(d, 1);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+  });
+
+  it("asks again when WLED answers a catalog request as busy (503)", async () => {
+    let busy = 2;
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith("/json/si") && busy-- > 0
+        ? { ok: false, status: 503, json: async () => ({}) }
+        : {
+            ok: true,
+            status: 200,
+            json: async () =>
+              url.endsWith("/json/si")
+                ? { state: { seg: [] }, info: { name: "Room", ver: "x", leds: { count: 900 } } }
+                : url.includes("palx")
+                  ? { m: 0, p: {} }
+                  : []
+          }
+    );
+    const catalog = client.getCatalog(device("10.0.0.9"), true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(catalog).resolves.toMatchObject({ name: "Room", ledCount: 900 });
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/json/si"))).toHaveLength(3);
   });
 
   it("freezes a held effect without a cycle clock shortly after it started", () => {

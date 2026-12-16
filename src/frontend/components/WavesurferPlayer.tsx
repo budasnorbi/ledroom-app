@@ -16,7 +16,7 @@ import { useDjStore } from "../store/dj.store";
 import { lastPointerArea } from "../utils/pointer-area";
 import { isTypingTarget } from "../utils/shortcut-target";
 import { redo, resetHistory, setHistoryApplier, stopHistory, undo } from "../utils/region-history";
-import { generatedColors } from "../utils/show-generator";
+import { generatedColors } from "../utils/song-colors";
 import { useSongAudio } from "../utils/use-song-audio";
 import { useSongMainColor } from "../utils/use-song-main-color";
 import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
@@ -239,7 +239,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           automation: hit.automation,
           allStrips: hit.allStrips,
           // on its overlay segment with its blend, as playback shows it
-          layer: hit.layer
+          layer: hit.layer,
+          allSegments: hit.allSegments
         })
         .catch(logError);
     };
@@ -300,6 +301,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           segId: 0,
           // the same look on every strip unless the region is given one strip
           allStrips: true,
+          allSegments: true,
           // the song's main color with black accents, like generated regions
           effect: mainColor.current
             ? { ...DEFAULT_WLED_EFFECT, col: generatedColors(mainColor.current) }
@@ -1066,7 +1068,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         deviceId:
           queryClient.getQueryData(trpc.wledListDevices.queryKey())?.[0]?.id ?? defaultDeviceId,
         segId: 0,
-        allStrips: true
+        allStrips: true,
+        allSegments: true
       };
       const lane = laneAtY(relativeY, laneCount(ledRegions));
       const layer = layerForNewRegion(ledRegions, lane, time * 1000, track);

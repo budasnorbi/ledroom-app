@@ -30,6 +30,7 @@ describe("scheduler: focus loop", () => {
   const wled = {
     connect: () => {},
     canStream: () => true,
+    ownSegmentIds: () => [],
     measuredDelayMs: () => LEAD,
     onLive: () => () => {},
     onCatalogChanged: () => () => {},

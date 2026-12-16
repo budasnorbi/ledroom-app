@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { randomUUID } from "crypto";
 import { SongAudioService } from "../song-analysis/song-audio.service";
 import { BeatGrid } from "../rekordbox-analysis-parser/rekordbox-analysis.type";
 import { audioBriFactor, releasedLevelAt } from "./audio-signals";
@@ -20,10 +21,12 @@ import {
   LiveFrameListener,
   Region,
   EditStats,
-  EffectTaste,
   SectionKindName,
   RegionInput,
   SongSettings,
+  Stage,
+  StageObject,
+  Stages,
   TransportState,
   DeviceHealth,
   WledCatalog,
@@ -31,9 +34,11 @@ import {
   WledDeviceInput,
   WledEffect
 } from "./led.types";
-import type { ShowExample } from "../show-director/show-plan";
+import type { ShowExample } from "./show-example";
 import { LayerSegments } from "./layer-segments";
 import { SavedLooksSchema, type SavedLook } from "./look-library";
+import { StageObjectSchema, StagesSchema } from "./led.schemas";
+import z from "zod";
 import {
   isChild,
   NO_GRID,
@@ -42,7 +47,7 @@ import {
   songGrid,
   type SongGrid
 } from "./region-links";
-import { playsOn } from "./region-targets";
+import { playsOn, segIdsOf } from "./region-targets";
 import { TimelineRepository } from "./timeline.repository";
 import { TransportService } from "./transport.service";
 import { withVariation } from "./variation";
@@ -67,9 +72,6 @@ const STALE = "";
 
 /** Unknown device effects named in the health report (the rest only counted). */
 const MAX_LISTED_UNKNOWN_EFFECTS = 5;
-
-/** Songs kept as examples for the AI refine pass. */
-const MAX_SHOW_EXAMPLES = 40;
 
 /**
  * Region scheduler: maps the transport clock → regions active at that time →
@@ -207,20 +209,6 @@ export class LedService implements OnModuleDestroy {
     return this.timeline.saveSongSettings({ ...this.getSongSettings(change.songId), ...change });
   }
 
-  getEffectTaste(): EffectTaste {
-    return (
-      (this.timeline.getAppData("effectTaste") as EffectTaste | null) ?? {
-        favorites: [],
-        bans: []
-      }
-    );
-  }
-
-  saveEffectTaste(taste: EffectTaste): EffectTaste {
-    this.timeline.saveAppData("effectTaste", taste);
-    return taste;
-  }
-
   /** The effect bank: the looks the user saved (look-library.ts); a damaged list counts as empty. */
   getLooks(): SavedLook[] {
     const parsed = SavedLooksSchema.safeParse(this.timeline.getAppData("looks") ?? []);
@@ -231,6 +219,98 @@ export class LedService implements OnModuleDestroy {
   saveLooks(looks: SavedLook[]): SavedLook[] {
     this.timeline.saveAppData("looks", looks);
     return looks;
+  }
+
+  // --- stages: the saved places to play (the room, a club); the app works with the active one's strips ---
+
+  /**
+   * The saved stages. Before the first save (or when unreadable): one stage with
+   * every strip and the objects saved before there were stages.
+   */
+  private readStages(): Stages {
+    const saved = this.timeline.getAppData("stages");
+    if (saved) {
+      const parsed = StagesSchema.safeParse(saved);
+      if (parsed.success) return parsed.data;
+      this.logger.warn(`Stages unreadable: ${parsed.error.message}`);
+    }
+    const legacy = z
+      .array(StageObjectSchema)
+      .safeParse(this.timeline.getAppData("stageObjects") ?? []);
+    const stage: Stage = {
+      id: "default",
+      name: "Stage",
+      deviceIds: this.timeline.listDevices().map((d) => d.id),
+      placements: {},
+      objects: legacy.success ? legacy.data : []
+    };
+    return { activeId: stage.id, stages: [stage] };
+  }
+
+  private activeStage(stages = this.readStages()): Stage {
+    return stages.stages.find((s) => s.id === stages.activeId) ?? stages.stages[0];
+  }
+
+  /** Saves the stages after `change` (made on a fresh copy) and plays on the active one's strips. */
+  private changeStages(change: (stages: Stages) => void): Stages {
+    const stages = this.readStages();
+    change(stages);
+    this.timeline.saveAppData("stages", StagesSchema.parse(stages));
+    this.refreshDevices();
+    return stages;
+  }
+
+  listStages(): { activeId: string; stages: { id: string; name: string }[] } {
+    const stages = this.readStages();
+    return {
+      activeId: this.activeStage(stages).id,
+      stages: stages.stages.map(({ id, name }) => ({ id, name }))
+    };
+  }
+
+  selectStage(id: string): void {
+    this.changeStages((stages) => {
+      if (!stages.stages.some((s) => s.id === id)) throw new Error(`No stage ${id}`);
+      stages.activeId = id;
+    });
+  }
+
+  /** A new empty stage, made the active one. */
+  createStage(name: string): Stage {
+    const stage: Stage = { id: randomUUID(), name, deviceIds: [], placements: {}, objects: [] };
+    this.changeStages((stages) => {
+      stages.stages.push(stage);
+      stages.activeId = stage.id;
+    });
+    return stage;
+  }
+
+  renameStage(id: string, name: string): void {
+    this.changeStages((stages) => {
+      const stage = stages.stages.find((s) => s.id === id);
+      if (stage) stage.name = name;
+    });
+  }
+
+  /** Removes a stage (not the last one); its strips stay saved for the other stages. */
+  deleteStage(id: string): void {
+    this.changeStages((stages) => {
+      if (stages.stages.length < 2) throw new Error("The last stage can't be deleted");
+      stages.stages = stages.stages.filter((s) => s.id !== id);
+      if (stages.activeId === id) stages.activeId = stages.stages[0].id;
+    });
+  }
+
+  /** Shapes on the active stage's plan built from lines of strips. */
+  getStageObjects(): StageObject[] {
+    return this.activeStage().objects;
+  }
+
+  saveStageObjects(objects: StageObject[]): StageObject[] {
+    this.changeStages((stages) => {
+      this.activeStage(stages).objects = objects;
+    });
+    return objects;
   }
 
   /** What the app learned from the user's edits (see EditStats). */
@@ -267,19 +347,19 @@ export class LedService implements OnModuleDestroy {
     return this.getEditStats();
   }
 
-  /** Songs whose regions the AI refine pass learns from (newest last). */
+  /** Songs with the regions the DJ made, logged as training data (newest last). */
   getShowExamples(): ShowExample[] {
     return (this.timeline.getAppData("showExamples") as ShowExample[] | null) ?? [];
   }
 
   /**
    * Keeps a song's regions as an example (replacing its earlier one); a song
-   * without regions set by hand is dropped. Only the newest MAX_SHOW_EXAMPLES stay.
+   * without regions set by hand is dropped. Every song is kept: it is training data.
    */
   saveShowExample(example: ShowExample): void {
     const rest = this.getShowExamples().filter((e) => e.songId !== example.songId);
-    const next = example.regions.length ? [...rest, example] : rest;
-    this.timeline.saveAppData("showExamples", next.slice(-MAX_SHOW_EXAMPLES));
+    // shortcut: all examples in one appData JSON value, move to its own table past ~1000 songs
+    this.timeline.saveAppData("showExamples", example.regions.length ? [...rest, example] : rest);
   }
 
   listRegions(songId: string): Region[] {
@@ -348,22 +428,38 @@ export class LedService implements OnModuleDestroy {
   }
 
   upsertDevice(input: WledDeviceInput): WledDevice {
-    const previous = input.id ? this.devices.get(input.id) : undefined;
+    const saved = this.timeline.listDevices();
+    // a strip saved for another stage is added to this one as itself (its regions come along)
+    const previous = input.id
+      ? saved.find((d) => d.id === input.id)
+      : saved.find((d) => (input.mac && d.mac === input.mac) || d.host === input.host);
+    const wasHere = !!previous && this.devices.has(previous.id);
     // the MAC is learnt by discovery; an edit from a copy without it must not erase it
+    const { x, y, rotation } = input;
     const stored = this.timeline.upsertDevice({
       ...input,
-      mac: input.mac ?? previous?.mac ?? null
+      id: input.id ?? previous?.id,
+      mac: input.mac ?? previous?.mac ?? null,
+      // the place is the stage's (placements); the strip's own stays for stages without one
+      ...(previous && { x: previous.x, y: previous.y, rotation: previous.rotation })
     });
     const moved = !!previous && previous.host !== stored.host;
     if (moved) this.wled.forget(previous.host);
-    this.refreshDevices();
+    this.changeStages((stages) => {
+      const stage = this.activeStage(stages);
+      if (!stage.deviceIds.includes(stored.id)) stage.deviceIds.push(stored.id);
+      stage.placements[stored.id] = { x, y, rotation };
+    });
     // The only strip (again): regions of strips that are gone (a controller removed and
-    // added back gets a new id) or made before there was one play on it.
-    if (!previous && this.devices.size === 1)
-      this.moveRegions((region) => !this.devices.has(region.deviceId), stored.id);
+    // added back gets a new id) or made before there was one play on it. Strips of
+    // other stages are not gone: their regions stay theirs.
+    if (!wasHere && this.devices.size === 1) {
+      const known = new Set(this.timeline.listDevices().map((d) => d.id));
+      this.moveRegions((region) => !known.has(region.deviceId), stored.id);
+    }
     // the live view was requested on the old host's connection
     if (moved && this.liveDeviceIds.has(stored.id)) this.wled.setLive(stored.host, true);
-    return stored;
+    return { ...stored, x, y, rotation };
   }
 
   /** Listen for device changes made by the backend itself. */
@@ -372,8 +468,18 @@ export class LedService implements OnModuleDestroy {
     return () => this.deviceListeners.delete(listener);
   }
 
+  /** Takes a strip off the active stage; deleted for good once no stage has it. */
   deleteDevice(id: string): void {
-    const device = this.devices.get(id);
+    const stages = this.changeStages((all) => {
+      const stage = this.activeStage(all);
+      stage.deviceIds = stage.deviceIds.filter((d) => d !== id);
+      delete stage.placements[id];
+    });
+    if (stages.stages.some((s) => s.deviceIds.includes(id))) {
+      this.liveDeviceIds.delete(id);
+      return;
+    }
+    const device = this.timeline.listDevices().find((d) => d.id === id);
     this.timeline.deleteDevice(id);
     if (device) this.wled.forget(device.host);
     this.liveDeviceIds.delete(id);
@@ -497,7 +603,8 @@ export class LedService implements OnModuleDestroy {
 
   /**
    * Send an effect immediately (live preview while editing): on segment `segId`
-   * of `deviceId`, or of every device with `allStrips`; a region on a higher
+   * of `deviceId` (every own segment with `allSegments`), or of every device with
+   * `allStrips`; a region on a higher
    * `layer` on the overlay segment over it, as in playback. Only one region is
    * previewed at a time, so other previewed segments switch off.
    */
@@ -508,15 +615,15 @@ export class LedService implements OnModuleDestroy {
     anchor?: PreviewAnchor,
     automation?: Automation,
     allStrips = false,
-    layer = 0
+    layer = 0,
+    allSegments = false
   ): void {
     if (!this.enabled) return;
     const devices = allStrips ? [...this.devices.values()] : [this.requireDevice(deviceId)];
     // the segment per device (an overlay that is still being set up: not this time)
-    const targets = devices.flatMap((device) => {
-      const seg = this.segmentOf({ segId, layer }, device);
-      return seg === undefined ? [] : [{ device, seg }];
-    });
+    const targets = devices.flatMap((device) =>
+      this.segmentsOf({ segId, allSegments, layer }, device).map((seg) => ({ device, seg }))
+    );
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
     this.switchOff([...this.previewed].filter((k) => !keys.has(k)));
     // Previews only happen while paused, so they show a still frame: the frame
@@ -682,7 +789,20 @@ export class LedService implements OnModuleDestroy {
   // --- scheduler ---
 
   private refreshDevices(): void {
-    this.devices = new Map(this.timeline.listDevices().map((d) => [d.id, d]));
+    const stage = this.activeStage();
+    const onStage = new Set(stage.deviceIds);
+    const before = this.devices;
+    this.devices = new Map(
+      this.timeline
+        .listDevices()
+        .filter((d) => onStage.has(d.id))
+        .map((d) => [d.id, { ...d, ...stage.placements[d.id] }])
+    );
+    // strips of another stage: no connection, nothing sent
+    for (const device of before.values()) {
+      const now = this.devices.get(device.id);
+      if (!now || now.host !== device.host) this.wled.forget(device.host);
+    }
     for (const device of this.devices.values()) this.wled.connect(device);
   }
 
@@ -778,8 +898,8 @@ export class LedService implements OnModuleDestroy {
     this.waiting.clear();
     for (const region of this.regions) {
       for (const device of this.devicesOf(region)) {
-        const segId = this.segmentOf(region, device);
-        if (segId !== undefined) this.applied.set(segKey(device.id, segId), STALE);
+        for (const segId of this.segmentsOf(region, device))
+          this.applied.set(segKey(device.id, segId), STALE);
       }
     }
     this.tick();
@@ -801,18 +921,20 @@ export class LedService implements OnModuleDestroy {
   }
 
   /**
-   * The WLED segment a region plays on: its own segment, or for a higher layer
-   * the overlay segment over it (set up on first use; undefined until then).
+   * The WLED segments a region plays on: its own segments (see segIdsOf), or for
+   * a higher layer the overlay segments over them (set up on first use; left out
+   * until then).
    */
-  private segmentOf(
-    region: Pick<Region, "segId" | "layer">,
+  private segmentsOf(
+    region: Pick<Region, "segId" | "allSegments" | "layer">,
     device: WledDevice
-  ): number | undefined {
+  ): number[] {
+    const segIds = segIdsOf(region, this.wled.ownSegmentIds(device.host));
     const layer = region.layer ?? 0;
-    if (!layer) return region.segId;
+    if (!layer) return segIds;
     const name = regionLayerSegmentName(layer);
     this.overlays.ensure(device, name);
-    return this.overlays.get(device.host, name, region.segId);
+    return segIds.flatMap((segId) => this.overlays.get(device.host, name, segId) ?? []);
   }
 
   /**
@@ -847,8 +969,8 @@ export class LedService implements OnModuleDestroy {
       if (region.startMs > latest) break;
       for (const { device, at, from } of targets) {
         if (!playsOn(region, device.id) || !sent(region, at, from)) continue;
-        const segId = this.segmentOf(region, device);
-        if (segId !== undefined) owners.set(segKey(device.id, segId), region);
+        for (const segId of this.segmentsOf(region, device))
+          owners.set(segKey(device.id, segId), region);
       }
     }
     return owners;

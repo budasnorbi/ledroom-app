@@ -1,7 +1,6 @@
 import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
 import {
   applyLook,
-  lookForKind,
   type LookTarget,
   type SavedLook
 } from "@backend/nest/features/led/look-library";
@@ -10,7 +9,7 @@ import { showColors } from "./recolor";
 
 /**
  * The effect bank in the editor (look-library.ts): which regions a look goes on,
- * which colors it takes there, and dressing a whole draft from the bank.
+ * and which colors it takes there.
  */
 
 /** A look's effect name as shown ("Fest " left out, as in the effect picker). */
@@ -77,34 +76,6 @@ export function applyLookTo(
     else missing++;
   }
   return { changed, missing };
-}
-
-/**
- * A draft dressed from the bank: every region gets a look saved for the music
- * under it (`kindOf`), the kind's looks in turn. Regions of a kind without looks
- * (or whose strip lacks the effect) stay as drafted. Returns the regions in
- * order and how many were dressed.
- */
-export function dressFromBank(
-  regions: LedRegion[],
-  looks: readonly SavedLook[],
-  kindOf: (region: LedRegion) => SavedLook["kind"],
-  target: BankTarget
-): { regions: LedRegion[]; dressed: number } {
-  const seen = new Map<SavedLook["kind"], number>();
-  let dressed = 0;
-  const out = regions.map((region) => {
-    const kind = kindOf(region);
-    const index = seen.get(kind) ?? 0;
-    const look = lookForKind(looks, kind, index);
-    const to = targetOf(region, target);
-    const next = look && to ? applyLook(look, region, to) : null;
-    if (!next) return region;
-    seen.set(kind, index + 1);
-    dressed++;
-    return next;
-  });
-  return { regions: out, dressed };
 }
 
 /** A name for a new look that no saved look has yet ("Strobe", "Strobe 2", …). */

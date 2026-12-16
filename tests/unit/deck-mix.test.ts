@@ -69,6 +69,7 @@ describe("DeckMixService", () => {
   let showEnabled: boolean;
   const wled = {
     canStream: () => true,
+    ownSegmentIds: () => [],
     measuredDelayMs: () => 0,
     streamSegments: vi.fn((_host: string, segs: StreamSegment[]) => sent.push(segs)),
     getCatalog: vi.fn(async () => catalog),

@@ -70,7 +70,8 @@ export const PreviewModeSwitch: FC = () => {
           anchor: previewAnchor(region),
           automation: region.automation,
           allStrips: region.allStrips,
-          layer: region.layer
+          layer: region.layer,
+          allSegments: region.allSegments
         });
       }
     }

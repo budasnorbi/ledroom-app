@@ -343,3 +343,68 @@ describe("LayerSegments", () => {
     expect(overlays.get("10.0.0.9", "LEDroom layer 2", 0)).toBeUndefined();
   });
 });
+
+describe("LedService stages", () => {
+  const club = { ...strip, name: "club", host: "10.0.0.20" };
+
+  it("plays on the active stage's strips only, and a strip can be on several stages", () => {
+    const { led, wled } = service();
+    const room = led.upsertDevice({ ...strip, ...placed });
+    led.upsertRegion(region("own", 0, { deviceId: room.id }));
+    led.saveStageObjects([]);
+
+    const stage = led.createStage("Club");
+    expect(led.listStages().activeId).toBe(stage.id);
+    expect(led.listDevices()).toEqual([]);
+    expect(wled.forget).toHaveBeenCalledWith("10.0.0.9");
+
+    // the first strip of a new stage doesn't take the room strip's regions
+    const c = led.upsertDevice({ ...club, ...placed });
+    expect(led.listRegions("s").map((r) => r.deviceId)).toEqual([room.id]);
+    // the room strip added by its address is itself again, not a copy
+    expect(led.upsertDevice({ ...strip, ...placed }).id).toBe(room.id);
+    expect(
+      led
+        .listDevices()
+        .map((d) => d.id)
+        .sort()
+    ).toEqual([room.id, c.id].sort());
+
+    // off this stage only: the room stage still has it
+    led.deleteDevice(room.id);
+    expect(led.listDevices().map((d) => d.id)).toEqual([c.id]);
+    led.selectStage("default");
+    expect(led.listDevices().map((d) => d.id)).toEqual([room.id]);
+
+    led.deleteStage(stage.id);
+    expect(led.listStages().stages.map((s) => s.name)).toEqual(["Stage"]);
+    expect(() => led.deleteStage("default")).toThrow();
+  });
+
+  it("starts with one stage holding every strip and the objects saved before stages", () => {
+    const { led, timeline } = service();
+    const line = { deviceId: "d", start: 0, count: 1, turn: 0 };
+    timeline.saveAppData("stageObjects", [
+      { id: "o", name: "Room", x: 0, y: 0, rotation: 0, lines: [line] }
+    ]);
+    expect(led.getStageObjects().map((o) => o.id)).toEqual(["o"]);
+    expect(led.listStages()).toEqual({
+      activeId: "default",
+      stages: [{ id: "default", name: "Stage" }]
+    });
+  });
+});
+
+describe("LedService stage placements", () => {
+  it("a strip on two stages keeps its own place on each", () => {
+    const { led } = service();
+    const room = led.upsertDevice({ ...strip, x: 100, y: 200, rotation: 0 });
+    led.createStage("Club");
+    const moved = led.upsertDevice({ ...strip, x: 500, y: 50, rotation: 90 });
+    expect(moved).toMatchObject({ id: room.id, x: 500, y: 50, rotation: 90 });
+    expect(led.listDevices()[0]).toMatchObject({ x: 500, y: 50, rotation: 90 });
+
+    led.selectStage("default");
+    expect(led.listDevices()[0]).toMatchObject({ x: 100, y: 200, rotation: 0 });
+  });
+});

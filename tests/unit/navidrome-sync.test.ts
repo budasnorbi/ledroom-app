@@ -1,0 +1,302 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const env = vi.hoisted(() => ({ userData: "", encryption: true, key: "enc" }));
+
+vi.mock("electron", () => ({
+  app: { getPath: () => env.userData },
+  // a stand-in for the OS key store: reversible, but never the plain text; `key` rotates it
+  safeStorage: {
+    isAsyncEncryptionAvailable: async () => env.encryption,
+    encryptStringAsync: async (s: string) => Buffer.from(`${env.key}:${s}`),
+    decryptStringAsync: async (b: Buffer) => {
+      const [key, ...rest] = b.toString().split(":");
+      return { result: rest.join(":"), shouldReEncrypt: key !== env.key };
+    }
+  }
+}));
+
+import { NavidromeSyncService } from "@backend/nest/features/set-builder/navidrome-sync.service";
+import { InMemorySetRepository } from "@backend/nest/features/set-builder/set.repository";
+
+/** An in-memory Navidrome: login, the native song list and the Subsonic playlist calls. */
+class FakeNavidrome {
+  songs: { id: string; path: string }[] = [];
+  /** Songs that appear only once a scan runs. */
+  unscanned: { id: string; path: string }[] = [];
+  playlists = new Map<string, { name: string; songs: string[] }>();
+  calls: string[] = [];
+  admin = true;
+  private nextId = 1;
+
+  constructor(
+    readonly url: string,
+    readonly password = "secret"
+  ) {}
+
+  handle(url: URL, init?: RequestInit): Response {
+    const ok = (body: object = {}) =>
+      Response.json({ "subsonic-response": { status: "ok", ...body } });
+    if (url.pathname === "/auth/login") {
+      const { password } = JSON.parse(String(init?.body));
+      if (password !== this.password) return new Response("", { status: 401 });
+      return Response.json({ token: "jwt", subsonicSalt: "salt", subsonicToken: "tok" });
+    }
+    if (url.pathname === "/api/song") {
+      const start = Number(url.searchParams.get("_start"));
+      return Response.json(this.songs.slice(start, Number(url.searchParams.get("_end"))));
+    }
+    const method = url.pathname.replace("/rest/", "");
+    const form = init?.body as URLSearchParams;
+    this.calls.push(method);
+    switch (method) {
+      case "getPlaylists":
+        return ok({
+          playlists: { playlist: [...this.playlists].map(([id, p]) => ({ id, name: p.name })) }
+        });
+      case "createPlaylist": {
+        let id = form.get("playlistId");
+        while (!id || (!form.has("playlistId") && this.playlists.has(id)))
+          id = `pl${this.nextId++}`;
+        const old = this.playlists.get(id);
+        this.playlists.set(id, {
+          name: old?.name ?? form.get("name")!,
+          songs: form.getAll("songId")
+        });
+        return ok({ playlist: { id } });
+      }
+      case "updatePlaylist":
+        this.playlists.get(form.get("playlistId")!)!.name = form.get("name")!;
+        return ok();
+      case "deletePlaylist":
+        this.playlists.delete(form.get("id")!);
+        return ok();
+      case "startScan":
+        if (!this.admin)
+          return Response.json({
+            "subsonic-response": { status: "failed", error: { message: "not authorized" } }
+          });
+        this.songs.push(...this.unscanned.splice(0));
+        return ok({ scanStatus: { scanning: false } });
+    }
+    return new Response("", { status: 404 });
+  }
+}
+
+const library = [
+  { ID: "a", FolderPath: "D:\\Music\\House\\A.mp3" },
+  { ID: "b", FolderPath: "D:\\Music\\House\\B.mp3" },
+  { ID: "c", FolderPath: "D:\\Music\\Techno\\C.mp3" }
+];
+
+let servers: FakeNavidrome[];
+let sets: InMemorySetRepository;
+const services: NavidromeSyncService[] = [];
+
+function makeService() {
+  const service = new NavidromeSyncService({ getLibrary: async () => library } as never, sets);
+  services.push(service);
+  return service;
+}
+
+/** Waits for the sync the last change started. */
+async function settled(service: NavidromeSyncService) {
+  await vi.waitFor(() => expect(["synced", "error"]).toContain(service.getStatus().state));
+  return service.getStatus();
+}
+
+function server(url: string, songs = ["/music/House/A.mp3", "/music/House/B.mp3"]) {
+  const s = new FakeNavidrome(url);
+  s.songs = songs.map((p, i) => ({ id: `s${i}`, path: p }));
+  servers.push(s);
+  return s;
+}
+
+const input = (s: FakeNavidrome, password = s.password) => ({
+  url: s.url,
+  username: "dj",
+  password
+});
+
+beforeEach(() => {
+  env.userData = fs.mkdtempSync(path.join(os.tmpdir(), "navidrome-"));
+  env.encryption = true;
+  env.key = "enc";
+  servers = [];
+  sets = new InMemorySetRepository();
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const u = new URL(url);
+    const target = servers.find((s) => s.url === u.origin);
+    if (!target) throw new Error("connect ECONNREFUSED");
+    return target.handle(u, init);
+  });
+});
+
+afterEach(() => {
+  services.splice(0).forEach((s) => s.onModuleDestroy());
+  vi.unstubAllGlobals();
+  fs.rmSync(env.userData, { recursive: true, force: true });
+});
+
+describe("NavidromeSyncService", () => {
+  it("is off without servers", () => {
+    const service = makeService();
+    service.request();
+    expect(service.getStatus()).toMatchObject({ state: "off", servers: 0 });
+  });
+
+  it("makes one playlist per set, tracks in set order", async () => {
+    const nd = server("http://nd1");
+    const set = sets.create("Friday");
+    sets.saveTracks(set.id, ["b", "a"]);
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+
+    expect(await settled(service)).toMatchObject({ state: "synced", skipped: 0, servers: 1 });
+    expect([...nd.playlists.values()]).toEqual([
+      { name: "LedRoom Sets / Friday", songs: ["s1", "s0"] }
+    ]);
+  });
+
+  it("follows edits: same playlist updated and renamed, deleted with its set", async () => {
+    const nd = server("http://nd1");
+    const friday = sets.create("Friday");
+    const saturday = sets.create("Saturday");
+    sets.saveTracks(friday.id, ["a"]);
+    nd.playlists.set("mine", { name: "My own", songs: ["s0"] });
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await settled(service);
+    const fridayId = [...nd.playlists].find(([, p]) => p.name.endsWith("Friday"))![0];
+
+    sets.rename(friday.id, "Friday late");
+    sets.saveTracks(friday.id, ["a", "b"]);
+    sets.delete(saturday.id);
+    service.request(true);
+    await settled(service);
+
+    expect(Object.fromEntries(nd.playlists)).toEqual({
+      [fridayId]: { name: "LedRoom Sets / Friday late", songs: ["s0", "s1"] },
+      mine: { name: "My own", songs: ["s0"] }
+    });
+  });
+
+  it("makes the playlist again when it was deleted on the server", async () => {
+    const nd = server("http://nd1");
+    sets.create("Friday");
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await settled(service);
+    nd.playlists.clear();
+
+    service.request(true);
+    await settled(service);
+    expect([...nd.playlists.values()].map((p) => p.name)).toEqual(["LedRoom Sets / Friday"]);
+  });
+
+  it("scans first when set tracks are missing, and counts what is still missing", async () => {
+    const nd = server("http://nd1", ["/music/House/A.mp3"]);
+    nd.unscanned = [{ id: "new", path: "/music/House/B.mp3" }];
+    const set = sets.create("Friday");
+    sets.saveTracks(set.id, ["a", "b", "c"]);
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+
+    expect(await settled(service)).toMatchObject({ state: "synced", skipped: 1 });
+    expect(nd.calls).toContain("startScan");
+    expect([...nd.playlists.values()][0].songs).toEqual(["s0", "new"]);
+  });
+
+  it("does not scan when every track is found", async () => {
+    const nd = server("http://nd1");
+    sets.saveTracks(sets.create("Friday").id, ["a"]);
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await settled(service);
+    expect(nd.calls).not.toContain("startScan");
+  });
+
+  it("syncs without the new tracks when the account may not scan", async () => {
+    const nd = server("http://nd1", []);
+    nd.admin = false;
+    sets.saveTracks(sets.create("Friday").id, ["a"]);
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+
+    expect(await settled(service)).toMatchObject({ state: "synced", skipped: 1 });
+    expect([...nd.playlists.values()][0].songs).toEqual([]);
+  });
+
+  it("still syncs the other servers when one fails", async () => {
+    const good = server("http://nd1");
+    const bad = server("http://nd2");
+    sets.create("Friday");
+    const service = makeService();
+    await service.saveServers([input(bad, "wrong"), input(good)]);
+
+    const status = await settled(service);
+    expect(status.state).toBe("error");
+    expect(status.error).toBe("http://nd2: wrong username or password");
+    expect(good.playlists.size).toBe(1);
+  });
+
+  it("reports an unreachable server", async () => {
+    sets.create("Friday");
+    const service = makeService();
+    await service.saveServers([{ url: "http://offline", username: "dj", password: "x" }]);
+    expect((await settled(service)).error).toContain("http://offline: connect ECONNREFUSED");
+  });
+
+  it("saves passwords encrypted, never shows them, and keeps them when left empty", async () => {
+    const nd = server("http://nd1");
+    const service = makeService();
+    const [saved] = await service.saveServers([input(nd)]);
+    await settled(service);
+
+    expect(saved).toEqual({ id: saved.id, url: "http://nd1", username: "dj", hasPassword: true });
+    const file = fs.readFileSync(path.join(env.userData, "navidrome.json"), "utf8");
+    expect(file).not.toContain('"secret"');
+
+    await service.saveServers([{ ...input(nd, ""), id: saved.id }]);
+    expect(await settled(service)).toMatchObject({ state: "synced" });
+    expect(makeService().listServers()).toEqual([saved]);
+  });
+
+  it("forgets the playlist ids when the server address changes", async () => {
+    const nd1 = server("http://nd1");
+    const nd2 = server("http://nd2");
+    sets.create("Friday");
+    const service = makeService();
+    const [saved] = await service.saveServers([input(nd1)]);
+    await settled(service);
+
+    // nd2 has a playlist with the id nd1 gave: it must not be overwritten
+    nd2.playlists.set("pl1", { name: "Not ours", songs: [] });
+    await service.saveServers([{ ...input(nd2), id: saved.id }]);
+    await settled(service);
+    expect(nd2.playlists.get("pl1")).toEqual({ name: "Not ours", songs: [] });
+    expect(nd2.playlists.size).toBe(2);
+  });
+
+  it("re-encrypts a saved password after the OS key rotated", async () => {
+    const nd = server("http://nd1");
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await settled(service);
+
+    env.key = "enc2";
+    service.request(true);
+    expect(await settled(service)).toMatchObject({ state: "synced" });
+    const file = fs.readFileSync(path.join(env.userData, "navidrome.json"), "utf8");
+    expect(file).toContain(Buffer.from("enc2:secret").toString("base64"));
+  });
+
+  it("refuses to save a password without the OS key store", async () => {
+    env.encryption = false;
+    await expect(makeService().saveServers([input(server("http://nd1"))])).rejects.toThrow(
+      /key store/
+    );
+  });
+});

@@ -3,7 +3,8 @@ import { useWavesurferStore } from "../store/wavesurfer.store";
 import { paletteLut, PaletteLut, renderFest } from "./fest-render";
 import { isClockEffect } from "./wled-timing";
 import { regionClockAt, regionEffectAt } from "@backend/nest/features/led/automation";
-import { playsOn } from "@backend/nest/features/led/region-targets";
+import { playsOn, segIdsOf } from "@backend/nest/features/led/region-targets";
+import { isAppSegment } from "@backend/nest/features/led/led.constants";
 import { audioBriFactor, releasedLevelAt } from "@backend/nest/features/led/audio-signals";
 import { audioUse } from "@backend/nest/features/led/effect-catalog";
 import type { StripVariation } from "@backend/nest/features/led/variation";
@@ -124,9 +125,14 @@ export class LocalFest {
     const rgb = frame ? frame.rgb.slice() : new Uint8Array(ledCount * 3);
     const beatMs = 60000 / store.bpm;
 
-    for (const r of regions) {
+    // a region on all segments runs its own copy on each, as on the device
+    const ownSegIds = catalog.segments.filter((s) => !isAppSegment(s.name)).map((s) => s.id);
+    const onSegments = regions.flatMap((r) =>
+      segIdsOf(r, ownSegIds).map((segId) => ({ r, segId }))
+    );
+    for (const { r, segId } of onSegments) {
       const name = catalog.effects[r.effect.fx];
-      const seg = catalog.segments.find((sg) => sg.id === r.segId);
+      const seg = catalog.segments.find((sg) => sg.id === segId);
       const solid = r.effect.fx === SOLID_FX;
       if (!seg || (!solid && (!isClockEffect(name) || !r.effect.period))) continue;
       // curves: parameter values and the (integrated) cycle position at this moment

@@ -23,7 +23,6 @@ import { childrenOf } from "@backend/nest/features/led/region-links";
 import {
   LucideLink,
   LucideSlidersHorizontal,
-  LucideSparkles,
   LucideTriangleAlert,
   LucideUnlink
 } from "lucide-react";
@@ -32,7 +31,6 @@ import { Popover } from "radix-ui";
 import { FC, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWavesurferStore } from "../store/wavesurfer.store";
-import { enhanceRegion } from "../utils/ai-enhance";
 import { previewAnchor } from "../utils/preview-anchor";
 import { cn } from "../utils/cn";
 import { focusPlayer } from "../utils/player-focus";
@@ -48,7 +46,6 @@ import { useSongColors } from "../utils/use-song-main-color";
 import { melodyNotes, type MelodyStem } from "../utils/melody-notes";
 import { effectParams } from "./curve-lanes/lane-params";
 import { PumpSelect } from "./PumpSelect";
-import { EffectTasteButtons } from "./EffectTasteButtons";
 import { WledEffectSelect } from "./WledEffectSelect";
 
 /** Delay before an edit is saved (and previewed), so slider drags don't flood the device. */
@@ -70,6 +67,9 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     clashes(ledRegions, { ...region, deviceId, segId });
   /** Sending the region to all strips would overlap a region on another strip. */
   const broadcastTaken = !region.allStrips && clashes(ledRegions, { ...region, allStrips: true });
+  /** Playing on all the strip's segments would overlap a region on another segment. */
+  const allSegmentsTaken =
+    !region.allSegments && clashes(ledRegions, { ...region, allSegments: true });
   const devices = useQuery(trpc.wledListDevices.queryOptions());
   const catalog = useQuery(
     trpc.wledGetCatalog.queryOptions(
@@ -137,7 +137,8 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
           anchor: previewAnchor(next),
           automation: next.automation,
           allStrips: next.allStrips,
-          layer: next.layer
+          layer: next.layer,
+          allSegments: next.allSegments
         });
       }
     }, SEND_DEBOUNCE_MS);
@@ -378,25 +379,36 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
         }}
         label={broadcastTaken ? "All strips (occupied)" : "All strips"}
       />
-      <Field label="Segment">
-        <NativeSelect
-          value={region.segId}
-          onChange={(e) => update({ segId: Number(e.target.value) })}
-        >
-          {(
-            catalog.data?.segments.filter((s) => !isAppSegment(s.name)) ?? [
-              { id: region.segId, start: 0, stop: 0 }
-            ]
-          ).map((s) => {
-            const taken = s.id !== region.segId && occupied(region.deviceId, s.id);
-            return (
-              <option key={s.id} value={s.id} disabled={taken}>
-                {s.name || `Segment ${s.id}`} ({s.start}–{s.stop}){taken ? " (occupied)" : ""}
-              </option>
-            );
-          })}
-        </NativeSelect>
-      </Field>
+      <Switch
+        className="h-8 shrink-0 text-xs text-muted-foreground"
+        checked={!!region.allSegments}
+        onChange={(on) => {
+          if (!on || !allSegmentsTaken) update({ allSegments: on || undefined });
+        }}
+        label={allSegmentsTaken ? "All segments (occupied)" : "All segments"}
+      />
+      {/* on all segments, each one plays its own copy of the effect: no segment to pick */}
+      {!region.allSegments && (
+        <Field label="Segment">
+          <NativeSelect
+            value={region.segId}
+            onChange={(e) => update({ segId: Number(e.target.value) })}
+          >
+            {(
+              catalog.data?.segments.filter((s) => !isAppSegment(s.name)) ?? [
+                { id: region.segId, start: 0, stop: 0 }
+              ]
+            ).map((s) => {
+              const taken = s.id !== region.segId && occupied(region.deviceId, s.id);
+              return (
+                <option key={s.id} value={s.id} disabled={taken}>
+                  {s.name || `Segment ${s.id}`} ({s.start}–{s.stop}){taken ? " (occupied)" : ""}
+                </option>
+              );
+            })}
+          </NativeSelect>
+        </Field>
+      )}
       <Field label="Layer">
         <NativeSelect
           aria-label="Layer"
@@ -416,10 +428,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
           })}
         </NativeSelect>
       </Field>
-      <RegionActions
-        region={region}
-        effectName={region.parentId ? undefined : catalog.data?.effects[fx]}
-      />
+      <RegionActions region={region} />
     </div>
   );
 };
@@ -442,7 +451,8 @@ export const SelectedRegionEditor: FC = () => {
       anchor: previewAnchor(region),
       automation: region.automation,
       allStrips: region.allStrips,
-      layer: region.layer
+      layer: region.layer,
+      allSegments: region.allSegments
     });
     // Only on selection change; edits preview through RegionEditor.
   }, [region?.id]);
@@ -609,18 +619,13 @@ const PeriodSelect: FC<{ region: LedRegion; onChange: (patch: Partial<LedRegion>
 
 /**
  * The selected region's actions, kept off the waveform so a click on a region
- * never starts one by mistake: the AI designs its look (a linked copy's original
- * gets it), its linked copies are unlinked, or the other selected regions are
- * linked to it.
+ * never starts one by mistake: its linked copies are unlinked, or the other
+ * selected regions are linked to it.
  */
-/** The per-region AI look button: hidden until it learns from the user's shows like AI refine. */
-const SHOW_AI_LOOK = false;
-
-const RegionActions: FC<{ region: LedRegion; effectName?: string }> = ({ region, effectName }) => {
+const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
   const upsert = useMutation(trpc.ledUpsertRegion.mutationOptions());
   const ledRegions = useWavesurferStore((s) => s.ledRegions);
   const selectedIds = useWavesurferStore((s) => s.selectedIds);
-  const [thinking, setThinking] = useState(false);
   const copies = region.parentId ? 0 : childrenOf(Object.values(ledRegions), region.id).length;
   const others = selectedIds.filter((id) => id !== region.id);
 
@@ -635,14 +640,6 @@ const RegionActions: FC<{ region: LedRegion; effectName?: string }> = ({ region,
     const saved = useWavesurferStore.getState().ledRegions;
     for (const r of changed) if (saved[r.id]) upsert.mutate(saved[r.id]);
     toast(message);
-  };
-
-  const enhance = () => {
-    setThinking(true);
-    enhanceRegion(region.id, region.songId)
-      .then((reason) => toast("AI designed the look. Ctrl+Z undoes it.", { description: reason }))
-      .catch((err: Error) => toast(err.message))
-      .finally(() => setThinking(false));
   };
 
   const button =
@@ -677,27 +674,6 @@ const RegionActions: FC<{ region: LedRegion; effectName?: string }> = ({ region,
           <LucideUnlink className="size-4" />
           Unlink {copies} cop{copies > 1 ? "ies" : "y"}
         </button>
-      )}
-      {SHOW_AI_LOOK && (
-        <button
-          type="button"
-          className={button}
-          disabled={thinking}
-          title={
-            region.parentId
-              ? "The local AI designs the original's look (its copies follow)"
-              : "The local AI designs this region's look"
-          }
-          onClick={enhance}
-        >
-          {thinking ? <Spinner className="size-4" /> : <LucideSparkles className="size-4" />}
-          {thinking ? "AI thinking…" : "AI look"}
-        </button>
-      )}
-      {effectName && (
-        <span className="flex items-center h-8">
-          <EffectTasteButtons name={effectName} />
-        </span>
       )}
     </div>
   );

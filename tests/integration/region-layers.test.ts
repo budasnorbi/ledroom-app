@@ -74,6 +74,7 @@ describe("region layers on the strip (scheduler)", () => {
       setLayerSegments: (_d: unknown, segs: { id: number; name: string; blendMode: number }[]) =>
         created.push(segs),
       segmentOff: () => {},
+      ownSegmentIds: () => [0, 1],
       measuredDelayMs: () => 0,
       onLive: () => () => {},
       onCatalogChanged: () => () => {},

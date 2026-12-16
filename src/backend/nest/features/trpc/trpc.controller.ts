@@ -7,11 +7,13 @@ import { DeckReaderService } from "../led/deck-reader.service";
 import { LedService } from "../led/led.service";
 import {
   AutomationSchema,
-  EffectTasteSchema,
+  ExampleRegionSchema,
   SectionKindSchema,
   RegionInputSchema,
   SongSettingsSchema,
   WledDeviceInputSchema,
+  StageObjectSchema,
+  StageSchema,
   WledEffectSchema
 } from "../led/led.schemas";
 import { SavedLooksSchema } from "../led/look-library";
@@ -25,89 +27,15 @@ import {
   NavidromeSyncService
 } from "../set-builder/navidrome-sync.service";
 import { TargetCurveSchema } from "../set-builder/set-builder.schemas";
-import { ShowDirectorService } from "../show-director/show-director.service";
 import { SongAnalysisService } from "../song-analysis/song-analysis.service";
 import { AUDIO_SIGNALS, EnvelopeFileSchema, encodeLane } from "../led/audio-signals";
 import { SongAudioService } from "../song-analysis/song-audio.service";
 import { SongMarksSchema, SongMarksService } from "../song-analysis/song-marks.service";
 import { SongStemsService } from "../song-analysis/song-stems.service";
-import { SongRequestService } from "../song-request/song-request.service";
-import { CollectorService } from "../remix-digest/collector/collector.service";
 import {
-  addSeedSchema,
-  feedInputSchema,
-  playlistMatchSchema,
-  playlistUrlSchema,
-  ratingSchema,
-  removeSongSchema,
-  settingsSchema as digestSettingsSchema
-} from "../remix-digest/digest.schemas";
-import { FeedbackService } from "../remix-digest/feed/feedback.service";
-import { FollowingService } from "../remix-digest/following/following.service";
-import { RankingService } from "../remix-digest/feed/ranking.service";
-import { RemovedSongsService } from "../remix-digest/feed/removed-songs.service";
-import { PlaylistService } from "../remix-digest/playlist/playlist.service";
-import { HistoricService } from "../remix-digest/seeds/historic.service";
-import { seedDto, SeedsService } from "../remix-digest/seeds/seeds.service";
-import { SettingsService as DigestSettingsService } from "../remix-digest/settings/settings.service";
-import { SongKeyService } from "../remix-digest/songkey/songkey.service";
-
-/** Song request settings the Song Requests tab may save (song-request/server.ts). */
-const SongRequestSettingsSchema = z
-  .object({
-    outDir: z.string().trim().min(1).max(500),
-    guestPort: z.number().int().min(1024).max(65535),
-    tunnel: z.enum(["tailscale", "none"]),
-    publicUrl: z.union([z.literal(""), z.string().trim().url().startsWith("https://")]),
-    guestHost: z.string().trim().max(100),
-    maxDurationSec: z.number().int().min(60).max(7200),
-    rateMax: z.number().int().min(1).max(1000),
-    rateAttempts: z.number().int().min(1).max(1000),
-    rateGlobal: z.number().int().min(1).max(10000),
-    ratePreview: z.number().int().min(1).max(1000),
-    ratePreviewGlobal: z.number().int().min(1).max(10000),
-    maxQueued: z.number().int().min(1).max(1000),
-    downloadTimeoutSec: z.number().int().min(30).max(3600),
-    ytdlp: z.string().trim().min(1).max(500),
-    rateLibrary: z.number().int().min(1).max(1000),
-    alertOverlay: z.boolean()
-  })
-  .partial();
-
-/** Effects of a device with the settings the show director may set (labels from fxdata). */
-const EffectControlsSchema = z.record(
-  z.string(),
-  z.object({
-    sliders: z.array(z.object({ key: z.enum(["ix", "c1", "c2", "c3"]), label: z.string() })),
-    options: z.array(z.object({ key: z.enum(["o2", "o3"]), label: z.string() }))
-  })
-);
-
-const PhraseKindSchema = z.enum(["intro", "calm", "build", "drop", "break", "outro"]);
-const PlanParamSchema = z.enum(["ix", "c1", "c2", "c3"]);
-
-/** A look of a region (effect, settings, curves) as the AI sees and answers it. */
-const PlanLookSchema = z.object({
-  effect: z.string(),
-  params: z.partialRecord(PlanParamSchema, z.number()),
-  options: z.partialRecord(z.enum(["o2", "o3"]), z.boolean()),
-  curves: z.array(
-    z.object({
-      param: z.enum(["bri", "ix", "c1", "c2", "c3"]),
-      points: z.array(z.object({ at: z.number(), v: z.number(), bend: z.number() }))
-    })
-  )
-});
-
-/** A region the DJ made, with the music under it (an example for the AI refine pass). */
-const ExampleRegionSchema = z.object({
-  kind: PhraseKindSchema,
-  beats: z.number(),
-  energy: z.number(),
-  bass: z.number(),
-  look: PlanLookSchema,
-  speed: z.number()
-});
+  SongRequestService,
+  SongRequestSettingsSchema
+} from "../song-request/song-request.service";
 
 @Injectable()
 export class TrpcControllerService {
@@ -117,7 +45,6 @@ export class TrpcControllerService {
     private deckReader: DeckReaderService,
     private deckMix: DeckMixService,
     private songAnalysis: SongAnalysisService,
-    private showDirector: ShowDirectorService,
     private songStems: SongStemsService,
     private songMarks: SongMarksService,
     private songAudio: SongAudioService,
@@ -125,18 +52,7 @@ export class TrpcControllerService {
     private sets: SetRepository,
     private rekordboxSync: RekordboxSyncService,
     private navidromeSync: NavidromeSyncService,
-    private songRequests: SongRequestService,
-    // Remix Digest
-    private digestCollector: CollectorService,
-    private digestFeedback: FeedbackService,
-    private digestFollowing: FollowingService,
-    private digestHistoric: HistoricService,
-    private digestPlaylist: PlaylistService,
-    private digestRanking: RankingService,
-    private digestRemoved: RemovedSongsService,
-    private digestSeeds: SeedsService,
-    private digestSettings: DigestSettingsService,
-    private digestKeys: SongKeyService
+    private songRequests: SongRequestService
   ) {}
 
   /** A set change: the rekordbox and Navidrome playlists follow it. */
@@ -160,72 +76,13 @@ export class TrpcControllerService {
     getSongsList: this.trpc.procedure
       .output(SongsListSchema)
       .query(() => this.rekordboxDBService.getSongsList()),
+    /** rekordbox playlists (track ids in order), for picking a song from one. */
+    getPlaylists: this.trpc.procedure.query(() => this.rekordboxDBService.getPlaylists()),
     /** The song's character from the AudioMuse-AI export (null: no export or no match). */
     songAnalysis: this.trpc.procedure
       .input(z.object({ title: z.string(), lengthS: z.number() }))
       .query(({ input }) => this.songAnalysis.find(input.title, input.lengthS)),
-    /** A new look (effect, settings, curves, speed) for one region from the local LLM. */
-    enhanceRegion: this.trpc.procedure
-      .input(
-        z.object({
-          title: z.string(),
-          lengthS: z.number(),
-          kind: z.enum(["calm", "build", "drop"]),
-          bars: z.number(),
-          energy: z.number(),
-          bass: z.number(),
-          partEnergy: z.array(z.number()),
-          stems: z.record(z.string(), z.string()).optional(),
-          current: z.string(),
-          before: z.string().optional(),
-          after: z.string().optional(),
-          controls: EffectControlsSchema
-        })
-      )
-      .mutation(({ input: { lengthS, ...input } }) =>
-        this.showDirector.enhance({
-          ...input,
-          analysis: this.songAnalysis.find(input.title, lengthS)
-        })
-      ),
-    /** AI refine, one call: new lengths and looks for some regions, in the DJ's style. */
-    refineShow: this.trpc.procedure
-      .input(
-        z.object({
-          title: z.string(),
-          lengthS: z.number(),
-          regions: z.array(
-            z.object({
-              index: z.number().int(),
-              kind: PhraseKindSchema,
-              startBeat: z.number().int(),
-              beats: z.number().int(),
-              energy: z.number(),
-              bass: z.number(),
-              stems: z.record(z.string(), z.string()).optional(),
-              look: PlanLookSchema.nullable(),
-              speed: z.number()
-            })
-          ),
-          redo: z.array(z.number().int()),
-          examples: z.array(ExampleRegionSchema),
-          controls: EffectControlsSchema,
-          favorites: z.array(z.string()).optional(),
-          learned: z
-            .partialRecord(
-              SectionKindSchema,
-              z.object({ liked: z.array(z.string()), disliked: z.array(z.string()) })
-            )
-            .optional()
-        })
-      )
-      .mutation(({ input: { lengthS, ...input } }) =>
-        this.showDirector.refine({
-          ...input,
-          analysis: this.songAnalysis.find(input.title, lengthS)
-        })
-      ),
-    /** Songs whose regions the AI refine pass learns from. */
+    /** Songs with the regions the DJ made (training data, show-log.ts). */
     showExamples: this.trpc.procedure.query(() => this.ledService.getShowExamples()),
     saveShowExample: this.trpc.procedure
       .input(
@@ -259,52 +116,6 @@ export class TrpcControllerService {
     saveSongMarks: this.trpc.procedure
       .input(SongMarksSchema)
       .mutation(({ input }) => this.songMarks.save(input)),
-    /** Whether a local LLM is set up to direct generated shows. */
-    showDirectorAvailable: this.trpc.procedure.query(() => this.showDirector.isAvailable()),
-    /** Colors and section looks for a song from the local LLM (null: unavailable / bad answer). */
-    directShow: this.trpc.procedure
-      .input(
-        z.object({
-          title: z.string(),
-          lengthS: z.number(),
-          /** Effects the device has, with their sliders and checkboxes (labels from fxdata). */
-          controls: EffectControlsSchema,
-          coverColors: z.array(z.string()).optional(),
-          favorites: z.array(z.string()).optional(),
-          learned: z
-            .partialRecord(
-              SectionKindSchema,
-              z.object({ liked: z.array(z.string()), disliked: z.array(z.string()) })
-            )
-            .optional(),
-          note: z.string().optional(),
-          sections: z.array(
-            z.object({
-              index: z.number().int(),
-              kind: z.enum(["calm", "build", "drop"]),
-              startBar: z.number(),
-              bars: z.number(),
-              energy: z.number(),
-              bass: z.number(),
-              breaks: z.number().int(),
-              partEnergy: z.array(z.number()),
-              stems: z.record(z.string(), z.string()).optional()
-            })
-          )
-        })
-      )
-      .mutation(({ input }) =>
-        this.showDirector.direct({
-          title: input.title,
-          sections: input.sections,
-          controls: input.controls,
-          coverColors: input.coverColors,
-          favorites: input.favorites,
-          learned: input.learned,
-          note: input.note,
-          analysis: this.songAnalysis.find(input.title, input.lengthS)
-        })
-      ),
 
     // --- LED transport control (renderer audio is the source of truth) ---
     ledLoadSong: this.trpc.procedure
@@ -353,11 +164,6 @@ export class TrpcControllerService {
     updateSongSettings: this.trpc.procedure
       .input(SongSettingsSchema)
       .mutation(({ input }) => this.ledService.updateSongSettings(input)),
-    /** The user's favorite and banned effects (the generator and the AI follow them). */
-    effectTaste: this.trpc.procedure.query(() => this.ledService.getEffectTaste()),
-    saveEffectTaste: this.trpc.procedure
-      .input(EffectTasteSchema)
-      .mutation(({ input }) => this.ledService.saveEffectTaste(input)),
     /** The effect bank: looks saved from regions, to put on others (look-library.ts). */
     looks: this.trpc.procedure.query(() => this.ledService.getLooks()),
     saveLooks: this.trpc.procedure
@@ -368,7 +174,7 @@ export class TrpcControllerService {
     ledReplaceSongRegions: this.trpc.procedure
       .input(z.object({ songId: z.string(), regions: z.array(RegionInputSchema) }))
       .mutation(({ input }) => this.ledService.replaceSongRegions(input.songId, input.regions)),
-    /** What the app learned from the user's edits (it weights the generator and the AI). */
+    /** What the app learned from the user's edits (training data, like the show log). */
     editStats: this.trpc.procedure.query(() => this.ledService.getEditStats()),
     recordEdits: this.trpc.procedure
       .input(
@@ -407,6 +213,24 @@ export class TrpcControllerService {
       .mutation(({ input }) => {
         this.ledService.deleteDevice(input.id);
       }),
+    // --- stages: the app plays on the active stage's strips ---
+    stageList: this.trpc.procedure.query(() => this.ledService.listStages()),
+    stageSelect: this.trpc.procedure
+      .input(z.object({ id: z.string() }))
+      .mutation(({ input }) => this.ledService.selectStage(input.id)),
+    stageCreate: this.trpc.procedure
+      .input(z.object({ name: StageSchema.shape.name }))
+      .mutation(({ input }) => this.ledService.createStage(input.name)),
+    stageRename: this.trpc.procedure
+      .input(z.object({ id: z.string(), name: StageSchema.shape.name }))
+      .mutation(({ input }) => this.ledService.renameStage(input.id, input.name)),
+    stageDelete: this.trpc.procedure
+      .input(z.object({ id: z.string() }))
+      .mutation(({ input }) => this.ledService.deleteStage(input.id)),
+    stageObjects: this.trpc.procedure.query(() => this.ledService.getStageObjects()),
+    stageSaveObjects: this.trpc.procedure
+      .input(z.object({ objects: z.array(StageObjectSchema) }))
+      .mutation(({ input }) => this.ledService.saveStageObjects(input.objects)),
     wledGetCatalog: this.trpc.procedure
       .input(z.object({ deviceId: z.string(), refresh: z.boolean().optional() }))
       .query(({ input }) => this.ledService.getCatalog(input.deviceId, input.refresh)),
@@ -425,7 +249,8 @@ export class TrpcControllerService {
             .optional(),
           automation: AutomationSchema.optional(),
           allStrips: z.boolean().optional(),
-          layer: z.number().int().min(0).optional()
+          layer: z.number().int().min(0).optional(),
+          allSegments: z.boolean().optional()
         })
       )
       .mutation(({ input }) => {
@@ -438,7 +263,8 @@ export class TrpcControllerService {
           input.anchor,
           input.automation,
           input.allStrips,
-          input.layer
+          input.layer,
+          input.allSegments
         );
       }),
     wledEndPreview: this.trpc.procedure.mutation(() => {
@@ -565,74 +391,7 @@ export class TrpcControllerService {
       .input(z.object({ paused: z.boolean() }))
       .mutation(({ input }) => this.songRequests.setPaused(input.paused)),
     songRequestOpenFolder: this.trpc.procedure.mutation(() => this.songRequests.openFolder()),
-    songRequestUpdateYtdlp: this.trpc.procedure.mutation(() => this.songRequests.updateYtdlp()),
-    // --- Remix Digest: downloadable SoundCloud remixes of songs worth playing (daily request budget) ---
-    digestFeed: this.trpc.procedure
-      .input(feedInputSchema)
-      .query(({ input }) => this.digestRanking.feed(input)),
-    /** Undo of a like/skip is rating "new". */
-    digestRate: this.trpc.procedure
-      .input(z.object({ id: z.string().min(1).max(40), rating: ratingSchema }))
-      .mutation(({ input }) => {
-        this.digestFeedback.rate(input.id, input.rating);
-        return {
-          hiddenTrackIds:
-            input.rating === "like" ? this.digestRanking.hiddenAfterLike(input.id) : []
-        };
-      }),
-    /** "I have this song already": hide all its versions, now and later. */
-    digestRemoveSong: this.trpc.procedure
-      .input(removeSongSchema)
-      .mutation(({ input }) => this.digestRemoved.remove(input)),
-    /** Undo of a remove. */
-    digestRestoreSong: this.trpc.procedure
-      .input(z.object({ key: z.string().min(1).max(500) }))
-      .mutation(({ input }) => this.digestRemoved.restore(input.key)),
-    /** Following tab: remixes from the people the user follows, minus own likes/reposts. */
-    digestFollowing: this.trpc.procedure.mutation(() => this.digestFollowing.load()),
-    digestWeights: this.trpc.procedure.query(() => this.digestFeedback.weights()),
-    digestResetWeights: this.trpc.procedure.mutation(() => this.digestFeedback.resetWeights()),
-    digestRunNow: this.trpc.procedure.mutation(() => ({ id: this.digestCollector.start() })),
-    digestLookupFeedKeys: this.trpc.procedure.mutation(() => this.digestKeys.lookupFeedKeys()),
-    digestStatus: this.trpc.procedure.query(() => this.digestCollector.status()),
-    digestClearBackoff: this.trpc.procedure.mutation(() =>
-      this.digestSettings.updateState({ backoffUntil: null })
-    ),
-    digestSeeds: this.trpc.procedure
-      .input(
-        z.object({
-          q: z.string().max(200).optional(),
-          source: z.string().max(40).optional(),
-          take: z.number().int().min(1).max(500).optional()
-        })
-      )
-      .query(async ({ input }) => (await this.digestSeeds.list(input)).map(seedDto)),
-    digestAddSeed: this.trpc.procedure
-      .input(addSeedSchema)
-      .mutation(async ({ input }) => seedDto(await this.digestSeeds.add(input))),
-    digestRemoveSeed: this.trpc.procedure
-      .input(z.object({ id: z.number().int() }))
-      .mutation(({ input }) => this.digestSeeds.deactivate(input.id)),
-    digestRefreshCharts: this.trpc.procedure.mutation(async () => ({
-      created: await this.digestSeeds.refreshCharts()
-    })),
-    digestBuildHistoric: this.trpc.procedure.mutation(() => ({
-      started: this.digestHistoric.start()
-    })),
-    digestSettings: this.trpc.procedure.query(() => this.digestSettings.get()),
-    digestSaveSettings: this.trpc.procedure
-      .input(digestSettingsSchema)
-      .mutation(async ({ input }) => {
-        const saved = this.digestSettings.save(input);
-        await this.digestSeeds.syncGenreSeeds();
-        return saved;
-      }),
-    digestLoadPlaylist: this.trpc.procedure
-      .input(playlistUrlSchema)
-      .mutation(({ input }) => this.digestPlaylist.load(input.url)),
-    digestMatchPlaylist: this.trpc.procedure
-      .input(playlistMatchSchema)
-      .mutation(({ input }) => this.digestPlaylist.match(input.tracks, input.offset, input.limit))
+    songRequestUpdateYtdlp: this.trpc.procedure.mutation(() => this.songRequests.updateYtdlp())
   });
   caller: DecorateRouterRecord<TrpcControllerService["appRouter"]["_def"]["record"]> =
     this.trpc.createCallerFactory(this.appRouter)({});

@@ -6,14 +6,15 @@ import { playsOn } from "@backend/nest/features/led/region-targets";
  * Regions must not overlap on the same strip segment and layer: the scheduler
  * gives a segment's layer to one region at a time. Regions on different segments
  * or layers may overlap (layers are blended on the strip); a region on all strips
- * shares its segment with every device's regions there. A region placed over
+ * shares its segment with every device's regions there, and a region on all
+ * segments shares every segment of its strip. A region placed over
  * another one goes to a free layer (see freeLayer), so both play, blended.
  */
 const sameTrack = (
-  a: Pick<LedRegion, "deviceId" | "segId" | "allStrips" | "layer">,
+  a: Pick<LedRegion, "deviceId" | "segId" | "allStrips" | "allSegments" | "layer">,
   b: LedRegion
 ) =>
-  a.segId === b.segId &&
+  (a.segId === b.segId || !!a.allSegments || !!b.allSegments) &&
   (a.layer ?? 0) === (b.layer ?? 0) &&
   (playsOn(a, b.deviceId) || playsOn(b, a.deviceId));
 
@@ -28,7 +29,10 @@ const TOUCH_MS = 5;
 /** Whether `region` placed on device/segment/layer would overlap another region there. */
 export function clashes(
   regions: Record<string, LedRegion>,
-  region: Pick<LedRegion, "id" | "startMs" | "endMs" | "deviceId" | "segId" | "allStrips" | "layer">
+  region: Pick<
+    LedRegion,
+    "id" | "startMs" | "endMs" | "deviceId" | "segId" | "allStrips" | "allSegments" | "layer"
+  >
 ): boolean {
   return Object.values(regions).some(
     (r) =>
@@ -78,7 +82,10 @@ export function packLayers(regions: Record<string, LedRegion>): LedRegion[] {
  */
 export function freeLayer(
   regions: Record<string, LedRegion>,
-  region: Pick<LedRegion, "id" | "startMs" | "endMs" | "deviceId" | "segId" | "allStrips" | "layer">
+  region: Pick<
+    LedRegion,
+    "id" | "startMs" | "endMs" | "deviceId" | "segId" | "allStrips" | "allSegments" | "layer"
+  >
 ): number | null {
   const own = region.layer ?? 0;
   if (!clashes(regions, region)) return own;

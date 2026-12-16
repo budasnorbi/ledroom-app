@@ -47,4 +47,31 @@ describe.skipIf(!sqliteAvailable)("SqliteTimelineRepository", () => {
         .map((r) => r.id)
     ).toEqual(["r1"]);
   });
+
+  it("moves version 2 regions to all segments, except ones that would clash", () => {
+    const file = path.join(tmpDir, "segments.db");
+    const repo = SqliteTimelineRepository.tryOpen(file)!;
+    const region = (id: string, segId: number, startMs: number, endMs: number) => ({
+      id,
+      songId: "song",
+      label: id,
+      startMs,
+      endMs,
+      deviceId: "strip",
+      segId,
+      effect: DEFAULT_WLED_EFFECT
+    });
+    repo.upsertRegion(region("alone", 0, 0, 1000));
+    repo.upsertRegion(region("left", 0, 2000, 3000));
+    repo.upsertRegion(region("right", 1, 2500, 3500));
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded like the store loads it
+    const Database = require("better-sqlite3");
+    new Database(file).pragma("user_version = 2");
+    const all = Object.fromEntries(
+      SqliteTimelineRepository.tryOpen(file)!
+        .listRegions("song")
+        .map((r) => [r.id, !!r.allSegments])
+    );
+    expect(all).toEqual({ alone: true, left: false, right: false });
+  });
 });
