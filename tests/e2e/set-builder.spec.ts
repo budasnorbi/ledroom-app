@@ -26,7 +26,7 @@ import os from "os";
 import path from "path";
 import { rekordboxDbKey } from "../../src/backend/nest/features/rekordbox-db/rekordbox-db.repository";
 import { rekordboxDir } from "../../src/backend/nest/features/rekordbox-db/rekordbox-paths";
-import { readSyncFolder } from "../../src/backend/nest/features/set-builder/rekordbox-playlists";
+import { readSyncFolder, writeSyncFolder } from "../../src/backend/nest/features/set-builder/rekordbox-playlists";
 
 function appEnv(): Record<string, string> {
   const env = Object.fromEntries(
@@ -73,6 +73,18 @@ test.describe.serial("Set Builder", () => {
     for (const suffix of ["", "-wal", "-shm"]) {
       const from = path.join(rekordboxDir(), "master.db" + suffix);
       if (fs.existsSync(from)) fs.copyFileSync(from, path.join(userData, "master.db" + suffix));
+    }
+    // empty the copy's LedRoom Sets folder, or the app imports the real sets as its own
+    const db = new sqlite3.Database(path.join(userData, "master.db"));
+    try {
+      await new Promise<void>((res, rej) =>
+        db.exec(`PRAGMA cipher_compatibility = 4; PRAGMA key = '${rekordboxDbKey()}';`, (e) =>
+          e ? rej(e) : res()
+        )
+      );
+      await writeSyncFolder(db, []);
+    } finally {
+      await new Promise((res) => db.close(res));
     }
     app = await electron.launch({
       args: [".", `--user-data-dir=${userData}`],
