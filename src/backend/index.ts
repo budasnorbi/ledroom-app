@@ -162,6 +162,8 @@ async function init() {
     // Set app user model id for windows
     // (matches appId in electron-builder.yml: taskbar grouping and pinned shortcuts)
     electronApp.setAppUserModelId("com.ledroom.app");
+    // unpackaged on macOS the Dock shows Electron's own icon (the built app has LEDroom's in its bundle)
+    if (!app.isPackaged) app.dock?.setIcon(icon);
     if (quitting) return; // quit before the app was ready: don't start the backend at all
     // assigned before it runs: a quit can come in while its first step still runs
     backend = Promise.resolve().then(bootstrapNest);
