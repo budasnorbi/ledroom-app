@@ -2,7 +2,6 @@
 
 export const t = {
   title: "Request a song",
-  subtitle: "The DJ gets it instantly.",
   searchOrPaste: "Song, artist or link",
   pasteLink: "Paste a song link",
   longPressPaste: "Long-press here and tap Paste",
@@ -14,6 +13,7 @@ export const t = {
   alreadyThere: "Already there!",
   gotIt: "Got it!",
   send: "Send request",
+  back: "Back",
   anySong: "Not in the DJ's library? Any song works",
   step1: "Find the song in one of the apps below",
   step2a: "Tap ",
@@ -32,6 +32,7 @@ export const t = {
   libraryEmpty: "The library is empty.",
   request: "Request",
   searching: "Searching",
+  retry: "Try again",
   somethingWrong: "Something went wrong.",
   unreachable: "Could not reach the DJ. Check your connection and try again.",
   pausedTitle: "Requests are paused",

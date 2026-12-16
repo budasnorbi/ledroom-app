@@ -186,6 +186,7 @@ describe("SongRequestsPage", () => {
 
   it("saves changed settings only", async () => {
     render(<SongRequestsPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Song request settings" }));
     const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     const folder = screen.getByDisplayValue(settings.outDir);
@@ -196,18 +197,5 @@ describe("SongRequestsPage", () => {
     expect(m.save).toHaveBeenCalledWith({
       settings: { ...settings, outDir: "E:\\Requests" }
     });
-  });
-
-  it("keeps Save off for a tunnel address that is no https address", async () => {
-    render(<SongRequestsPage />);
-    const url = screen.getByRole("textbox", { name: "Other tunnel's https address" });
-    await userEvent.type(url, "http://plain.example.com");
-    expect(screen.getByText("Must be an https:// address, or empty.")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-    await userEvent.clear(url);
-    await userEvent.type(url, "https://party.example.com");
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
-      false
-    );
   });
 });

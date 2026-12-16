@@ -13,7 +13,7 @@ Tick each step. If a step fails, write down what you saw, the request number and
 - [ ] rekordbox has a normal playlist named `Party Requests`. Empty it first, so you can see what this test adds.
 - [ ] LEDroom is running, on the **Song Requests** tab.
 - [ ] In the Settings card: the download folder exists, the public address is set
-      (Tailscale Funnel or another tunnel), and **Show new requests over rekordbox** is on.
+      (Tailscale Funnel), and **Show new requests over rekordbox** is on.
 
 ## 1. Server and the guest page
 
@@ -34,7 +34,9 @@ Tick each step. If a step fails, write down what you saw, the request number and
 
 ## 3. A library pick (phone A)
 
-1. [ ] Tap a song in the results and send it. Expected on the phone: a confirmation.
+1. [ ] Tap a song in the results. Expected: nothing is sent yet; a card with the song, **Send request**
+       and **Back**. Tap **Back**: the list, at the same place. Tap the song again and send it.
+       Expected on the phone: a confirmation, then the list at the same place.
 2. [ ] Over rekordbox (also in full screen): a purple card with the song for about 8 s,
        then a "1 new request" pill that goes away after 1 minute.
 3. [ ] LEDroom's list: the request with "Your library", its key and BPM.

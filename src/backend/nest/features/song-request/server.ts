@@ -32,23 +32,23 @@ export interface SongRequestSettings {
   outDir: string;
   /** Port of the guest page (all network interfaces). */
   guestPort: number;
-  /** "tailscale": publish the guest page with Tailscale Funnel; "none": WiFi only (or another tunnel via publicUrl). */
+  /** "tailscale": publish the guest page with Tailscale Funnel; "none": WiFi only. */
   tunnel: "tailscale" | "none";
-  /** Public https address of another tunnel (Cloudflare...); empty = none / Tailscale's own. */
+  /** Tailscale Funnel's https address, set by LEDroom when the funnel is up; empty = WiFi only. */
   publicUrl: string;
   /** Laptop IP used in the WiFi QR code; empty = auto-detect. */
   guestHost: string;
   /** Rejects songs longer than this. */
   maxDurationSec: number;
-  /** New songs per guest per 10 min. */
+  /** New songs per guest per 15 min. */
   rateMax: number;
-  /** Submits of any kind per guest per 10 min. */
+  /** Submits of any kind per guest per 15 min. */
   rateAttempts: number;
-  /** New songs for the whole party per 10 min. */
+  /** New songs for the whole party per 15 min. */
   rateGlobal: number;
-  /** Link previews per guest per 10 min. */
+  /** Link previews per guest per 15 min. */
   ratePreview: number;
-  /** Previews for the whole party per 10 min. */
+  /** Previews for the whole party per 15 min. */
   ratePreviewGlobal: number;
   /** Songs waiting to download. */
   maxQueued: number;
@@ -56,7 +56,7 @@ export interface SongRequestSettings {
   downloadTimeoutSec: number;
   /** yt-dlp executable. */
   ytdlp: string;
-  /** Songs from the DJ's library per guest per 10 min (no download, so separate from rateMax). */
+  /** Songs from the DJ's library per guest per 15 min (no download, so separate from rateMax). */
   rateLibrary: number;
   /** LEDroom shows new requests in an always-on-top corner card (over rekordbox in full screen). */
   alertOverlay: boolean;
@@ -203,7 +203,7 @@ const SOURCE_NAMES: Record<string, string> = {
   spotify: "Spotify",
   apple: "Apple Music"
 };
-const RATE_WINDOW_MS = 10 * 60 * 1000;
+const RATE_WINDOW_MS = 15 * 60 * 1000;
 const NIGHT_MS = 12 * 3600 * 1000; // a library song can be asked for once per night
 const COOKIE = "party_key";
 const DEVICE_COOKIE = "party_dev";

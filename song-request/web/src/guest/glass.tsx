@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
-import { Music2 } from "lucide-react"
+import { Loader2, Music2, RotateCw } from "lucide-react"
 
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** A frosted panel over the blurred artwork (iOS grouped list look). */
@@ -31,13 +32,37 @@ export function SectionTitle({ children }: { children: ReactNode }) {
   )
 }
 
-export function ErrorNote({ children }: { children: ReactNode }) {
+export function ErrorNote({
+  children,
+  onRetry,
+  retrying = false,
+}: {
+  children: ReactNode
+  /** Shows a "Try again" button. */
+  onRetry?: () => void
+  retrying?: boolean
+}) {
   return (
     <div
       role="alert"
-      className="rounded-[18px] bg-red-500/15 px-4 py-3 text-[15px] text-red-100 ring-1 ring-red-300/25 ring-inset"
+      className="flex items-center gap-3 rounded-[18px] bg-red-500/15 px-4 py-3 text-[15px] text-red-100 ring-1 ring-red-300/25 ring-inset"
     >
-      {children}
+      <div className="min-w-0 flex-1">{children}</div>
+      {onRetry && (
+        <button
+          type="button"
+          disabled={retrying}
+          onClick={onRetry}
+          className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-[14px] font-semibold text-white transition active:scale-95 active:bg-white/25 disabled:opacity-60"
+        >
+          {retrying ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <RotateCw className="size-4" />
+          )}
+          {t.retry}
+        </button>
+      )}
     </div>
   )
 }

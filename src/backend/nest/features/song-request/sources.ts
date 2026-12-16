@@ -212,6 +212,8 @@ export async function parseInput(text: unknown): Promise<ParsedSong | { error: s
     return { error: "Only SoundCloud track links work, not playlists or profiles." };
   if (/apple/i.test(u.hostname))
     return { error: "Only Apple Music song links work, not albums or playlists." };
+  if (/youtu/i.test(u.hostname))
+    return { error: "Only YouTube video links work, not playlists or channels." };
   return { error: "That doesn't look like a video link." };
 }
 

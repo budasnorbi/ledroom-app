@@ -41,11 +41,17 @@ describe("SongRequestService", () => {
     paths.appPath = path.join(root, "app");
     fs.mkdirSync(paths.appPath, { recursive: true });
     port += 2;
+    // start() updates yt-dlp in the background: no real update (network) in tests
+    vi.spyOn(SongRequestService.prototype, "updateYtdlp").mockResolvedValue({
+      ok: true,
+      output: "up to date"
+    });
   });
 
   afterEach(async () => {
     await service?.stop();
     service = null;
+    vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -166,7 +172,6 @@ describe("SongRequestService", () => {
       guestPort: 4100,
       rateMax: 3, // from the old .env, the root has none
       tunnel: "none",
-      publicUrl: "https://tunnel.example.com", // kept: another tunnel's address
       ytdlp: "yt-dlp" // empty = default
     });
   });

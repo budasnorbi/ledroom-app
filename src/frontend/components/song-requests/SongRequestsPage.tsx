@@ -9,6 +9,7 @@ import {
   LucidePlay,
   LucideRefreshCw,
   LucideRotateCcw,
+  LucideSettings,
   LucideSquare,
   LucideWifi
 } from "lucide-react";
@@ -28,7 +29,7 @@ import {
   AlertDialogTrigger
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "../ui/dialog";
 import { LoadError } from "../ui/loading";
 import { SongRequestSettingsForm } from "./SongRequestSettingsForm";
 import { Switch } from "../ui/switch";
@@ -170,35 +171,41 @@ export const SongRequestsPage: FC = () => {
   const shown = [...requests].sort((a, b) => Number(!!a.played) - Number(!!b.played));
 
   return (
-    <main className="grid flex-1 min-h-0 gap-3 p-3 grid-cols-[minmax(320px,380px)_1fr]">
-      <div className="flex flex-col min-h-0 gap-3 overflow-y-auto">
+    <main className="grid flex-1 min-h-0 gap-3 p-3 grid-cols-[minmax(400px,32%)_1fr]">
+      {/* the column scrolls as a whole: cards keep their full height instead of scrolling inside */}
+      <div className="flex flex-col min-h-0 gap-3 overflow-y-auto [&>section]:shrink-0">
         <Card
           title="Server"
           actions={
-            running ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => stop.mutate()}
-                disabled={stop.isPending}
-              >
-                <LucideSquare /> Stop
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                onClick={() => start.mutate()}
-                disabled={start.isPending || !status.data}
-              >
-                <LucidePlay /> {start.isPending ? "Starting…" : "Start"}
-              </Button>
-            )
+            <>
+              {status.data && <SettingsDialog status={status.data} onSaved={refresh} />}
+              {running ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => stop.mutate()}
+                  disabled={stop.isPending}
+                >
+                  <LucideSquare /> Stop
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  onClick={() => start.mutate()}
+                  disabled={start.isPending || !status.data}
+                >
+                  <LucidePlay /> {start.isPending ? "Starting…" : "Start"}
+                </Button>
+              )}
+            </>
           }
         >
           {status.data && <ServerStatus s={status.data} />}
         </Card>
         <Card
           title="QR code"
+          // fills the column's remaining height (the code grows with it); below that the column scrolls
+          className="flex-1 min-h-80"
           actions={
             <>
               {running && <QrFullscreen />}
@@ -234,9 +241,6 @@ export const SongRequestsPage: FC = () => {
               Start the server to show the QR code.
             </p>
           )}
-        </Card>
-        <Card title="Settings">
-          {status.data && <SongRequestSettingsForm status={status.data} onSaved={refresh} />}
         </Card>
       </div>
 
@@ -367,17 +371,32 @@ function QrPanel({ big = false }: { big?: boolean }) {
     return <p className="p-4 text-sm text-destructive">{qr.error?.message ?? "No QR code."}</p>;
   }
   const d = qr.data;
+  const code = (
+    <div
+      className={cn(
+        "rounded-xl bg-white p-2 [&_svg]:block [&_svg]:h-auto [&_svg]:w-full",
+        // in the card: the biggest square the space left over fits (container query units)
+        big ? "w-[min(65vh,80vw)]" : "w-[min(100cqw,100cqh)]"
+      )}
+      // SVG made by the server's qrcode library, not user input
+      dangerouslySetInnerHTML={{ __html: d.svg }}
+    />
+  );
   return (
-    <div className={cn("flex flex-col items-center gap-3 p-3 text-center", big && "gap-[3vh]")}>
+    <div
+      className={cn(
+        "flex flex-col items-center gap-3 p-3 text-center",
+        big ? "gap-[3vh]" : "h-full"
+      )}
+    >
       {big && <h1 className="text-[clamp(24px,4vw,56px)] font-bold">🎵 Scan to request a song</h1>}
-      <div
-        className={cn(
-          "rounded-xl bg-white p-2 [&_svg]:block [&_svg]:h-auto [&_svg]:w-full",
-          big ? "w-[min(65vh,80vw)]" : "w-full max-w-64"
-        )}
-        // SVG made by the server's qrcode library, not user input
-        dangerouslySetInnerHTML={{ __html: d.svg }}
-      />
+      {big ? (
+        code
+      ) : (
+        <div className="flex items-center justify-center flex-1 w-full min-h-0 [container-type:size]">
+          {code}
+        </div>
+      )}
       <p className={cn("break-all", big ? "text-[clamp(14px,1.8vw,28px)]" : "text-xs")}>{d.url}</p>
       <p className={cn("text-xs", big ? "text-white/60" : "text-muted-foreground")}>
         {d.isPublic
@@ -406,6 +425,32 @@ function QrPanel({ big = false }: { big?: boolean }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Settings in a dialog: set up once, so they don't push the QR code off a laptop screen. */
+function SettingsDialog({ status, onSaved }: { status: Status; onSaved: () => void }) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button
+          size="sm"
+          variant="ghost"
+          title="Song request settings"
+          aria-label="Song request settings"
+        >
+          <LucideSettings /> Settings
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="flex max-h-[85vh] flex-col gap-0 p-0 sm:max-w-xl">
+        <DialogHeader className="px-4 pt-4">
+          <DialogTitle>Song request settings</DialogTitle>
+        </DialogHeader>
+        <div className="min-h-0 overflow-y-auto">
+          <SongRequestSettingsForm status={status} onSaved={onSaved} />
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

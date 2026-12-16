@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import { useInfiniteQuery, useMutation } from "@tanstack/react-query"
-import { Loader2, Plus } from "lucide-react"
+import { useInfiniteQuery } from "@tanstack/react-query"
+import { ChevronRight, Loader2 } from "lucide-react"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage, guestApi } from "@/lib/api"
 import { t as L } from "@/lib/i18n"
-import type { CatalogTrack, RequestResult } from "@/lib/types"
+import type { CatalogTrack } from "@/lib/types"
 import { Artwork, ErrorNote, Glass, SectionTitle } from "@/guest/glass"
 
 const PAGE = 30
@@ -39,10 +39,11 @@ function useDebounced<T>(value: T, ms: number): T {
  */
 export function LibraryPanel({
   text,
-  onDone,
+  onPick,
 }: {
   text: string
-  onDone: (d: RequestResult, cover: string | null) => void
+  /** A tapped song: the page asks the guest to confirm before sending. */
+  onPick: (t: CatalogTrack) => void
 }) {
   const typed = text.trim()
   const tooShort = typed.length > 0 && typed.length < MIN_SEARCH_CHARS
@@ -65,11 +66,6 @@ export function LibraryPanel({
     placeholderData: (prev) => prev,
   })
 
-  const send = useMutation({
-    mutationFn: (t: CatalogTrack) => guestApi.requestTrack(t.id),
-    onSuccess: (d, t) => onDone(d, coverUrl(t)),
-  })
-
   const pages = catalog.data?.pages ?? []
   const tracks = pages.flatMap((p) => p.tracks)
   const browsing = !q
@@ -82,28 +78,29 @@ export function LibraryPanel({
       groups.at(-1)!.tracks.push(t)
     }
   const row = (t: CatalogTrack) => (
-    <TrackRow
-      key={t.id}
-      t={t}
-      pending={send.isPending && send.variables?.id === t.id}
-      disabled={send.isPending}
-      onRequest={() => send.mutate(t)}
-    />
+    <TrackRow key={t.id} t={t} onPick={() => onPick(t)} />
   )
 
   // Scrolling near the end loads the next page.
   const endRef = useRef<HTMLDivElement>(null)
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = catalog
+  const {
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = catalog
   useEffect(() => {
     const el = endRef.current
-    if (!el || !hasNextPage || isFetchingNextPage) return
+    // a failed page waits for "Try again" instead of asking again in a loop
+    if (!el || !hasNextPage || isFetchingNextPage || isFetchNextPageError)
+      return
     const io = new IntersectionObserver(
       ([e]) => e.isIntersecting && fetchNextPage(),
       { rootMargin: "400px" }
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage])
 
   return (
     <section className="flex flex-col gap-2">
@@ -119,8 +116,6 @@ export function LibraryPanel({
         </p>
       )}
 
-      {send.isError && <ErrorNote>{errorMessage(send.error)}</ErrorNote>}
-
       {catalog.isPending ? (
         <Glass>
           <ul>
@@ -135,8 +130,13 @@ export function LibraryPanel({
             ))}
           </ul>
         </Glass>
-      ) : catalog.isError ? (
-        <ErrorNote>{errorMessage(catalog.error)}</ErrorNote>
+      ) : catalog.isError && tracks.length === 0 ? (
+        <ErrorNote
+          onRetry={() => void catalog.refetch()}
+          retrying={catalog.isFetching}
+        >
+          {errorMessage(catalog.error)}
+        </ErrorNote>
       ) : tracks.length === 0 ? (
         <Glass className="px-4 py-6 text-center text-[15px] text-white/70">
           {q ? L.noneFound(q) : L.libraryEmpty}
@@ -165,6 +165,13 @@ export function LibraryPanel({
           {isFetchingNextPage && (
             <div className="flex justify-center py-3">
               <Loader2 className="size-5 animate-spin text-white/60" />
+            </div>
+          )}
+          {isFetchNextPageError && !isFetchingNextPage && (
+            <div className="p-2">
+              <ErrorNote onRetry={() => void fetchNextPage()}>
+                {errorMessage(catalog.error)}
+              </ErrorNote>
             </div>
           )}
         </Glass>
@@ -215,23 +222,12 @@ function AlphaIndex({ present }: { present: Set<string> }) {
   )
 }
 
-function TrackRow({
-  t,
-  pending,
-  disabled,
-  onRequest,
-}: {
-  t: CatalogTrack
-  pending: boolean
-  disabled: boolean
-  onRequest: () => void
-}) {
+function TrackRow({ t, onPick }: { t: CatalogTrack; onPick: () => void }) {
   return (
     <li className="relative after:absolute after:right-0 after:bottom-0 after:left-[72px] after:h-px after:bg-white/10 last:after:hidden">
       <button
         type="button"
-        disabled={disabled}
-        onClick={onRequest}
+        onClick={onPick}
         aria-label={`${L.request}: ${t.artist ? `${t.artist} - ` : ""}${t.title}`}
         className="flex w-full items-center gap-3 px-3 py-2.5 text-left disabled:opacity-60"
       >
@@ -246,12 +242,8 @@ function TrackRow({
             </span>
           )}
         </span>
-        <span className="flex size-11 shrink-0 items-center justify-center text-white">
-          {pending ? (
-            <Loader2 className="size-5 animate-spin" />
-          ) : (
-            <Plus className="size-6" strokeWidth={2.5} />
-          )}
+        <span className="flex size-11 shrink-0 items-center justify-center text-white/50">
+          <ChevronRight className="size-5" />
         </span>
       </button>
     </li>

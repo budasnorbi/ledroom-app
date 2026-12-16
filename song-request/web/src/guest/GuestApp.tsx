@@ -12,6 +12,7 @@ import { errorMessage, errorStatus, guestApi, isPaused } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import {
   SOURCE_LABELS,
+  type CatalogTrack,
   type Preview,
   type RequestResult,
   type Source,
@@ -20,7 +21,7 @@ import { cn } from "@/lib/utils"
 import { BrandIcon } from "@/guest/brand-icons"
 import { findLink } from "@/guest/find-link"
 import { Artwork, ErrorNote, Glass, SectionTitle } from "@/guest/glass"
-import { LibraryPanel } from "@/guest/LibraryPanel"
+import { coverUrl, LibraryPanel } from "@/guest/LibraryPanel"
 
 const APPS: { source: Source; href: string }[] = [
   { source: "youtube", href: "https://m.youtube.com/" },
@@ -39,6 +40,8 @@ const canReadClipboard =
 /** The big white capsule for the one main action on a screen. */
 const primaryButton =
   "flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-white text-[17px] font-semibold text-black transition active:scale-[0.98] active:bg-white/85 disabled:opacity-40"
+const secondaryButton =
+  "flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-white/[0.12] text-[17px] font-semibold text-white ring-1 ring-white/10 transition ring-inset active:scale-[0.98] active:bg-white/20"
 
 /**
  * One box for everything: a pasted YouTube / Spotify / Apple Music / SoundCloud
@@ -71,6 +74,10 @@ export function GuestApp() {
   const sendRef = useRef<HTMLButtonElement>(null)
 
   const link = findLink(text)
+  // A song tapped in the DJ's library: shown with a Send button first, like a pasted link,
+  // so a stray tap while scrolling sends nothing.
+  const [picked, setPicked] = useState<CatalogTrack | null>(null)
+  const listScroll = useRef(0)
 
   // The DJ's pause switch.
   const info = useQuery({
@@ -94,6 +101,9 @@ export function GuestApp() {
     enabled: !paused,
   })
   const hasLibrary = catalogProbe.isSuccess
+  // the DJ shares a library but it could not be loaded (unreachable, 503, rate limit): offer a retry
+  const libraryFailed =
+    catalogProbe.isError && errorStatus(catalogProbe.error) !== 404
 
   const preview = useQuery({
     queryKey: ["preview", link],
@@ -119,10 +129,18 @@ export function GuestApp() {
   }
 
   const send = useMutation({
-    mutationFn: (url: string) => guestApi.request(url),
-    onSuccess: (d) => {
-      finished(d, preview.data?.thumb ?? null)
-      reset() // the link is sent: back to the list
+    mutationFn: (song: string | CatalogTrack) =>
+      typeof song === "string"
+        ? guestApi.request(song)
+        : guestApi.requestTrack(song.id),
+    onSuccess: (d, song) => {
+      if (typeof song === "string") {
+        finished(d, preview.data?.thumb ?? null)
+        reset() // the link is sent: back to the list
+      } else {
+        finished(d, coverUrl(song))
+        backToList()
+      }
     },
     onError: (err) => {
       if (isPaused(err)) void info.refetch()
@@ -132,13 +150,34 @@ export function GuestApp() {
   const previewStatus = errorStatus(preview.error)
   // Offline preview (no answer at all): let the server decide when sending.
   const previewUnreachable = preview.isError && previewStatus === undefined
+  // too long, already on the list, or refused (a playlist, an album): the preview says so,
+  // and there is nothing to send
+  const nothingToSend =
+    (preview.isSuccess &&
+      (preview.data.tooLong || preview.data.alreadyRequested)) ||
+    (preview.isError && previewStatus !== undefined)
   const canSend =
     !!link &&
     !send.isPending &&
-    ((preview.isSuccess && !preview.data.tooLong) || previewUnreachable)
+    ((preview.isSuccess && !nothingToSend) || previewUnreachable)
+
+  function pick(track: CatalogTrack) {
+    listScroll.current = window.scrollY
+    send.reset()
+    setPicked(track)
+    window.scrollTo(0, 0)
+  }
+
+  /** Back where the guest was in the list. */
+  function backToList() {
+    setPicked(null)
+    send.reset()
+    requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
+  }
 
   function handleText(value: string, focusSend = false) {
     send.reset()
+    setPicked(null)
     const found = findLink(value)
     // Show the clean link instead of the whole shared text.
     setText(found ?? value)
@@ -166,6 +205,7 @@ export function GuestApp() {
   function reset() {
     setText("")
     setHint("")
+    setPicked(null)
     send.reset()
   }
 
@@ -266,9 +306,6 @@ export function GuestApp() {
             ref={setPinMarker}
             className="absolute inset-x-0 -bottom-5 h-px"
           />
-          <p className="text-[13px] font-semibold tracking-wide text-white/60 uppercase">
-            {t.subtitle}
-          </p>
           <h1 className="text-[34px] leading-tight font-bold tracking-tight">
             {t.title}
           </h1>
@@ -385,10 +422,35 @@ export function GuestApp() {
           </Glass>
         ) : (
           <section className="flex flex-col gap-5">
-            {link || !hasLibrary ? (
+            {picked ? (
+              <>
+                <PickedCard track={picked} />
+                <button
+                  type="button"
+                  disabled={send.isPending}
+                  className={primaryButton}
+                  onClick={() => send.mutate(picked)}
+                >
+                  {send.isPending && (
+                    <Loader2 className="size-5 animate-spin" />
+                  )}
+                  {t.send}
+                </button>
+                {send.isError && (
+                  <ErrorNote>{errorMessage(send.error)}</ErrorNote>
+                )}
+                <button
+                  type="button"
+                  className={secondaryButton}
+                  onClick={backToList}
+                >
+                  {t.back}
+                </button>
+              </>
+            ) : link || !hasLibrary ? (
               <>
                 {link && <PreviewCard query={preview} />}
-                {link && (
+                {link && !nothingToSend && (
                   <button
                     ref={sendRef}
                     type="button"
@@ -405,13 +467,21 @@ export function GuestApp() {
                 {send.isError && (
                   <ErrorNote>{errorMessage(send.error)}</ErrorNote>
                 )}
+                {!link && libraryFailed && (
+                  <ErrorNote
+                    onRetry={() => void catalogProbe.refetch()}
+                    retrying={catalogProbe.isFetching}
+                  >
+                    {errorMessage(catalogProbe.error)}
+                  </ErrorNote>
+                )}
                 {!link && linkHelp}
               </>
             ) : (
               <>
                 {/* browsing: how to ask for any song comes first; a search keeps its results on top */}
                 {!text.trim() && linkHelp}
-                <LibraryPanel text={text} onDone={finished} />
+                <LibraryPanel text={text} onPick={pick} />
                 {!!text.trim() && linkHelp}
               </>
             )}
@@ -419,6 +489,28 @@ export function GuestApp() {
         )}
       </main>
     </div>
+  )
+}
+
+function PickedCard({ track }: { track: CatalogTrack }) {
+  return (
+    <Glass className="animate-in p-3 fade-in">
+      <Artwork
+        src={coverUrl(track)}
+        className="aspect-square w-full rounded-[14px]"
+      />
+      <div className="px-1 pt-3 pb-1">
+        <div className="line-clamp-2 text-[17px] leading-snug font-semibold">
+          {track.title}
+        </div>
+        {track.artist && (
+          <div className="mt-1 truncate text-[15px] text-white/60">
+            {track.artist}
+          </div>
+        )}
+        <div className="mt-2 text-[13px] text-white/50">{t.fromLibrary}</div>
+      </div>
+    </Glass>
   )
 }
 

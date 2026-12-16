@@ -65,6 +65,7 @@ test.describe.serial("Song Requests", () => {
   });
 
   test("saves WiFi-only mode, a test port and a temp download folder", async () => {
+    await win.getByRole("button", { name: "Song request settings" }).click();
     await win.getByRole("combobox").filter({ hasText: "Tailscale" }).selectOption("none");
     const port = win.getByRole("spinbutton", { name: "Guest port" });
     await port.fill(String(PORT));
@@ -79,6 +80,7 @@ test.describe.serial("Song Requests", () => {
         guestPort: PORT,
         outDir: path.join(userData, "downloads")
       });
+    await win.keyboard.press("Escape");
   });
 
   test("starts the server and shows the WiFi QR code", async () => {

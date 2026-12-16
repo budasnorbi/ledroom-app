@@ -30,7 +30,6 @@ export const SongRequestSettingsSchema = z
     outDir: z.string().trim().min(1).max(500),
     guestPort: z.number().int().min(1024).max(65535),
     tunnel: z.enum(["tailscale", "none"]),
-    publicUrl: z.union([z.literal(""), z.string().trim().url().startsWith("https://")]),
     guestHost: z.string().trim().max(100),
     maxDurationSec: z.number().int().min(60).max(7200),
     rateMax: z.number().int().min(1).max(1000),
@@ -57,7 +56,7 @@ interface Stored {
   paused?: boolean;
 }
 
-/** State of the public address (Tailscale Funnel or another tunnel's publicUrl). */
+/** State of the public address (Tailscale Funnel). */
 export interface TunnelState {
   mode: "tailscale" | "none";
   /** Funnel is publishing the guest page right now (LEDroom turns it off again on stop). */
@@ -88,7 +87,6 @@ const LEGACY_ENV: Record<string, keyof SongRequestSettings> = {
   OUT_DIR: "outDir",
   GUEST_PORT: "guestPort",
   TUNNEL: "tunnel",
-  PUBLIC_URL: "publicUrl",
   GUEST_HOST: "guestHost",
   MAX_DURATION_SEC: "maxDurationSec",
   RATE_MAX: "rateMax",
@@ -257,8 +255,6 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     }
     if (imported || stored.partyKey) {
       if (stored.settings.tunnel !== "none") stored.settings.tunnel = "tailscale";
-      // start.ps1 filled PUBLIC_URL from Tailscale at every start; LEDroom does that itself now
-      if (stored.settings.tunnel === "tailscale") stored.settings.publicUrl = "";
       this.logger.log("took the first song request settings from .env");
     }
     try {
@@ -427,15 +423,22 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     this.tunnel = {
       mode: s.tunnel,
       funnelOn: false,
-      publicUrl: s.publicUrl || null,
+      publicUrl: null,
       message: null
     };
-    if (s.tunnel === "tailscale" && !s.publicUrl) await this.startFunnel(s.guestPort);
+    // the public address is Tailscale Funnel's only (a publicUrl saved by older versions is ignored)
+    if (s.tunnel === "tailscale") await this.startFunnel(s.guestPort);
 
     const ytdlp = this.findYtdlp();
-    // yt-dlp needs ffmpeg; a user Python's Scripts folder may hold both
-    if (ytdlp && !process.env.PATH?.split(path.delimiter).includes(path.dirname(ytdlp))) {
-      process.env.PATH = `${path.dirname(ytdlp)}${path.delimiter}${process.env.PATH ?? ""}`;
+    // yt-dlp needs ffmpeg (and deno for YouTube); a user Python's Scripts folder may hold both.
+    // Started from Finder, macOS apps get no Homebrew folders on PATH: add the ones searched above.
+    const toolDirs = [
+      ...(ytdlp ? [path.dirname(ytdlp)] : []),
+      ...(process.platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin"] : [])
+    ];
+    for (const dir of toolDirs.reverse()) {
+      if (!process.env.PATH?.split(path.delimiter).includes(dir))
+        process.env.PATH = `${dir}${path.delimiter}${process.env.PATH ?? ""}`;
     }
     const server = createSongRequestServer({
       settings: { ...s, publicUrl: this.tunnel.publicUrl ?? "", ytdlp: ytdlp ?? s.ytdlp },
@@ -459,6 +462,11 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     try {
       await server.start();
       this.server = server;
+      // YouTube breaks old yt-dlp versions often: update in the background on every start
+      if (ytdlp)
+        void this.updateYtdlp().then((r) =>
+          this.logger.log(`[yt-dlp] ${r.output.split("\n").at(-1)}`)
+        );
     } catch (err) {
       const e = err as NodeJS.ErrnoException;
       this.error =

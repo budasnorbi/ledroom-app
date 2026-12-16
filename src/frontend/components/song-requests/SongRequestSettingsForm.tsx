@@ -30,24 +30,14 @@ const Field: FC<{ label: string; hint?: ReactNode; children: ReactNode }> = ({
   </div>
 );
 
-/** Empty, or an https address (what the backend accepts for another tunnel). */
-const validPublicUrl = (url: string) => {
-  if (!url) return true;
-  try {
-    return new URL(url).protocol === "https:";
-  } catch {
-    return false;
-  }
-};
-
 /** Limits shown as number fields: [key, label, min, max]. */
 const LIMITS: [NumericKey, string, number, number][] = [
-  ["rateMax", "Songs per guest / 10 min", 1, 1000],
-  ["rateLibrary", "Library picks per guest / 10 min", 1, 1000],
-  ["rateAttempts", "Submits per guest / 10 min", 1, 1000],
-  ["rateGlobal", "Songs for the party / 10 min", 1, 10000],
-  ["ratePreview", "Previews per guest / 10 min", 1, 1000],
-  ["ratePreviewGlobal", "Previews for the party / 10 min", 1, 10000],
+  ["rateMax", "Songs per guest / 15 min", 1, 1000],
+  ["rateLibrary", "Library picks per guest / 15 min", 1, 1000],
+  ["rateAttempts", "Submits per guest / 15 min", 1, 1000],
+  ["rateGlobal", "Songs for the party / 15 min", 1, 10000],
+  ["ratePreview", "Previews per guest / 15 min", 1, 1000],
+  ["ratePreviewGlobal", "Previews for the party / 15 min", 1, 10000],
   ["maxQueued", "Songs waiting to download", 1, 1000],
   ["maxDurationSec", "Longest song (seconds)", 60, 7200],
   ["downloadTimeoutSec", "Download timeout (seconds)", 30, 3600]
@@ -66,7 +56,7 @@ export const SongRequestSettingsForm: FC<{ status: Status; onSaved: () => void }
   }, [savedJson]);
   const dirty = JSON.stringify(draft) !== savedJson;
   // what the backend would reject: keep Save off instead of a validation error
-  const invalid = !validPublicUrl(draft.publicUrl) || !draft.outDir.trim() || !draft.ytdlp.trim();
+  const invalid = !draft.outDir.trim() || !draft.ytdlp.trim();
 
   const save = useMutation(
     trpc.songRequestSaveSettings.mutationOptions({
@@ -102,25 +92,8 @@ export const SongRequestSettingsForm: FC<{ status: Status; onSaved: () => void }
           onChange={(e) => set("tunnel", e.target.value as Settings["tunnel"])}
         >
           <option value="tailscale">Tailscale Funnel (mobile data works)</option>
-          <option value="none">None: WiFi only, or another tunnel below</option>
+          <option value="none">None: WiFi only</option>
         </NativeSelect>
-      </Field>
-      <Field
-        label="Other tunnel's https address"
-        hint={
-          validPublicUrl(draft.publicUrl) ? (
-            "Cloudflare Tunnel etc., pointed at the guest port. Empty with Tailscale = its own address."
-          ) : (
-            <span className="text-destructive">Must be an https:// address, or empty.</span>
-          )
-        }
-      >
-        <Input
-          value={draft.publicUrl}
-          placeholder="https://…"
-          aria-invalid={!validPublicUrl(draft.publicUrl)}
-          onChange={(e) => set("publicUrl", e.target.value.trim())}
-        />
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Guest port">
