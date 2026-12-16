@@ -65,6 +65,29 @@ export async function readSyncFolder(db: sqlite3.Database): Promise<FolderPlayli
   );
 }
 
+/**
+ * Whether the folder already mirrors `sets` (same playlists, names, order and the
+ * tracks still in the collection): a read-only check, safe while rekordbox is open.
+ */
+export async function syncFolderMatches(db: sqlite3.Database, sets: SyncSet[]): Promise<boolean> {
+  const folder = await readSyncFolder(db);
+  if (folder.length !== sets.length) return false;
+  const inCollection = await collectionIds(
+    db,
+    sets.flatMap((s) => s.trackIds)
+  );
+  return sets.every((set, i) => {
+    const p = folder[i];
+    const tracks = set.trackIds.filter((id) => inCollection.has(id));
+    return (
+      p.id === set.playlistId &&
+      p.name === set.name &&
+      p.trackIds.length === tracks.length &&
+      p.trackIds.every((t, j) => t === tracks[j])
+    );
+  });
+}
+
 /** Which of these track ids are in the collection (any track not deleted, streaming ones too). */
 export async function collectionIds(db: sqlite3.Database, ids: string[]): Promise<Set<string>> {
   const wanted = [...new Set(ids)];

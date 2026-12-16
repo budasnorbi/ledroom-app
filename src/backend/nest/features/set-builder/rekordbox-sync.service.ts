@@ -4,7 +4,13 @@ import { app } from "electron";
 import fs from "fs";
 import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
-import { collectionIds, readSyncFolder, writeSyncFolder } from "./rekordbox-playlists";
+import {
+  collectionIds,
+  readSyncFolder,
+  syncFolderMatches,
+  type SyncSet,
+  writeSyncFolder
+} from "./rekordbox-playlists";
 import type { DjSet } from "./set-builder.schemas";
 import { SetRepository } from "./set.repository";
 
@@ -104,6 +110,16 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     this.timer = null;
     if (this.busy || !this.pending) return;
     if (await rekordboxRunning()) {
+      // nothing to write: no need to wait for rekordbox to quit
+      const matches = await this.rekordbox
+        .withOwnConnection((db) => syncFolderMatches(db, this.syncSets()))
+        .catch(() => false);
+      if (matches) {
+        this.pending = false;
+        this.manual = false;
+        this.status = { ...this.status, state: "synced", error: null };
+        return;
+      }
       this.status = { ...this.status, state: "waiting" };
       this.schedule(POLL_MS);
       return;
@@ -130,8 +146,16 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       await this.backup();
       this.backedUp = true;
     }
+    const sets = this.syncSets();
+    const result = await this.rekordbox.withOwnConnection((db) => writeSyncFolder(db, sets));
+    this.sets.savePlaylistIds(result.playlistIds);
+    if (result.changed) this.logger.log(`Synced ${sets.length} sets to rekordbox`);
+    return result.skipped.length;
+  }
+
+  private syncSets(): SyncSet[] {
     const ids = this.sets.playlistIds();
-    const sets = this.sets
+    return this.sets
       .list()
       .map((s) => this.sets.get(s.id))
       .filter((s): s is DjSet => !!s)
@@ -141,10 +165,6 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         trackIds: s.trackIds,
         playlistId: ids[s.id] ?? null
       }));
-    const result = await this.rekordbox.withOwnConnection((db) => writeSyncFolder(db, sets));
-    this.sets.savePlaylistIds(result.playlistIds);
-    if (result.changed) this.logger.log(`Synced ${sets.length} sets to rekordbox`);
-    return result.skipped.length;
   }
 
   /** A copy of master.db (with its WAL) under the app's data, the newest few kept. */

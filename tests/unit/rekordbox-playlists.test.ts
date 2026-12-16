@@ -2,6 +2,7 @@ import sqlite3 from "@journeyapps/sqlcipher";
 import {
   readSyncFolder,
   SYNC_FOLDER,
+  syncFolderMatches,
   writeSyncFolder,
   type SyncSet
 } from "@backend/nest/features/set-builder/rekordbox-playlists";
@@ -122,6 +123,16 @@ describe("writeSyncFolder", () => {
     const again = await sync([{ id: "s1", name: "Friday", trackIds: ["a", "b"] }], first.ids);
     expect(again.changed).toBe(false);
     expect(await counter()).toBe(count);
+  });
+
+  it("tells whether the folder already matches, without writing", async () => {
+    const sets = [{ id: "s1", name: "Friday", trackIds: ["a", "gone", "b"] }];
+    const { ids } = await sync(sets);
+    const withIds = (xs: typeof sets) => xs.map((s) => ({ ...s, playlistId: ids[s.id] ?? null }));
+    expect(await syncFolderMatches(db, withIds(sets))).toBe(true);
+    expect(await syncFolderMatches(db, withIds([{ ...sets[0], trackIds: ["b", "a"] }]))).toBe(false);
+    expect(await syncFolderMatches(db, withIds([{ ...sets[0], name: "Sat" }]))).toBe(false);
+    expect(await syncFolderMatches(db, [])).toBe(false);
   });
 
   it("renames, reorders and removes playlists to match the sets", async () => {
