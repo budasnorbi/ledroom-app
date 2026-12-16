@@ -1126,6 +1126,17 @@ using HolderGetFn = void* (*)(void* holder);                    // juce::Singlet
 using ImportFileFn = int (*)(void* db, const void* stringArray, unsigned playlist, bool, bool);
 using SettingsFn = void* (*)();
 using ProtectedFn = bool (*)(void* settings);
+// db::DatabaseIF::addTrackToList(_list_type, Array<unsigned> const& contentIds, playlistId, _browse_type, long):
+// what rekordbox's own "add to playlist" runs; unlike importFile's playlist argument it also tells
+// the playlist tree, so the track count there updates. Returns -1 on failure. In
+// db::DatabaseMediator::addTrackToList (DatabaseIF's forwards to it):
+//   +0x20: ldr w8, [x2, #0xc]   (juce::Array numUsed: nothing to add returns)
+//   +0x2c: mov x22, x1   +0x64: mov x20, x3   +0x60: mov x23, x4   (list type, playlist id, browse type)
+//   +0x7c: cmp w23, #0x1   +0x94: cmp w22, #0x2   (browse type 1 = this collection, list type 2 = playlist)
+//   +0xc0: mov w1, #0x2   (then the main db controller's add-to-playlist, vtable +0x358)
+// The last argument is a device id, read only for browse type 2 (a device): 0 here.
+using AddTrackToListFn = long (*)(void* db, int listType, const void* ids, unsigned playlist, int browseType, long device);
+constexpr int kListPlaylist = 2, kBrowseLocal = 1;
 
 struct ImportApi {
   StringCtorFn stringCtor;
@@ -1135,11 +1146,19 @@ struct ImportApi {
   ImportFileFn importFile;
   SettingsFn settings;
   ProtectedFn isProtected;
+  AddTrackToListFn addTrackToList;  // optional: null = import straight into the playlist
 } g_imp;
 
 std::vector<std::string> g_watchDirs;
 std::string g_importPlaylist;
 int g_watchIntervalSec = 5;
+
+// Quiet imports (see "quiet imports" below): import windows that open before this time go out
+// of sight. Main thread only.
+constexpr double kQuietTailSec = 3;  // windows that open right after the call returns
+constexpr double kQuietMaxSec = 8;   // longer than the import takes
+bool g_quietImports = false;
+CFAbsoluteTime g_quietUntil = 0;
 
 bool ResolveImportApi() {
   std::map<std::string, uintptr_t> s = {
@@ -1164,6 +1183,10 @@ bool ResolveImportApi() {
   g_imp.importFile = reinterpret_cast<ImportFileFn>(s["__ZN2db10DatabaseIF10importFileERKN4juce11StringArrayEjbb"]);
   g_imp.settings = reinterpret_cast<SettingsFn>(s["__ZN6djplay9SettingIF11getInstanceEv"]);
   g_imp.isProtected = reinterpret_cast<ProtectedFn>(s["__ZNK6djplay9SettingIF18isLibraryProtectedEv"]);
+  const char* add = "__ZN2db10DatabaseIF14addTrackToListENS_10_list_typeERKN4juce5ArrayIjNS2_20DummyCriticalSectionELi0EEEjNS_12_browse_typeEl";
+  std::map<std::string, uintptr_t> opt = {{add, 0}};
+  if (ResolveSymbols(&opt) && opt[add]) g_imp.addTrackToList = reinterpret_cast<AddTrackToListFn>(opt[add]);
+  else Log("symbol %s not found - playlist counts in rekordbox's tree may lag after imports", add);
   return true;
 }
 
@@ -1234,7 +1257,40 @@ bool ImportFiles(const std::vector<std::string>& paths, unsigned playlist, int* 
     void** data;
     int allocated, used;
   } array{strings.data(), int(strings.size()), int(strings.size())};  // juce::StringArray
-  int r = g_imp.importFile(db, &array, playlist, false, false);
+  // With a playlist: into the collection first, then into the playlist through rekordbox's own
+  // add (addTrackToList), which also updates the playlist tree's count; importFile's playlist
+  // argument fills the playlist but leaves the count at its old value.
+  bool viaAdd = playlist && g_imp.addTrackToList;
+  if (g_quietImports) g_quietUntil = CFAbsoluteTimeGetCurrent() + kQuietMaxSec;
+  int r = g_imp.importFile(db, &array, viaAdd ? 0 : playlist, false, false);
+  if (viaAdd) {
+    std::vector<unsigned> ids;  // new to the playlist only: a second add opens the "duplicates" dialog
+    bool allFound = true;
+    for (const std::string& p : paths) {
+      long long id = QueryMasterDb(
+          "select ID from djmdContent where rb_local_deleted = 0 and FolderPath = ? collate nocase", {p});
+      if (id <= 0 || id > UINT32_MAX) {
+        allFound = false;
+        break;
+      }
+      if (!QueryMasterDb("select count(ID) from djmdSongPlaylist where rb_local_deleted = 0 and PlaylistID = ? and "
+                         "ContentID = ?",
+                         {std::to_string(playlist), std::to_string(id)}))
+        ids.push_back(unsigned(id));
+    }
+    if (!allFound) {
+      Log("watch folder: a new track is not in master.db yet - importing into the playlist directly");
+      r = g_imp.importFile(db, &array, playlist, false, false);
+    } else if (!ids.empty()) {
+      struct {
+        unsigned* data;
+        int allocated, used;
+      } list{ids.data(), int(ids.size()), int(ids.size())};  // juce::Array<unsigned>
+      long added = g_imp.addTrackToList(db, kListPlaylist, &list, playlist, kBrowseLocal, 0);
+      Log("watch folder: added %zu track(s) to playlist %u, rekordbox returned %ld", ids.size(), playlist, added);
+    }
+  }
+  if (g_quietImports) g_quietUntil = CFAbsoluteTimeGetCurrent() + kQuietTailSec;
   if (result) *result = r;
   for (void*& str : strings) g_imp.stringDtor(&str);
   Log("watch folder: imported %zu file(s) into %s %u, rekordbox returned %d", paths.size(),
@@ -1558,6 +1614,67 @@ uintptr_t TopComponentOf(NSWindow* w) {
       !SafeRead(peer + kPeerComponent, &comp))
     return 0;
   return comp;
+}
+
+// ---------------------------------------------------------------- quiet imports
+//
+// [Import] HideProgress=1 (default): macOS twin of src/stemmixer.cpp's quiet imports. rekordbox's
+// "Preparing..." window and its import progress window don't show for StemMixer's own imports
+// (watch folders, LEDroom's request playlist), so a track arriving mid-set doesn't pop a window
+// over the decks. rekordbox's own imports (File > Import, drag and drop) are not touched: only
+// small JUCE windows ("Preparing..." or untitled; a titled one may be a question) ordered in
+// while ImportFiles runs, or kQuietTailSec after it. They stay ordered in, only transparent and
+// click-through: hiding "Preparing..." ends rekordbox's modal loop and cancels the import
+// (Windows 7.2.20: every ADD returned -1). One still open after kQuietMaxSec is shown again.
+// shortcut: titles and sizes are the Windows 7.2.20 ones, unconfirmed on macOS; every window
+// seen during an import is logged, so a live import shows whether they match.
+
+using OrderWindowFn = void (*)(id self, SEL cmd, NSWindowOrderingMode place, NSInteger other);
+OrderWindowFn g_origOrderWindow = nullptr;
+
+void QuietOrderWindow(id self, SEL cmd, NSWindowOrderingMode place, NSInteger other) {
+  NSWindow* w = self;
+  if (place != NSWindowOut && !w.visible && w != g_panelWindow &&
+      CFAbsoluteTimeGetCurrent() < g_quietUntil && TopComponentOf(w)) {
+    NSString* title = w.title ?: @"";
+    NSSize size = w.frame.size;
+    bool quiet = (!title.length || [title isEqualToString:@"Preparing..."]) && size.width <= 400 &&
+                 size.height <= 260;
+    Log("quiet imports: window '%s' %.0fx%.0f during an import - %s", title.UTF8String, size.width, size.height,
+        quiet ? "kept out of sight" : "shown (not an import window)");
+    if (quiet) {
+      w.alphaValue = 0;
+      w.ignoresMouseEvents = YES;
+      w.hasShadow = NO;
+      __weak NSWindow* weak = w;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(kQuietMaxSec * NSEC_PER_SEC)),
+                     dispatch_get_main_queue(), ^{
+                       NSWindow* still = weak;
+                       if (!still || !still.visible || still.alphaValue != 0) return;
+                       still.alphaValue = 1;
+                       still.ignoresMouseEvents = NO;
+                       still.hasShadow = YES;
+                       Log("quiet imports: '%s' still open after %.0f s - shown again", still.title.UTF8String,
+                           kQuietMaxSec);
+                     });
+    }
+  }
+  g_origOrderWindow(self, cmd, place, other);
+}
+
+// Main thread, before the first import.
+void StartQuietImports() {
+  if (!IniInt("Import", "HideProgress", 1)) return;
+  // JUCE shows a window with orderFront:, which AppKit runs through orderWindow:relativeTo:
+  Method m = class_getInstanceMethod([NSWindow class], @selector(orderWindow:relativeTo:));
+  if (!m) {
+    Log("quiet imports: -[NSWindow orderWindow:relativeTo:] not found - import windows will show");
+    return;
+  }
+  g_origOrderWindow = reinterpret_cast<OrderWindowFn>(
+      method_setImplementation(m, reinterpret_cast<IMP>(&QuietOrderWindow)));
+  g_quietImports = true;
+  Log("quiet imports: on (rekordbox's import windows kept out of sight for StemMixer's own imports)");
 }
 
 void DumpComponentTree() {
@@ -2806,6 +2923,7 @@ void WaitForMainWindow() {
         uintptr_t p[16];
         return Players(p, 16);
       }());
+      StartQuietImports();
       StartWatchFolders();
       StartRequestSocket();
       CreatePanel();
