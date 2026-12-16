@@ -284,7 +284,9 @@ function ServerStatus({ s }: { s: Status }) {
   const update = useMutation(
     trpc.songRequestUpdateYtdlp.mutationOptions({
       onSuccess: (r) =>
-        r.ok ? toast.success("yt-dlp updated", { description: r.output }) : toast.error(r.output),
+        r.ok
+          ? toast.success(r.output.split("\n").at(-1) ?? "yt-dlp updated")
+          : toast.error(r.output),
       onError: (err) => toast.error(errorText(err))
     })
   );
@@ -340,7 +342,8 @@ function ServerStatus({ s }: { s: Status }) {
           {s.ytdlp.path
             ? `${s.ytdlp.version ?? "?"}`
             : "not found (python -m pip install --user -U yt-dlp)"}
-          {s.ytdlp.path && (
+          {s.ytdlp.path && update.data?.ok && " · up to date"}
+          {s.ytdlp.path && !update.data?.ok && (
             <Button
               size="xs"
               variant="link"

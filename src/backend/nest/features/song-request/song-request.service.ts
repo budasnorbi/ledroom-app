@@ -101,9 +101,16 @@ const LEGACY_ENV: Record<string, keyof SongRequestSettings> = {
 
 const run = (file: string, args: string[], timeout = 20_000) =>
   new Promise<{ ok: boolean; out: string; stdout: string }>((resolve) => {
-    execFile(file, args, { timeout, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) =>
-      // stdout alone for machine-readable output (tailscale status --json warns on stderr)
-      resolve({ ok: !err, out: `${stdout ?? ""}${stderr ?? ""}`.trim(), stdout: stdout ?? "" })
+    // SHLVL: Tailscale.app's binary acts as the CLI only when started from a shell, and LEDroom
+    // started from the Dock has none ("The Tailscale GUI failed to start")
+    const env = { ...process.env, SHLVL: process.env.SHLVL ?? "1" };
+    execFile(
+      file,
+      args,
+      { timeout, windowsHide: true, encoding: "utf8", env },
+      (err, stdout, stderr) =>
+        // stdout alone for machine-readable output (tailscale status --json warns on stderr)
+        resolve({ ok: !err, out: `${stdout ?? ""}${stderr ?? ""}`.trim(), stdout: stdout ?? "" })
     );
   });
 
