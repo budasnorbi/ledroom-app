@@ -56,6 +56,8 @@ const SYNC_INTERVAL_MS = 250;
 /** After undo/redo, its regions are saved once more after this delay (ms), past every edit debounce. */
 const HISTORY_RESAVE_MS = 400;
 
+/** Pointer travel (px) before a drag on the waveform becomes a selection box. */
+const BOX_SELECT_MIN_PX = 4;
 /** Shortest region allowed while snapping is bypassed (Shift held), in seconds. */
 const MIN_FREE_LENGTH_S = 0.05;
 
@@ -333,19 +335,24 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       return true;
     };
 
-    const { beatTimes, buildFallbackGrid, gridTimes, snapTime, isZoomedOut } = beatSnap(
-      ws,
-      beatGrid.beats,
-      encoderDelayMs,
-      beatInterval,
-      timeOffset
-    );
+    const { beatTimes, buildFallbackGrid, gridTimes, snapTime, isZoomedOut, subdivisions } =
+      beatSnap(ws, beatGrid.beats, encoderDelayMs, beatInterval, timeOffset);
 
     // --- region positions ---
     /** Position of each region before the current gesture, to detect real changes. */
     const settled = new WeakMap<Region, { start: number; end: number }>();
     const settle = (region: Region) =>
       settled.set(region, { start: region.start, end: region.end });
+
+    /** Ids of the regions grouped with `id` (itself included); just it when ungrouped. */
+    const groupOf = (id: string): string[] => {
+      const { ledRegions } = useWavesurferStore.getState();
+      const groupId = ledRegions[id]?.groupId;
+      if (!groupId) return [id];
+      return Object.values(ledRegions)
+        .filter((r) => r.groupId === groupId)
+        .map((r) => r.id);
+    };
 
     const selectRegion = (region: Region) => {
       if (useWavesurferStore.getState().selectedRegion?.id === region.id) return;
@@ -380,11 +387,60 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
     /** The link group being pointed at (null: the selected region's is outlined). */
     let shownGroup: string | null = null;
-    const refreshLinks = () => paintLinks(regionsPlugin.getRegions(), shownGroup);
+    /** The region group (groupId) under the pointer (null: the selected region's is framed). */
+    let hoverGroup: string | null = null;
+    // one dashed frame around a region group's members, in the wrapper so it scrolls with them
+    const groupFrame = document.createElement("div");
+    Object.assign(groupFrame.style, {
+      position: "absolute",
+      display: "none",
+      pointerEvents: "none",
+      zIndex: "4",
+      borderRadius: "6px",
+      border: "2px dashed"
+    });
+    groupFrame.dataset.groupFrame = "1";
+    ws.getWrapper().appendChild(groupFrame);
+    const paintGroupFrame = () => {
+      const { ledRegions, selectedRegion } = useWavesurferStore.getState();
+      const groupId =
+        hoverGroup ?? (selectedRegion ? ledRegions[selectedRegion.id]?.groupId : undefined);
+      const members = groupId
+        ? regionsPlugin.getRegions().filter((r) => ledRegions[r.id]?.groupId === groupId)
+        : [];
+      const rects = members.flatMap((r) => (r.element ? [r.element.getBoundingClientRect()] : []));
+      if (rects.length < 2) {
+        groupFrame.style.display = "none";
+        return;
+      }
+      const wrap = ws.getWrapper().getBoundingClientRect();
+      const pad = 3;
+      const left = Math.min(...rects.map((b) => b.left)) - wrap.left - pad;
+      const top = Math.min(...rects.map((b) => b.top)) - wrap.top - pad;
+      Object.assign(groupFrame.style, {
+        display: "block",
+        borderColor: theme.regionRing,
+        left: `${left}px`,
+        top: `${Math.max(0, top)}px`,
+        width: `${Math.max(...rects.map((b) => b.right)) - wrap.left + pad - left}px`,
+        height: `${Math.min(wrap.height, Math.max(...rects.map((b) => b.bottom)) - wrap.top + pad) - Math.max(0, top)}px`
+      });
+    };
+    // after a zoom the regions are laid out again in the next frame
+    ws.on("zoom", () => requestAnimationFrame(paintGroupFrame));
+    const refreshLinks = () => {
+      paintLinks(regionsPlugin.getRegions(), shownGroup);
+      paintGroupFrame();
+    };
 
     /** Outlines the link group of the region under the pointer (null: the selected one's). */
     const showGroupOf = (regionId: string | null) => {
       const data = regionId ? useWavesurferStore.getState().ledRegions[regionId] : undefined;
+      const hovered = data?.groupId ?? null;
+      if (hovered !== hoverGroup) {
+        hoverGroup = hovered;
+        paintGroupFrame();
+      }
       const next = data ? (data.parentId ?? data.id) : null;
       if (next === shownGroup) return;
       shownGroup = next;
@@ -569,11 +625,19 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const last = Math.max(...sources.map((r) => r.endMs));
       // the copies stay inside the song
       const offset = Math.max(-first, Math.min(durationMs - last, desiredMs - first));
+      // copies of a group (two or more of it copied) form a new group of their own
+      const newGroup = new Map<string, string>();
+      for (const r of sources) {
+        const together = sources.filter((s) => s.groupId === r.groupId).length > 1;
+        if (r.groupId && together && !newGroup.has(r.groupId))
+          newGroup.set(r.groupId, crypto.randomUUID());
+      }
       const copies: LedRegion[] = sources.map((r) => {
         const startMs = r.startMs + offset;
         return {
           ...r,
           id: crypto.randomUUID(),
+          groupId: r.groupId && newGroup.get(r.groupId),
           songId,
           // a copy is linked to the original (in its own song only; pasted into another,
           // or after its original was deleted, it is independent)
@@ -626,21 +690,35 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     };
 
     /** Move a region by whole beats (or bars) along the analysed grid, keeping its length. */
+    /**
+     * Moves `region` a beat (bar) along the grid, the other selected regions by the
+     * same time; the selection stays inside the song as a whole. Every one back
+     * where it was when one of them finds no free layer.
+     */
     const nudgeRegion = (region: Region, steps: number, bars: boolean) => {
       const times = gridTimes(bars);
       if (!times.length) return;
-      const length = region.end - region.start;
+      const { selectedIds } = useWavesurferStore.getState();
+      const moved = regionsPlugin
+        .getRegions()
+        .filter((r) => r === region || selectedIds.includes(r.id));
       const index = Math.max(
         0,
         Math.min(times.length - 1, nearestIndex(times, region.start) + steps)
       );
-      const start = Math.max(0, Math.min(times[index], ws.getDuration() - length));
-      if (start === region.start) return;
-      const before = { start: region.start, end: region.end };
-      region.setOptions({ start, end: start + length });
-      if (!persistRegion(region)) region.setOptions(before);
-      else repack();
-      settle(region);
+      const lo = -Math.min(...moved.map((r) => r.start));
+      const hi = ws.getDuration() - Math.max(...moved.map((r) => r.end));
+      const delta = Math.max(lo, Math.min(hi, times[index] - region.start));
+      if (!delta) return;
+      const before = moved.map((r) => ({ r, start: r.start, end: r.end }));
+      for (const r of moved) r.setOptions({ start: r.start + delta, end: r.end + delta });
+      if (!moved.every((r) => persistRegion(r))) {
+        for (const b of before) {
+          b.r.setOptions({ start: b.start, end: b.end });
+          persistRegion(b.r);
+        }
+      } else repack();
+      for (const r of moved) settle(r);
     };
 
     const { toggleLoop, stopLoop, dispose: stopFocusLoop } = focusLoop(ws);
@@ -723,13 +801,21 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       side?: "start" | "end";
       length: number;
       bars: boolean;
+      /** Beat subdivisions snapped to (1, 2 or 4), picked from the zoom when the gesture began. */
+      div: number;
       /** Pointer time at grab minus the region start / end it was grabbed with. */
       grabStart: number;
       grabEnd: number;
       /** The region's data when the gesture began; curves are refitted from it while dragging. */
       data: LedRegion | undefined;
+      /** The other selected regions, moved along by the same offset (moving a selection). */
+      group: { region: Region; before: { start: number; end: number }; data?: LedRegion }[];
     }
     let gesture: Gesture | null = null;
+    /** The gesture the last release ended, until the plugin's region-updated takes it. */
+    let finished: Gesture | null = null;
+    /** A selection was just moved: the release's click must not collapse the selection. */
+    let groupMoved = false;
     /** Shift bypasses snapping for fine placement. */
     let freeSnap = false;
     let pointerX = 0;
@@ -752,19 +838,36 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     /** Recompute the dragged region from the pointer and apply the snapped result. */
     const applyGesture = () => {
       if (!gesture) return;
-      const { region, side, length, bars, grabStart, grabEnd } = gesture;
+      const { region, side, length, bars, div, grabStart, grabEnd } = gesture;
       const duration = ws.getDuration();
       const pointerTime = timeAtX(pointerX);
-      const snap = (t: number) => (freeSnap ? t : snapTime(t, bars));
-      const minLength = freeSnap ? MIN_FREE_LENGTH_S : beatInterval * (bars ? 4 : 1);
+      const snap = (t: number) => (freeSnap ? t : snapTime(t, bars, div));
+      const minLength = freeSnap ? MIN_FREE_LENGTH_S : beatInterval * (bars ? 4 : 1 / div);
       const before = settled.get(region) ?? { start: region.start, end: region.end };
 
       // regions may go over each other (the dropped one goes to a free layer, see persistRegion)
       let start = before.start;
       let end = before.end;
       if (!side) {
-        start = Math.max(0, Math.min(snap(pointerTime - grabStart), duration - length));
+        // a moved selection stays inside the song as a whole
+        const spans = [before, ...gesture.group.map((g) => g.before)];
+        const lo = before.start - Math.min(...spans.map((s) => s.start));
+        const hi = Math.max(...spans.map((s) => s.end)) - before.end;
+        start = Math.max(lo, Math.min(snap(pointerTime - grabStart), duration - length - hi));
         end = start + length;
+        const delta = start - before.start;
+        const store = useWavesurferStore.getState();
+        for (const g of gesture.group) {
+          g.region.setOptions({ start: g.before.start + delta, end: g.before.end + delta });
+          if (!g.data) continue;
+          const startMs = (g.before.start + delta) * 1000;
+          store.setLedRegion({
+            ...g.data,
+            startMs,
+            endMs: (g.before.end + delta) * 1000,
+            effect: alignToBars(g.data.effect, startMs, store.beatTimesMs, store.barTimesMs[0])
+          });
+        }
       } else if (side === "start") {
         start = Math.max(0, Math.min(snap(pointerTime - grabStart), end - minLength));
       } else {
@@ -799,29 +902,31 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     };
 
     /** While dragging near the view's edges, scroll towards the pointer (faster the closer). */
+    /** Scrolls towards a pointer at `x` near the view's edges (faster the closer); true when it scrolled. */
+    const scrollAtEdge = (x: number): boolean => {
+      const view = ws.getWrapper().parentElement?.getBoundingClientRect();
+      if (!view) return false;
+      const intoLeft = view.left + EDGE_SCROLL_ZONE_PX - x;
+      const intoRight = x - (view.right - EDGE_SCROLL_ZONE_PX);
+      const depth = intoLeft > 0 ? -intoLeft : intoRight > 0 ? intoRight : 0;
+      if (!depth) return false;
+      const step =
+        Math.sign(depth) *
+        Math.ceil(
+          (Math.min(Math.abs(depth), EDGE_SCROLL_ZONE_PX) / EDGE_SCROLL_ZONE_PX) *
+            EDGE_SCROLL_MAX_PX
+        );
+      const scroll = ws.getScroll();
+      ws.setScroll(scroll + step);
+      if (ws.getScroll() === scroll) return false;
+      setFollow(false);
+      return true;
+    };
+
     const edgeScroll = () => {
       edgeScrollFrame = 0;
       if (!gesture) return;
-      const view = ws.getWrapper().parentElement?.getBoundingClientRect();
-      if (view) {
-        const intoLeft = view.left + EDGE_SCROLL_ZONE_PX - pointerX;
-        const intoRight = pointerX - (view.right - EDGE_SCROLL_ZONE_PX);
-        const depth = intoLeft > 0 ? -intoLeft : intoRight > 0 ? intoRight : 0;
-        if (depth) {
-          const step =
-            Math.sign(depth) *
-            Math.ceil(
-              (Math.min(Math.abs(depth), EDGE_SCROLL_ZONE_PX) / EDGE_SCROLL_ZONE_PX) *
-                EDGE_SCROLL_MAX_PX
-            );
-          const scroll = ws.getScroll();
-          ws.setScroll(scroll + step);
-          if (ws.getScroll() !== scroll) {
-            setFollow(false);
-            applyGesture();
-          }
-        }
-      }
+      if (scrollAtEdge(pointerX)) applyGesture();
       edgeScrollFrame = requestAnimationFrame(edgeScroll);
     };
 
@@ -831,11 +936,16 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       if (!gesture) holdAutoScroll(true);
       gesture = next;
       edgeScrollFrame ||= requestAnimationFrame(edgeScroll);
-      selectRegion(next.region);
+      const { selectedIds, setSelection } = useWavesurferStore.getState();
+      // moving one of several selected regions: the selection stays, this one shown in the editor
+      if (next.group.length) setSelection(next.region, selectedIds);
+      else selectRegion(next.region);
     };
 
     const endGesture = () => {
       if (gesture) holdAutoScroll(false);
+      // the window's pointerup ends it before the plugin reports the release: kept for that
+      if (gesture) finished = gesture;
       gesture = null;
       cancelAnimationFrame(edgeScrollFrame);
       edgeScrollFrame = 0;
@@ -843,6 +953,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
     const handlePointerDown = (e: PointerEvent) => {
       endGesture();
+      finished = null;
+      groupMoved = false;
       freeSnap = e.shiftKey;
       pointerX = e.clientX;
       downTime = timeAtX(e.clientX);
@@ -855,30 +967,65 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     regionsPlugin.on("region-update", (region, side) => {
       if (gesture?.region !== region) {
         const before = settled.get(region) ?? { start: region.start, end: region.end };
+        // grabbing a grouped region that isn't selected moves its whole group
+        const members = groupOf(region.id);
+        if (!side && members.length > 1) {
+          const { selectedIds: now, setSelection } = useWavesurferStore.getState();
+          if (!now.includes(region.id)) setSelection(region, members);
+        }
+        const { selectedIds, ledRegions } = useWavesurferStore.getState();
+        const group =
+          !side && selectedIds.length > 1 && selectedIds.includes(region.id)
+            ? regionsPlugin
+                .getRegions()
+                .filter((r) => r !== region && selectedIds.includes(r.id))
+                .map((r) => ({
+                  region: r,
+                  before: settled.get(r) ?? { start: r.start, end: r.end },
+                  data: ledRegions[r.id]
+                }))
+            : [];
         beginGesture({
           region,
           side,
           length: before.end - before.start,
           bars: isZoomedOut(),
+          div: subdivisions(),
           grabStart: downTime - before.start,
           grabEnd: downTime - before.end,
-          data: useWavesurferStore.getState().ledRegions[region.id]
+          data: ledRegions[region.id],
+          group
         });
       }
       applyGesture();
     });
 
     regionsPlugin.on("region-updated", (region) => {
-      const original = gesture?.region === region ? gesture.data : undefined;
       if (gesture?.region === region) endGesture();
+      const ended = finished?.region === region ? finished : null;
+      finished = null;
+      const original = ended?.data;
+      const group = ended?.group ?? [];
       const before = settled.get(region);
       if (before && before.start === region.start && before.end === region.end) return;
-      // every layer taken where it was dropped: back to where it was
-      if (!persistRegion(region) && before) {
-        region.setOptions(before);
-        if (original) useWavesurferStore.getState().setLedRegion(original);
+      groupMoved = group.length > 0;
+      // every layer taken where it was dropped: back to where it was (the whole selection)
+      const back = () => {
+        const store = useWavesurferStore.getState();
+        for (const g of [{ region, before, data: original }, ...group]) {
+          if (g.before) g.region.setOptions(g.before);
+          if (g.data) store.setLedRegion(g.data);
+          settle(g.region);
+        }
+      };
+      if (!persistRegion(region)) back();
+      else if (!group.every((g) => persistRegion(g.region))) {
+        // shortcut: the regions saved before the refused one stay saved until put back here
+        back();
+        for (const g of [region, ...group.map((x) => x.region)]) persistRegion(g);
       } else repack();
       settle(region);
+      for (const g of group) settle(g.region);
     });
 
     // A click on a region selects it and seeks to the clicked spot (the waveform's own
@@ -891,6 +1038,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       e.preventDefault();
     };
     regionsPlugin.on("region-clicked", (region, e) => {
+      if (groupMoved) return; // the release of a moved selection: it stays selected
       const store = useWavesurferStore.getState();
       // Ctrl + click: add the region to the selection, or take it out
       if (e.ctrlKey || e.metaKey) {
@@ -925,9 +1073,126 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         ws.setTime(region.start);
         return;
       }
+      // a grouped region: its whole group (Alt + click above picks just the one)
+      const group = groupOf(region.id);
+      if (group.length > 1) {
+        store.setSelection(region, group);
+        return;
+      }
       if (store.selectedRegion?.id === region.id && store.selectedIds.length <= 1) return;
-      selectRegion(region);
+      // a plain click on one of several selected: just that one (selectRegion keeps the
+      // selection when the region is already its primary)
+      if (store.selectedIds.length > 1) store.setSelection(region, [region.id]);
+      else selectRegion(region);
     });
+
+    // --- box selection: drag on the waveform outside the regions, like a desktop ---
+    // The regions the box touches get selected (Ctrl: added to the selection). The
+    // waveform lives in a shadow root, so the target is found on the composed path.
+    // The box's start is kept as song time, so it stays on the song while the view scrolls.
+    let box: {
+      t: number;
+      y: number;
+      el: HTMLDivElement | null;
+      ctrl: boolean;
+      /** The pointer now (viewport). */
+      px: number;
+      py: number;
+    } | null = null;
+    let boxFrame = 0;
+    const isRegionPart = (n: EventTarget) =>
+      n instanceof Element &&
+      !!n
+        .getAttribute("part")
+        ?.split(" ")
+        .some((p) => p.startsWith("region"));
+    const boxDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const path = e.composedPath();
+      if (!path.includes(ws.getWrapper()) || path.some(isRegionPart)) return;
+      const t = timeAtX(e.clientX);
+      box = {
+        t,
+        y: e.clientY,
+        el: null,
+        ctrl: e.ctrlKey || e.metaKey,
+        px: e.clientX,
+        py: e.clientY
+      };
+    };
+    const boxRect = (b: NonNullable<typeof box>) => {
+      // the start where its song time is now; clipped to the visible waveform
+      const wrap = ws.getWrapper().getBoundingClientRect();
+      const fromX = wrap.left + (b.t / (ws.getDuration() || 1)) * wrap.width;
+      const view = ws.getWrapper().parentElement!.getBoundingClientRect();
+      const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+      const x1 = clamp(Math.min(fromX, b.px), view.left, view.right);
+      const x2 = clamp(Math.max(fromX, b.px), view.left, view.right);
+      const y1 = clamp(Math.min(b.y, b.py), view.top, view.bottom);
+      const y2 = clamp(Math.max(b.y, b.py), view.top, view.bottom);
+      return { left: x1, top: y1, right: x2, bottom: y2 };
+    };
+    const drawBox = () => {
+      if (!box?.el) return;
+      const r = boxRect(box);
+      Object.assign(box.el.style, {
+        left: `${r.left}px`,
+        top: `${r.top}px`,
+        width: `${r.right - r.left}px`,
+        height: `${r.bottom - r.top}px`
+      });
+    };
+    /** Held at the view's edge, the box scrolls the song along (like a dragged region). */
+    const boxScroll = () => {
+      boxFrame = 0;
+      if (!box?.el) return;
+      if (scrollAtEdge(box.px)) drawBox();
+      boxFrame = requestAnimationFrame(boxScroll);
+    };
+    const boxMove = (e: PointerEvent) => {
+      if (!box) return;
+      if (!box.el) {
+        if (Math.hypot(e.clientX - box.px, e.clientY - box.py) < BOX_SELECT_MIN_PX) return;
+        box.el = document.createElement("div");
+        box.el.className = "fixed z-50 border pointer-events-none border-primary bg-primary/15";
+        document.body.appendChild(box.el);
+        boxFrame ||= requestAnimationFrame(boxScroll);
+      }
+      box.px = e.clientX;
+      box.py = e.clientY;
+      drawBox();
+    };
+    const boxUp = (e: PointerEvent) => {
+      const done = box;
+      box = null;
+      cancelAnimationFrame(boxFrame);
+      boxFrame = 0;
+      if (!done?.el) return;
+      done.el.remove();
+      done.px = e.clientX;
+      done.py = e.clientY;
+      const r = boxRect(done);
+      const hit = regionsPlugin
+        .getRegions()
+        .filter((region) => {
+          const b = region.element?.getBoundingClientRect();
+          return b && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top;
+        })
+        .sort((a, b) => a.start - b.start);
+      const store = useWavesurferStore.getState();
+      const ids = done.ctrl
+        ? [...new Set([...store.selectedIds, ...hit.map((h) => h.id)])]
+        : hit.map((h) => h.id);
+      const primary = hit[0] ?? (done.ctrl ? store.selectedRegion : null);
+      store.setSelection(primary, ids);
+      // the release must not seek like a click (no click follows a release elsewhere)
+      const swallow = (c: MouseEvent) => c.stopPropagation();
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+    };
+    window.addEventListener("pointerdown", boxDown, true);
+    window.addEventListener("pointermove", boxMove, true);
+    window.addEventListener("pointerup", boxUp, true);
 
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
@@ -1102,6 +1367,11 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       disposed = true;
       stopCatalogWatch?.();
       stopFocusLoop();
+      window.removeEventListener("pointerdown", boxDown, true);
+      window.removeEventListener("pointermove", boxMove, true);
+      window.removeEventListener("pointerup", boxUp, true);
+      box?.el?.remove();
+      cancelAnimationFrame(boxFrame);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("pointerdown", handlePointerDown, true);

@@ -655,7 +655,9 @@ export class WledClient implements OnModuleDestroy {
   }
 
   private send(host: string, payload: object): void {
-    const body = JSON.stringify({ ...payload, fmute: this.muted });
+    // master power too: segments switched on light nothing on a device switched off
+    // (power button, boot state); the app's own "off" is the mute
+    const body = JSON.stringify({ on: true, ...payload, fmute: this.muted });
     const conn = this.getConnection(host);
     const ws = conn.ws;
     if (ws && ws.readyState === WebSocket.OPEN) {

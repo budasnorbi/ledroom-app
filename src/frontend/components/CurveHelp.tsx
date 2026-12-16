@@ -70,6 +70,14 @@ const SHORTCUTS: { keys: ReactNode; action: string }[] = [
     ),
     action: "Select more regions / every region up to the clicked one"
   },
+  {
+    keys: <Key>Drag on the waveform</Key>,
+    action: "Select the regions in the box (Ctrl: add them to the selection)"
+  },
+  {
+    keys: <Key>Drag a selected region</Key>,
+    action: "Move every selected region along, on the beat grid"
+  },
   { keys: <Key>Delete</Key>, action: "Delete the selected regions" },
   { keys: <Key>L</Key>, action: "Fit the selected region to the view and loop it (again: stop)" },
   { keys: <Key>Esc</Key>, action: "Stop the loop and deselect" },
@@ -79,7 +87,7 @@ const SHORTCUTS: { keys: ReactNode; action: string }[] = [
         <Key>←</Key> / <Key>→</Key>
       </>
     ),
-    action: "Move the selected region one beat (Shift: one bar)"
+    action: "Move the selected regions one beat (Shift: one bar)"
   },
   {
     keys: (

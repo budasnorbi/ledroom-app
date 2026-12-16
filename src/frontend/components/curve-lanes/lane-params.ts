@@ -7,6 +7,7 @@ import type {
   WledCatalog
 } from "@backend/nest/features/led/led.types";
 import { parseEffectControls } from "@render/utils/wled-fxdata";
+import { colorLabel, paramHelp, paramLabel } from "@render/utils/param-help";
 import { isClockEffect, periodText } from "@render/utils/wled-timing";
 
 /** Height of a value lane (px): tall enough to tell nearby values apart by eye. */
@@ -59,28 +60,42 @@ export const ALL_PARAMS = Object.keys(PARAM_LABELS) as AutomationParam[];
 export function effectParams(
   region: LedRegion,
   catalog: WledCatalog | undefined
-): { params: AutomationParam[]; labels: Record<AutomationParam, string> } {
+): {
+  params: AutomationParam[];
+  labels: Record<AutomationParam, string>;
+  /** What each parameter does to this effect (the lane's info tooltip). */
+  help: Partial<Record<AutomationParam, string>>;
+} {
   const labels = { ...PARAM_LABELS };
-  if (!catalog) return { params: ALL_PARAMS, labels };
+  const help: Partial<Record<AutomationParam, string>> = {};
+  for (const p of ALL_PARAMS) help[p] = paramHelp(p, labels[p]);
+  if (!catalog) return { params: ALL_PARAMS, labels, help };
   const fx = region.effect.fx;
+  const name = catalog.effects[fx];
   const clock = isClockEffect(catalog.effects[fx]);
   const controls = parseEffectControls(catalog.fxdata[fx], fx);
   const params: AutomationParam[] = [];
   if (clock && !region.effect.follow) params.push("period", "dir");
   // below 0 the effect plays backwards, or starts from the other end (DirectionMode)
-  if (directionMode(catalog.effects[fx], region.effect) === "reverse") labels.dir = "Reverse";
+  if (directionMode(catalog.effects[fx], region.effect) === "reverse") {
+    labels.dir = "Reverse";
+    help.dir =
+      "Which way the effect plays and how fast, as a share of its full speed: above 0 forward, below 0 backwards in time, 0 stands still.";
+  }
   for (const { key, label } of controls.sliders) {
     if (clock && key === "sx") continue;
     params.push(key);
-    labels[key] = label;
+    labels[key] = paramLabel(label);
+    help[key] = paramHelp(key, label, name);
   }
   params.push("bri");
   for (const { index, label } of controls.colors) {
     const p = `col${index}` as AutomationParam;
     params.push(p);
-    labels[p] = `Color ${label}`;
+    labels[p] = colorLabel(label);
+    help[p] = paramHelp(p, label, name);
   }
-  return { params, labels };
+  return { params, labels, help };
 }
 
 /** The region's own (not curved) setting of a parameter: where a new curve starts. */

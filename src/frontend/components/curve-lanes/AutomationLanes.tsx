@@ -7,8 +7,10 @@ import type {
 } from "@backend/nest/features/led/led.types";
 import { trpc } from "@render/utils/trpc";
 import { FC, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { undo } from "../../utils/region-history";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
-import { useIsPlaying, useRegionCatalogs, useTimelineView } from "../../utils/timeline-view";
+import { useRegionCatalogs, useTimelineView } from "../../utils/timeline-view";
 import { previewAnchor } from "../../utils/preview-anchor";
 import { ColorPopover, ColorTarget } from "./ColorPopover";
 import { anchored, snapGrid, snapTo, subdivide } from "./curve-keys";
@@ -60,11 +62,8 @@ export const AutomationLanes: FC = () => {
     return () => window.removeEventListener("pointerdown", onDown, true);
   }, [point]);
 
-  // hidden while playing (the waveform alone, no lane redraws on every scroll),
-  // except in a focus loop: there the curves are what is being worked on
-  const playing = useIsPlaying();
-  const looping = useWavesurferStore((s) => s.loopRegionId !== null);
-  if (!view || regions.length === 0 || (playing && !looping)) return null;
+  // shown while playing too: the curves are watched and edited along with the music
+  if (!view || regions.length === 0) return null;
   const { ws, width, toX, toSongMs } = view;
   const selectedId = selectedRegion?.id ?? null;
 
@@ -79,9 +78,20 @@ export const AutomationLanes: FC = () => {
     select(id);
     // the region as it is now: delayed edits (color picker) must not bring back older values
     const current = useWavesurferStore.getState().ledRegions[id];
-    // a linked copy's curves are its original's: edited there (region-links.ts)
-    if (!current || current.parentId) return;
-    const next: LedRegion = { ...current, ...change(current) };
+    if (!current) return;
+    // a linked copy's curves are its original's (region-links.ts): editing them here
+    // unlinks the copy, with the look it shows; undo links it back (history keeps parentId)
+    const base: LedRegion = current.parentId ? { ...current, parentId: undefined } : current;
+    if (current.parentId) {
+      const original = useWavesurferStore.getState().ledRegions[current.parentId];
+      toast(
+        `Unlinked from "${original?.label ?? "its original"}": this copy has its own curves now`,
+        {
+          action: { label: "Undo", onClick: undo }
+        }
+      );
+    }
+    const next: LedRegion = { ...base, ...change(base) };
     if (next.automation && !Object.keys(next.automation).length) next.automation = undefined;
     setLedRegion(next);
     const timers = saveTimers.current;
@@ -166,7 +176,8 @@ export const AutomationLanes: FC = () => {
       region,
       keys,
       curved,
-      caption: region.parentId ? `${caption} (linked copy: edit the original)` : caption,
+      caption: region.parentId ? `${caption} (linked copy: an edit unlinks it)` : caption,
+      help: info.get(region.id)!.help[p],
       x0: toX(region.startMs),
       x1: toX(region.endMs),
       keyX: (k) => toX(region.startMs + k.t),

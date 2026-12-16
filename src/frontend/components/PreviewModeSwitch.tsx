@@ -1,6 +1,7 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, trpc } from "@render/utils/trpc";
 import { FC } from "react";
+import { LucideLightbulb, LucideMonitor, LucidePowerOff, type LucideIcon } from "lucide-react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { Segmented } from "./ui/segmented";
 import { previewAnchor } from "../utils/preview-anchor";
@@ -13,23 +14,26 @@ import { previewAnchor } from "../utils/preview-anchor";
  */
 type PreviewMode = "off" | "app" | "strip";
 
-const MODES: { mode: PreviewMode; label: string; title: string }[] = [
+const MODES: { mode: PreviewMode; label: string; icon: LucideIcon; title: string }[] = [
   {
     mode: "off",
     label: "Off",
+    icon: LucidePowerOff,
     title:
-      "Nothing is shown: no effects during playback or editing, in the app or on the LED strip."
+      "Lights off: no effects during playback or editing, neither in the Stage panel nor on the LED strips. After about 30 s the strips are free for Home Assistant again."
   },
   {
     mode: "app",
-    label: "App only",
+    label: "Stage only",
+    icon: LucideMonitor,
     title:
-      "Playback and edits show in the Stage view only; the LED strip stays dark. Needs the festival_fx usermod."
+      "Watch the show in the Stage panel only; the LED strips stay dark. Needs the festival_fx usermod on the strips."
   },
   {
     mode: "strip",
-    label: "App + Strip",
-    title: "Playback and edits show in the Stage view and on the LED strip."
+    label: "Stage + LEDs",
+    icon: LucideLightbulb,
+    title: "The show plays in the Stage panel and on the real LED strips."
   }
 ];
 
@@ -79,12 +83,21 @@ export const PreviewModeSwitch: FC = () => {
 
   return (
     <div className="flex items-center gap-2 text-sm shrink-0">
-      <span className="text-muted-foreground">Preview</span>
+      <span className="hidden 2xl:inline text-muted-foreground">Show lights</span>
       <Segmented<PreviewMode>
-        aria-label="Preview"
+        aria-label="Show lights"
         value={mode}
         onChange={setMode}
-        options={MODES.map((m) => ({ value: m.mode, label: m.label, title: m.title }))}
+        options={MODES.map(({ mode, label, icon: Icon, title }) => ({
+          value: mode,
+          label: (
+            <>
+              <Icon className="size-3.5" aria-hidden />
+              {label}
+            </>
+          ),
+          title
+        }))}
       />
     </div>
   );

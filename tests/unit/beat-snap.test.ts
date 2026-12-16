@@ -44,6 +44,20 @@ describe("beatSnap", () => {
     expect(snap.snapTime(2.4, true)).toBe(3);
   });
 
+  it("snaps to half and quarter beats between the beats", () => {
+    expect(snap.snapTime(1.3, false, 2)).toBe(1.25);
+    expect(snap.snapTime(1.45, false, 2)).toBe(1.5);
+    expect(snap.snapTime(2.9, false, 4)).toBe(2.875);
+    expect(snap.snapTime(1.2, true, 4)).toBe(1); // bars ignore subdivisions
+  });
+
+  it("subdivides beats only when zoomed in far enough", () => {
+    // 50 px per beat: halves (25 px) but not quarters
+    expect(snap.subdivisions()).toBe(2);
+    expect(beatSnap(fakeWs(10, 2000), beats, 0, 0.5, 0).subdivisions()).toBe(4);
+    expect(beatSnap(fakeWs(10, 800), beats, 0, 0.5, 0).subdivisions()).toBe(1);
+  });
+
   it("applies the encoder delay", () => {
     const s = beatSnap(fakeWs(10, 1000), beats, 200, 0.5, 0);
     expect(s.beatTimes[0]).toBeCloseTo(0.8, 10);

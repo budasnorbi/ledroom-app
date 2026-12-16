@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Rgb } from "@backend/nest/features/led/led.types";
-import { trpc } from "@render/utils/trpc";
+import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { hexToRgb, rgbToHex } from "@render/utils/wled-fxdata";
 import { Popover } from "radix-ui";
 import { FC, useEffect, useRef, useState } from "react";
-import { HexColorInput, HexColorPicker } from "react-colorful";
+import { HexColorInput } from "react-colorful";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
 import { showColors } from "../../utils/recolor";
 
@@ -15,6 +15,8 @@ import { showColors } from "../../utils/recolor";
 const COLOR_COMMIT_MS = 150;
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
+/** Colors kept per song from its regions (newest first). */
+const MAX_SAVED_COLORS = 12;
 
 /**
  * A color being edited: where its point is in the lane, its color, how a change is
@@ -31,8 +33,9 @@ export interface ColorTarget {
 
 /**
  * Color picker at a lane point: the song's two colors (picked, else the show's),
- * white and black as swatches, a free picker and a hex field. Closing it applies
- * a change still waiting.
+ * the colors used in its regions before, white and black as swatches, and a hex
+ * field. Closing it applies a change still waiting and keeps a new color for the
+ * song.
  */
 export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
   target,
@@ -43,17 +46,45 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
   const settings = useQuery(trpc.songSettings.queryOptions({ songId: target.songId }));
   const songColors =
     settings.data?.palette ?? showColors(Object.values(useWavesurferStore.getState().ledRegions));
-  const swatches: { rgb: Rgb; name: string }[] = [
+  const fixed: { rgb: Rgb; name: string }[] = [
     ...(songColors ?? []).map((rgb, i) => ({ rgb, name: i ? "Accent" : "Main" })),
     { rgb: WHITE, name: "White" },
     { rgb: BLACK, name: "Black" }
   ];
+  const known = new Set(fixed.map(({ rgb }) => rgbToHex(rgb)));
+  const saved = (settings.data?.colors ?? [])
+    .filter((rgb) => !known.has(rgbToHex(rgb)))
+    .map((rgb) => ({ rgb, name: rgbToHex(rgb).toUpperCase() }));
+  const swatches = [...fixed.slice(0, -2), ...saved, ...fixed.slice(-2)];
+
+  // the last color applied: kept for the song when the picker goes away
+  const applied = useRef<Rgb | null>(null);
+  const apply = (rgb: Rgb, to = target.apply) => {
+    applied.current = rgb;
+    to(rgb);
+  };
+  const remember = () => {
+    const rgb = applied.current;
+    if (!rgb || known.has(rgbToHex(rgb))) return;
+    const key = trpc.songSettings.queryKey({ songId: target.songId });
+    const before = queryClient.getQueryData(key)?.colors ?? [];
+    const colors = [rgb, ...before.filter((c) => rgbToHex(c) !== rgbToHex(rgb))].slice(
+      0,
+      MAX_SAVED_COLORS
+    );
+    queryClient.setQueryData(key, (old) => ({ ...old, songId: target.songId, colors }));
+    trpcClient.updateSongSettings
+      .mutate({ songId: target.songId, colors })
+      .catch((err: unknown) => console.error(err));
+  };
 
   const flush = () => {
-    if (timer.current === undefined) return;
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    target.apply(hexToRgb(value));
+    if (timer.current !== undefined) {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      apply(hexToRgb(value));
+    }
+    remember();
   };
   // the picker going away (closed, another point) applies what is still waiting
   const latest = useRef(flush);
@@ -62,17 +93,19 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
 
   const pick = (hex: string) => {
     setValue(hex);
+    // only whole #rrggbb colors (#abc on the way to #abcdef is not one)
+    if (hex.length !== 7) return;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       timer.current = undefined;
-      target.apply(hexToRgb(hex));
+      apply(hexToRgb(hex));
     }, COLOR_COMMIT_MS);
   };
-  const now = (rgb: Rgb, apply: (rgb: Rgb) => void) => {
+  const now = (rgb: Rgb, to?: (rgb: Rgb) => void) => {
     clearTimeout(timer.current);
     timer.current = undefined;
     setValue(rgbToHex(rgb));
-    apply(rgb);
+    apply(rgb, to);
   };
 
   return (
@@ -91,7 +124,7 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
           collisionPadding={8}
           className="z-50 flex flex-col gap-2 p-2 border rounded-lg shadow-xl bg-popover text-popover-foreground"
         >
-          <div className="flex gap-1.5" aria-label="Song colors">
+          <div className="flex flex-wrap gap-1.5 max-w-52" aria-label="Song colors">
             {swatches.map(({ rgb, name }) => (
               <button
                 key={name}
@@ -99,15 +132,18 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
                 title={name}
                 className="border rounded-md size-7 border-border hover:ring-2 hover:ring-ring"
                 style={{ background: rgbToHex(rgb) }}
-                onClick={() => now(rgb, target.apply)}
+                onClick={() => now(rgb)}
               />
             ))}
           </div>
-          <HexColorPicker color={value} onChange={pick} />
           <HexColorInput
             color={value}
             onChange={pick}
             prefixed
+            autoFocus
+            aria-label="Hex color"
+            onFocus={(e) => e.currentTarget.select()}
+            onKeyDown={(e) => e.key === "Enter" && onClose()}
             className="h-8 px-2 font-mono text-sm uppercase border rounded-md border-input bg-background"
           />
           {target.whole && (
@@ -115,6 +151,7 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
               type="button"
               className="h-8 px-2 text-xs border rounded-md border-input hover:bg-accent"
               title="Remove the color curve: this color over the whole region"
+              disabled={value.length !== 7}
               onClick={() => {
                 now(hexToRgb(value), target.whole!);
                 onClose();

@@ -3,6 +3,7 @@ import type { Rgb } from "@backend/nest/features/led/led.types";
 import { queryClient, trpc } from "@render/utils/trpc";
 import { hexToRgb, rgbToHex } from "@render/utils/wled-fxdata";
 import { FC, useEffect, useRef, useState } from "react";
+import { HexColorInput } from "react-colorful";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { recolorRegions, showColors } from "../utils/recolor";
 import { replaceRegions } from "../utils/region-history";
@@ -114,22 +115,25 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
       </Button>
       {open && (
         <div className="absolute right-0 z-50 flex flex-col gap-2 p-3 mt-1 text-xs border rounded-lg shadow-lg w-60 bg-popover text-popover-foreground">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-col gap-1.5">
             {(["Main", "Accent"] as const).map((label, i) => (
               <label key={label} className="flex items-center gap-1.5">
-                <input
-                  type="color"
+                <Swatch color={shown?.[i] ?? [255, 255, 255]} className="size-5 shrink-0" />
+                <HexColorInput
                   aria-label={label}
-                  className="w-8 h-6 p-0 bg-transparent border-0"
-                  value={rgbToHex(shown?.[i] ?? [255, 255, 255])}
-                  onChange={(e) => {
+                  prefixed
+                  className="w-20 h-7 px-1.5 font-mono uppercase border rounded-md border-input bg-background"
+                  color={rgbToHex(shown?.[i] ?? [255, 255, 255])}
+                  onChange={(hex) => {
+                    // only whole #rrggbb colors (#abc on the way to #abcdef is not one)
+                    if (hex.length !== 7) return;
                     const next = [
                       ...(shown ?? [
                         [255, 255, 255],
                         [255, 255, 255]
                       ])
                     ] as [Rgb, Rgb];
-                    next[i] = hexToRgb(e.target.value);
+                    next[i] = hexToRgb(hex);
                     pick(next);
                   }}
                 />

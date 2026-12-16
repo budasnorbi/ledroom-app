@@ -2,6 +2,8 @@ import type WaveSurfer from "wavesurfer.js";
 
 /** Below this on-screen beat spacing (px), snapping coarsens from beats to bars. */
 const MIN_BEAT_PX = 12;
+/** On-screen spacing (px) half / quarter beats need before snapping uses them. */
+const MIN_SUBBEAT_PX = 24;
 
 /** Index of the entry in the ascending `times` closest to `t` (binary search). */
 export const nearestIndex = (times: number[], t: number) => {
@@ -44,17 +46,37 @@ export function beatSnap(
 
   const gridTimes = (bars: boolean) => (bars && barTimes.length ? barTimes : beatTimes);
 
-  const snapTime = (t: number, bars: boolean) => {
+  /** Nearest bar, beat or (`div` > 1) 1/`div` beat, split evenly between the beats around `t`. */
+  const snapTime = (t: number, bars: boolean, div = 1) => {
     const times = gridTimes(bars);
-    return times.length ? times[nearestIndex(times, t)] : t;
+    if (!times.length) return t;
+    let i = nearestIndex(times, t);
+    if (bars || div <= 1 || times.length < 2) return times[i];
+    if (times[i] > t) i--;
+    i = Math.max(0, Math.min(i, times.length - 2));
+    const step = (times[i + 1] - times[i]) / div;
+    const k = Math.round((t - times[i]) / step);
+    return k === div ? times[i + 1] : times[i] + k * step;
+  };
+
+  /** On-screen beat spacing in px (0 before the song is laid out). */
+  const beatPx = () => {
+    const duration = ws.getDuration();
+    if (!duration || !(beatInterval > 0)) return 0;
+    return (ws.getWrapper().scrollWidth / duration) * beatInterval;
   };
 
   /** Snap to bars instead of beats when beats are too dense on screen to aim at. */
   const isZoomedOut = () => {
-    const duration = ws.getDuration();
-    if (!duration || !(beatInterval > 0)) return false;
-    return (ws.getWrapper().scrollWidth / duration) * beatInterval < MIN_BEAT_PX;
+    const px = beatPx();
+    return px > 0 && px < MIN_BEAT_PX;
   };
 
-  return { beatTimes, buildFallbackGrid, gridTimes, snapTime, isZoomedOut };
+  /** Beat subdivisions to snap to: 4 or 2 once zoomed in far enough to aim at them, else 1. */
+  const subdivisions = () => {
+    const px = beatPx();
+    return px >= MIN_SUBBEAT_PX * 4 ? 4 : px >= MIN_SUBBEAT_PX * 2 ? 2 : 1;
+  };
+
+  return { beatTimes, buildFallbackGrid, gridTimes, snapTime, isZoomedOut, subdivisions };
 }

@@ -78,6 +78,7 @@ export function resolveChild(child: ChildRegion, parent: ParentRegion, grid: Son
     allStrips: child.allStrips,
     allSegments: child.allSegments,
     layer: child.layer,
+    groupId: child.groupId,
     parentId: parent.id,
     label: parent.label,
     notes: parent.notes,

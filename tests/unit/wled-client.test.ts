@@ -68,7 +68,8 @@ describe("WledClient", () => {
     client.applySegment(d, 2, { ...DEFAULT_WLED_EFFECT, fx: 7 });
 
     const sent = JSON.parse(ws.sent[ws.sent.length - 1]);
-    expect(sent).toMatchObject({ tt: 0, v: false, fmute: false });
+    // master power on too: a device switched off would show nothing
+    expect(sent).toMatchObject({ on: true, tt: 0, v: false, fmute: false });
     expect(sent.seg[0]).toMatchObject({ id: 2, on: true, frz: false, fx: 7 });
     expect(fetchMock).not.toHaveBeenCalled();
   });

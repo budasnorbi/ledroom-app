@@ -34,6 +34,7 @@ interface RegionRow {
   automation: string | null;
   notes: string | null;
   parentId: string | null;
+  groupId: string | null;
 }
 
 /**
@@ -116,6 +117,10 @@ export class SqliteTimelineRepository extends TimelineRepository {
     // linked regions: a child row keeps its placement and its parent (no look of its own)
     if (!regionColumns.some((c) => c.name === "parentId")) {
       this.db.exec("ALTER TABLE regions ADD COLUMN parentId TEXT;");
+    }
+    // grouped regions (selected, moved and copied as one)
+    if (!regionColumns.some((c) => c.name === "groupId")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN groupId TEXT;");
     }
     if (regionColumns.some((c) => c.name === "linkId")) this.migrateLinkGroups();
     // Regions play on every segment by default since version 3: move the older ones over,
@@ -202,7 +207,8 @@ export class SqliteTimelineRepository extends TimelineRepository {
       segId: row.segId,
       allStrips: row.allStrips === 1 || undefined,
       allSegments: row.allSegments === 1 || undefined,
-      layer: row.layer || undefined
+      layer: row.layer || undefined,
+      groupId: row.groupId ?? undefined
     };
     let raw: unknown;
     try {
@@ -259,12 +265,12 @@ export class SqliteTimelineRepository extends TimelineRepository {
           };
     this.db
       .prepare(
-        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, allSegments, layer, effect, automation, notes, parentId)
-         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @allSegments, @layer, @effect, @automation, @notes, @parentId)
+        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, allSegments, layer, effect, automation, notes, parentId, groupId)
+         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @allSegments, @layer, @effect, @automation, @notes, @parentId, @groupId)
          ON CONFLICT(id) DO UPDATE SET
            songId=@songId, label=@label, startMs=@startMs, endMs=@endMs, deviceId=@deviceId,
            segId=@segId, allStrips=@allStrips, allSegments=@allSegments, layer=@layer, effect=@effect, automation=@automation, notes=@notes,
-           parentId=@parentId`
+           parentId=@parentId, groupId=@groupId`
       )
       .run({
         id: stored.id,
@@ -276,6 +282,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
         allStrips: stored.allStrips ? 1 : 0,
         allSegments: stored.allSegments ? 1 : 0,
         layer: stored.layer ?? 0,
+        groupId: stored.groupId ?? null,
         ...look
       });
     return stored;

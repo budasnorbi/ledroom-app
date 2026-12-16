@@ -77,7 +77,8 @@ const showLabel = (
 
 export const styleHandles = (region: Region) => {
   region.element?.querySelectorAll<HTMLElement>('[part*="region-handle"]').forEach((handle) => {
-    handle.style.width = HANDLE_WIDTH;
+    // at most a quarter of the region each, so a narrow (zoomed out) region keeps a middle to move it by
+    handle.style.width = `min(${HANDLE_WIDTH}, 25%)`;
     // Invisible edge lines; the handle keeps its width, so the edges stay grabbable.
     handle.style.borderColor = "transparent";
   });

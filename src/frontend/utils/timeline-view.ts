@@ -48,24 +48,6 @@ export function useTimelineView(): TimelineView | null {
   };
 }
 
-/** Whether the waveform player is playing; re-renders the caller on play and pause. */
-export function useIsPlaying(): boolean {
-  const ws = useWavesurferStore((s) => s.ws);
-  const [playing, setPlaying] = useState(false);
-  useEffect(() => {
-    if (!ws) return setPlaying(false);
-    setPlaying(ws.isPlaying());
-    const subs = [
-      ws.on("play", () => setPlaying(true)),
-      ws.on("pause", () => setPlaying(false)),
-      ws.on("finish", () => setPlaying(false)),
-      ws.on("destroy", () => setPlaying(false))
-    ];
-    return () => subs.forEach((unsub) => unsub());
-  }, [ws]);
-  return playing;
-}
-
 /** A zoom waiting for the next frame: its level and the song time kept under the pointer. */
 interface PendingZoom {
   targetPx: number;

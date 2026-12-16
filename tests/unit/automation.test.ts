@@ -228,11 +228,22 @@ describe("fitAutomation", () => {
     expect(grown.sx).toEqual([key(0, 0), key(400, 100), key(1000, 50), key(2000, 50)]);
   });
 
-  it("ends a shrunk end flat at the last point left", () => {
-    const cut = fitAutomation({ sx: ramp }, span(0, 1000), span(0, 600));
-    expect(cut.sx).toEqual([key(0, 0), key(400, 100), key(600, 100)]);
+  it("ends a shrunk end at the curve's value there", () => {
+    const cut = fitAutomation({ sx: ramp }, span(0, 1000), span(0, 700));
+    expect(cut.sx).toEqual([key(0, 0), key(400, 100), key(700, 75)]);
     const none = fitAutomation({ sx: ramp }, span(0, 1000), span(0, 200));
-    expect(none.sx).toEqual([key(0, 0), key(200, 0)]);
+    expect(none.sx).toEqual([key(0, 0), key(200, 50)]);
+  });
+
+  it("keeps a fade on a copy a float's width shorter than its original", () => {
+    // song 265787543: original 234.50000000000364 ms, copy 234.49999999999636 ms
+    const fade = [key(0, 255), key(234.50000000000364, 0)];
+    const fit = fitAutomation(
+      { bri: fade },
+      span(0, 234.50000000000364),
+      span(0, 234.49999999999636)
+    );
+    expect(fit.bri!.at(-1)!.v).toBeCloseTo(0, 6);
   });
 
   it("keeps the points on the song when the start moves", () => {

@@ -48,6 +48,24 @@ describe.skipIf(!sqliteAvailable)("SqliteTimelineRepository", () => {
     ).toEqual(["r1"]);
   });
 
+  it("keeps a region's group, a linked copy's too", () => {
+    const repo = SqliteTimelineRepository.tryOpen(path.join(tmpDir, "groups.db"))!;
+    const placement = { songId: "song", deviceId: "strip", segId: 0, groupId: "g1" };
+    repo.upsertRegion({
+      ...placement,
+      id: "a",
+      label: "A",
+      startMs: 0,
+      endMs: 1000,
+      effect: DEFAULT_WLED_EFFECT
+    });
+    repo.upsertRegion({ ...placement, id: "b", startMs: 1000, endMs: 2000, parentId: "a" });
+    expect(repo.listRegions("song").map((r) => [r.id, r.groupId])).toEqual([
+      ["a", "g1"],
+      ["b", "g1"]
+    ]);
+  });
+
   it("moves version 2 regions to all segments, except ones that would clash", () => {
     const file = path.join(tmpDir, "segments.db");
     const repo = SqliteTimelineRepository.tryOpen(file)!;

@@ -14,8 +14,11 @@ import {
   useRef,
   useState
 } from "react";
+import { LucideRepeat } from "lucide-react";
+import { InfoTip } from "../ui/info-tip";
 import type { ColorTarget } from "./ColorPopover";
 import { addPoint, isAnchor, movePoint, removePoint, setBend, setValue } from "./curve-keys";
+import { CurvePattern, findPattern } from "./curve-pattern";
 import {
   CAPTION_HEIGHT,
   COLOR_BAND_HEIGHT,
@@ -38,6 +41,20 @@ const MIN_BEND_SEGMENT_PX = 24;
 const CURVE_STEP_PX = 3;
 /** Left/Right with Alt moves a point by this much (ms) instead of to the next beat. */
 const FINE_NUDGE_MS = 10;
+/** Size (px) of the pattern repeat handle. */
+/** findPattern() per drawn lane: it scans the whole curve, and a lane only changes by an edit. */
+const patterns = new WeakMap<Keyframe[], { lengthMs: number; found: CurvePattern | null }>();
+const patternOf = (lane: Keyframe[], keys: Keyframe[], lengthMs: number, stepped: boolean) => {
+  const hit = patterns.get(lane);
+  if (hit?.lengthMs === lengthMs) return hit.found;
+  const found = findPattern(keys, lengthMs, stepped);
+  patterns.set(lane, { lengthMs, found });
+  return found;
+};
+
+/** Narrowest region (px) whose caption gets the info icon. */
+const INFO_MIN_WIDTH = 72;
+const REPEAT_HANDLE_SIZE = 18;
 /** Opacity of the curves of regions other than the selected one. */
 const OTHER_REGION_OPACITY = 0.45;
 
@@ -50,6 +67,8 @@ export interface RegionPart {
   curved: boolean;
   /** Caption at the top left: the effect's name for the parameter and the value. */
   caption: string;
+  /** What the parameter does to the effect (an info tooltip by the caption). */
+  help?: string;
   x0: number;
   x1: number;
   keyX: (k: Keyframe) => number;
@@ -103,6 +122,9 @@ export const RegionCurve: FC<{
   /** Point whose value is shown (hovered or dragged), and whether it is dragged. */
   const [active, setActive] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
+  /** The pattern whose repeat handle is dragged, and where the handle is (ms in the region). */
+  const [repeating, setRepeating] = useState<CurvePattern | null>(null);
+  const [repeatAt, setRepeatAt] = useState<number | null>(null);
   const color = isColorParam(param);
   // speed and count (c3) lanes are staircases: no curve between points, so no bend handles
   const stepped = isSteppedParam(param);
@@ -246,6 +268,14 @@ export const RegionCurve: FC<{
       point(t, laneValue(keys, t, stepped) as number);
     }
   }
+  // a drawn pattern the rest of the region doesn't go on with: a handle where its repeats
+  // end, dragged on to repeat it further (the pattern as it was when the drag began)
+  // not while its handle is dragged (the drag's own pattern is kept): it scans the whole curve
+  const findable = selected && part.curved && !part.region.parentId && !repeating;
+  const lane = part.region.automation?.[param];
+  const pattern = findable && lane ? patternOf(lane, keys, lengthMs, stepped) : null;
+  const repeatMs = repeatAt ?? (repeating ?? pattern)?.endMs;
+  const repeatX = repeatMs !== undefined ? keyX({ t: repeatMs, v: 0, bend: 0 }) : null;
   const gradientId = `grad-${param}-${part.region.id}`;
   // the value label: the hovered or dragged point, else the selected one
   const shownIndex = active ?? picked;
@@ -325,8 +355,12 @@ export const RegionCurve: FC<{
         height={CAPTION_HEIGHT}
         pointerEvents="none"
       >
-        <div className="inline-block max-w-full px-1 truncate align-top rounded-sm bg-background/80 text-[11px] leading-[14px] font-medium text-muted-foreground">
-          {part.caption}
+        <div className="inline-flex items-center gap-1 max-w-full px-1 align-top rounded-sm bg-background/80 text-[11px] leading-[14px] font-medium text-muted-foreground">
+          <span className="truncate">{part.caption}</span>
+          {/* only with room left for the caption: on a narrow region the name matters more */}
+          {selected && part.help && right - left >= INFO_MIN_WIDTH && (
+            <InfoTip text={part.help} className="pointer-events-auto" />
+          )}
         </div>
       </foreignObject>
 
@@ -463,6 +497,59 @@ export const RegionCurve: FC<{
               </g>
             );
           })}
+
+          {repeatX !== null && repeatX >= left && repeatX <= right && (
+            <g>
+              <line
+                x1={repeatX}
+                x2={repeatX}
+                y1={0}
+                y2={scale.height}
+                className="stroke-primary"
+                strokeWidth={1.5}
+                strokeDasharray="4 3"
+                pointerEvents="none"
+              />
+              <foreignObject
+                x={repeatX - REPEAT_HANDLE_SIZE / 2}
+                y={CAPTION_HEIGHT + 4}
+                width={REPEAT_HANDLE_SIZE}
+                height={REPEAT_HANDLE_SIZE}
+              >
+                <div
+                  className="flex items-center justify-center rounded-full shadow cursor-ew-resize size-full bg-primary text-primary-foreground"
+                  title="Drag right: the pattern repeats behind it · drag left: fewer repeats · click: repeat to the region's end"
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    const base = (repeating ?? pattern)!;
+                    let moved = false;
+                    let last = base.endMs;
+                    onSelectPoint(null);
+                    setRepeating(base);
+                    drag(
+                      e,
+                      ({ x, free }) => {
+                        // back down to two repeats, or on to the region's end
+                        const t = Math.max(2 * base.periodMs, timeAt(x, free));
+                        if (t === last) return;
+                        moved = true;
+                        last = t;
+                        setRepeatAt(t);
+                        onChange(base.until(t));
+                      },
+                      () => {
+                        if (!moved) onChange(base.filled);
+                        setRepeating(null);
+                        setRepeatAt(null);
+                      }
+                    );
+                  }}
+                >
+                  <LucideRepeat className="size-3" />
+                </div>
+              </foreignObject>
+            </g>
+          )}
 
           {shown && !color && (
             <ValueLabel

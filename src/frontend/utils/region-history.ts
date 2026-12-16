@@ -51,6 +51,16 @@ function sameIds(a: Snapshot, b: Snapshot): boolean {
   return ids.length === Object.keys(b).length && ids.every((id) => id in b);
 }
 
+/**
+ * `change` as an undo step of its own, never merged with edits right before or after
+ * it: for discrete actions (a button), unlike drags and sliders.
+ */
+export function asOwnStep(change: () => void): void {
+  commit();
+  change();
+  commit();
+}
+
 /** Close the change in progress as one undo step. */
 function commit(): void {
   clearTimeout(settleTimer);

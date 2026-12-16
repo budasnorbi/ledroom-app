@@ -186,8 +186,8 @@ test.describe.serial("LEDroom", () => {
   test("selecting a region opens it in the editor and previews it on the strip", async () => {
     // the show on: edits and selections go to the strip
     await win
-      .getByRole("radio", { name: "App + Strip" })
-      .or(win.getByRole("button", { name: "App + Strip" }))
+      .getByRole("radio", { name: "Stage + LEDs" })
+      .or(win.getByRole("button", { name: "Stage + LEDs" }))
       .first()
       .click();
     const before = strip.commands.length;

@@ -20,10 +20,13 @@ import {
   STRAIGHT_PERIODS
 } from "@render/utils/wled-timing";
 import { childrenOf } from "@backend/nest/features/led/region-links";
+import { asOwnStep, undo } from "../utils/region-history";
 import {
+  LucideGroup,
   LucideLink,
   LucideSlidersHorizontal,
   LucideTriangleAlert,
+  LucideUngroup,
   LucideUnlink
 } from "lucide-react";
 import { effectIssue, effectIssueText } from "../utils/effect-status";
@@ -40,6 +43,8 @@ import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Spinner } from "./ui/spinner";
 import { Switch } from "./ui/switch";
+import { InfoTip } from "./ui/info-tip";
+import { paramHelp, paramLabel } from "../utils/param-help";
 import { regionKind } from "../utils/learned-taste";
 import { cachedSongStructure } from "../utils/use-song-structure";
 import { useSongColors } from "../utils/use-song-main-color";
@@ -59,6 +64,9 @@ const FADE_BEATS = [0, 1, 2, 4, 8, 16];
  * on/off options and palette. The effect's other parameters are set in the curve
  * lanes. The fields sit side by side and wrap when the space is narrow.
  */
+/** The fields of a region's look: on a linked copy they are its original's (region-links.ts). */
+const LOOK_KEYS: (keyof LedRegion)[] = ["label", "effect", "automation", "notes"];
+
 export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
   const setLedRegion = useWavesurferStore((s) => s.setLedRegion);
   const ledRegions = useWavesurferStore((s) => s.ledRegions);
@@ -116,7 +124,16 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
   };
 
   const update = (patch: Partial<LedRegion>) => {
-    const next = { ...region, ...patch };
+    // a linked copy's look is its original's: changing it unlinks the copy (undo links it back)
+    const unlinks =
+      !!region.parentId && Object.keys(patch).some((k) => LOOK_KEYS.includes(k as keyof LedRegion));
+    const next = { ...region, ...patch, ...(unlinks && { parentId: undefined }) };
+    if (unlinks) {
+      const from = useWavesurferStore.getState().ledRegions[region.parentId!]?.label;
+      toast(`Unlinked from "${from ?? "its original"}": this copy has its own look now`, {
+        action: { label: "Undo", onClick: undo }
+      });
+    }
     // a new period needs a new phase to stay on the bars
     if (patch.effect) {
       const { beatTimesMs, barTimesMs } = useWavesurferStore.getState();
@@ -177,13 +194,14 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
   /** The strip plays another effect than the region was made with, or the app can't draw it. */
   const issue = effectIssue(region, catalog.data);
 
-  // a linked copy shows its original's look: edited on the original (region-links.ts)
+  // a linked copy shows its original's look: an edit here unlinks it (update)
   const original = region.parentId ? ledRegions[region.parentId] : undefined;
 
   return (
-    // one line, label above a 32px control = 52px; fields shrink instead of wrapping
-    <div className="flex items-end text-sm gap-x-2">
-      {region.parentId ? (
+    // label above a 32px control = 52px a line; fields shrink, then wrap in a narrow column
+    <div className="flex flex-wrap items-end text-sm gap-x-2 gap-y-2">
+      <RegionName key={region.id} label={region.label} onChange={(label) => update({ label })} />
+      {region.parentId && (
         <LinkedCopyNote
           originalLabel={original?.label ?? region.label}
           onEditOriginal={() => {
@@ -196,8 +214,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
             toast("Copy unlinked: it keeps its look");
           }}
         />
-      ) : (
-        <RegionName key={region.id} label={region.label} onChange={(label) => update({ label })} />
       )}
 
       {catalog.isLoading && <Spinner className="size-5" />}
@@ -205,7 +221,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
         <div className="text-destructive">Strip unreachable: {catalog.error.message}</div>
       )}
 
-      {catalog.data && !region.parentId && (
+      {catalog.data && (
         <>
           <Field
             label="Effect"
@@ -281,16 +297,21 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
                     <h3 className="text-xs font-semibold tracking-wider uppercase text-muted-foreground">
                       Effect options
                     </h3>
-                    {options.map(({ key, label }) => (
-                      <Switch
-                        key={key}
-                        checked={region.effect[key]}
-                        onChange={(checked) =>
-                          update({ effect: { ...region.effect, [key]: checked } })
-                        }
-                        label={label}
-                      />
-                    ))}
+                    {options.map(({ key, label }) => {
+                      const help = paramHelp(key, label, catalog.data?.effects[fx]);
+                      return (
+                        <div key={key} className="flex items-center justify-between gap-2">
+                          <Switch
+                            checked={region.effect[key]}
+                            onChange={(checked) =>
+                              update({ effect: { ...region.effect, [key]: checked } })
+                            }
+                            label={paramLabel(label)}
+                          />
+                          {help && <InfoTip text={help} />}
+                        </div>
+                      );
+                    })}
                   </Popover.Content>
                 </Popover.Portal>
               </Popover.Root>
@@ -633,19 +654,64 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
   const apply = (changed: LedRegion[], message: string) => {
     if (!changed.length) return;
     const store = useWavesurferStore.getState();
-    store.setLedRegions({
-      ...store.ledRegions,
-      ...Object.fromEntries(changed.map((r) => [r.id, r]))
-    });
+    // a button: its own undo step, not merged with a drag right after it
+    asOwnStep(() =>
+      store.setLedRegions({
+        ...store.ledRegions,
+        ...Object.fromEntries(changed.map((r) => [r.id, r]))
+      })
+    );
     const saved = useWavesurferStore.getState().ledRegions;
     for (const r of changed) if (saved[r.id]) upsert.mutate(saved[r.id]);
     toast(message);
   };
 
+  // the selection is exactly one group: offered to ungroup, else (several selected) to group
+  const groupId = region.groupId;
+  const members = groupId ? Object.values(ledRegions).filter((r) => r.groupId === groupId) : [];
+  const wholeGroup =
+    members.length > 1 &&
+    selectedIds.length === members.length &&
+    members.every((r) => selectedIds.includes(r.id));
+
   const button =
     "inline-flex items-center gap-1 px-2 border rounded-md cursor-pointer h-8 shrink-0 text-sm hover:bg-muted disabled:opacity-50 disabled:cursor-default";
   return (
     <div className="flex items-end gap-2 shrink-0">
+      {wholeGroup ? (
+        <button
+          type="button"
+          className={button}
+          title="The regions are no longer selected and moved as one"
+          onClick={() =>
+            apply(
+              members.map((r) => ({ ...r, groupId: undefined })),
+              `${members.length} regions ungrouped`
+            )
+          }
+        >
+          <LucideUngroup className="size-4" />
+          Ungroup {members.length}
+        </button>
+      ) : (
+        others.length > 0 && (
+          <button
+            type="button"
+            className={button}
+            title="A click on one selects them all, they move and copy as one (Alt + click: just one)"
+            onClick={() => {
+              const id = crypto.randomUUID();
+              apply(
+                [region.id, ...others].map((r) => ({ ...ledRegions[r], groupId: id })),
+                `${others.length + 1} regions grouped`
+              );
+            }}
+          >
+            <LucideGroup className="size-4" />
+            Group {others.length + 1}
+          </button>
+        )
+      )}
       {others.length > 0 && (
         <button
           type="button"
@@ -680,16 +746,16 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
 };
 
 /**
- * In place of the name and look of a linked copy: its look is its original's,
- * so it is edited there; or the copy is unlinked and gets a look of its own.
+ * Next to a linked copy's name: its look is its original's, edited there; an edit
+ * here (or Unlink) gives the copy a look of its own.
  */
 const LinkedCopyNote: FC<{
   originalLabel: string;
   onEditOriginal: () => void;
   onUnlink: () => void;
 }> = ({ originalLabel, onEditOriginal, onUnlink }) => (
-  <div className="flex flex-col gap-1 min-w-0 text-xs text-muted-foreground flex-[3_1_16rem]">
-    Linked copy
+  <div className="flex flex-col gap-1 min-w-0 text-xs text-muted-foreground flex-[2_1_12rem]">
+    Linked copy · an edit unlinks it
     <div className="flex items-center h-8 gap-2 text-sm text-foreground">
       <span className="truncate" title="Its look follows the original">
         of &quot;{originalLabel}&quot;

@@ -72,6 +72,24 @@ export function multiplyOver(rgb: Uint8Array, top: Uint8Array, at: number, amoun
   }
 }
 
+/**
+ * The live frame as one pixel per LED of the strip: a downsampled frame stretched to
+ * `ledCount`, each pixel over the LEDs it stands for. A matrix frame stays as it is.
+ */
+export function fullStrip(frame: Frame | null, ledCount: number): Uint8Array {
+  if (!frame) return new Uint8Array(ledCount * 3);
+  const pixels = frame.rgb.length / 3;
+  if (frame.height > 1 || pixels >= ledCount) return frame.rgb.slice();
+  const rgb = new Uint8Array(ledCount * 3);
+  for (let i = 0; i < ledCount; i++) {
+    const p = Math.floor((i * pixels) / ledCount) * 3;
+    rgb[i * 3] = frame.rgb[p];
+    rgb[i * 3 + 1] = frame.rgb[p + 1];
+    rgb[i * 3 + 2] = frame.rgb[p + 2];
+  }
+  return rgb;
+}
+
 /** Reverses the order of RGB pixels in place (a mirrored strip). */
 function reversePixels(rgb: Uint8Array): void {
   for (let a = 0, b = rgb.length - 3; a < b; a += 3, b -= 3) {
@@ -121,8 +139,10 @@ export class LocalFest {
     } else return null;
     if (regions.length === 0) return null;
 
-    const ledCount = frame ? frame.rgb.length / 3 : catalog.ledCount;
-    const rgb = frame ? frame.rgb.slice() : new Uint8Array(ledCount * 3);
+    // drawn LED by LED: a long strip's live view comes downsampled (every n-th LED), and
+    // a fine pattern drawn into it would come out n times coarser (and segments cut off)
+    const rgb = fullStrip(frame, catalog.ledCount);
+    const ledCount = rgb.length / 3;
     const beatMs = 60000 / store.bpm;
 
     // a region on all segments runs its own copy on each, as on the device
@@ -170,7 +190,13 @@ export class LocalFest {
         else rgb.set(out, start * 3);
       }
     }
-    return { deviceId, width: frame?.width ?? ledCount, height: frame?.height ?? 1, rgb };
+    const matrix = frame && frame.height > 1;
+    return {
+      deviceId,
+      width: matrix ? frame.width : ledCount,
+      height: matrix ? frame.height : 1,
+      rgb
+    };
   }
 
   /** One frame of a region's Fest effect, `len` pixels, at `tRel` ms into the region. */

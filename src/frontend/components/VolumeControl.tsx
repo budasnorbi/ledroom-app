@@ -54,7 +54,7 @@ export const VolumeControl: FC = () => {
         max={100}
         value={Math.round((muted ? 0 : volume) * 100)}
         onChange={(e) => setState({ volume: Number(e.target.value) / 100, muted: false })}
-        className="w-24 cursor-pointer accent-primary"
+        className="w-16 2xl:w-24 cursor-pointer accent-primary"
       />
     </div>
   );

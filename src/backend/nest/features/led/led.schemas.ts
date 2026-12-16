@@ -124,7 +124,9 @@ export const RegionPlacementSchema = z.object({
    * segments over the same LEDs, blended (screen), so regions on different
    * layers may overlap.
    */
-  layer: z.number().int().min(0).max(MAX_REGION_LAYER).optional()
+  layer: z.number().int().min(0).max(MAX_REGION_LAYER).optional(),
+  /** Regions grouped together share this id: selected, moved and copied as one. */
+  groupId: z.string().optional()
 });
 
 /** A region with its own look: name, effect, curves, followed notes. */
@@ -277,6 +279,8 @@ export const SongSettingsSchema = z.object({
   songId: z.string(),
   /** Main and accent color picked for the song; null = chosen automatically. */
   palette: z.tuple([RgbSchema, RgbSchema]).nullable().optional(),
+  /** Colors used in the song's regions, newest first: the color picker offers them again. */
+  colors: z.array(RgbSchema).optional(),
   /** Review of the song's show: approved (kept by batch runs), redo (with a note), edited by hand. */
   review: z.enum(["approved", "redo", "edited"]).nullable().optional(),
   note: z.string().optional(),

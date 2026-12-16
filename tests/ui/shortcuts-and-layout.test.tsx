@@ -1,8 +1,10 @@
 /** @vitest-environment jsdom */
 import {
   DEFAULT_STAGE_HEIGHT,
+  DEFAULT_STAGE_WIDTH,
   LayoutSplitter,
-  MIN_TIMELINE_HEIGHT
+  MIN_TIMELINE_HEIGHT,
+  MIN_TIMELINE_WIDTH
 } from "@render/components/LayoutSplitter";
 import { LoadError } from "@render/components/ui/loading";
 import { Segmented } from "@render/components/ui/segmented";
@@ -48,7 +50,7 @@ describe("LayoutSplitter", () => {
     const onResize = vi.fn();
     const onDone = vi.fn();
     render(
-      <LayoutSplitter height={height} total={() => total} onResize={onResize} onDone={onDone} />
+      <LayoutSplitter size={height} total={() => total} onResize={onResize} onDone={onDone} />
     );
     return { bar: screen.getByRole("separator", { name: "Resize the stage" }), onDone, onResize };
   };
@@ -92,6 +94,39 @@ describe("LayoutSplitter", () => {
     expect(onDone).not.toHaveBeenCalled();
     // not prevented: Space still reaches the player
     expect(space).toBe(true);
+  });
+
+  describe("in columns (stage on the right)", () => {
+    const setupColumns = (width = 800, total = 2000) => {
+      const onDone = vi.fn();
+      render(
+        <LayoutSplitter
+          layout="columns"
+          size={width}
+          total={() => total}
+          onResize={vi.fn()}
+          onDone={onDone}
+        />
+      );
+      return { bar: screen.getByRole("separator", { name: "Resize the stage" }), onDone };
+    };
+
+    it("is a vertical bar: arrow left widens the stage, right narrows it, up/down do nothing", () => {
+      const { bar, onDone } = setupColumns(800);
+      expect(bar).toHaveAttribute("aria-orientation", "vertical");
+      fireEvent.keyDown(bar, { key: "ArrowLeft" });
+      fireEvent.keyDown(bar, { key: "ArrowRight", shiftKey: true });
+      fireEvent.keyDown(bar, { key: "ArrowUp" });
+      expect(onDone.mock.calls.map(([w]) => w)).toEqual([816, 736]);
+    });
+
+    it("keeps the timeline wide enough, and Home goes back to the default width", () => {
+      const { bar, onDone } = setupColumns(1400, 2000);
+      fireEvent.keyDown(bar, { key: "ArrowLeft", shiftKey: true });
+      expect(onDone).toHaveBeenLastCalledWith(2000 - MIN_TIMELINE_WIDTH);
+      fireEvent.keyDown(bar, { key: "Home" });
+      expect(onDone).toHaveBeenLastCalledWith(DEFAULT_STAGE_WIDTH);
+    });
   });
 });
 

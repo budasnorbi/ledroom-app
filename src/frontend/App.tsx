@@ -3,12 +3,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SongsList } from "@backend/nest/features/rekordbox-db/table.types";
 import { LucideAudioWaveform, LucideFileQuestion, LucideMusic, LucideSettings } from "lucide-react";
+import { toast } from "sonner";
 import { useDebounce } from "use-debounce";
 import {
+  COLUMNS_QUERY,
   LayoutSplitter,
   MIN_TIMELINE_HEIGHT,
-  SPLITTER_HEIGHT,
-  useStageHeight
+  MIN_TIMELINE_WIDTH,
+  SPLITTER_SIZE,
+  useMediaQuery,
+  useStageSize
 } from "./components/LayoutSplitter";
 import { LedStageEditor } from "./components/LedStageEditor";
 import { AutomationLanes } from "./components/curve-lanes/AutomationLanes";
@@ -137,7 +141,10 @@ function App() {
   const [debouncedSearchValue] = useDebounce(searchValue, 150);
 
   const mainRef = useRef<HTMLElement>(null);
-  const [stageHeight, setStageHeight, saveStageHeight] = useStageHeight();
+  // wide windows: the stage in a column beside the timeline; narrow ones: under it
+  const columns = useMediaQuery(COLUMNS_QUERY);
+  const stageSizes = { stacked: useStageSize("stacked"), columns: useStageSize("columns") };
+  const [stageSize, setStageSize, saveStageSize] = stageSizes[columns ? "columns" : "stacked"];
 
   const [selectedSong, setSelectedSong] = useState<SongsList[number] | null>(readLastSong);
   // the open song's regions are logged as training data (show-log.ts)
@@ -225,7 +232,7 @@ function App() {
       <Toaster position="bottom-right" />
 
       {/* top bar: the song search fills the room the sides leave, so it never runs under the buttons */}
-      <header className="flex items-center gap-3 px-3 border-b h-12 shrink-0 bg-toolbar text-toolbar-foreground">
+      <header className="flex items-center gap-2 2xl:gap-3 px-3 border-b h-12 shrink-0 bg-toolbar text-toolbar-foreground">
         <div className="flex items-center gap-2 pr-1 font-semibold tracking-tight shrink-0">
           <LucideAudioWaveform className="size-5 text-primary" />
           LEDroom
@@ -246,7 +253,7 @@ function App() {
           className={cn("flex-1 min-w-0 flex justify-center gap-2", page !== "show" && "hidden")}
         >
           <Select value={playlist ? playlistId : ALL_SONGS} onValueChange={setPlaylistId}>
-            <SelectTrigger size="sm" aria-label="Playlist" className="w-44 shrink-0">
+            <SelectTrigger aria-label="Playlist" className="w-32 shrink-0">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -258,7 +265,7 @@ function App() {
               ))}
             </SelectContent>
           </Select>
-          <div className="w-full min-w-0">
+          <div className="w-full min-w-36">
             <Combobox
               items={comboboxItems}
               // Items are already filtered above. Base UI's default filter would also JSON.stringify
@@ -325,24 +332,41 @@ function App() {
       </header>
 
       {/*
-        DAW-style layout: the timeline (waveform, curves) gets the full width; the
-        selected region's settings sit under the song header. The stage runs as a
-        live monitor along the bottom.
+        DAW-style layout: the timeline (waveform, curves) with the selected region's
+        settings under the song header; the stage as a live monitor in a column on
+        the right (along the bottom in narrow windows).
       */}
       {page === "sets" ? (
         <SetBuilderPage />
       ) : page === "requests" ? (
         <SongRequestsPage />
       ) : (
-        <main ref={mainRef} className="flex flex-col flex-1 min-h-0 p-3">
+        <main
+          ref={mainRef}
+          className={cn("flex flex-1 min-h-0 p-3", columns ? "flex-row" : "flex-col")}
+        >
           {/* timeline: song and region settings, waveform, minimap, curve lanes */}
-          <section className="flex flex-col flex-1 min-h-0 overflow-y-auto border rounded-xl bg-card text-card-foreground">
+          <section className="flex flex-col flex-1 min-w-0 min-h-0 overflow-y-auto border rounded-xl bg-card text-card-foreground">
             {selectedSong ? (
               <>
                 <div className="flex items-center h-[52px] gap-3 px-3 mt-3 mb-2">
                   <SongCover src={selectedSong.ImagePath} className="size-10" />
                   <div className="min-w-0">
-                    <div className="font-semibold truncate">{selectedSong.Title}</div>
+                    <div className="flex items-baseline gap-2 min-w-0">
+                      <span className="font-semibold truncate">{selectedSong.Title}</span>
+                      <button
+                        type="button"
+                        title="Copy song ID"
+                        className="text-xs shrink-0 tabular-nums text-muted-foreground hover:text-foreground"
+                        onClick={() =>
+                          navigator.clipboard
+                            .writeText(String(selectedSong.ID))
+                            .then(() => toast(`Copied song ID ${selectedSong.ID}`))
+                        }
+                      >
+                        #{selectedSong.ID}
+                      </button>
+                    </div>
                     {(selectedSong.Artist || bpm) && (
                       <div className="text-xs truncate text-muted-foreground tabular-nums">
                         {[selectedSong.Artist, bpm && `${bpm.toFixed(1)} BPM`]
@@ -366,12 +390,20 @@ function App() {
                 </div>
                 <SectionMarksPanel songId={selectedSong.ID} title={selectedSong.Title ?? ""} />
                 {/* focusable, so the player's keyboard shortcuts work after picking a song or effect */}
-                <div id={PLAYER_FOCUS_ID} tabIndex={-1} className="px-3 pb-3 outline-none">
-                  <div className="relative">
+                <div
+                  id={PLAYER_FOCUS_ID}
+                  tabIndex={-1}
+                  className="flex flex-col flex-1 min-h-0 px-3 pb-3 outline-none"
+                >
+                  <div className="relative shrink-0">
                     <WavesurferPlayer songId={selectedSong.ID} />
                     <LoopBand />
                   </div>
-                  <AutomationLanes />
+                  {/* only the lanes scroll; the thin scrollbar sits in the right padding so the lanes keep the waveform's width.
+                      At least 160 px: in a short window the whole column scrolls instead of the lanes vanishing */}
+                  <div className="flex-1 min-h-40 -mr-3 overflow-x-hidden overflow-y-auto [scrollbar-width:thin]">
+                    <AutomationLanes />
+                  </div>
                 </div>
               </>
             ) : (
@@ -383,22 +415,32 @@ function App() {
           </section>
 
           <LayoutSplitter
-            height={stageHeight}
-            // the main area's inner height: its padding (2 × 12 px) and the bar (12 px) left out
-            total={() => (mainRef.current?.clientHeight ?? 0) - 36}
-            onResize={setStageHeight}
-            onDone={saveStageHeight}
+            layout={columns ? "columns" : "stacked"}
+            size={stageSize}
+            // the main area's inner length: its padding (2 × 12 px) and the bar (12 px) left out
+            total={() =>
+              ((columns ? mainRef.current?.clientWidth : mainRef.current?.clientHeight) ?? 0) - 36
+            }
+            onResize={setStageSize}
+            onDone={saveStageSize}
           />
 
           {/* stage monitor + editor */}
-          {/* a height saved on a bigger window must not squeeze the timeline out of a smaller one */}
+          {/* a size saved on a bigger window must not squeeze the timeline out of a smaller one */}
           <Panel
             title="Stage"
             className="shrink-0"
-            style={{
-              height: stageHeight,
-              maxHeight: `calc(100% - ${MIN_TIMELINE_HEIGHT + SPLITTER_HEIGHT}px)`
-            }}
+            style={
+              columns
+                ? {
+                    width: stageSize,
+                    maxWidth: `calc(100% - ${MIN_TIMELINE_WIDTH + SPLITTER_SIZE}px)`
+                  }
+                : {
+                    height: stageSize,
+                    maxHeight: `calc(100% - ${MIN_TIMELINE_HEIGHT + SPLITTER_SIZE}px)`
+                  }
+            }
           >
             <LedStageEditor />
           </Panel>

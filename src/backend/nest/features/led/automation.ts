@@ -213,7 +213,8 @@ export function fitAutomation(
     const before = moved.filter((k) => k.t <= 0).pop();
     lane.unshift({ t: 0, v: atStart, bend: before && before.t < 0 ? before.bend : 0 });
     const last = lane[lane.length - 1];
-    if (!stepped && last.t < lenMs) lane.push({ t: lenMs, v: last.v, bend: 0 });
+    // the curve's value at the new end (a cut through a fade keeps the fade up to there)
+    if (!stepped && last.t < lenMs) lane.push({ t: lenMs, v: laneValue(moved, lenMs)!, bend: 0 });
     if (stepped && beatMs && beatMs > 0) {
       lane = lane.map((k) => ({ ...k, t: Math.round(k.t / beatMs) * beatMs }));
       // steps rounded onto the same beat: the later one wins
