@@ -35,6 +35,8 @@ export const t = {
   retry: "Try again",
   somethingWrong: "Something went wrong.",
   unreachable: "Could not reach the DJ. Check your connection and try again.",
+  limit: (n: number, min: number) =>
+    `${n === 1 ? "1 song" : `${n} songs`} per guest every ${min} minutes`,
   pausedTitle: "Requests are paused",
   pausedText: "The DJ isn't taking requests right now. Check back later!",
 }

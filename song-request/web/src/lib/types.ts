@@ -40,9 +40,11 @@ export interface CatalogPage {
   tracks: CatalogTrack[]
 }
 
-/** GET /api/info (guest): whether the DJ paused requests. */
+/** GET /api/info (guest): whether the DJ paused requests, and songs per guest per window. */
 export interface GuestInfo {
   paused: boolean
+  perGuest: number
+  windowMin: number
 }
 
 /** POST /api/request (guest) */

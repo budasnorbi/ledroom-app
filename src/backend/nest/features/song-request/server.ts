@@ -40,7 +40,7 @@ export interface SongRequestSettings {
   guestHost: string;
   /** Rejects songs longer than this. */
   maxDurationSec: number;
-  /** New songs per guest per 15 min. */
+  /** Songs per guest per 15 min: links and library picks together. */
   rateMax: number;
   /** Submits of any kind per guest per 15 min. */
   rateAttempts: number;
@@ -56,7 +56,7 @@ export interface SongRequestSettings {
   downloadTimeoutSec: number;
   /** yt-dlp executable. */
   ytdlp: string;
-  /** Songs from the DJ's library per guest per 15 min (no download, so separate from rateMax). */
+  /** Library picks per guest per 15 min, within rateMax. */
   rateLibrary: number;
   /** LEDroom shows new requests in an always-on-top corner card (over rekordbox in full screen). */
   alertOverlay: boolean;
@@ -233,7 +233,7 @@ export const DEFAULT_SETTINGS: SongRequestSettings = {
   publicUrl: "",
   guestHost: "",
   maxDurationSec: 600,
-  rateMax: 5,
+  rateMax: 1,
   rateAttempts: 15,
   rateGlobal: 40,
   ratePreview: 40,
@@ -241,7 +241,7 @@ export const DEFAULT_SETTINGS: SongRequestSettings = {
   maxQueued: 20,
   downloadTimeoutSec: 300,
   ytdlp: "yt-dlp",
-  rateLibrary: 5,
+  rateLibrary: 1,
   alertOverlay: true
 };
 
@@ -331,12 +331,12 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
   // A hung download (stalled network, yt-dlp waiting) would otherwise freeze the serial queue forever.
   const DOWNLOAD_TIMEOUT_MS = Number(s.downloadTimeoutSec) * 1000;
   const RATE = {
-    max: Number(s.rateMax), // new songs per guest per window
+    max: Number(s.rateMax), // songs per guest per window, links and library picks together
     maxAttempts: Number(s.rateAttempts), // any submit per guest per window
     globalMax: Number(s.rateGlobal), // new songs for the whole party per window
     previewMax: Number(s.ratePreview), // previews per guest per window
     previewGlobalMax: Number(s.ratePreviewGlobal), // previews for the whole party
-    library: Number(s.rateLibrary) // songs from the DJ's library per guest per window
+    library: Number(s.rateLibrary) // library picks per guest per window, within max
   };
   const onRequest = o.onRequest || (() => undefined);
 
@@ -722,8 +722,10 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
 
   guest.use(express.static(webDist, { index: "index.html" }));
 
-  // Whether requests are paused (the page shows a notice instead of the box).
-  guest.get("/api/info", (_req, res) => res.json({ paused }));
+  // Whether requests are paused (the page shows a notice instead of the box), and the per-guest limit.
+  guest.get("/api/info", (_req, res) =>
+    res.json({ paused, perGuest: RATE.max, windowMin: RATE_WINDOW_MS / 60000 })
+  );
 
   // Paused by the DJ: the page stays up, nothing new is searched or sent.
   const pausedError = { error: "Requests are paused right now.", paused: true };
@@ -809,18 +811,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     }
     if (ipCapped(ip, now)) return res.status(429).json(ipCappedError);
 
-    const accepted = requests.filter(
-      (r) =>
-        guestOf(r) === who &&
-        !r.skipped &&
-        r.source !== "library" &&
-        now - Date.parse(r.createdAt) < RATE_WINDOW_MS
-    ).length;
-    if (accepted >= RATE.max) {
-      return res.status(429).json({
-        error: `You already requested ${RATE.max} songs, give the others a chance! Try again in a few minutes.`
-      });
-    }
+    if (guestRequests(who, now).length >= RATE.max) return res.status(429).json(guestCappedError());
 
     const song = await parseInput(req.body && req.body.url);
     if ("error" in song) return res.status(400).json({ error: song.error });
@@ -947,6 +938,16 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
   });
 
   /** The guest a request came from (older requests only know the IP). */
+  /** A guest's songs this window, links and library picks together (skipped ones give the slot back). */
+  function guestRequests(who: string, now: number): StoredRequest[] {
+    return requests.filter(
+      (r) => guestOf(r) === who && !r.skipped && now - Date.parse(r.createdAt) < RATE_WINDOW_MS
+    );
+  }
+  const guestCappedError = () => ({
+    error: `You already requested ${RATE.max === 1 ? "a song" : `${RATE.max} songs`}, give the others a chance! Try again in a few minutes.`
+  });
+
   function guestOf(r: StoredRequest): string {
     return r.guest || `ip:${r.ip}`;
   }
@@ -1000,13 +1001,9 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       return res.json({ ok: true, duplicate: true, message: "Already on the list!" });
     }
 
-    const mine = requests.filter(
-      (r) =>
-        r.source === "library" &&
-        guestOf(r) === who &&
-        now - Date.parse(r.createdAt) < RATE_WINDOW_MS
-    ).length;
-    if (mine >= RATE.library) {
+    const mine = guestRequests(who, now);
+    if (mine.length >= RATE.max) return res.status(429).json(guestCappedError());
+    if (mine.filter((r) => r.source === "library").length >= RATE.library) {
       return res.status(429).json({
         error: `You already picked ${RATE.library} songs, give the others a chance! Try again in a few minutes.`
       });

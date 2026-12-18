@@ -32,7 +32,7 @@ const Field: FC<{ label: string; hint?: ReactNode; children: ReactNode }> = ({
 
 /** Limits shown as number fields: [key, label, min, max]. */
 const LIMITS: [NumericKey, string, number, number][] = [
-  ["rateMax", "Songs per guest / 15 min", 1, 1000],
+  ["rateMax", "Songs per guest / 15 min (links + library)", 1, 1000],
   ["rateLibrary", "Library picks per guest / 15 min", 1, 1000],
   ["rateAttempts", "Submits per guest / 15 min", 1, 1000],
   ["rateGlobal", "Songs for the party / 15 min", 1, 10000],
