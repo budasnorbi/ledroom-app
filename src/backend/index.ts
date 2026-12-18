@@ -238,11 +238,13 @@ async function init() {
     });
 
     app.on("activate", function () {
-      // On macOS it's common to re-create a window in the app when the
-      // dock icon is clicked and there are no other windows open.
-      if (BrowserWindow.getAllWindows().length === 0) {
+      // Dock icon clicked: bring the main window back. Not "no windows open": the
+      // hidden song-request overlay is a window too, and would block this.
+      if (mainWindow.isDestroyed()) {
         mainWindow = createWindow();
         stopOnReload(mainWindow);
+      } else {
+        mainWindow.show();
       }
     });
   });

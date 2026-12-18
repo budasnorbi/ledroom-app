@@ -203,7 +203,8 @@ export class RequestOverlay {
     });
     win.setAlwaysOnTop(true, "screen-saver");
     win.setIgnoreMouseEvents(true);
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    // skipTransformProcessType: otherwise macOS turns LEDroom into a Dock-less background app
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     this.loaded = win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PAGE)}`);
     this.win = win;
     return win;
