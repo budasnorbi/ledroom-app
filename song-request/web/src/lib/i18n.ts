@@ -12,6 +12,7 @@ export const t = {
   longPressAbove: "Long-press the box above and tap Paste.",
   alreadyThere: "Already there!",
   gotIt: "Got it!",
+  notSent: "Not sent",
   send: "Send request",
   back: "Back",
   anySong: "Not in the DJ's library? Any song works",

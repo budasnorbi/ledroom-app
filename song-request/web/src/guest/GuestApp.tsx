@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import {
   useMutation,
   useQuery,
@@ -42,6 +42,18 @@ const primaryButton =
   "flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-white text-[17px] font-semibold text-black transition active:scale-[0.98] active:bg-white/85 disabled:opacity-40"
 const secondaryButton =
   "flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-white/[0.12] text-[17px] font-semibold text-white ring-1 ring-white/10 transition ring-inset active:scale-[0.98] active:bg-white/20"
+
+/** Actions pinned to the bottom of the screen (thumb reach, no scrolling); the spacer keeps the page's end clear of it. */
+function BottomBar({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <div aria-hidden className="h-[60px] shrink-0" />
+      <div className="fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-md gap-3 bg-[#140d1c] px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {children}
+      </div>
+    </>
+  )
+}
 
 /**
  * One box for everything: a pasted YouTube / Spotify / Apple Music / SoundCloud
@@ -143,7 +155,17 @@ export function GuestApp() {
       }
     },
     onError: (err) => {
-      if (isPaused(err)) void info.refetch()
+      if (isPaused(err)) return void info.refetch() // the page shows the paused notice
+      navigator.vibrate?.([40, 60, 40])
+      toast.custom(
+        () => (
+          <Glass className="w-[min(calc(100vw-2rem),24rem)] bg-[#3a1f2a] p-3 text-white">
+            <p className="text-[16px] font-semibold">{t.notSent}</p>
+            <p className="text-[14px] text-white/70">{errorMessage(err)}</p>
+          </Glass>
+        ),
+        { duration: 6000 }
+      )
     },
   })
 
@@ -289,17 +311,36 @@ export function GuestApp() {
     )
   }
 
+  // the same conditions that render <BottomBar> below
+  const barShown = !paused && (!!picked || (!!link && !nothingToSend))
+  // a song's page (picked or pasted): exactly one screen tall, its card fills what the bar leaves
+  const songPage = !paused && (!!picked || !!link)
+  const toastBottom = barShown
+    ? "calc(5.5rem + env(safe-area-inset-bottom))"
+    : "max(1rem, env(safe-area-inset-bottom))"
+
   return (
-    <div className="isolate min-h-svh text-white">
+    <div
+      className={cn(
+        "isolate text-white",
+        songPage ? "flex h-svh flex-col" : "min-h-svh"
+      )}
+    >
       {/* the status bar area beside the notch: always dark, the list never shows through it */}
       <div className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[env(safe-area-inset-top)] bg-[#140d1c]" />
       <Toaster
         position="bottom-center"
-        offset={{ bottom: "max(1rem, env(safe-area-inset-bottom))" }}
-        mobileOffset={{ bottom: "max(1rem, env(safe-area-inset-bottom))" }}
+        // above the bottom action bar (Back / Send) while it shows, else at the bottom
+        offset={{ bottom: toastBottom }}
+        mobileOffset={{ bottom: toastBottom }}
         duration={3500}
       />
-      <main className="mx-auto flex w-full max-w-md flex-col gap-5 px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+      <main
+        className={cn(
+          "mx-auto flex w-full max-w-md flex-col gap-5 px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]",
+          songPage && "min-h-0 flex-1"
+        )}
+      >
         <header className="relative px-1 pt-2">
           {/* where the search box starts (main's gap below the header) */}
           <div
@@ -426,51 +467,58 @@ export function GuestApp() {
             <p className="text-white/70">{t.pausedText}</p>
           </Glass>
         ) : (
-          <section className="flex flex-col gap-5">
+          <section
+            className={cn("flex flex-col gap-5", songPage && "min-h-0 flex-1")}
+          >
             {picked ? (
               <>
                 <PickedCard track={picked} />
-                <button
-                  type="button"
-                  disabled={send.isPending}
-                  className={primaryButton}
-                  onClick={() => send.mutate(picked)}
-                >
-                  {send.isPending && (
-                    <Loader2 className="size-5 animate-spin" />
-                  )}
-                  {t.send}
-                </button>
-                {send.isError && (
-                  <ErrorNote>{errorMessage(send.error)}</ErrorNote>
-                )}
-                <button
-                  type="button"
-                  className={secondaryButton}
-                  onClick={backToList}
-                >
-                  {t.back}
-                </button>
-              </>
-            ) : link || !hasLibrary ? (
-              <>
-                {link && <PreviewCard query={preview} />}
-                {link && !nothingToSend && (
+                <BottomBar>
                   <button
-                    ref={sendRef}
                     type="button"
-                    disabled={!canSend}
-                    className={primaryButton}
-                    onClick={() => send.mutate(preview.data?.url ?? link)}
+                    className={cn(secondaryButton, "flex-1")}
+                    onClick={backToList}
+                  >
+                    {t.back}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={send.isPending}
+                    className={cn(primaryButton, "flex-1")}
+                    onClick={() => send.mutate(picked)}
                   >
                     {send.isPending && (
                       <Loader2 className="size-5 animate-spin" />
                     )}
                     {t.send}
                   </button>
-                )}
-                {send.isError && (
-                  <ErrorNote>{errorMessage(send.error)}</ErrorNote>
+                </BottomBar>
+              </>
+            ) : link || !hasLibrary ? (
+              <>
+                {link && <PreviewCard query={preview} />}
+                {link && !nothingToSend && (
+                  <BottomBar>
+                    <button
+                      type="button"
+                      className={cn(secondaryButton, "flex-1")}
+                      onClick={reset}
+                    >
+                      {t.back}
+                    </button>
+                    <button
+                      ref={sendRef}
+                      type="button"
+                      disabled={!canSend}
+                      className={cn(primaryButton, "flex-1")}
+                      onClick={() => send.mutate(preview.data?.url ?? link)}
+                    >
+                      {send.isPending && (
+                        <Loader2 className="size-5 animate-spin" />
+                      )}
+                      {t.send}
+                    </button>
+                  </BottomBar>
                 )}
                 {!link && libraryFailed && (
                   <ErrorNote
@@ -499,12 +547,13 @@ export function GuestApp() {
 
 function PickedCard({ track }: { track: CatalogTrack }) {
   return (
-    <Glass className="animate-in p-3 fade-in">
+    <Glass className="flex min-h-0 flex-1 animate-in flex-col p-3 fade-in">
+      {/* the cover takes the height the text and the Back / Send bar leave (cropped to fit) */}
       <Artwork
         src={coverUrl(track)}
-        className="aspect-square w-full rounded-[14px]"
+        className="min-h-24 w-full flex-1 rounded-[14px]"
       />
-      <div className="px-1 pt-3 pb-1">
+      <div className="shrink-0 px-1 pt-3 pb-1">
         <div className="line-clamp-2 text-[17px] leading-snug font-semibold">
           {track.title}
         </div>
@@ -524,8 +573,8 @@ function PreviewCard({ query }: { query: UseQueryResult<Preview> }) {
 
   if (query.isPending) {
     return (
-      <Glass className="p-3">
-        <Skeleton className="aspect-video w-full rounded-[14px] bg-white/10" />
+      <Glass className="flex min-h-0 flex-1 flex-col p-3">
+        <Skeleton className="min-h-24 w-full flex-1 rounded-[14px] bg-white/10" />
         <Skeleton className="mt-3 h-4 w-4/5 bg-white/10" />
         <Skeleton className="mt-2 mb-1 h-3 w-1/3 bg-white/10" />
       </Glass>
@@ -540,9 +589,10 @@ function PreviewCard({ query }: { query: UseQueryResult<Preview> }) {
 
   const d = query.data
   return (
-    <Glass className="animate-in p-3 fade-in">
-      <Artwork src={d.thumb} className="aspect-video w-full rounded-[14px]" />
-      <div className="px-1 pt-3 pb-1">
+    <Glass className="flex min-h-0 flex-1 animate-in flex-col p-3 fade-in">
+      {/* the picture takes the height the text and the Back / Send bar leave (cropped to fit) */}
+      <Artwork src={d.thumb} className="min-h-24 w-full flex-1 rounded-[14px]" />
+      <div className="shrink-0 px-1 pt-3 pb-1">
         <div className="line-clamp-2 text-[17px] leading-snug font-semibold">
           {d.title || t.sourceSong(SOURCE_LABELS[d.source])}
         </div>

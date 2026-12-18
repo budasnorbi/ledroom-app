@@ -12,6 +12,7 @@ import type { Socket } from "net";
 import os from "os";
 import path from "path";
 import QRCode from "qrcode";
+import zlib from "zlib";
 import { writeFileAtomic } from "../song-analysis/data-dir";
 import {
   getMeta,
@@ -720,7 +721,37 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     return res.status(403).send(lockedPage);
   });
 
-  guest.use(express.static(webDist, { index: "index.html" }));
+  // Built bundles have a content hash in their name, so they never change: phones keep them for
+  // good, and get the JS gzipped (~400 kB -> ~130 kB; the first load is over mobile data + Funnel).
+  const FOREVER = "public, max-age=31536000, immutable";
+  const gzipped = new Map<string, Buffer>();
+  guest.get("/assets/:file", (req, res, next) => {
+    const name = path.basename(String(req.params.file)); // no ../ out of the folder
+    const type = name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : null;
+    if (!type || !req.acceptsEncodings("gzip")) return next();
+    const file = path.join(webDist, "assets", name);
+    let gz = gzipped.get(file);
+    if (!gz) {
+      if (!fs.existsSync(file)) return next();
+      gz = zlib.gzipSync(fs.readFileSync(file));
+      gzipped.set(file, gz);
+    }
+    res.set({
+      "Content-Type": `${type}; charset=utf-8`,
+      "Content-Encoding": "gzip",
+      "Cache-Control": FOREVER,
+      Vary: "Accept-Encoding"
+    });
+    res.send(gz);
+  });
+  guest.use(
+    express.static(webDist, {
+      index: "index.html",
+      setHeaders: (res, file) => {
+        if (path.basename(path.dirname(file)) === "assets") res.setHeader("Cache-Control", FOREVER);
+      }
+    })
+  );
 
   // Whether requests are paused (the page shows a notice instead of the box), and the per-guest limit.
   guest.get("/api/info", (_req, res) =>
@@ -944,8 +975,10 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       (r) => guestOf(r) === who && !r.skipped && now - Date.parse(r.createdAt) < RATE_WINDOW_MS
     );
   }
+  const songs = (n: number) => (n === 1 ? "1 song" : `${n} songs`);
+  const perWindow = `per guest every ${RATE_WINDOW_MS / 60000} minutes`;
   const guestCappedError = () => ({
-    error: `You already requested ${RATE.max === 1 ? "a song" : `${RATE.max} songs`}, give the others a chance! Try again in a few minutes.`
+    error: `You already requested ${RATE.max === 1 ? "a song" : `${RATE.max} songs`}. It's ${songs(RATE.max)} ${perWindow}, give the others a chance!`
   });
 
   function guestOf(r: StoredRequest): string {
@@ -1005,7 +1038,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     if (mine.length >= RATE.max) return res.status(429).json(guestCappedError());
     if (mine.filter((r) => r.source === "library").length >= RATE.library) {
       return res.status(429).json({
-        error: `You already picked ${RATE.library} songs, give the others a chance! Try again in a few minutes.`
+        error: `You already picked ${songs(RATE.library)} from the library. It's ${songs(RATE.library)} ${perWindow}, give the others a chance!`
       });
     }
     if (ipCapped(ip, now)) return res.status(429).json(ipCappedError);

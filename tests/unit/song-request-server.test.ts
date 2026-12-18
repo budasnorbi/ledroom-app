@@ -514,9 +514,9 @@ describe("song request server", () => {
     await make({}, "", library()).start();
     const c = await cookie();
     const info = async () => (await fetch(`${base()}/api/info`, { headers: { cookie: c } })).json();
-    expect(await info()).toEqual({ paused: false });
+    expect(await info()).toMatchObject({ paused: false });
     server!.setPaused(true);
-    expect(await info()).toEqual({ paused: true });
+    expect(await info()).toMatchObject({ paused: true });
     expect((await pickAs(c, "10.0.0.1")("1")).status).toBe(423);
     expect((await fetch(`${base()}/api/catalog`, { headers: { cookie: c } })).status).toBe(423);
     expect((await fetch(`${base()}/`, { headers: { cookie: c } })).status).toBe(200);
@@ -559,13 +559,30 @@ describe("song request server", () => {
     expect(saved[1].ip).toBe("5.6.7.8");
   });
 
-  it("limits library picks per guest on their own", async () => {
-    await make({ rateLibrary: 2, rateMax: 1 }, "", library()).start();
+  it("caps library picks per guest within the songs-per-guest limit", async () => {
+    await make({ rateLibrary: 2, rateMax: 3 }, "", library()).start();
     const c = await cookie();
     const pick = pickAs(c, "10.0.0.1");
     expect((await pick("1")).status).toBe(200);
-    expect((await pick("2")).status).toBe(200); // more than rateMax: library picks don't count there
-    expect((await pick("3")).status).toBe(429);
+    expect((await pick("2")).status).toBe(200);
+    expect((await pick("3")).status).toBe(429); // rateLibrary
     expect((await pickAs(c, "10.0.0.2")("3")).status).toBe(200);
+  });
+
+  it("counts library picks toward the songs-per-guest limit", async () => {
+    await make({ rateLibrary: 5, rateMax: 1 }, "", library()).start();
+    const c = await cookie();
+    const pick = pickAs(c, "10.0.0.1");
+    expect((await pick("1")).status).toBe(200);
+    const refused = await pick("2");
+    expect(refused.status).toBe(429);
+    expect((await refused.json()).error).toContain("1 song per guest every 15 minutes");
+  });
+
+  it("tells the guest page the per-guest limit", async () => {
+    await make({ rateMax: 3 }, "", library()).start();
+    const c = await cookie();
+    const info = await (await fetch(`${base()}/api/info`, { headers: { cookie: c } })).json();
+    expect(info).toEqual({ paused: false, perGuest: 3, windowMin: 15 });
   });
 });
