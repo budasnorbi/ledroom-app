@@ -88,6 +88,33 @@ export async function syncFolderMatches(db: sqlite3.Database, sets: SyncSet[]): 
   });
 }
 
+const sameTracks = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((id, i) => id === b[i]);
+
+/**
+ * Sets whose rekordbox playlist was edited there since the last sync, with the playlist's
+ * tracks to take over: rekordbox has priority, even over edits made to the set in the app
+ * meanwhile. `synced` is set id → the tracks the playlist held after the last sync; a set
+ * without one (synced before this was kept) counts its own tracks as synced.
+ */
+export function rekordboxEdits(
+  sets: SyncSet[],
+  folder: FolderPlaylist[],
+  synced: Record<string, string[]>,
+  inCollection: Set<string>
+): Record<string, string[]> {
+  const playlists = new Map(folder.map((p) => [p.id, p]));
+  const edits: Record<string, string[]> = {};
+  for (const set of sets) {
+    const playlist = set.playlistId ? playlists.get(set.playlistId) : undefined;
+    if (!playlist) continue; // deleted in rekordbox: the sync makes it again
+    const app = set.trackIds.filter((id) => inCollection.has(id));
+    const last = synced[set.id] ?? app;
+    if (!sameTracks(playlist.trackIds, last)) edits[set.id] = playlist.trackIds;
+  }
+  return edits;
+}
+
 /** Which of these track ids are in the collection (any track not deleted, streaming ones too). */
 export async function collectionIds(db: sqlite3.Database, ids: string[]): Promise<Set<string>> {
   const wanted = [...new Set(ids)];

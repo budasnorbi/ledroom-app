@@ -22,6 +22,9 @@ export abstract class SetRepository {
   /** Set id → the rekordbox playlist it is synced to. */
   abstract playlistIds(): Record<string, string>;
   abstract savePlaylistIds(ids: Record<string, string>): void;
+  /** Set id → the tracks its rekordbox playlist held after the last sync (to spot hand edits there). */
+  abstract syncedTracks(): Record<string, string[]>;
+  abstract saveSyncedTracks(tracks: Record<string, string[]>): void;
 
   /** A new set with the tracks and energy target of `id`; null for an unknown set. */
   duplicate(id: string, name: string): DjSet | null {
@@ -38,6 +41,7 @@ export abstract class SetRepository {
 export class InMemorySetRepository extends SetRepository {
   private sets = new Map<string, DjSet>();
   private playlists: Record<string, string> = {};
+  private synced: Record<string, string[]> = {};
   private created = false;
 
   list(): DjSetSummary[] {
@@ -84,6 +88,12 @@ export class InMemorySetRepository extends SetRepository {
   savePlaylistIds(ids: Record<string, string>): void {
     Object.assign(this.playlists, ids);
   }
+  syncedTracks(): Record<string, string[]> {
+    return Object.fromEntries(Object.entries(this.synced).filter(([id]) => this.sets.has(id)));
+  }
+  saveSyncedTracks(tracks: Record<string, string[]>): void {
+    Object.assign(this.synced, tracks);
+  }
 }
 
 interface SqliteStatement {
@@ -129,6 +139,8 @@ export class SqliteSetRepository extends SetRepository {
     const columns = this.db.prepare("PRAGMA table_info(sets)").all() as { name: string }[];
     if (!columns.some((c) => c.name === "rekordboxPlaylistId"))
       this.db.exec("ALTER TABLE sets ADD COLUMN rekordboxPlaylistId TEXT");
+    if (!columns.some((c) => c.name === "rekordboxTracks"))
+      this.db.exec("ALTER TABLE sets ADD COLUMN rekordboxTracks TEXT"); // JSON array of content IDs
     this.db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     // a store from before the marker: holding sets is proof enough
     if (this.db.prepare("SELECT 1 FROM sets LIMIT 1").get()) this.markHadSets();
@@ -234,6 +246,20 @@ export class SqliteSetRepository extends SetRepository {
     const update = this.db.prepare("UPDATE sets SET rekordboxPlaylistId = ? WHERE id = ?");
     this.db.transaction(() => {
       for (const [id, playlistId] of Object.entries(ids)) update.run(playlistId, id);
+    })();
+  }
+
+  syncedTracks(): Record<string, string[]> {
+    const rows = this.db
+      .prepare("SELECT id, rekordboxTracks FROM sets WHERE rekordboxTracks IS NOT NULL")
+      .all() as { id: string; rekordboxTracks: string }[];
+    return Object.fromEntries(rows.map((r) => [r.id, JSON.parse(r.rekordboxTracks) as string[]]));
+  }
+
+  saveSyncedTracks(tracks: Record<string, string[]>): void {
+    const update = this.db.prepare("UPDATE sets SET rekordboxTracks = ? WHERE id = ?");
+    this.db.transaction(() => {
+      for (const [id, ids] of Object.entries(tracks)) update.run(JSON.stringify(ids), id);
     })();
   }
 }

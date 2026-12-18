@@ -7,6 +7,7 @@ import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import {
   collectionIds,
   readSyncFolder,
+  rekordboxEdits,
   syncFolderMatches,
   type SyncSet,
   writeSyncFolder
@@ -59,7 +60,8 @@ function backupRoot(): string {
 /**
  * Keeps rekordbox's "LedRoom Sets" folder a mirror of the app's sets: one playlist
  * per set. Edits sync a moment after they stop; while rekordbox is open they wait
- * until it quits. The app wins: hand edits to those playlists are overwritten.
+ * until it quits. rekordbox has priority: tracks changed in one of those playlists there
+ * come back into the set first, even if the set was edited in the app meanwhile.
  */
 @Injectable()
 export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -147,8 +149,30 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       this.backedUp = true;
     }
     const sets = this.syncSets();
-    const result = await this.rekordbox.withOwnConnection((db) => writeSyncFolder(db, sets));
+    const { result, pulled } = await this.rekordbox.withOwnConnection(async (db) => {
+      // rekordbox is closed here: its hand edits since the last sync come into the sets first
+      const edits = rekordboxEdits(
+        sets,
+        await readSyncFolder(db),
+        this.sets.syncedTracks(),
+        await collectionIds(db, sets.flatMap((s) => s.trackIds))
+      );
+      for (const set of sets) {
+        if (!edits[set.id]) continue;
+        set.trackIds = edits[set.id];
+        this.sets.saveTracks(set.id, set.trackIds);
+      }
+      return { result: await writeSyncFolder(db, sets), pulled: Object.keys(edits).length };
+    });
     this.sets.savePlaylistIds(result.playlistIds);
+    const skipped = new Set(result.skipped);
+    this.sets.saveSyncedTracks(
+      Object.fromEntries(sets.map((s) => [s.id, s.trackIds.filter((id) => !skipped.has(id))]))
+    );
+    if (pulled) {
+      this.logger.log(`Took ${pulled} playlist(s) edited in rekordbox into the sets`);
+      this.status = { ...this.status, setsVersion: this.status.setsVersion + 1 }; // the page reloads them
+    }
     if (result.changed) this.logger.log(`Synced ${sets.length} sets to rekordbox`);
     return result.skipped.length;
   }
