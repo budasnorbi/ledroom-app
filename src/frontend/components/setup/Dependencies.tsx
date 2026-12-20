@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { LucideCheck, LucideExternalLink, LucideX } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { LucideCheck, LucideExternalLink, LucideFolderOpen, LucideX } from "lucide-react";
 import { FC } from "react";
 import { cn } from "../../utils/cn";
 import { trpc } from "../../utils/trpc";
@@ -80,35 +80,60 @@ export const DependencyList: FC<{ only?: ToolId[]; missingOnly?: boolean }> = ({
 /** StemMixer in rekordbox (installed by hand from the rekordbox folder of the repo). */
 export const StemMixerCheck: FC = () => {
   const status = useQuery(trpc.dependenciesStatus.queryOptions());
+  const open = useMutation(trpc.openStemMixerKit.mutationOptions());
   const s = status.data?.stemMixer;
   if (!s?.available) return null;
+  const mac = !!s.installPath?.endsWith(".app");
+  // an installed LEDroom ships the kit; in the repo the scripts are under rekordbox/
+  const howTo = s.kit
+    ? mac
+      ? "open the StemMixer folder and run sh mac/install.sh in Terminal"
+      : "open the StemMixer folder and double-click Install StemMixer"
+    : mac
+      ? "run rekordbox/mac/install.sh"
+      : "run rekordbox/install.ps1";
   let line: string;
   let ok = false;
   if (!s.rekordbox) line = "rekordbox was not found.";
   else if (!s.supported)
     line = `rekordbox ${s.rekordbox.version ?? "?"} found: StemMixer only supports 7.2.19 and 7.2.20.`;
-  else if (s.stale)
-    line = `Installed, but made from another rekordbox version: run mac/install.sh again.`;
+  else if (s.stale) line = `Made from another rekordbox version: ${howTo} again.`;
   else if (s.installed) {
     line = `Installed in rekordbox ${s.rekordbox.version}.`;
     ok = true;
   } else
-    line = `Not installed in rekordbox ${s.rekordbox.version}: run ${
-      s.installPath?.endsWith(".app") ? "rekordbox/mac/install.sh" : "rekordbox/install.ps1"
-    } with rekordbox closed.`;
+    line = `Not installed in rekordbox ${s.rekordbox.version}: close rekordbox, then ${howTo}.`;
   return (
-    <div className="flex items-start gap-2 text-sm" data-stemmixer>
-      {ok ? (
-        <LucideCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
-      ) : (
-        <LucideX className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-      )}
-      <span>
-        <span className="font-medium">StemMixer</span>{" "}
-        <span className="text-muted-foreground">
-          (optional: stem knobs, DJ mode deck reading, request playlist import) · {line}
+    <div className="flex flex-col gap-1.5" data-stemmixer>
+      <div className="flex items-start gap-2 text-sm">
+        {ok ? (
+          <LucideCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+        ) : (
+          <LucideX className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+        )}
+        <span>
+          <span className="font-medium">StemMixer</span>{" "}
+          <span className="text-muted-foreground">
+            (optional: stem knobs, DJ mode deck reading, request playlist import) · {line}
+          </span>
         </span>
-      </span>
+      </div>
+      {s.kit && s.supported && (
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          className="ml-6 self-start"
+          onClick={() => open.mutate()}
+        >
+          <LucideFolderOpen /> Open StemMixer folder
+        </Button>
+      )}
+      {open.error && (
+        <p role="alert" className="ml-6 text-xs text-destructive">
+          {open.error.message}
+        </p>
+      )}
     </div>
   );
 };

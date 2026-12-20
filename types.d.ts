@@ -2,6 +2,8 @@ type JsonString = string;
 
 /** master.db's key from .env at build time, "" when it wasn't set (electron.vite.config.ts). */
 declare const __REKORDBOX_DB_KEY__: string;
+/** Read-only GitHub token for updates from the private repo, "" when unset (auto-update.ts). */
+declare const __UPDATE_TOKEN__: string;
 
 type TrpcEvent = {
   procedureName: string;

@@ -25,6 +25,14 @@ extraResources:
     to: song-request-web
 win:
   executableName: LEDroom
+  # StemMixer kit (Settings > Dependencies opens it): version.dll from build:win, and scripts
+  extraResources:
+    - from: rekordbox/build/version.dll
+      to: stemmixer/version.dll
+    - from: rekordbox/StemMixer.ini
+      to: stemmixer/StemMixer.ini
+    - from: rekordbox/kit
+      to: stemmixer
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
@@ -32,6 +40,16 @@ nsis:
   createDesktopShortcut: always
 mac:
   entitlementsInherit: build/entitlements.mac.plist
+  # StemMixer kit: mac/install.sh with its library from build:mac (Pioneer's original is
+  # taken from the user's own rekordbox at install time, so it is not shipped)
+  extraResources:
+    - from: rekordbox/build/mac/libcld.0.dylib
+      to: stemmixer/build/mac/libcld.0.dylib
+    - from: rekordbox/StemMixer.ini
+      to: stemmixer/StemMixer.ini
+    - from: rekordbox/mac
+      to: stemmixer/mac
+      filter: ["install.sh", "uninstall.sh", "env.sh"]
   extendInfo:
     - NSCameraUsageDescription: Application requests access to the device's camera.
     - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
@@ -51,6 +69,11 @@ linux:
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
+# GitHub releases of the private repo: `pnpm release:win` publishes (GH_TOKEN with write
+# access); installed apps read them with the built-in token (src/backend/auto-update.ts)
 publish:
-  provider: generic
-  url: https://example.com/auto-updates
+  provider: github
+  owner: budasnorbi
+  repo: ledroom-app
+  private: true
+  releaseType: release

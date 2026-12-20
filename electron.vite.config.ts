@@ -25,7 +25,8 @@ export default defineConfig(({ mode }) => {
     main: {
       plugins: [swcPlugin()],
       define: {
-        __REKORDBOX_DB_KEY__: JSON.stringify(env.MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY ?? "")
+        __REKORDBOX_DB_KEY__: JSON.stringify(env.MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY ?? ""),
+        __UPDATE_TOKEN__: JSON.stringify(env.MAIN_VITE_UPDATE_TOKEN ?? "")
       },
       build: {
         lib: { entry: join(__dirname, "src/backend/index.ts") },

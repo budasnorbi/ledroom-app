@@ -45,7 +45,18 @@ cp -cR "$REKORDBOX_APP" "$STEMMIXER_APP" 2>/dev/null || cp -R "$REKORDBOX_APP" "
 # macOS's own xattr: a pip/Homebrew "xattr" earlier in PATH has no -r
 /usr/bin/xattr -cr "$STEMMIXER_APP"
 macos="$STEMMIXER_APP/Contents/MacOS"
-cp build/mac/libcld.0.orig.dylib "$macos/libcld.0.orig.dylib"
+if [ -f build/mac/libcld.0.orig.dylib ]; then
+  cp build/mac/libcld.0.orig.dylib "$macos/libcld.0.orig.dylib"
+else
+  # LEDroom's StemMixer kit ships without Pioneer's library: take it from this rekordbox
+  # (what mac/build.sh does; install_name_tool needs Apple's command line tools)
+  command -v install_name_tool >/dev/null && xcrun --find install_name_tool >/dev/null 2>&1 ||
+    { rm -rf "$STEMMIXER_APP"; echo "Install Apple's command line tools first: xcode-select --install" >&2; exit 1; }
+  cp "$REKORDBOX_APP/Contents/MacOS/libcld.0.dylib" "$macos/libcld.0.orig.dylib"
+  chmod u+w "$macos/libcld.0.orig.dylib"
+  install_name_tool -id @executable_path/libcld.0.orig.dylib "$macos/libcld.0.orig.dylib" 2>/dev/null
+  codesign -f -s - "$macos/libcld.0.orig.dylib"
+fi
 cp build/mac/libcld.0.dylib "$macos/libcld.0.dylib"
 # Only the outer bundle is re-signed; helpers and frameworks keep Pioneer's signatures.
 # With the local identity (mac/make-signing-cert.sh, once) the copy keeps one code

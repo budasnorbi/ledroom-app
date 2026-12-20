@@ -21,6 +21,8 @@ export interface StemMixerStatus {
   /** macOS: the StemMixer copy was made from another rekordbox version (run install.sh again). */
   stale: boolean;
   installPath: string | null;
+  /** The StemMixer kit an installed LEDroom ships (install scripts + build), null in the repo. */
+  kit: string | null;
 }
 
 /** Highest `x.y.z` first. */
@@ -67,6 +69,21 @@ async function plistVersion(appPath: string): Promise<string | null> {
   }
 }
 
+/** The StemMixer kit in an installed LEDroom's resources (electron-builder.yml), else null. */
+export function stemMixerKit(): string | null {
+  const dir = process.resourcesPath ? path.join(process.resourcesPath, "stemmixer") : "";
+  return dir && fs.existsSync(dir) ? dir : null;
+}
+
+/** Opens the StemMixer kit in Explorer / Finder. */
+export async function openStemMixerKit(): Promise<void> {
+  const kit = stemMixerKit();
+  if (!kit) throw new Error("This LEDroom has no StemMixer folder.");
+  const { shell } = require("electron") as typeof import("electron");
+  const err = await shell.openPath(kit);
+  if (err) throw new Error(err);
+}
+
 /**
  * Whether StemMixer is in rekordbox (installed by hand with rekordbox/install.ps1
  * or mac/install.sh). Uses REKORDBOX_DIR / REKORDBOX_APP / STEMMIXER_APP like those scripts.
@@ -88,7 +105,8 @@ export async function stemMixerStatus(
       supported: !!rb?.version && STEMMIXER_VERSIONS.includes(rb.version),
       installed: !!rb && fs.existsSync(path.join(rb.path, "version.dll")),
       stale: false,
-      installPath: rb?.path ?? null
+      installPath: rb?.path ?? null,
+      kit: stemMixerKit()
     };
   }
   if (platform === "darwin") {
@@ -105,7 +123,8 @@ export async function stemMixerStatus(
       supported: !!version && STEMMIXER_VERSIONS.includes(version),
       installed,
       stale: installed && (await plistVersion(copy)) !== version,
-      installPath: copy
+      installPath: copy,
+      kit: stemMixerKit()
     };
   }
   return {
@@ -114,6 +133,7 @@ export async function stemMixerStatus(
     supported: false,
     installed: false,
     stale: false,
-    installPath: null
+    installPath: null,
+    kit: null
   };
 }

@@ -61,6 +61,7 @@ On Windows, native modules (sqlcipher, the deck reader addon) build with MSVC; i
 | `pnpm dev`                                     | dev app with hot reload                                                                                                                               |
 | `pnpm build`                                   | web guest page + typecheck + app bundles (`out/`)                                                                                                     |
 | `pnpm build:win` / `build:mac` / `build:linux` | installers via electron-builder                                                                                                                       |
+| `pnpm release:win`                             | builds the Windows installer and publishes it as a GitHub release (see Releases)                                                                      |
 | `pnpm test`                                    | vitest: `tests/unit`, `tests/ui` (jsdom), `tests/integration`                                                                                         |
 | `pnpm test:watch`                              | vitest watch mode                                                                                                                                     |
 | `pnpm typecheck`                               | node + web tsconfigs                                                                                                                                  |
@@ -70,6 +71,24 @@ On Windows, native modules (sqlcipher, the deck reader addon) build with MSVC; i
 Tests cover a lot of the hard parts (WLED timing, region editing, firmware parity
 between the app's effect tables and `firmware/WLED`, set builder scoring, request
 matching). Run `pnpm test` after changes.
+
+## Releases (for friends)
+
+- Bump `version` in `package.json`, then run `pnpm release:win` with `GH_TOKEN` set to
+  a token that may write releases. It builds StemMixer (`rekordbox/src/build.bat`, needs
+  MSVC), the app and the installer, and publishes them as a release of this repo.
+- Installed Windows apps update themselves from those releases: downloaded in the
+  background, installed on quit. The repo is private, so the build carries
+  `MAIN_VITE_UPDATE_TOKEN` from `.env`. Anyone with the installer can read that token:
+  make it a fine-grained token for this repo only, Contents: Read-only, with an expiry,
+  and build a new release before it expires. Without it the app doesn't check.
+- macOS: `pnpm build:mac` on a Mac with rekordbox (it builds StemMixer first) gives a
+  dmg to send yourself; unsigned apps can't update themselves.
+- The apps are unsigned. Windows: SmartScreen "More info > Run anyway". macOS:
+  right-click the app > Open the first time.
+- Each install carries a StemMixer folder (Settings > Dependencies > Open StemMixer
+  folder): Windows "Install StemMixer.cmd" (asks for admin rights for Program Files),
+  macOS `sh mac/install.sh` in Terminal (needs Apple's command line tools).
 
 ## Architecture
 

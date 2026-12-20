@@ -1,3 +1,5 @@
-provider: generic
-url: https://example.com/auto-updates
+provider: github
+owner: budasnorbi
+repo: ledroom-app
+private: true
 updaterCacheDirName: ledroom-updater

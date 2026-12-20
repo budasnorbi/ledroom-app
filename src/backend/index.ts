@@ -14,6 +14,7 @@ import path, { join } from "path";
 import { pathToFileURL } from "url";
 import icon from "../../resources/icon.png?asset";
 import { aiffToWav } from "./aiff-to-wav";
+import { startAutoUpdate } from "./auto-update";
 import { moveLegacyUserData } from "./user-data-migration";
 
 // The app was called "electron-trpc-react" before it became LEDroom: bring its
@@ -169,6 +170,7 @@ async function init() {
     backend = Promise.resolve().then(bootstrapNest);
     const { trpc, led, decks } = await backend;
     if (quitting) return; // quitting while it started: no window
+    startAutoUpdate();
 
     // The renderer's theme preference also drives native UI (dialogs, scrollbars).
     ipcMain.on("theme:set", (_, source: "system" | "light" | "dark") => {
