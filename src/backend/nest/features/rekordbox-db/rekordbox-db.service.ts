@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import fs from "fs";
 import path from "path";
 import { detailWaveform, PWV3_RATE, toPeaks } from "../rekordbox-analysis-parser/anlz-waveform";
+import { phraseAnalysis } from "../rekordbox-analysis-parser/anlz-phrases";
 import { RekordboxAnalysisService } from "../rekordbox-analysis-parser/rekordbox-analysis.service";
 import {
   DEFAULT_FIRST_FRAME,
@@ -164,11 +165,16 @@ export class RekordboxDBService {
 
       const encoderDelayMs = await getEncoderDelayMs(song.FolderPath, song);
 
+      // rekordbox's phrases (Intro, Up, Chorus, ...) live in the .EXT file next to the .DAT
+      const ext = beatGridDataPath.replace(/\.DAT$/i, ".EXT");
+      const phrases = await fs.promises.readFile(ext).then(phraseAnalysis, () => null);
+
       return {
         ...song,
         url: toFileUrl("audio", song.FolderPath),
         beatGrid,
-        encoderDelayMs
+        encoderDelayMs,
+        phrases
       };
     } catch (error) {
       if (error instanceof TRPCError) throw error;
