@@ -91,14 +91,6 @@ describe("lookFromRegion (saving a region's look)", () => {
     expect(look.lengthMs).toBe(8000);
     expect(SavedLookSchema.safeParse(look).success).toBe(true);
   });
-
-  it("leaves the melody it followed behind: the notes are the song's", () => {
-    const look = saved(
-      region("a", 0, 4000, { effect: effect({ follow: "vocals" }), notes: [10, 500] })
-    );
-    expect(look.effect.follow).toBeUndefined();
-    expect(look).not.toHaveProperty("notes");
-  });
 });
 
 describe("lookPalette (which colors of a look follow the song)", () => {

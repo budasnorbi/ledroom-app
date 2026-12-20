@@ -7,18 +7,11 @@ import { songPair } from "./song-colors";
 
 /**
  * The song's two colors (main first), as Generate picks them: the song's own
- * palette, else the cover's colors, else the rules' colors for the song. Null
+ * palette, else the cover's colors, else picked colors for the song. Null
  * until they are known.
  */
 export function useSongColors(songId: string): [Rgb, Rgb] | null {
-  const song = useQuery(trpc.getSong.queryOptions({ ID: songId }));
   const settings = useQuery(trpc.songSettings.queryOptions({ songId }));
-  const analysis = useQuery(
-    trpc.songAnalysis.queryOptions(
-      { title: song.data?.Title ?? "", lengthS: song.data?.Length ?? 0 },
-      { enabled: !!song.data?.Title, staleTime: Infinity }
-    )
-  );
   const imagePath = useQuery(trpc.getSongsList.queryOptions()).data?.find(
     (s) => s.ID === songId
   )?.ImagePath;
@@ -31,12 +24,12 @@ export function useSongColors(songId: string): [Rgb, Rgb] | null {
     coverColors(imagePath)
       .catch(() => null)
       .then((cover) => {
-        if (current) setColors(songPair(songId, analysis.data ?? null, cover, palette));
+        if (current) setColors(songPair(songId, cover, palette));
       });
     return () => {
       current = false;
     };
-  }, [songId, imagePath, analysis.data, palette, settings.isPending]);
+  }, [songId, imagePath, palette, settings.isPending]);
 
   return colors;
 }

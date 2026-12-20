@@ -189,21 +189,6 @@ describe("regionClockAt", () => {
       true
     );
   });
-  it("follows melody notes: one cycle per note, holding at its end until the next", () => {
-    const notes = [10000, 10200, 13000];
-    const r = region({ effect: effect({ period: 1, clock: true, follow: "other" }), notes });
-    // 100 ms into the first note (200 ms long)
-    expect(regionClockAt(r, beatMs, 100)).toEqual({ position: 0.5, periodMs: 200, hold: false });
-    // the second note lasts at most MAX_NOTE_BEATS (1000 ms), then holds until 13000
-    const held = regionClockAt(r, beatMs, 1500);
-    expect(held.hold).toBe(true);
-    expect(held.position).toBeCloseTo(2, 3);
-    expect(regionClockAt(r, beatMs, 3000).position).toBeCloseTo(2, 5);
-  });
-  it("holds before the first note", () => {
-    const r = region({ effect: effect({ clock: true, follow: "vocals" }), notes: [20000] });
-    expect(regionClockAt(r, beatMs, 0).hold).toBe(true);
-  });
 });
 
 describe("fitPeriod", () => {

@@ -2,8 +2,6 @@ import {
   beatFeatures,
   detectStructure,
   energyBetween,
-  stemBeats,
-  type StemBeats,
   blockBoundaries,
   type BeatFeatures
 } from "@render/utils/song-structure";
@@ -111,77 +109,5 @@ describe("energyBetween", () => {
     const beatMs = [0, 500, 1000, 1500];
     expect(energyBetween(beatMs, [0.2, 0.4, 0.6, 0.8], 400, 1600)).toBeCloseTo(0.6);
     expect(energyBetween(beatMs, [0.2, 0.4, 0.6, 0.8], 2000, 3000)).toBeNull();
-  });
-});
-
-describe("stems", () => {
-  /** Stem lanes per beat from runs: [beats, bass, drums, vocals]. */
-  function stemRuns(...runs: [number, number, number, number][]): StemBeats {
-    const out: StemBeats = { kick: [], snare: [], hat: [], bass: [], other: [], vocals: [] };
-    for (const [n, bass, drums, vocals] of runs) {
-      for (let i = 0; i < n; i++) {
-        out.bass.push(bass);
-        out.snare.push(drums);
-        out.hat.push(drums);
-        out.kick.push(drums);
-        out.other.push(0.5);
-        out.vocals.push(vocals);
-      }
-    }
-    return out;
-  }
-
-  it("starts the build where the bass leaves and the snare roll starts", () => {
-    // intro 64, a 14-bar build (56 beats: no bass, drums on), drop 64
-    const mix = features([64, 0.4, 0.3], [56, 0.6, 0.2], [64, 1, 1]);
-    const stems = stemRuns([64, 0.7, 0.1, 0.6], [56, 0.1, 0.7, 0.6], [64, 1, 0.8, 0.3]);
-    const { kind } = detectStructure(mix, 0, stems);
-    expect(kind[63]).toBe("calm");
-    expect(kind[64]).toBe("build");
-    expect(kind[119]).toBe("build");
-    expect(kind[120]).toBe("drop");
-  });
-
-  it("adds no build when the stems show none (an intro running into the drop)", () => {
-    const mix = features([96, 0.4, 0.3], [64, 1, 1]);
-    const stems = stemRuns([96, 0.7, 0.1, 0.6], [64, 1, 0.8, 0.3]);
-    const { kind } = detectStructure(mix, 0, stems);
-    expect(kind.slice(0, 96).every((k) => k === "calm")).toBe(true);
-    expect(kind[96]).toBe("drop");
-  });
-
-  it("keeps a loud bassline without drums (verse, vocal breakdown) out of the drops", () => {
-    // calm 64 · bass-only verse 32 (loud in the mix) · build 32 · drop 64
-    const mix = features([64, 0.4, 0.3], [32, 1, 1], [32, 0.6, 0.2], [64, 1, 1]);
-    const stems = stemRuns(
-      [64, 0.3, 0.1, 0.3],
-      [32, 1, 0, 0.8],
-      [32, 0.1, 0.7, 0.3],
-      [64, 1, 0.8, 0.3]
-    );
-    const { kind } = detectStructure(mix, 0, stems);
-    expect(kind.slice(64, 96).some((k) => k === "drop")).toBe(false);
-    expect(kind[96]).toBe("build");
-    expect(kind[128]).toBe("drop");
-  });
-
-  it("reads the stem envelopes per beat", () => {
-    // 1 s at 4 values a second: silent, then loud, for every lane
-    const b64 = btoa(String.fromCharCode(0, 0, 255, 255));
-    const lanes = { level: b64 };
-    const env = {
-      fps: 4,
-      floorDb: -60,
-      stems: {
-        drums: { kick: b64, snare: b64, hat: b64, level: b64 },
-        bass: lanes,
-        other: lanes,
-        vocals: lanes
-      }
-    };
-    const beats = stemBeats(env, [0, 500])!;
-    expect(beats.vocals[0]).toBe(0);
-    expect(beats.vocals[1]).toBe(1);
-    expect(stemBeats({ ...env, stems: { bass: lanes } }, [0, 500])).toBeNull();
   });
 });

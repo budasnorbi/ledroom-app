@@ -725,9 +725,3 @@ export function normalizeEffect(effect: WledEffect): WledEffect {
 /** Effects that take the song's colors through their palette ("* Colors Only") instead of their color slots. */
 export const takesColorsByPalette = (name: string): boolean =>
   effectDef(name)?.songColors === "palette";
-
-/** An effect's brightness follow (audio-signals.ts) with its release, or null. */
-export function audioUse(effect: WledEffect) {
-  const bri = effect.audio?.bri;
-  return bri ? { bri, releaseMs: effect.audio?.releaseMs ?? 0 } : null;
-}

@@ -5,8 +5,6 @@ import { isClockEffect } from "./wled-timing";
 import { regionClockAt, regionEffectAt } from "@backend/nest/features/led/automation";
 import { playsOn, segIdsOf } from "@backend/nest/features/led/region-targets";
 import { isAppSegment } from "@backend/nest/features/led/led.constants";
-import { audioBriFactor, releasedLevelAt } from "@backend/nest/features/led/audio-signals";
-import { audioUse } from "@backend/nest/features/led/effect-catalog";
 import type { StripVariation } from "@backend/nest/features/led/variation";
 
 /** WLED's Solid effect: one color, drawn here so layers over it blend like on the strip. */
@@ -164,18 +162,11 @@ export class LocalFest {
         : curved;
       const start = Math.min(seg.start, ledCount);
       const stop = Math.min(seg.stop, ledCount);
-      // the brightness follow as the strip gets it (stream-audio.ts)
-      const use = audioUse(effect);
-      const song = store.songAudio;
-      const follow =
-        song && use
-          ? audioBriFactor(releasedLevelAt(song[use.bri.signal], timeMs, use.releaseMs), use.bri)
-          : 1;
       const out = solid
         ? solidPixels(effect.col[0], stop - start)
         : this.renderClock(r, name, effect, catalog, beatMs, tRel, stop - start, held, variation);
       if (out) {
-        const bri = (effect.bri ?? 255) * follow;
+        const bri = effect.bri ?? 255;
         if (variation?.mirror) reversePixels(out);
         // a darkening layer: its brightness is how strongly it multiplies what is under it
         if (r.layer && r.effect.blend === "darken") {

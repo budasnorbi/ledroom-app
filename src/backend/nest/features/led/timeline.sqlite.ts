@@ -32,7 +32,6 @@ interface RegionRow {
   layer: number;
   effect: string;
   automation: string | null;
-  notes: string | null;
   parentId: string | null;
   groupId: string | null;
 }
@@ -110,9 +109,9 @@ export class SqliteTimelineRepository extends TimelineRepository {
     if (!regionColumns.some((c) => c.name === "layer")) {
       this.db.exec("ALTER TABLE regions ADD COLUMN layer INTEGER NOT NULL DEFAULT 0;");
     }
-    // melody note onsets of regions that follow a melody (JSON array of song ms)
-    if (!regionColumns.some((c) => c.name === "notes")) {
-      this.db.exec("ALTER TABLE regions ADD COLUMN notes TEXT;");
+    // melody notes of the removed melody follow
+    if (regionColumns.some((c) => c.name === "notes")) {
+      this.db.exec("ALTER TABLE regions DROP COLUMN notes;");
     }
     // linked regions: a child row keeps its placement and its parent (no look of its own)
     if (!regionColumns.some((c) => c.name === "parentId")) {
@@ -186,7 +185,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
       .all() as { id: string; linkId: string }[];
     const parents = new Map<string, string>();
     const setChild = this.db.prepare(
-      "UPDATE regions SET parentId = ?, effect = 'null', label = '', automation = NULL, notes = NULL WHERE id = ?"
+      "UPDATE regions SET parentId = ?, effect = 'null', label = '', automation = NULL WHERE id = ?"
     );
     for (const { id, linkId } of rows) {
       const parent = parents.get(linkId);
@@ -218,8 +217,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
             ...placement,
             label: row.label,
             effect: JSON.parse(row.effect),
-            automation: row.automation ? JSON.parse(row.automation) : undefined,
-            notes: row.notes ? JSON.parse(row.notes) : undefined
+            automation: row.automation ? JSON.parse(row.automation) : undefined
           };
     } catch (error) {
       // damaged JSON in one row must not take the whole song's regions with it
@@ -253,23 +251,21 @@ export class SqliteTimelineRepository extends TimelineRepository {
             label: "",
             effect: "null",
             automation: null,
-            notes: null,
             parentId: stored.parentId
           }
         : {
             label: stored.label,
             effect: JSON.stringify(stored.effect),
             automation: stored.automation ? JSON.stringify(stored.automation) : null,
-            notes: stored.notes ? JSON.stringify(stored.notes) : null,
             parentId: null
           };
     this.db
       .prepare(
-        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, allSegments, layer, effect, automation, notes, parentId, groupId)
-         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @allSegments, @layer, @effect, @automation, @notes, @parentId, @groupId)
+        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, allSegments, layer, effect, automation, parentId, groupId)
+         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @allSegments, @layer, @effect, @automation, @parentId, @groupId)
          ON CONFLICT(id) DO UPDATE SET
            songId=@songId, label=@label, startMs=@startMs, endMs=@endMs, deviceId=@deviceId,
-           segId=@segId, allStrips=@allStrips, allSegments=@allSegments, layer=@layer, effect=@effect, automation=@automation, notes=@notes,
+           segId=@segId, allStrips=@allStrips, allSegments=@allSegments, layer=@layer, effect=@effect, automation=@automation,
            parentId=@parentId, groupId=@groupId`
       )
       .run({

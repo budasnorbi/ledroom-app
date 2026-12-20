@@ -1,5 +1,4 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
-import type { SongAudio } from "@backend/nest/features/led/audio-signals";
 import { resolveChild, type SongGrid } from "@backend/nest/features/led/region-links";
 import type WaveSurfer from "wavesurfer.js";
 import type { SectionMark } from "../utils/section-score";
@@ -44,8 +43,6 @@ interface WavesurferState {
   heardTimeMs: (() => number) | null;
   /** Energy (0..1) per beat of the loaded song, from its audio (null until analysed). */
   songEnergy: { beatMs: number[]; energy: number[]; structure: SongStructure } | null;
-  /** Audio signals of the loaded song (audio-signals.ts), for the preview; null until loaded. */
-  songAudio: SongAudio | null;
   /** Marking mode: the loaded song's hand-marked sections (shown over the minimap); null when off. */
   sectionMarks: SectionMark[] | null;
 
@@ -66,7 +63,6 @@ interface WavesurferState {
   setLoopRegionId: (id: string | null) => void;
   setHeardTimeMs: (fn: (() => number) | null) => void;
   setSongEnergy: (energy: WavesurferState["songEnergy"]) => void;
-  setSongAudio: (audio: SongAudio | null) => void;
   setSectionMarks: (marks: SectionMark[] | null) => void;
   destroy: () => void;
 }
@@ -107,7 +103,6 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     loopRegionId: null,
     heardTimeMs: null,
     songEnergy: null,
-    songAudio: null,
     sectionMarks: null,
 
     setWs: (ws) => set({ ws }),
@@ -122,7 +117,6 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     setLoopRegionId: (loopRegionId) => set({ loopRegionId }),
     setHeardTimeMs: (heardTimeMs) => set({ heardTimeMs }),
     setSongEnergy: (songEnergy) => set({ songEnergy }),
-    setSongAudio: (songAudio) => set({ songAudio }),
     setSectionMarks: (sectionMarks) => set({ sectionMarks }),
     setBpm: (bpm) => {
       set({ bpm });

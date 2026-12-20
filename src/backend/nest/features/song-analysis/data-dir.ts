@@ -25,9 +25,9 @@ export function appFileRoots(): string[] {
 }
 
 /**
- * The folder for the songs' analysis files (AudioMuse export, stems, mix bands,
- * section marks, AI history): LEDROOM_DATA_DIR, else `analysis-import` in the
- * repo while developing, in the user's app data folder once installed.
+ * The folder for the songs' analysis files (mix bands,
+ * section marks, AI history): the one the user picked, else LEDROOM_DATA_DIR, else
+ * `analysis-import` in the repo while developing, in the user's app data folder once installed.
  */
 export function analysisDir(): string {
   return process.env.LEDROOM_DATA_DIR ?? path.join(appFileRoots()[0], "analysis-import");

@@ -48,9 +48,7 @@ import { paramHelp, paramLabel } from "../utils/param-help";
 import { regionKind } from "../utils/learned-taste";
 import { cachedSongStructure } from "../utils/use-song-structure";
 import { useSongColors } from "../utils/use-song-main-color";
-import { melodyNotes, type MelodyStem } from "../utils/melody-notes";
 import { effectParams } from "./curve-lanes/lane-params";
-import { PumpSelect } from "./PumpSelect";
 import { WledEffectSelect } from "./WledEffectSelect";
 
 /** Delay before an edit is saved (and previewed), so slider drags don't flood the device. */
@@ -65,7 +63,7 @@ const FADE_BEATS = [0, 1, 2, 4, 8, 16];
  * lanes. The fields sit side by side and wrap when the space is narrow.
  */
 /** The fields of a region's look: on a linked copy they are its original's (region-links.ts). */
-const LOOK_KEYS: (keyof LedRegion)[] = ["label", "effect", "automation", "notes"];
+const LOOK_KEYS: (keyof LedRegion)[] = ["label", "effect", "automation"];
 
 export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
   const setLedRegion = useWavesurferStore((s) => s.setLedRegion);
@@ -318,10 +316,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
             </div>
           )}
 
-          <Field label="Pump with">
-            <PumpSelect effect={region.effect} onChange={(effect) => update({ effect })} />
-          </Field>
-
           {(["fadeIn", "fadeOut"] as const).map((key) => (
             <Field key={key} label={key === "fadeIn" ? "Fade in" : "Fade out"}>
               <NativeSelect
@@ -516,61 +510,33 @@ const FieldWarning: FC<{ text: string; title: string }> = ({ text, title }) => (
   </span>
 );
 
-/** Melody stems a clock effect can follow, as offered in the period picker. */
-const MELODY_STEMS: { stem: MelodyStem; label: string }[] = [
-  { stem: "other", label: "Melody notes (synths, keys)" },
-  { stem: "vocals", label: "Vocal notes" }
-];
-
 /**
  * Cycle length of a clock effect: a fit to the region (whole region, half …, kept
  * when the region is resized), a straight note length, or a dotted / triplet one.
  * A period curve lane would override it, so picking a period removes that curve.
- * Or the cycles follow a melody stem: one cycle per note (needs the song's stems);
- * period and direction curves don't apply then and go.
  */
 const PeriodSelect: FC<{ region: LedRegion; onChange: (patch: Partial<LedRegion>) => void }> = ({
   region,
   onChange
 }) => {
   const bpm = useWavesurferStore((s) => s.bpm);
-  const stems = useQuery(
-    trpc.songStems.queryOptions({ songId: region.songId }, { staleTime: Infinity })
-  );
   const e = region.effect;
   const lengthMs = region.endMs - region.startMs;
   const regionBeats = bpm ? (lengthMs * bpm) / 60000 : null;
   const named = STRAIGHT_PERIODS;
   const curved = !!region.automation?.period?.length;
-  const value = e.follow
-    ? `melody:${e.follow}`
-    : curved
-      ? "curve"
-      : e.periodFit
-        ? `fit:${e.periodFit}`
-        : named.some((o) => Math.abs(o.beats - (e.period ?? 0)) < 1e-6)
-          ? `beats:${e.period}`
-          : "custom";
+  const value = curved
+    ? "curve"
+    : e.periodFit
+      ? `fit:${e.periodFit}`
+      : named.some((o) => Math.abs(o.beats - (e.period ?? 0)) < 1e-6)
+        ? `beats:${e.period}`
+        : "custom";
 
-  /** Apply a picked period; the period curve, if any, and a followed melody go. */
+  /** Apply a picked period; the period curve, if any, goes. */
   const pick = (effect: WledEffect) => {
     const { period: _curve, ...rest } = region.automation ?? {};
-    onChange({
-      effect: { ...effect, follow: undefined },
-      notes: undefined,
-      automation: Object.keys(rest).length ? rest : undefined
-    });
-  };
-
-  /** Follow a melody stem's notes; the period and direction curves go. */
-  const follow = (stem: MelodyStem) => {
-    if (!stems.data) return;
-    const { period: _period, dir: _dir, ...rest } = region.automation ?? {};
-    onChange({
-      effect: { ...e, follow: stem, periodFit: undefined },
-      notes: melodyNotes(stems.data, stem),
-      automation: Object.keys(rest).length ? rest : undefined
-    });
+    onChange({ effect, automation: Object.keys(rest).length ? rest : undefined });
   };
 
   /** Replace the period curve with a preset shape, starting from the current period. */
@@ -596,7 +562,6 @@ const PeriodSelect: FC<{ region: LedRegion; onChange: (patch: Partial<LedRegion>
         if (kind === "fit") pick(fitPeriod({ ...e, periodFit: Number(n) }, lengthMs, bpm));
         else if (kind === "beats") pick({ ...e, period: Number(n), periodFit: undefined });
         else if (kind === "shape") applyShape(n);
-        else if (kind === "melody") follow(n as MelodyStem);
       }}
     >
       {curved && <option value="curve">Period curve</option>}
@@ -622,15 +587,6 @@ const PeriodSelect: FC<{ region: LedRegion; onChange: (patch: Partial<LedRegion>
         {PERIOD_SHAPES.map((s) => (
           <option key={s.id} value={`shape:${s.id}`}>
             {s.label}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup
-        label={stems.data ? "Follow the melody" : "Follow the melody (split the song first)"}
-      >
-        {MELODY_STEMS.map((m) => (
-          <option key={m.stem} value={`melody:${m.stem}`} disabled={!stems.data}>
-            {m.label}
           </option>
         ))}
       </optgroup>

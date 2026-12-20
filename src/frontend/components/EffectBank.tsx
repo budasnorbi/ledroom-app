@@ -50,8 +50,8 @@ const songGrid = (): SongGrid => {
 };
 
 /**
- * The effect bank: looks saved from regions (effect, settings, curves, fades,
- * pump), put on the selected regions with a click or the number keys 1–9. A look
+ * The effect bank: looks saved from regions (effect, settings, curves, fades),
+ * put on the selected regions with a click or the number keys 1–9. A look
  * takes the song's colors, stretches its curves to the region and lines its
  * cycles up with the bars (look-library.ts), so a look made once works in every
  * song. One undo step per use.

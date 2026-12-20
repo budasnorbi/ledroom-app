@@ -91,8 +91,8 @@ matching). Run `pnpm test` after changes.
   - `features/set-builder/`: sets in SQLite, recommendation scoring, rekordbox XML export.
   - `features/song-request/`: the guest server and its rekordbox/catalog glue
     (see `song-request/README.md`).
-  - `features/song-analysis/`: optional per-song analysis files (AudioMuse-AI exports,
-    stems, section marks) under `analysis-import/` or `LEDROOM_DATA_DIR`.
+  - `features/song-analysis/`: per-song analysis files (section
+    marks, mix bands) under `analysis-import/` or `LEDROOM_DATA_DIR`.
 - **React frontend** (`src/frontend/`): Zustand stores, TanStack Query over tRPC,
   Tailwind, wavesurfer.js timeline, Konva stage editor.
 - App state lives in Electron's user data folder (SQLite + JSON settings); an installed
@@ -104,5 +104,5 @@ matching). Run `pnpm test` after changes.
 - `rekordbox/`: StemMixer (rekordbox stem faders, proxy `version.dll`) and its deck-state reader `rekordbox/node` (workspace package `rekordbox-reader`, which LEDroom's DJ mode reads). Merged from custom-rekordbox with history; see `rekordbox/README.md`, `rekordbox/AGENTS.md` and run its tools from `rekordbox/`.
 - `song-request/`: the party song request server (`song-request`) and its guest page (`song-request/web`, `song-request-web`), run by the Song Requests tab. Merged from request-song with history; see `song-request/README.md`.
 - `firmware/WLED/`: the receiver firmware: a local clone of a WLED fork with the `festival_fx` usermod (custom "Fest" effects and the UDP stream). Gitignored, its own repo; `tests/unit/firmware-parity.test.ts` keeps the app's effect tables in sync with it.
-- `tools/`: helper scripts (icon build, `section-score.ts` for tuning section detection, `stems/` for the optional Demucs stem analysis).
+- `tools/`: helper scripts (icon build, `section-score.ts` for tuning section detection).
 - `tests/`: `unit/`, `ui/`, `integration/` (vitest) and `e2e/` (Playwright, with a fake WLED device that records what the app would send to the strips).

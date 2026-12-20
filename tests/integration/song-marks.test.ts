@@ -95,10 +95,10 @@ describe("section score script", () => {
         ],
         { env: { ...process.env, LEDROOM_MARKS_DIR: dir }, encoding: "utf8" }
       );
-      expect(out).toContain("Test song (mix)");
+      expect(out).toContain("Test song");
       expect(out).toMatch(/Drops 1\/1 found, 0 fake · start on beat 1\/1/);
       expect(out).toContain("marked:   32:build 64:drop 112:outro");
-      expect(out).toContain("All 1 songs (mix)");
+      expect(out).toContain("All 1 songs");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

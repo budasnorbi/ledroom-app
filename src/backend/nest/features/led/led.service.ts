@@ -1,8 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { randomUUID } from "crypto";
-import { SongAudioService } from "../song-analysis/song-audio.service";
 import { BeatGrid } from "../rekordbox-analysis-parser/rekordbox-analysis.type";
-import { audioBriFactor, releasedLevelAt } from "./audio-signals";
 import { effectAt, regionClockAt, regionEffectAt } from "./automation";
 import { effectDef, normalizeEffect } from "./effect-catalog";
 import { withEffectName } from "./effect-names";
@@ -53,15 +51,12 @@ import { TransportService } from "./transport.service";
 import { withVariation } from "./variation";
 import { CycleClock, WledClient } from "./wled.client";
 import { WledDiscovery } from "./wled.discovery";
-import { withAudio, type AudioSegment } from "./stream-audio";
 import { StreamSegment } from "./wled.stream";
 
 /** Song position a preview starts from, for effects to show the phase they have there. */
 export interface PreviewAnchor {
   regionStartMs: number;
   atMs: number;
-  /** The region's melody notes, when its effect follows them. */
-  notes?: number[];
 }
 
 /** Key for one physical output: a segment on a device. */
@@ -131,9 +126,7 @@ export class LedService implements OnModuleDestroy {
     private readonly timeline: TimelineRepository,
     private readonly wled: WledClient,
     private readonly discovery: WledDiscovery,
-    private readonly overlays: LayerSegments,
-    /** The songs' audio signals (audio effects, brightness follow); none in tests that leave it out. */
-    private readonly songAudio?: SongAudioService
+    private readonly overlays: LayerSegments
   ) {
     this.refreshDevices();
     this.discovery.onFound((found) => this.followDevice(found));
@@ -632,11 +625,7 @@ export class LedService implements OnModuleDestroy {
       ? effectAt(effect, automation, anchor.atMs - anchor.regionStartMs)
       : effect;
     const clock = anchor
-      ? this.regionClock(
-          { effect, automation, startMs: anchor.regionStartMs, notes: anchor.notes },
-          anchor.atMs,
-          true
-        )
+      ? this.regionClock({ effect, automation, startMs: anchor.regionStartMs }, anchor.atMs, true)
       : this.clockFor(effect);
     for (const { device, seg } of targets) {
       // the strip's variation, as the state stream plays it (see withVariation)
@@ -818,7 +807,7 @@ export class LedService implements OnModuleDestroy {
    * placed where the current period would reach that phase now.
    */
   private regionClock(
-    region: Pick<Region, "effect" | "automation" | "startMs" | "notes">,
+    region: Pick<Region, "effect" | "automation" | "startMs">,
     nowMs: number,
     hold = false
   ): CycleClock | undefined {
@@ -1053,8 +1042,7 @@ export class LedService implements OnModuleDestroy {
   private streamState(owners: Map<string, Region>, changed: Set<string>): void {
     if (!this.transport.isPlaying()) return;
     const wall = Date.now();
-    const packets = new Map<string, AudioSegment[]>();
-    const song = this.songId && this.songAudio ? this.songAudio.signals(this.songId) : null;
+    const packets = new Map<string, StreamSegment[]>();
     for (const [key, regionId] of this.applied) {
       const [deviceId, segId] = this.splitKey(key);
       const device = this.devices.get(deviceId);
@@ -1071,16 +1059,11 @@ export class LedService implements OnModuleDestroy {
           : null;
       if (!segment) continue;
       const list = packets.get(device.host) ?? [];
-      list.push({
-        segment: withVariation(segment, device.variation ?? undefined),
-        song,
-        atMs: this.sentAt(device)
-      });
+      list.push(withVariation(segment, device.variation ?? undefined));
       packets.set(device.host, list);
     }
-    for (const [host, entries] of packets) {
-      const { segments, audio } = withAudio(entries);
-      this.wled.streamSegments(host, segments, audio);
+    for (const [host, segments] of packets) {
+      this.wled.streamSegments(host, segments);
       this.streamSentAt.set(host, wall);
     }
   }
@@ -1124,10 +1107,8 @@ export class LedService implements OnModuleDestroy {
     if (!this.transport.isPlaying()) return;
     const wall = Date.now();
     for (const [key, region] of owners) {
-      const follow = region.effect.audio?.bri;
       const fades = !!(region.effect.fadeIn || region.effect.fadeOut);
-      if ((!region.automation && !follow && !fades) || this.applied.get(key) !== region.id)
-        continue;
+      if ((!region.automation && !fades) || this.applied.get(key) !== region.id) continue;
       const last = this.automationSent.get(key);
       if (last && wall - last.at < AUTOMATION_INTERVAL_MS) continue;
       const [deviceId, segId] = this.splitKey(key);
@@ -1135,16 +1116,7 @@ export class LedService implements OnModuleDestroy {
       if (!device || this.wled.canStream(device.host)) continue;
       const now = this.sentAt(device);
       const e = this.effectNow(region, now - region.startMs);
-      // brightness follow over JSON: only as often as the curves (the stream does it per frame)
-      const song = follow && this.songId && this.songAudio?.signals(this.songId);
-      const bri = song
-        ? (e.bri ?? 255) *
-          audioBriFactor(
-            releasedLevelAt(song[follow.signal], now, region.effect.audio?.releaseMs),
-            follow
-          )
-        : e.bri;
-      const fields = { sx: e.sx, ix: e.ix, c1: e.c1, c2: e.c2, c3: e.c3, bri, col: e.col };
+      const fields = { sx: e.sx, ix: e.ix, c1: e.c1, c2: e.c2, c3: e.c3, bri: e.bri, col: e.col };
       // a running clock follows its period and direction curves (phase-continuously);
       // the direction's sign mirrors the segment
       const clock =

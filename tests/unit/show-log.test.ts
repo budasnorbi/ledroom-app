@@ -76,20 +76,11 @@ describe("show log", () => {
     expect(examplesOf(show)).toHaveLength(1);
   });
 
-  it("logs where a region starts and the stems under it", () => {
-    const withStems = {
-      ...music,
-      structure: { ...music.structure, stems: { bass: beatMs.map((_, i) => (i < 48 ? 0 : 1)) } }
-    };
+  it("logs where a region starts", () => {
     const [example] = examplesOf(
-      describeShow([region("b", 16_000, 40_000, 1)], withStems, EFFECTS, CONTROLS)
+      describeShow([region("b", 16_000, 40_000, 1)], music, EFFECTS, CONTROLS)
     );
-    expect(example).toMatchObject({
-      kind: "drop",
-      startBeat: 32,
-      beats: 32,
-      stems: { bass: "09" }
-    });
+    expect(example).toMatchObject({ kind: "drop", startBeat: 32, beats: 32 });
     expect(example).not.toHaveProperty("index");
   });
 });

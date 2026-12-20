@@ -1,9 +1,8 @@
 /**
  * Scores the song structure detection against the sections marked by hand in
  * the app (marking mode): reruns the detection on each marked song's saved audio
- * levels, with its stems when it has them, and prints a score per song and in
- * total. Run: pnpm score:sections [--mix] [--verbose]
- *   --mix      detect without stems (as with the Stems switch off)
+ * levels, and prints a score per song and in total.
+ * Run: pnpm score:sections [--verbose]
  *   --verbose  also print the marked and detected sections per song
  */
 import fs from "fs";
@@ -19,11 +18,7 @@ import {
   type SectionMark,
   type SongScore
 } from "../src/frontend/utils/section-score.ts";
-import {
-  detectStructure,
-  stemBeats,
-  type StemEnvelopes
-} from "../src/frontend/utils/song-structure.ts";
+import { detectStructure } from "../src/frontend/utils/song-structure.ts";
 
 interface MarksFile {
   songId: string;
@@ -34,8 +29,6 @@ interface MarksFile {
 
 const root = path.join(process.cwd(), "analysis-import");
 const marksDir = process.env.LEDROOM_MARKS_DIR ?? path.join(root, "marks");
-const stemsDir = process.env.LEDROOM_STEMS_DIR ?? path.join(root, "stems");
-const useStems = !process.argv.includes("--mix");
 const verbose = process.argv.includes("--verbose");
 
 const readJson = <T>(file: string): T | null => {
@@ -59,19 +52,12 @@ for (const file of files) {
     console.log(`${song.title}: no audio levels saved (change a mark in the app once more)`);
     continue;
   }
-  const { beatMs, loud, bass, firstBar } = song.features;
-  const stems = useStems
-    ? readJson<StemEnvelopes>(path.join(stemsDir, `${song.songId}.json`))
-    : null;
-  const structure = detectStructure(
-    { loud, bass },
-    firstBar,
-    stems ? stemBeats(stems, beatMs) : null
-  );
+  const { loud, bass, firstBar } = song.features;
+  const structure = detectStructure({ loud, bass }, firstBar);
   const detected = labelsFromStructure(structure);
   const score = scoreSong(labelsFromMarks(song.marks, detected.length), detected);
   scores.push(score);
-  console.log(`\n${song.title}${stems ? "" : " (mix)"}`);
+  console.log(`\n${song.title}`);
   for (const line of describeScore(score)) console.log(`  ${line}`);
   if (verbose) {
     console.log(`  marked:   ${sections(song.marks)}`);
@@ -82,6 +68,6 @@ for (const file of files) {
 if (!scores.length) {
   console.log(`No marked songs in ${marksDir}. Mark some in the app (Mark switch).`);
 } else {
-  console.log(`\nAll ${scores.length} songs${useStems ? "" : " (mix)"}`);
+  console.log(`\nAll ${scores.length} songs`);
   for (const line of describeScore(sumScores(scores))) console.log(`  ${line}`);
 }

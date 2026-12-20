@@ -17,7 +17,6 @@ import { lastPointerArea } from "../utils/pointer-area";
 import { isTypingTarget } from "../utils/shortcut-target";
 import { redo, resetHistory, setHistoryApplier, stopHistory, undo } from "../utils/region-history";
 import { generatedColors } from "../utils/song-colors";
-import { useSongAudio } from "../utils/use-song-audio";
 import { useSongMainColor } from "../utils/use-song-main-color";
 import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
 import { clashes, freeLayer, packLayers } from "../utils/region-clash";
@@ -85,8 +84,6 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
   // read when a region is drawn (the waveform's handlers are set up once per song)
   const mainColor = useRef<Rgb | null>(null);
   mainColor.current = useSongMainColor(songId);
-  // the song's audio signals for the preview (mix bands computed once per song)
-  useSongAudio(songId);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const { setWs, setRegionsPlugin, setSelectedRegion, destroy } = useWavesurferStore();
@@ -233,11 +230,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           deviceId: hit.deviceId,
           segId: hit.segId,
           effect: hit.effect,
-          anchor: {
-            regionStartMs: hit.startMs,
-            atMs: timeMs,
-            notes: hit.effect.follow ? hit.notes : undefined
-          },
+          anchor: { regionStartMs: hit.startMs, atMs: timeMs },
           automation: hit.automation,
           allStrips: hit.allStrips,
           // on its overlay segment with its blend, as playback shows it

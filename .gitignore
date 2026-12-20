@@ -6,7 +6,7 @@ out
 .yalc
 .env
 
-# local library analysis exports (AudioMuse etc.)
+# per-song analysis files (section marks, mix bands)
 analysis-import/
 # the receiver firmware: its own git repo (WLED fork with the festival_fx usermod)
 firmware/WLED/

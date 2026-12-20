@@ -12,8 +12,7 @@ const SONG = {
 };
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
-    getSong: { useQuery: () => ({ data: SONG }) },
-    songStems: { useQuery: () => ({ data: null, isFetched: true }) }
+    getSong: { useQuery: () => ({ data: SONG }) }
   })
 );
 vi.mock("@tanstack/react-query", async (actual) =>

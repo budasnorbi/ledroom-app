@@ -1,21 +1,12 @@
 import type { Rgb } from "@backend/nest/features/led/led.types";
-import type { SongAnalysis } from "@backend/nest/features/song-analysis/song-analysis.service";
 import { cleanPair } from "./song-palette";
 
 /**
  * A song's two colors (main and accent): the user's own, else its cover art's,
- * else picked from its character (AudioMuse-AI export) and key. The same song
- * always gets the same colors.
+ * else one of a few bright hues. The same song always gets the same colors.
  */
 
-/** Hues (degrees) per color family; the song's key picks one. */
-const HARD_HUES = [0, 330, 15, 280];
-const BRIGHT_HUES = [40, 185, 95, 320, 200];
-const CALM_HUES = [220, 265, 170];
-
-/** Circle-of-fifths position of a key: neighbouring keys get neighbouring colors. */
-const FIFTHS = ["C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#", "F"];
-const FLATS: Record<string, string> = { Db: "C#", Eb: "D#", Gb: "F#", Ab: "G#", Bb: "A#" };
+const HUES = [40, 185, 95, 320, 200];
 
 /** Small deterministic random generator (mulberry32) seeded from a string. */
 function seeded(text: string): () => number {
@@ -37,23 +28,9 @@ function hsv(h: number, s: number, v: number): Rgb {
   return [f(5), f(3), f(1)];
 }
 
-/**
- * The song's main and accent color: hard songs (aggressive) get reds and purples,
- * bright ones (happy, party) warm and fresh hues, calm ones (relaxed, sad) blues.
- */
-export function songColors(analysis: SongAnalysis | null, random: () => number): [Rgb, Rgb] {
-  let hues = BRIGHT_HUES;
-  let pick = random();
-  if (analysis) {
-    const r = analysis.featureRanks;
-    const hard = r.aggressive - (r.happy + r.party) / 2;
-    const calm = (r.relaxed + r.sad) / 2 - analysis.energyRank;
-    hues = calm > 0.25 ? CALM_HUES : hard > 0.1 ? HARD_HUES : BRIGHT_HUES;
-    const key = analysis.key ? (FLATS[analysis.key] ?? analysis.key) : null;
-    const fifth = key ? FIFTHS.indexOf(key) : -1;
-    if (fifth >= 0) pick = (fifth + (analysis.scale === "minor" ? 0.5 : 0)) / FIFTHS.length;
-  }
-  const hue = hues[Math.floor(pick * hues.length) % hues.length];
+/** The song's main and accent color when it has no palette or cover. */
+function songColors(random: () => number): [Rgb, Rgb] {
+  const hue = HUES[Math.floor(random() * HUES.length) % HUES.length];
   // accent: a strong contrast, a little off the complement so it doesn't look flat
   return [hsv(hue, 1, 1), hsv((hue + 150) % 360, 0.85, 1)];
 }
@@ -66,14 +43,13 @@ export function generatedColors(main: Rgb): [Rgb, Rgb, Rgb] {
   return [main, [0, 0, 0], [0, 0, 0]];
 }
 
-/** The song's two colors: the user's own, else the cover's or its character's, cleaned up for LEDs. */
+/** The song's two colors: the user's own, else the cover's or picked ones, cleaned up for LEDs. */
 export function songPair(
   songId: string,
-  analysis: SongAnalysis | null,
   coverColors?: [Rgb, Rgb] | null,
   songPalette?: [Rgb, Rgb] | null
 ): [Rgb, Rgb] {
   if (songPalette) return songPalette;
-  const rules = songColors(analysis, seeded(songId));
+  const rules = songColors(seeded(songId));
   return cleanPair(coverColors ?? rules, seeded(`${songId}|colors`)());
 }

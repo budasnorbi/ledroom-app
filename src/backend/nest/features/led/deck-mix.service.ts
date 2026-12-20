@@ -2,7 +2,6 @@ import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { performance } from "perf_hooks";
 import { type ClockState, regionClockAt, regionEffectAt } from "./automation";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
-import { SongAudioService } from "../song-analysis/song-audio.service";
 import { withCfx } from "./cfx";
 import { deckLevel } from "./deck-level";
 import { DeckReaderService, DeckState } from "./deck-reader.service";
@@ -21,7 +20,6 @@ import { playsOn, segIdsOf } from "./region-targets";
 import { TimelineRepository } from "./timeline.repository";
 import { WledClient } from "./wled.client";
 import { withVariation } from "./variation";
-import { withAudio, type AudioSegment } from "./stream-audio";
 import { StreamSegment } from "./wled.stream";
 
 /** How often the mix is evaluated (ms). Packets go out at most every WLED_STREAM_INTERVAL_MS. */
@@ -82,9 +80,7 @@ export class DeckMixService implements OnModuleDestroy {
     private readonly wled: WledClient,
     private readonly show: LedService,
     private readonly overlays: LayerSegments,
-    private readonly rekordbox: RekordboxDBService,
-    /** The songs' audio signals (audio effects, brightness follow); none in tests that leave it out. */
-    private readonly songAudio?: SongAudioService
+    private readonly rekordbox: RekordboxDBService
   ) {}
 
   isEnabled(): boolean {
@@ -174,20 +170,18 @@ export class DeckMixService implements OnModuleDestroy {
       if (!this.wled.canStream(device.host)) continue;
       if (wall - (this.sentAt.get(device.host) ?? 0) < WLED_STREAM_INTERVAL_MS) continue;
       this.overlays.ensure(device, LAYER_NAME);
-      const { segments, audio } = withAudio(this.deviceState(device, decks));
-      if (segments.length) this.wled.streamSegments(device.host, segments, audio);
+      const segments = this.deviceState(device, decks);
+      if (segments.length) this.wled.streamSegments(device.host, segments);
       this.sentAt.set(device.host, wall);
     }
   }
 
   /**
-   * Every layer segment of one device: lit by its deck's region on air, or off;
-   * with the song and time its audio settings follow (each deck its own track).
+   * Every layer segment of one device: lit by its deck's region on air, or off.
    */
-  private deviceState(device: WledDevice, decks: (DeckState | null)[]): AudioSegment[] {
+  private deviceState(device: WledDevice, decks: (DeckState | null)[]): StreamSegment[] {
     const now = performance.now();
     const out = new Map<number, StreamSegment>();
-    const audioOf = new Map<number, Omit<AudioSegment, "segment">>();
     decks.forEach((deck, index) => {
       if (!deck?.songId || !deck.playing || deck.fader <= 0) return;
       // the deck's position on rekordbox's time line, which its beat grid shares
@@ -197,7 +191,7 @@ export class DeckMixService implements OnModuleDestroy {
         this.genericState(device, index, deck, deckT, now, out);
         return;
       }
-      // regions and audio signals are on the decoded audio's time line: rekordbox's
+      // regions are on the decoded audio's time line: rekordbox's
       // minus the MP3 encoder delay (as the editor's waveform has them)
       const t = deckT - (this.gridOf(deck.songId)?.encoderDelayMs ?? 0);
       // one region per segment and region layer: the one that started last, like the
@@ -220,24 +214,13 @@ export class DeckMixService implements OnModuleDestroy {
         const layerId = name ? this.overlays.get(device.host, name, segId) : segId;
         if (layerId === undefined) continue;
         out.set(layerId, this.layerState(layerId, region, t, deck, this.cfxOf(index, deck)));
-        const songBpm = this.gridOf(deck.songId!)?.bpm ?? deck.bpm;
-        audioOf.set(layerId, {
-          song: this.songAudio?.signals(deck.songId!) ?? null,
-          atMs: t,
-          rate: deck.bpm / songBpm
-        });
       }
     });
     // layers lit before and not now: off
     const lit = this.lit.get(device.host) ?? new Set<number>();
     for (const id of lit) if (!out.has(id)) out.set(id, { segId: id });
     this.lit.set(device.host, new Set([...out].filter(([, s]) => s.effect).map(([id]) => id)));
-    return [...out.values()].map((s) => ({
-      segment: withVariation(s, device.variation ?? undefined),
-      song: null,
-      atMs: 0,
-      ...audioOf.get(s.segId)
-    }));
+    return [...out.values()].map((s) => withVariation(s, device.variation ?? undefined));
   }
 
   /**

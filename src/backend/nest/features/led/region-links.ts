@@ -81,7 +81,6 @@ export function resolveChild(child: ChildRegion, parent: ParentRegion, grid: Son
     groupId: child.groupId,
     parentId: parent.id,
     label: parent.label,
-    notes: parent.notes,
     effect,
     automation:
       parent.automation &&

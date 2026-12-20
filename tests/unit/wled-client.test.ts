@@ -85,8 +85,7 @@ describe("WledClient", () => {
       fadeIn: 1,
       fadeOut: 1,
       fxName: "Fest Strobe",
-      dir: -1,
-      follow: "vocals"
+      dir: -1
     });
     const [seg] = JSON.parse(socketsOf("10.0.0.1")[0].sent.pop()!).seg;
     for (const field of [
@@ -98,8 +97,7 @@ describe("WledClient", () => {
       "fadeIn",
       "fadeOut",
       "fxName",
-      "dir",
-      "follow"
+      "dir"
     ])
       expect(seg).not.toHaveProperty(field);
   });

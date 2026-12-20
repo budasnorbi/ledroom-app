@@ -4,21 +4,17 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 const backend = vi.hoisted(() => ({
-  stems: { data: undefined as unknown, isFetched: true },
   song: { data: undefined as unknown },
   devices: { data: [{ id: "d1", name: "Strip" }] as unknown },
   catalog: { data: undefined as unknown, isError: false },
-  analysis: { data: null as unknown, isLoading: false },
   structure: null as unknown
 }));
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
-    songStems: { useQuery: () => backend.stems },
     songMarks: { useQuery: () => ({ data: null, isFetched: true }) },
     getSong: { useQuery: () => backend.song },
     wledListDevices: { useQuery: () => backend.devices },
     wledGetCatalog: { useQuery: () => backend.catalog },
-    songAnalysis: { useQuery: () => backend.analysis },
     looks: { useQuery: () => ({ data: [] }) },
     useUtils: () => ({})
   })

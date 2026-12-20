@@ -8,7 +8,6 @@ import { useWavesurferStore } from "../store/wavesurfer.store";
 export function previewAnchor(region: LedRegion): {
   regionStartMs: number;
   atMs: number;
-  notes?: number[];
 } {
   const store = useWavesurferStore.getState();
   const playheadMs = (store.ws?.getCurrentTime() ?? 0) * 1000;
@@ -16,9 +15,5 @@ export function previewAnchor(region: LedRegion): {
   const atMs = inside ? playheadMs : region.startMs;
   // Record the anchor so the Stage view can follow the device's preview clock.
   store.setPreviewClock({ regionId: region.id, atMs });
-  return {
-    regionStartMs: region.startMs,
-    atMs,
-    notes: region.effect.follow ? region.notes : undefined
-  };
+  return { regionStartMs: region.startMs, atMs };
 }

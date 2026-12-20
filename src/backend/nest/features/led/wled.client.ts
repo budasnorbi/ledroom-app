@@ -18,7 +18,7 @@ import {
 } from "./led.constants";
 import { WledCatalogSchema } from "./led.schemas";
 import { WledCatalog, WledDevice, WledEffect } from "./led.types";
-import { encodeStatePacket, StreamAudio, StreamSegment } from "./wled.stream";
+import { encodeStatePacket, StreamSegment } from "./wled.stream";
 
 /** Tries to reload a strip's effect list after it reconnected, and the wait between them. */
 const CATALOG_RECHECK_ATTEMPTS = 6;
@@ -71,7 +71,7 @@ interface Connection {
   live: boolean;
   /** UDP port of the festival_fx state stream (`fudp` in the WLED state), if supported. */
   streamPort: number | null;
-  /** The stream takes audio levels (LRF3; `faud` in the WLED state). */
+  /** The stream takes LRF3 packets (`faud` in the WLED state); see wled.stream.ts. */
   streamAudio: boolean;
   /** JSON commands sent over the socket lately, kept to resend when WLED drops one (see resendDropped). */
   recent: { body: string; at: number }[];
@@ -100,8 +100,8 @@ const BYTE_FIELDS = ["bri", "sx", "ix", "c1", "c2", "c3", "pal", "fx"] as const;
 
 /**
  * The fields with every byte value a whole number: WLED's getVal() takes only
- * integers (`elem.is<int>()`), so a fractional value (a brightness fade, a curve,
- * a brightness follow) would be ignored and the segment keep its old value.
+ * integers (`elem.is<int>()`), so a fractional value (a brightness fade, a curve)
+ * would be ignored and the segment keep its old value.
  */
 function wholeBytes<T extends Record<string, unknown>>(fields: T): T {
   let out: Record<string, unknown> | null = null;
@@ -200,13 +200,11 @@ export class WledClient implements OnModuleDestroy {
       periodFit: _periodFit,
       phase: _phase,
       clock: _clock,
-      audio: _audio,
       fadeIn: _fadeIn,
       fadeOut: _fadeOut,
       blend: _blend,
       fxName: _fxName,
       dir: _dir,
-      follow: _follow,
       ...rest
     } = effect;
     // `beats` = app-only field of regions saved by older app versions
@@ -290,17 +288,12 @@ export class WledClient implements OnModuleDestroy {
    * with the audio levels when the device takes them. No delivery guarantee:
    * callers resend the full state continuously.
    */
-  streamSegments(host: string, segments: StreamSegment[], audio?: StreamAudio): void {
+  streamSegments(host: string, segments: StreamSegment[]): void {
     const conn = this.connections.get(host);
     const port = conn?.streamPort;
     if (port == null || segments.length === 0) return;
     this.streamSeq = (this.streamSeq + 1) >>> 0;
-    const packet = encodeStatePacket(
-      this.streamSeq,
-      this.muted,
-      segments,
-      conn?.streamAudio ? (audio ?? { stepMs: 10, slots: [] }) : undefined
-    );
+    const packet = encodeStatePacket(this.streamSeq, this.muted, segments, !!conn?.streamAudio);
     this.getUdp().send(packet, port, host);
   }
 

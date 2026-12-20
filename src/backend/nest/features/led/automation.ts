@@ -282,12 +282,10 @@ export function cyclePosition(
 
 /** Below this direction share the clock stands still (holds) instead of crawling. */
 const MIN_DIR = 0.01;
-/** A melody note's cycle lasts until the next note, at most this many beats. */
-export const MAX_NOTE_BEATS = 2;
 
 /** The cycle clock of a clock effect at one moment, as the device should run it. */
 export interface ClockState {
-  /** Cycles since the region start (melody: note index in the song). */
+  /** Cycles since the region start. */
   position: number;
   /** Cycle length (ms); negative = runs backwards (a reversing effect, see DirectionMode). */
   periodMs: number;
@@ -333,46 +331,12 @@ function mirroredAt(
   return dirAt(at) < 0;
 }
 
-/** Index of the last of the sorted `notes` at or before `songMs` (-1: before the first). */
-function lastNoteIndex(notes: readonly number[], songMs: number): number {
-  let lo = 0;
-  let hi = notes.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (notes[mid] <= songMs) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo - 1;
-}
-
-/**
- * Clock of an effect that follows melody notes: one cycle per note, from its onset
- * to the next one (at most MAX_NOTE_BEATS), then it holds at the end of the cycle
- * (a flash has faded, a sweep has arrived) until the next note.
- */
-export function melodyClock(notes: readonly number[], songMs: number, beatMs: number): ClockState {
-  const END = 0.9999;
-  const k = lastNoteIndex(notes, songMs);
-  if (k < 0) return { position: -1 + END, periodMs: beatMs, hold: true };
-  const next = k + 1 < notes.length ? notes[k + 1] : Infinity;
-  const periodMs = Math.max(1, Math.min(next - notes[k], MAX_NOTE_BEATS * beatMs));
-  const u = (songMs - notes[k]) / periodMs;
-  return u >= END
-    ? { position: k + END, periodMs, hold: true }
-    : { position: k + u, periodMs, hold: false };
-}
-
-/**
- * Cycle clock of a region's clock effect at `t` ms into the region: from the
- * period and direction curves, or from the melody notes it follows.
- */
+/** Cycle clock of a region's clock effect at `t` ms into the region, from its period and direction curves. */
 export function regionClockAt(
-  region: { startMs: number; effect: WledEffect; automation?: Automation; notes?: number[] },
+  region: { startMs: number; effect: WledEffect; automation?: Automation },
   beatMs: number,
   t: number
 ): ClockState {
-  if (region.effect.follow && region.notes)
-    return melodyClock(region.notes, region.startMs + t, beatMs);
   const current = effectAt(region.effect, region.automation, t);
   const position = cyclePosition(region.effect, region.automation, beatMs, t);
   const periodMs = beatMs * (current.period ?? 1);

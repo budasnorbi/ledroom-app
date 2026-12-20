@@ -32,8 +32,6 @@ export interface ShowRegion {
   /** Mean energy and bass under it, 0..1 within the song. */
   energy: number;
   bass: number;
-  /** Stem levels per 4 bars as digits 0-9, when the song was split, e.g. { bass: "0077" }. */
-  stems?: Record<string, string>;
   /** Its look; null while it is a plain Solid (not set yet). */
   look: PlanLook | null;
   speed: number;
@@ -46,7 +44,6 @@ export interface ExampleRegion {
   beats: number;
   energy: number;
   bass: number;
-  stems?: Record<string, string>;
   look: PlanLook;
   speed: number;
 }

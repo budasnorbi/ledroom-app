@@ -11,14 +11,14 @@ import {
 import { useEffect } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { labelsFromMarks, labelsFromStructure, type MarkKind } from "./section-score";
-import type { SongStructure, StemBeats } from "./song-structure";
+import type { SongStructure } from "./song-structure";
 import { queryClient, trpc, trpcClient } from "./trpc";
 import { parseEffectControls } from "./wled-fxdata";
 import { defaultClockPeriod, isClockEffect } from "./wled-timing";
 
 /**
  * Show log: the regions the DJ made, with the music under each one (section
- * kind, energy, bass, stems), kept per song as training data for a future model
+ * kind, energy, bass), kept per song as training data for a future model
  * that learns the DJ's looks. The open song is logged a few seconds after its
  * regions (or its analysis) last changed.
  */
@@ -32,7 +32,7 @@ const CURVE_PARAMS: PlanCurveParam[] = ["bri", "ix", "c1", "c2", "c3"];
 /** The music the show is cut on: beat times, structure and section kind per beat. */
 export interface ShowMusic {
   beatMs: number[];
-  structure: Pick<SongStructure, "energy" | "bass" | "stems">;
+  structure: Pick<SongStructure, "energy" | "bass">;
   labels: MarkKind[];
 }
 
@@ -64,18 +64,6 @@ const mean = (xs: number[], from: number, to: number) => {
   for (let i = from; i < to; i++) s += xs[i] ?? 0;
   return to > from ? s / (to - from) : 0;
 };
-
-/** Stem levels of beats [from, to) per 4 bars, one digit 0-9 each, per lane. */
-export function stemDigits(stems: StemBeats, from: number, to: number): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [lane, values] of Object.entries(stems)) {
-    let digits = "";
-    for (let b = from; b < to; b += 16)
-      digits += Math.round(mean(values, b, Math.min(to, b + 16)) * 9);
-    out[lane] = digits;
-  }
-  return out;
-}
 
 /** The section kind under most of beats [from, to). */
 function kindOf(labels: MarkKind[], from: number, to: number): PhraseKind {
@@ -170,7 +158,7 @@ export function describeShow(
   return regions.map((r, index) => {
     const from = beatAt(music.beatMs, r.startMs);
     const to = Math.max(from, beatAt(music.beatMs, r.endMs));
-    const { energy, bass, stems } = music.structure;
+    const { energy, bass } = music.structure;
     return {
       index,
       kind: kindOf(music.labels, from, to),
@@ -178,7 +166,6 @@ export function describeShow(
       beats: to - from,
       energy: mean(energy, from, to),
       bass: mean(bass, from, to),
-      ...(stems && to > from ? { stems: stemDigits(stems, from, to) } : {}),
       look: regionLook(r, effects, controls),
       speed: regionSpeed(r, effects[r.effect.fx])
     };

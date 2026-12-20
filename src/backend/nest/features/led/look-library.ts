@@ -5,8 +5,8 @@ import type { Automation, AutomationParam, Keyframe, Region, Rgb, WledEffect } f
 import type { SongGrid } from "./region-links";
 
 /**
- * The effect bank: looks saved from regions (effect, settings, curves, fades,
- * pump) to put on other regions, in any song, without making them again. A look
+ * The effect bank: looks saved from regions (effect, settings, curves, fades)
+ * to put on other regions, in any song, without making them again. A look
  * adapts to where it lands: its colors become that song's colors, its curves
  * stretch to that region's length, its cycles line up with that song's bars, and
  * its effect is found by name on that strip. Shared by the backend (storage) and
@@ -72,7 +72,7 @@ export function lookPalette(
 
 /**
  * A region's look, ready to save. Left out: what belongs to the region itself
- * (its place, its name, the melody notes it follows) and to its song (its cycle
+ * (its place, its name) and to its song (its cycle
  * phase and a period fitted to its length are worked out again where it lands).
  */
 export function lookFromRegion(
@@ -80,10 +80,9 @@ export function lookFromRegion(
   meta: { id: string; name: string; kind: SavedLook["kind"]; effectName: string },
   palette: [Rgb, Rgb] | null
 ): SavedLook {
-  const { follow: _follow, ...effect } = region.effect;
   return {
     ...meta,
-    effect: { ...effect, fxName: meta.effectName },
+    effect: { ...region.effect, fxName: meta.effectName },
     palette,
     automation: region.automation,
     lengthMs: Math.max(1, region.endMs - region.startMs)
@@ -138,7 +137,7 @@ export interface LookTarget {
 
 /**
  * `region` with a saved look: the look's effect (by its name on the strip),
- * settings, curves, fades and pump, in the song's colors, fitted to the region.
+ * settings, curves and fades, in the song's colors, fitted to the region.
  * The region keeps its place, name and layer. Null when the strip doesn't have
  * the look's effect.
  */
@@ -160,9 +159,7 @@ export function applyLook(look: SavedLook, region: Region, target: LookTarget): 
         // the phase is worked out for this region (alignToBars) when the look has one
         phase: look.effect.phase === undefined ? undefined : 0,
         // darkening is for upper layers only
-        blend: region.layer ? look.effect.blend : undefined,
-        // a look follows no melody: the notes are the region's song's
-        follow: undefined
+        blend: region.layer ? look.effect.blend : undefined
       },
       lengthMs,
       target.grid.bpm

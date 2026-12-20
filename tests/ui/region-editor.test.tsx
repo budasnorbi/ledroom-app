@@ -44,8 +44,7 @@ vi.mock("@render/utils/trpc", async () =>
     ledUpsertRegion: { useMutation: () => ({ mutate: backend.upsert }) },
     recordEdits: { useMutation: () => ({ mutate: backend.recordEdits }) },
     useUtils: () => ({}),
-    wledPreview: { useMutation: () => ({ mutate: backend.preview }) },
-    songStems: { useQuery: () => ({ data: null }) }
+    wledPreview: { useMutation: () => ({ mutate: backend.preview }) }
   })
 );
 vi.mock("@tanstack/react-query", async (actual) =>

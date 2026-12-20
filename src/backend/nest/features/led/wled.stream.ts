@@ -17,6 +17,10 @@ import { WledEffect } from "./led.types";
  *     29 audio slot the brightness follows (NO_AUDIO = none)  30 its amount  31 its floor (0..255 = 0..1)
  *   LRF3 audio block after the segments: slots (u8), frames (u8), step ms (u8),
  *   then per slot `frames` levels (0..255), the first for the moment of arrival.
+ *
+ * The app no longer streams audio (the brightness follow was removed): LRF3 goes
+ * out with every segment on NO_AUDIO and an empty audio block, which also clears
+ * a follow a strip still had from an older app version.
  */
 const MAGIC_V2 = [0x4c, 0x52, 0x46, 0x32]; // "LRF2"
 const MAGIC_V3 = [0x4c, 0x52, 0x46, 0x33]; // "LRF3"
@@ -32,9 +36,8 @@ const OPT_MULTIPLY = 0x20;
 const MAX_SEGMENTS = 255;
 /** No audio slot (no brightness follow). */
 export const NO_AUDIO = 0xff;
-/** Audio slots and frames a packet carries at most (festival_fx: MAX_AUDIO_SLOTS, MAX_AUDIO_FRAMES). */
-export const MAX_AUDIO_SLOTS = 8;
-export const MAX_AUDIO_FRAMES = 16;
+/** Step byte of the empty audio block (any value: there are no levels). */
+const AUDIO_STEP_MS = 10;
 
 export interface StreamSegment {
   segId: number;
@@ -47,33 +50,19 @@ export interface StreamSegment {
   reverse?: boolean;
   /** Blend the segment onto the ones under it with multiply (a darkening layer). */
   multiply?: boolean;
-  /** Audio slot (of the packet's StreamAudio) its brightness follows. */
-  audio?: { bri: { slot: number; amount: number; floor: number } };
 }
 
-/** The audio levels of a packet: per slot the coming levels (0..255), `stepMs` apart. */
-export interface StreamAudio {
-  stepMs: number;
-  slots: Uint8Array[];
-}
-
-/**
- * The packet for `segments`: LRF3 with the audio block when `audio` is given (a
- * firmware that takes it), else LRF2 (audio left out).
- */
+/** The packet for `segments`: LRF3 for a firmware that takes it (`lrf3`), else LRF2. */
 export function encodeStatePacket(
   seq: number,
   muted: boolean,
   segments: StreamSegment[],
-  audio?: StreamAudio
+  lrf3 = false
 ): Buffer {
   const count = Math.min(segments.length, MAX_SEGMENTS);
-  const segBytes = audio ? SEGMENT3_BYTES : SEGMENT_BYTES;
-  const slots = audio ? audio.slots.slice(0, MAX_AUDIO_SLOTS) : [];
-  const frames = Math.min(MAX_AUDIO_FRAMES, ...slots.map((s) => s.length));
-  const audioBytes = audio ? AUDIO_HEADER_BYTES + slots.length * frames : 0;
-  const buf = Buffer.alloc(HEADER_BYTES + count * segBytes + audioBytes);
-  buf.set(audio ? MAGIC_V3 : MAGIC_V2, 0);
+  const segBytes = lrf3 ? SEGMENT3_BYTES : SEGMENT_BYTES;
+  const buf = Buffer.alloc(HEADER_BYTES + count * segBytes + (lrf3 ? AUDIO_HEADER_BYTES : 0));
+  buf.set(lrf3 ? MAGIC_V3 : MAGIC_V2, 0);
   buf.writeUInt32LE(seq >>> 0, 4);
   buf[8] = muted ? FLAG_MUTED : 0;
   buf[9] = count;
@@ -81,7 +70,7 @@ export function encodeStatePacket(
     const { segId, effect: e, clock, hold, reverse, multiply } = segments[i];
     const o = HEADER_BYTES + i * segBytes;
     buf[o] = segId;
-    if (audio) buf[o + 29] = NO_AUDIO;
+    if (lrf3) buf[o + 29] = NO_AUDIO;
     if (!e) continue; // on = 0
     buf[o + 1] = 1;
     // curves give fractional values; Uint8Array would wrap instead of clamping
@@ -109,22 +98,9 @@ export function encodeStatePacket(
       buf.writeInt32LE(clock.periodMs < 0 ? -us : us, o + 20);
       buf.writeInt32LE(Math.round(clock.position * 65536) | 0, o + 24);
     }
-    const follow = segments[i].audio?.bri;
-    if (audio && follow && follow.slot < slots.length) {
-      buf[o + 29] = follow.slot;
-      buf[o + 30] = byte(follow.amount * 255);
-      buf[o + 31] = byte(follow.floor * 255);
-    }
   }
-  if (audio) {
-    const a = HEADER_BYTES + count * segBytes;
-    buf[a] = slots.length;
-    buf[a + 1] = slots.length ? frames : 0;
-    buf[a + 2] = byte(audio.stepMs);
-    slots.forEach((levels, s) =>
-      buf.set(levels.subarray(0, frames), a + AUDIO_HEADER_BYTES + s * frames)
-    );
-  }
+  // the empty audio block: no slots, no frames
+  if (lrf3) buf[HEADER_BYTES + count * segBytes + 2] = AUDIO_STEP_MS;
   return buf;
 }
 

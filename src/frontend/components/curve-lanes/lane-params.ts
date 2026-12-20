@@ -52,8 +52,7 @@ export const ALL_PARAMS = Object.keys(PARAM_LABELS) as AutomationParam[];
 /**
  * Parameters a region's effect actually uses, with the effect's own names (from
  * the device's fxdata): its declared sliders and colors, brightness, and the
- * period and direction only for clock (Fest) effects on the beat (not following
- * melody notes). Clock effects take their speed from the period, so their speed
+ * period and direction only for clock (Fest) effects. Clock effects take their speed from the period, so their speed
  * slider is left out. Without the device's catalog, every parameter is offered
  * with generic names.
  */
@@ -75,7 +74,7 @@ export function effectParams(
   const clock = isClockEffect(catalog.effects[fx]);
   const controls = parseEffectControls(catalog.fxdata[fx], fx);
   const params: AutomationParam[] = [];
-  if (clock && !region.effect.follow) params.push("period", "dir");
+  if (clock) params.push("period", "dir");
   // below 0 the effect plays backwards, or starts from the other end (DirectionMode)
   if (directionMode(catalog.effects[fx], region.effect) === "reverse") {
     labels.dir = "Reverse";

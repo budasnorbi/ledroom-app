@@ -27,11 +27,7 @@ import {
   NavidromeSyncService
 } from "../set-builder/navidrome-sync.service";
 import { TargetCurveSchema } from "../set-builder/set-builder.schemas";
-import { SongAnalysisService } from "../song-analysis/song-analysis.service";
-import { AUDIO_SIGNALS, EnvelopeFileSchema, encodeLane } from "../led/audio-signals";
-import { SongAudioService } from "../song-analysis/song-audio.service";
 import { SongMarksSchema, SongMarksService } from "../song-analysis/song-marks.service";
-import { SongStemsService } from "../song-analysis/song-stems.service";
 import {
   SongRequestService,
   SongRequestSettingsSchema
@@ -44,10 +40,7 @@ export class TrpcControllerService {
     private ledService: LedService,
     private deckReader: DeckReaderService,
     private deckMix: DeckMixService,
-    private songAnalysis: SongAnalysisService,
-    private songStems: SongStemsService,
     private songMarks: SongMarksService,
-    private songAudio: SongAudioService,
     private setBuilder: SetBuilderService,
     private sets: SetRepository,
     private rekordboxSync: RekordboxSyncService,
@@ -78,10 +71,6 @@ export class TrpcControllerService {
       .query(() => this.rekordboxDBService.getSongsList()),
     /** rekordbox playlists (track ids in order), for picking a song from one. */
     getPlaylists: this.trpc.procedure.query(() => this.rekordboxDBService.getPlaylists()),
-    /** The song's character from the AudioMuse-AI export (null: no export or no match). */
-    songAnalysis: this.trpc.procedure
-      .input(z.object({ title: z.string(), lengthS: z.number() }))
-      .query(({ input }) => this.songAnalysis.find(input.title, input.lengthS)),
     /** Songs with the regions the DJ made (training data, show-log.ts). */
     showExamples: this.trpc.procedure.query(() => this.ledService.getShowExamples()),
     saveShowExample: this.trpc.procedure
@@ -89,26 +78,6 @@ export class TrpcControllerService {
         z.object({ songId: z.string(), title: z.string(), regions: z.array(ExampleRegionSchema) })
       )
       .mutation(({ input }) => this.ledService.saveShowExample(input)),
-    /** The song's stem envelopes (Demucs, see tools/stems), or null when not split. */
-    songStems: this.trpc.procedure
-      .input(z.object({ songId: z.string() }))
-      .query(({ input }) => this.songStems.find(input.songId)),
-    /**
-     * The song's audio signals (audio-signals.ts SongAudio, each lane base64), and
-     * whether its mix bands were computed (else the renderer computes and saves them).
-     */
-    songAudio: this.trpc.procedure.input(z.object({ songId: z.string() })).query(({ input }) => {
-      const signals = this.songAudio.signals(input.songId);
-      const lanes: Record<string, string> = {};
-      for (const signal of AUDIO_SIGNALS) {
-        const lane = signals[signal];
-        if (lane) lanes[signal] = encodeLane(lane);
-      }
-      return { lanes, mix: !!this.songAudio.findMix(input.songId) };
-    }),
-    saveSongMixBands: this.trpc.procedure
-      .input(z.object({ songId: z.string(), bands: EnvelopeFileSchema }))
-      .mutation(({ input }) => this.songAudio.saveMix(input.songId, input.bands)),
     /** The song's sections marked by hand (reference for the detection), or null. */
     songMarks: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
@@ -240,13 +209,7 @@ export class TrpcControllerService {
           deviceId: z.string(),
           segId: z.number().int().min(0),
           effect: WledEffectSchema,
-          anchor: z
-            .object({
-              regionStartMs: z.number(),
-              atMs: z.number(),
-              notes: z.array(z.number()).optional()
-            })
-            .optional(),
+          anchor: z.object({ regionStartMs: z.number(), atMs: z.number() }).optional(),
           automation: AutomationSchema.optional(),
           allStrips: z.boolean().optional(),
           layer: z.number().int().min(0).optional(),

@@ -1,4 +1,3 @@
-import { AudioBriSchema } from "./audio-signals";
 import { MAX_REGION_LAYER } from "./led.constants";
 import z from "zod";
 
@@ -56,21 +55,6 @@ export const WledEffectSchema = z.object({
    * -1 = backward at full speed, 0 = standing still). Set by the direction curve.
    */
   dir: z.number().min(-1).max(1).optional(),
-  /**
-   * App-only: the cycles follow the notes of a melody stem instead of the beat:
-   * one cycle per note onset (the region's `notes`).
-   */
-  follow: z.enum(["other", "vocals"]).optional(),
-  /**
-   * App-only: the song's audio driving the brightness (audio-signals.ts), and how
-   * slowly levels fall back after a peak.
-   */
-  audio: z
-    .object({
-      bri: AudioBriSchema.optional(),
-      releaseMs: z.number().min(0).max(1000).optional()
-    })
-    .optional(),
   /** App-only: beats the region fades in from black at its start / out at its end. */
   fadeIn: z.number().min(0).max(64).optional(),
   fadeOut: z.number().min(0).max(64).optional(),
@@ -129,14 +113,12 @@ export const RegionPlacementSchema = z.object({
   groupId: z.string().optional()
 });
 
-/** A region with its own look: name, effect, curves, followed notes. */
+/** A region with its own look: name, effect, curves. */
 export const ParentRegionSchema = RegionPlacementSchema.extend({
   /** Name shown on the waveform; required. */
   label: z.string().trim().min(1),
   effect: WledEffectSchema,
-  automation: AutomationSchema.optional(),
-  /** Song times (ms) of the melody note onsets the effect follows (`effect.follow`), sorted. */
-  notes: z.array(z.number().min(0)).max(50000).optional()
+  automation: AutomationSchema.optional()
 });
 
 /**
@@ -326,7 +308,6 @@ export const ExampleRegionSchema = z.object({
   beats: z.number(),
   energy: z.number(),
   bass: z.number(),
-  stems: z.record(z.string(), z.string()).optional(),
   look: PlanLookSchema,
   speed: z.number()
 });

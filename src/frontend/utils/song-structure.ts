@@ -13,33 +13,7 @@ export interface BeatFeatures {
   bass: number[];
 }
 
-/** Stem lanes from the Demucs envelopes (tools/stems): drum bands and the other stems. */
-export const STEM_LANES = ["kick", "snare", "hat", "bass", "other", "vocals"] as const;
-export type StemLane = (typeof STEM_LANES)[number];
-/** Per beat, 0..1 within the song (like loud / bass), for each stem lane. */
-export type StemBeats = Record<StemLane, number[]>;
-
-/** Stem envelopes as served by the backend (SongStemsService): base64 bytes per lane. */
-export interface StemEnvelopes {
-  fps: number;
-  floorDb: number;
-  stems: Record<string, Record<string, string>>;
-}
-
-/**
- * Drum hits per 16th note (4 steps per beat), from the stems: how sharply the kick
- * and the snare / clap rise in each step, 0..1 (a hit is roughly 0.15 or more).
- */
-export interface DrumSteps {
-  kick: number[];
-  snare: number[];
-}
-
 export interface SongStructure extends BeatFeatures {
-  /** The song's stems per beat, when it was split (more exact builds and drops). */
-  stems?: StemBeats;
-  /** Drum hits per 16th note, when the song was split (drop rhythms). */
-  steps?: DrumSteps;
   /** Loudness and bass combined, per beat. */
   energy: number[];
   kind: SectionKind[];
@@ -65,20 +39,6 @@ const DROP_SEARCH_BEATS = 16;
 const MIN_DROP_BEATS = 16;
 /** Build-up before a drop: the 8 bars before it (less when the music before is shorter). */
 const BUILD_BEATS = 32;
-/**
- * With stems, a build is found instead: the bars before the drop where the kick
- * or the bass is out (below BUILD_OUT) while snare or hats play (above
- * BUILD_DRUMS_ON), one odd bar allowed, up to BUILD_MAX_BEATS and at least
- * BUILD_MIN_BEATS.
- */
-const BUILD_OUT = 0.45;
-const BUILD_DRUMS_ON = 0.3;
-const BUILD_MIN_BEATS = 8;
-const BUILD_MAX_BEATS = 64;
-/** Without a build in the stems, the 8-bar fallback needs this much energy rise over it. */
-const BUILD_RISE = 0.05;
-/** With stems, a drop needs drums (kick, snare or hats) at least this loud. */
-const DROP_DRUMS_ON = 0.2;
 /** A drop beat this much quieter than the drop around it is a break. */
 const GAP_DROP = 0.3;
 /** Breaks are short (up to 2 bars); a longer quiet stretch inside a drop is no break. */
@@ -172,81 +132,6 @@ export function energyBetween(
   return n ? sum / n : null;
 }
 
-/** Envelope bytes (0..255 = floorDb..0 dBFS) of one stem lane, or null when missing. */
-export function stemLane(env: StemEnvelopes, stem: string, field: string): Uint8Array | null {
-  const b64 = env.stems[stem]?.[field];
-  if (!b64) return null;
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-/**
- * Stem levels per beat (song times `beatMs`), each lane scaled like the mix
- * levels: 0..1 over RANGE_DB below the lane's loud level in this song.
- */
-export function stemBeats(env: StemEnvelopes, beatMs: number[]): StemBeats | null {
-  const sources: Record<StemLane, [string, string]> = {
-    kick: ["drums", "kick"],
-    snare: ["drums", "snare"],
-    hat: ["drums", "hat"],
-    bass: ["bass", "level"],
-    other: ["other", "level"],
-    vocals: ["vocals", "level"]
-  };
-  const dbPerStep = -env.floorDb / 255;
-  const out = {} as StemBeats;
-  for (const name of STEM_LANES) {
-    const data = stemLane(env, ...sources[name]);
-    if (!data) return null;
-    const db = beatMs.map((t, b) => {
-      const next = b + 1 < beatMs.length ? beatMs[b + 1] : t + (t - (beatMs[b - 1] ?? 0));
-      const from = Math.max(0, Math.floor((t / 1000) * env.fps));
-      const to = Math.max(from + 1, Math.floor((next / 1000) * env.fps));
-      let sum = 0;
-      for (let i = from; i < to; i++) sum += data[i] ?? 0;
-      return env.floorDb + (sum / (to - from)) * dbPerStep;
-    });
-    out[name] = scaleDb(db);
-  }
-  return out;
-}
-
-/** Envelope frames over which a hit's rise is measured (30 ms at 100 per second). */
-const ONSET_FRAMES = 3;
-
-/**
- * Drum hits per 16th note (4 steps per beat of `beatMs`): per step the sharpest
- * rise of the kick and of the snare envelope, 0..1 of the full byte range.
- */
-export function drumSteps(env: StemEnvelopes, beatMs: number[]): DrumSteps | null {
-  const kick = stemLane(env, "drums", "kick");
-  const snare = stemLane(env, "drums", "snare");
-  if (!kick || !snare) return null;
-  const rise = (data: Uint8Array, from: number, to: number) => {
-    let best = 0;
-    for (let i = Math.max(ONSET_FRAMES, from); i < to && i < data.length; i++)
-      best = Math.max(best, data[i] - data[i - ONSET_FRAMES]);
-    return best / 255;
-  };
-  const out: DrumSteps = { kick: [], snare: [] };
-  beatMs.forEach((t, b) => {
-    const next = b + 1 < beatMs.length ? beatMs[b + 1] : t + (t - (beatMs[b - 1] ?? 0));
-    // each step's window is centred on it: a hit counts for the nearest 16th
-    for (let s = 0; s < 4; s++) {
-      const from = Math.max(0, Math.floor(((t + ((next - t) * (s - 0.5)) / 4) / 1000) * env.fps));
-      const to = Math.max(
-        from + 1,
-        Math.floor(((t + ((next - t) * (s + 0.5)) / 4) / 1000) * env.fps)
-      );
-      out.kick.push(rise(kick, from, to));
-      out.snare.push(rise(snare, from, to));
-    }
-  });
-  return out;
-}
-
 /** Block starts: 0, then every BLOCK_BEATS from the first downbeat, and the beat count. */
 export function blockBoundaries(firstBar: number, beats: number): number[] {
   const out = [0];
@@ -261,20 +146,14 @@ export function blockBoundaries(firstBar: number, beats: number): number[] {
  * near the song's loud level are drops; the 8 bars leading into a drop are its
  * build-up. `firstBar` = beat index of the grid's first downbeat.
  */
-export function detectStructure(
-  features: BeatFeatures,
-  firstBar = 0,
-  stems: StemBeats | null = null
-): SongStructure {
-  // drops are found in the mix; the stems confirm them and find the builds
+export function detectStructure(features: BeatFeatures, firstBar = 0): SongStructure {
   const { loud, bass } = features;
   const beats = loud.length;
   const energy = loud.map((l, i) => (l + bass[i]) / 2);
   const boundaries = blockBoundaries(firstBar, beats);
   const kind: SectionKind[] = new Array(beats).fill("calm");
   const gap: boolean[] = new Array(beats).fill(false);
-  if (beats === 0)
-    return { loud, bass, energy, kind, gap, boundaries, firstBar, stems: stems ?? undefined };
+  if (beats === 0) return { loud, bass, energy, kind, gap, boundaries, firstBar };
 
   const lowE = percentile(energy, 0.1);
   const highE = percentile(energy, 0.9);
@@ -288,19 +167,9 @@ export function detectStructure(
   }));
   const isDrop = (s: (typeof sections)[number], level: number) =>
     s.energy >= lowE + level * (highE - lowE) && s.bass >= lowB + 0.55 * (highB - lowB);
-  // with stems a drop needs drums: a bassline under a verse or a vocal breakdown is
-  // loud in the mix but no drop. Only a low bar: big-room kicks often land in the
-  // bass stem, leaving little in the drums.
-  const fullBand = (s: (typeof sections)[number]) =>
-    !stems ||
-    Math.max(
-      mean(stems.kick, s.start, s.end),
-      mean(stems.snare, s.start, s.end),
-      mean(stems.hat, s.start, s.end)
-    ) >= DROP_DRUMS_ON;
-  let drops = sections.filter((s) => isDrop(s, 0.7) && fullBand(s));
+  let drops = sections.filter((s) => isDrop(s, 0.7));
   // a song without clear contrast still gets its fullest parts as drops
-  if (!drops.length) drops = sections.filter((s) => isDrop(s, 0.45) && fullBand(s));
+  if (!drops.length) drops = sections.filter((s) => isDrop(s, 0.45));
   for (const s of drops) kind.fill("drop", s.start, s.end);
 
   // move every drop start to the bar (±16 beats) where the bass rises most
@@ -360,7 +229,7 @@ export function detectStructure(
     if (kind[d] !== "drop" || kind[d - 1] === "drop") continue;
     let prevDropEnd = d - 1;
     while (prevDropEnd >= 0 && kind[prevDropEnd] !== "drop") prevDropEnd--;
-    kind.fill("build", Math.max(prevDropEnd + 1, d - buildBeats(d)), d);
+    kind.fill("build", Math.max(prevDropEnd + 1, d - BUILD_BEATS), d);
   }
 
   // breaks inside drops: beats far quieter than their drop
@@ -386,32 +255,5 @@ export function detectStructure(
     if (e - b > MAX_BREAK_BEATS) gap.fill(false, b, e);
     b = e;
   }
-  return { loud, bass, energy, kind, gap, boundaries, firstBar, stems: stems ?? undefined };
-
-  /**
-   * Beats of the build before the drop at `d`. With stems: the bars where the kick
-   * or the bass is out while snare or hats play (a snare roll, a hi-hat build),
-   * one odd bar allowed. Otherwise, or when the stems show none: 8 bars, but with
-   * stems only when the energy rises over them (no riser over a flat intro).
-   */
-  function buildBeats(d: number): number {
-    if (!stems) return BUILD_BEATS;
-    const buildBar = (from: number, to: number) =>
-      (mean(stems.kick, from, to) < BUILD_OUT || mean(stems.bass, from, to) < BUILD_OUT) &&
-      Math.max(mean(stems.snare, from, to), mean(stems.hat, from, to)) > BUILD_DRUMS_ON;
-    let b = d;
-    let odd = 0;
-    while (d - b < BUILD_MAX_BEATS && b >= 4) {
-      if (!buildBar(b - 4, b)) {
-        // one bar that doesn't fit (a bass hit in the roll) only counts if more follow
-        if (odd || b - 8 < 0 || !buildBar(b - 8, b - 4)) break;
-        odd++;
-      }
-      b -= 4;
-    }
-    if (d - b >= BUILD_MIN_BEATS) return d - b;
-    const from = Math.max(0, d - BUILD_BEATS);
-    const half = from + (d - from) / 2;
-    return mean(energy, half, d) - mean(energy, from, half) >= BUILD_RISE ? BUILD_BEATS : 0;
-  }
+  return { loud, bass, energy, kind, gap, boundaries, firstBar };
 }

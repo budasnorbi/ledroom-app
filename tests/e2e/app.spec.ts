@@ -3,8 +3,7 @@
  * one session, step by step: open a song, give it a show, edit it on the
  * waveform and in the editor, play it, and check what reaches the strip.
  *
- * Needs this machine's rekordbox library (and the song's stems for the Stems
- * switch); run with `pnpm exec electron-vite build && pnpm exec playwright test`.
+ * Needs this machine's rekordbox library; run with `pnpm exec electron-vite build && pnpm exec playwright test`.
  */
 import {
   _electron as electron,
