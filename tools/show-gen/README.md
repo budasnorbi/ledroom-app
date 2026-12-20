@@ -38,7 +38,6 @@ the four functions allin1 uses (pure PyTorch, with a self-check:
 ```sh
 python -m venv --system-site-packages .venv-showgen   # reuses an installed CUDA torch
 .venv-showgen/Scripts/python -m pip install allin1 librosa "git+https://github.com/CPJKU/madmom"
-export SHOW_GEN_PYTHON=$PWD/.venv-showgen/Scripts/python   # PowerShell: $env:SHOW_GEN_PYTHON=...
 ```
 
 allin1 runs on the GPU (`device="cuda"` in `deep_analyse.py`); about 30 s a song on

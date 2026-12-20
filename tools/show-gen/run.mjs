@@ -1,7 +1,7 @@
 // LED show generator: analyses a song and writes a show for it into LEDroom.
 //   node tools/show-gen/run.mjs <songId> [--write] [--strip "WLED-Room"]
 // Without --write it only prints the plan. Needs ffmpeg, and the Python venv from
-// tools/show-gen/README.md in SHOW_GEN_PYTHON (allin1, librosa, torch).
+// tools/show-gen/README.md (.venv-showgen, or SHOW_GEN_PYTHON for another one).
 import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
@@ -17,8 +17,13 @@ const stripName = args.includes("--strip") ? args[args.indexOf("--strip") + 1] :
 if (!songId)
   throw new Error("Usage: node tools/show-gen/run.mjs <songId> [--write] [--strip name]");
 
-const python = process.env.SHOW_GEN_PYTHON;
-if (!python) throw new Error("Set SHOW_GEN_PYTHON to the venv's python (see README.md)");
+const venvPython = path.join(
+  repo,
+  ".venv-showgen",
+  process.platform === "win32" ? "Scripts/python.exe" : "bin/python"
+);
+const python = process.env.SHOW_GEN_PYTHON ?? venvPython;
+if (!fs.existsSync(python)) throw new Error(`No Python at ${python}: set it up (README.md)`);
 const userData =
   process.platform === "win32"
     ? path.join(process.env.APPDATA, "LEDroom")
