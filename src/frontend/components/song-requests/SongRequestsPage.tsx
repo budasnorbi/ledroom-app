@@ -339,11 +339,11 @@ function ServerStatus({ s }: { s: Status }) {
         </>
       )}
       {s.tunnel.message && <p className="text-warning break-words">{s.tunnel.message}</p>}
-      <div className="flex flex-col gap-1 pt-1 text-xs text-muted-foreground">
-        <span className={cn(!s.ytdlp.path && "text-destructive")}>
-          yt-dlp: {s.ytdlp.path ? `${s.ytdlp.version ?? "?"}` : "not found"}
-          {s.ytdlp.path && update.data?.ok && " · up to date"}
-          {s.ytdlp.path && !update.data?.ok && (
+      {s.ytdlp.path && (
+        <span className="pt-1 text-xs text-muted-foreground">
+          yt-dlp {s.ytdlp.version ?? "?"}
+          {update.data?.ok && " · up to date"}
+          {!update.data?.ok && (
             <Button
               size="xs"
               variant="link"
@@ -355,11 +355,7 @@ function ServerStatus({ s }: { s: Status }) {
             </Button>
           )}
         </span>
-        <span className={cn(!s.ffmpeg && "text-destructive")}>
-          ffmpeg: {s.ffmpeg ? "found" : "not found (yt-dlp needs it)"}
-        </span>
-        <span>Tailscale: {s.tailscale ? "installed" : "not installed (guests need the WiFi)"}</span>
-      </div>
+      )}
       <DependencyList only={["yt-dlp", "ffmpeg", "deno"]} missingOnly />
     </div>
   );

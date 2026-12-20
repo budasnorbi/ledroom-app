@@ -25,6 +25,7 @@ const m = vi.hoisted(() => ({
   status: null as unknown,
   list: null as unknown,
   qr: null as unknown,
+  deps: undefined as unknown,
   start: vi.fn(),
   stop: vi.fn(),
   hide: vi.fn(),
@@ -43,7 +44,7 @@ vi.mock("@render/utils/trpc", async () =>
       songRequestQr: { invalidate: vi.fn() }
     }),
     songRequestStatus: { useQuery: () => ({ data: m.status, isError: false }) },
-    dependenciesStatus: { useQuery: () => ({ data: undefined }) },
+    dependenciesStatus: { useQuery: () => ({ data: m.deps, refetch: vi.fn() }) },
     songRequestList: { useQuery: () => ({ data: m.list, isPending: false }) },
     songRequestQr: { useQuery: () => ({ data: m.qr, isPending: false, isError: false }) },
     songRequestStart: { useMutation: mutation(m.start) },
@@ -70,8 +71,6 @@ const status = (over: Record<string, unknown> = {}) => ({
   lanUrl: null,
   tunnel: { mode: "tailscale", funnelOn: false, publicUrl: null, message: null },
   ytdlp: { path: "C:\\py\\yt-dlp.exe", version: "2026.11.01" },
-  ffmpeg: true,
-  tailscale: true,
   guestPageBuilt: true,
   settings,
   ...over
@@ -84,6 +83,7 @@ describe("SongRequestsPage", () => {
     m.status = status();
     m.list = { outDir: settings.outDir, requests: [] };
     m.qr = null;
+    m.deps = undefined;
   });
 
   it("starts a stopped server and shows no QR code yet", async () => {
@@ -100,9 +100,15 @@ describe("SongRequestsPage", () => {
       running: true,
       lanUrl: "http://192.168.1.5:3000",
       tunnel: { mode: "tailscale", funnelOn: true, publicUrl: "https://dj.ts.net", message: null },
-      ffmpeg: false,
       guestPageBuilt: false
     });
+    m.deps = {
+      tools: [
+        { id: "ffmpeg", path: null, optional: false, purpose: "converts", url: "https://ff" }
+      ],
+      stemMixer: { available: false },
+      binDir: "C:\\bin"
+    };
     m.qr = {
       url: "https://dj.ts.net",
       svg: "<svg data-testid='qr'></svg>",
@@ -118,7 +124,7 @@ describe("SongRequestsPage", () => {
     expect(screen.getAllByText("https://dj.ts.net").length).toBeGreaterThan(0);
     expect(screen.getByText("http://192.168.1.5:3000")).toBeTruthy();
     expect(screen.getByText("Works on mobile data or any WiFi.")).toBeTruthy();
-    expect(screen.getByText(/ffmpeg: not found/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Download ffmpeg/ })).toBeTruthy();
     expect(screen.getByText(/Guest page not built/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /stop/i }));
     expect(m.stop).toHaveBeenCalled();

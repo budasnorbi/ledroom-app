@@ -81,8 +81,6 @@ export interface SongRequestStatus {
   lanUrl: string | null;
   tunnel: TunnelState;
   ytdlp: { path: string | null; version: string | null };
-  ffmpeg: boolean;
-  tailscale: boolean;
   /** song-request/web/dist exists (else guests get a 404 after scanning). */
   guestPageBuilt: boolean;
   settings: SongRequestSettings;
@@ -567,13 +565,6 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
       tunnel: this.tunnel,
       ytdlp: { path: ytdlp, version: ytdlp ? (this.ytdlpVersion?.version ?? null) : null },
       guestPageBuilt: fs.existsSync(path.join(SongRequestService.webDist(), "index.html")),
-      ffmpeg:
-        !!findTool("ffmpeg") ||
-        (!!ytdlp &&
-          fs.existsSync(
-            path.join(path.dirname(ytdlp), process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg")
-          )),
-      tailscale: !!this.findTailscale(),
       settings: this.stored.settings,
       paused: this.stored.paused ?? false
     };
