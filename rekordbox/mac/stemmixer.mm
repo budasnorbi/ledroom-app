@@ -2073,6 +2073,118 @@ void InstallUpdateBlock() {
   Log("update check: automatic Upmgr launch blocked ([Update] BlockAutoCheck=1, onUiInitialized+0x%lx)", hits[0] - fn);
 }
 
+// ---- 1 ms echo. BEAT < on ECHO's shortest step (1/16) goes one step further, to
+// 1 ms (the DJM's TIME minimum, Garrix-style builds); BEAT > from there is
+// rekordbox's own: back to 1/16. ECHO's steps are an
+// effectGui::FxBeatParameter (7.2.20 arm64):
+//   createInstances+0x6dc..: "echo" gets nums {1,1,1,1,3,1,2,4,8,16} / dens {16,8,4,2,4,1,1,1,1,1}
+//   +0x00 flags (bit 0 = has a ms mode, getTimeMsec+0x4: tbz w8, #0; bit 16 = reversed list, beatDown+0x64: tbnz w8, #0x10)
+//   +0x04 ms mode on (getTimeMsec+0x8: ldr w8, [x0, #4])  +0x2c its ms (getTimeMsec+0x10: ldr w0, [x0, #0x2c])
+//   +0x28 step index (beatDown+0x60: ldr w9, [x0, #0x28])  +0x38 juce::String effect name (create: add x22, x20, #0x38)
+// In ms mode the panel sends getTimeMsec() to the FX unit (setBeatParamToFxUnit+0x40) and
+// the label reads "<ms>ms" (getText); the echo DSP takes 1..4000 ms (BeatFxEcho ctor:
+// EchoCore(.., 1.0, 4000.0)). rekordbox's own ms floor (encoder) is 10, so only this
+// hook gets to 1 (live 2026-12-20: DelayModule::setDelayTime from EchoCore got 1.00 ms;
+// no 10 ms floor on that path, only ReverseEchoCore clamps to 10). FxBeatParameter::beatDown is not virtual: its one bl in each panel's
+// beatDown (single, multi) is pointed at a jump stub that calls HookBeatDown.
+//   +0x30 / +0x34 ms floor / ceiling (timeEncoder+0x1c8: ldr w10, [x19, #0x30] / +0x1d0: ldr w11, [x19, #0x34]; ECHO: create(.., 10, 4000, ..))
+constexpr uint32_t kBeatFlags = 0x00, kBeatMsMode = 0x04, kBeatIndex = 0x28, kBeatMs = 0x2c, kBeatMinMs = 0x30,
+                   kBeatName = 0x38;
+
+void (*g_beatDown)(void*, double) = nullptr;
+
+bool IsEchoBeat(char* p) {
+  const char* name = nullptr;
+  char text[5] = {};
+  return SafeRead(uintptr_t(p + kBeatName), &name) && SafeRead(uintptr_t(name), &text) && !strncasecmp(text, "echo", 5);
+}
+
+void HookBeatDown(void* param, double bpm) {
+  auto p = static_cast<char*>(param);
+  auto at = [p](uint32_t off) -> int32_t& { return *reinterpret_cast<int32_t*>(p + off); };
+  if ((at(kBeatFlags) & 0x10001) == 1 && IsEchoBeat(p)) {
+    if (!at(kBeatMsMode) && at(kBeatIndex) == 0) {
+      at(kBeatMinMs) = 1;  // timeEncoder clamps +0x2c to [+0x30, +0x34]; ECHO's +0x30 is 10
+      at(kBeatMs) = 1;
+      at(kBeatMsMode) = 1;
+      return;
+    }
+    if (at(kBeatMsMode) && at(kBeatMs) <= 1) return;  // already at the bottom
+  }
+  g_beatDown(param, bpm);
+}
+
+// An executable "ldr x16, #8 / br x16 / .quad target" within bl reach (128 MB) of lo..hi.
+uintptr_t JumpStubNear(uintptr_t lo, uintptr_t hi, void* target) {
+  const uintptr_t reach = 120u << 20;
+  for (uintptr_t hint = (hi & ~uintptr_t(0xfffff)) + (1u << 20); hint < lo + reach; hint += 1u << 20) {
+    void* m = mmap(reinterpret_cast<void*>(hint), vm_page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (m == MAP_FAILED) continue;
+    auto a = reinterpret_cast<uintptr_t>(m);
+    if (a + 16 > lo + reach || a < hi) {
+      munmap(m, vm_page_size);
+      continue;
+    }
+    auto w = static_cast<uint32_t*>(m);
+    w[0] = 0x58000050;  // ldr x16, #8
+    w[1] = 0xd61f0200;  // br x16
+    *reinterpret_cast<void**>(w + 2) = target;
+    if (mprotect(m, vm_page_size, PROT_READ | PROT_EXEC) != 0) {
+      munmap(m, vm_page_size);
+      return 0;
+    }
+    sys_icache_invalidate(m, 16);
+    return a;
+  }
+  return 0;
+}
+
+void InstallEchoMs() {
+#if !defined(__aarch64__)
+  Log("1 ms echo: arm64 only - off");
+  return;
+#endif
+  if (!HasEntitlement(CFSTR("com.apple.security.cs.disable-executable-page-protection"))) {
+    Log("1 ms echo: entitlement disable-executable-page-protection missing (re-run mac/install.sh) - off");
+    return;
+  }
+  const char* names[] = {"__ZN9effectGui15FxBeatParameter8beatDownEd", "__ZN9effectGui20RbxSingleFxUnitPanel8beatDownEv",
+                         "__ZN9effectGui19RbxMultiFxUnitPanel8beatDownEi"};
+  std::map<std::string, uintptr_t> s;
+  for (auto n : names) s[n] = 0;
+  ResolveSymbols(&s);
+  uintptr_t target = s[names[0]];
+  uintptr_t site[2] = {};
+  uint32_t word[2] = {};
+  for (int i = 0; i < 2; ++i) {
+    uintptr_t fn = s[names[i + 1]];
+    int hits = 0;
+    for (uintptr_t p = fn; fn && target && p < fn + 0x200; p += 4) {
+      uint32_t w = 0;
+      if (SafeRead(p, &w) && BlTarget(p, w) == target) site[i] = p, word[i] = w, ++hits;
+    }
+    if (hits != 1) {
+      Log("1 ms echo: %s has %d calls to FxBeatParameter::beatDown, expected 1 - off", names[i + 1], hits);
+      return;
+    }
+  }
+  uintptr_t lo = std::min(site[0], site[1]), hi = std::max(site[0], site[1]);
+  uintptr_t stub = JumpStubNear(lo, hi, reinterpret_cast<void*>(HookBeatDown));
+  if (!stub) {
+    Log("1 ms echo: no executable page within bl reach - off");
+    return;
+  }
+  g_beatDown = reinterpret_cast<void (*)(void*, double)>(target);
+  for (int i = 0; i < 2; ++i) {
+    uint32_t bl = 0x94000000 | ((uint32_t((int64_t(stub) - int64_t(site[i])) >> 2)) & 0x03ffffff);
+    if (!PatchCode(site[i], word[i], bl)) {
+      Log("1 ms echo: patching %s failed%s", names[i + 1], i ? " (single-mode panel already patched)" : " - off");
+      return;
+    }
+  }
+  Log("1 ms echo: on (BEAT < below 1/16, single +0x%lx, multi +0x%lx)", site[0] - s[names[1]], site[1] - s[names[2]]);
+}
+
 bool FourStems() {
   void* st = g_settingsInstance ? g_settingsInstance() : nullptr;
   return st && g_is4Stems(st);
@@ -3030,6 +3142,7 @@ void StemMixerInit() {
     StartMidiReplay();
   if (!InstallLayoutPatch()) Log("mixer layout patch not installed - in-mixer stem knobs disabled");
   InstallUpdateBlock();
+  InstallEchoMs();
   InstallBrowseGuard();
   StartDeckState();
   dispatch_async(dispatch_get_main_queue(), ^{ WaitForMainWindow(); });
