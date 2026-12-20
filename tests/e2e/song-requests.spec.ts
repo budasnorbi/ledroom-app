@@ -88,7 +88,10 @@ test.describe.serial("Song Requests", () => {
     }
     await expect(win.getByText("Stopped", { exact: true })).toBeVisible({ timeout: 60_000 });
     await expect(win.getByText("Start the server to show the QR code.")).toBeVisible();
-    await expect(win.getByText(/^yt-dlp:/)).toBeVisible();
+    // yt-dlp: its version when found, else a download link in the dependency list
+    await expect(
+      win.getByText(/^yt-dlp \d/).or(win.getByRole("link", { name: /Download yt-dlp/ }))
+    ).toBeVisible();
   });
 
   test("saves WiFi-only mode, a test port and a temp download folder", async () => {
