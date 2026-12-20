@@ -26,7 +26,10 @@ import os from "os";
 import path from "path";
 import { rekordboxDbKey } from "../../src/backend/nest/features/rekordbox-db/rekordbox-db.repository";
 import { rekordboxDir } from "../../src/backend/nest/features/rekordbox-db/rekordbox-paths";
-import { readSyncFolder, writeSyncFolder } from "../../src/backend/nest/features/set-builder/rekordbox-playlists";
+import {
+  readSyncFolder,
+  writeSyncFolder
+} from "../../src/backend/nest/features/set-builder/rekordbox-playlists";
 
 function appEnv(): Record<string, string> {
   const env = Object.fromEntries(

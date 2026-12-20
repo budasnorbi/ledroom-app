@@ -30,9 +30,7 @@ describe("regionSpanText", () => {
   });
 
   it("says 'under 1 bar' for a region between two bar lines", () => {
-    expect(regionSpanText({ startMs: 500, endMs: 1500 }, bars)).toBe(
-      "under 1 bar · 0:00.5–0:01.5"
-    );
+    expect(regionSpanText({ startMs: 500, endMs: 1500 }, bars)).toBe("under 1 bar · 0:00.5–0:01.5");
   });
 
   it("tolerates snapped edges within a frame", () => {

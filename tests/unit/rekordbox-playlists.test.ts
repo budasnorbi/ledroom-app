@@ -130,7 +130,9 @@ describe("writeSyncFolder", () => {
     const { ids } = await sync(sets);
     const withIds = (xs: typeof sets) => xs.map((s) => ({ ...s, playlistId: ids[s.id] ?? null }));
     expect(await syncFolderMatches(db, withIds(sets))).toBe(true);
-    expect(await syncFolderMatches(db, withIds([{ ...sets[0], trackIds: ["b", "a"] }]))).toBe(false);
+    expect(await syncFolderMatches(db, withIds([{ ...sets[0], trackIds: ["b", "a"] }]))).toBe(
+      false
+    );
     expect(await syncFolderMatches(db, withIds([{ ...sets[0], name: "Sat" }]))).toBe(false);
     expect(await syncFolderMatches(db, [])).toBe(false);
   });

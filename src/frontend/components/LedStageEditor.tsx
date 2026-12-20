@@ -212,12 +212,9 @@ function StageObjectShape({
   const clampX = (x: number) => Math.max(halfW, Math.min(WORLD_WIDTH - halfW, x));
   const clampY = (y: number) => Math.max(halfH, Math.min(WORLD_HEIGHT - halfH, y));
   // gaps take up space in the shape but draw nothing
-  const ends = shape.lines.filter((l) => l.line.deviceId).map((l) => [
-    l.x,
-    l.y,
-    l.x + l.ux * l.line.count,
-    l.y + l.uy * l.line.count
-  ]);
+  const ends = shape.lines
+    .filter((l) => l.line.deviceId)
+    .map((l) => [l.x, l.y, l.x + l.ux * l.line.count, l.y + l.uy * l.line.count]);
   return (
     <Group
       x={object.x}

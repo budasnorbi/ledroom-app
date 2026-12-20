@@ -100,7 +100,9 @@ export const LayoutSplitter: FC<{
         e.preventDefault();
         const max = Math.max(min, total() - minTimeline);
         const step = (e.shiftKey ? 4 : 1) * KEY_STEP * (e.key === grow ? 1 : -1);
-        onDone(e.key === "Home" ? Math.min(max, initial) : Math.max(min, Math.min(max, size + step)));
+        onDone(
+          e.key === "Home" ? Math.min(max, initial) : Math.max(min, Math.min(max, size + step))
+        );
       }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;

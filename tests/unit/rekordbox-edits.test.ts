@@ -1,4 +1,7 @@
-import { rekordboxEdits, type SyncSet } from "@backend/nest/features/set-builder/rekordbox-playlists";
+import {
+  rekordboxEdits,
+  type SyncSet
+} from "@backend/nest/features/set-builder/rekordbox-playlists";
 import { describe, expect, it } from "vitest";
 
 const set = (trackIds: string[]): SyncSet => ({ id: "s", name: "v2", trackIds, playlistId: "p" });
@@ -7,17 +10,23 @@ const library = new Set(["a", "b", "c", "d"]);
 
 describe("rekordboxEdits", () => {
   it("takes a playlist edited in rekordbox when the set is unchanged since the last sync", () => {
-    expect(rekordboxEdits([set(["a", "b"])], folder(["b", "a", "c"]), { s: ["a", "b"] }, library)).toEqual({
+    expect(
+      rekordboxEdits([set(["a", "b"])], folder(["b", "a", "c"]), { s: ["a", "b"] }, library)
+    ).toEqual({
       s: ["b", "a", "c"]
     });
   });
 
   it("keeps the app's set when it was edited in the app (rekordbox unchanged)", () => {
-    expect(rekordboxEdits([set(["a", "b", "d"])], folder(["a", "b"]), { s: ["a", "b"] }, library)).toEqual({});
+    expect(
+      rekordboxEdits([set(["a", "b", "d"])], folder(["a", "b"]), { s: ["a", "b"] }, library)
+    ).toEqual({});
   });
 
   it("takes rekordbox's version when both sides changed (rekordbox has priority)", () => {
-    expect(rekordboxEdits([set(["a", "d"])], folder(["a", "c"]), { s: ["a", "b"] }, library)).toEqual({
+    expect(
+      rekordboxEdits([set(["a", "d"])], folder(["a", "c"]), { s: ["a", "b"] }, library)
+    ).toEqual({
       s: ["a", "c"]
     });
   });
