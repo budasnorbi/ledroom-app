@@ -142,6 +142,8 @@ export interface RequestList {
 
 export interface QrInfo {
   url: string;
+  /** What the QR code encodes: url plus the party key (?k=). */
+  link: string;
   svg: string;
   isPublic: boolean;
   selectedIp: string | null;
@@ -1128,13 +1130,15 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     const ip = ipArg && ips.includes(ipArg) ? ipArg : null;
     const isPublic = !!PUBLIC_URL && !ip;
     const base = isPublic ? PUBLIC_URL! : lanUrl(ip);
-    const svg = await QRCode.toString(`${base}/?k=${partyKey}`, {
+    const link = `${base}/?k=${partyKey}`;
+    const svg = await QRCode.toString(link, {
       type: "svg",
       margin: 1,
       errorCorrectionLevel: "M"
     });
     return {
       url: base,
+      link,
       svg,
       isPublic,
       selectedIp: ip,

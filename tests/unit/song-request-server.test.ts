@@ -297,6 +297,7 @@ describe("song request server", () => {
     const qr = await server!.qr(null);
     expect(qr.isPublic).toBe(false);
     expect(qr.url).toBe(`http://192.168.1.50:${port}`);
+    expect(qr.link).toBe(`http://192.168.1.50:${port}/?k=secret-key`); // the printed PNG uses this
     expect(qr.svg.startsWith("<svg")).toBe(true);
   });
 

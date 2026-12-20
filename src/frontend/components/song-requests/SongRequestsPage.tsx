@@ -404,7 +404,7 @@ function QrPanel({ big = false }: { big?: boolean }) {
       )}
       <p className={cn("break-all", big ? "text-[clamp(14px,1.8vw,28px)]" : "text-xs")}>{d.url}</p>
       {!big && (
-        <Button size="xs" variant="outline" onClick={() => void saveQrPng(d.url)}>
+        <Button size="xs" variant="outline" onClick={() => void saveQrPng(d.link)}>
           <LucideDownload /> Save as PNG
         </Button>
       )}
@@ -439,9 +439,10 @@ function QrPanel({ big = false }: { big?: boolean }) {
 }
 
 /** Downloads the QR code as a PNG sized for A4 at 300 dpi (Electron asks where to save it). */
-async function saveQrPng(url: string) {
+// link, not url: without the ?k= key a printed code only opens the locked page
+async function saveQrPng(link: string) {
   const a = document.createElement("a");
-  a.href = await QRCode.toDataURL(url, { width: 2480, margin: 2 });
+  a.href = await QRCode.toDataURL(link, { width: 2480, margin: 2 });
   a.download = "song-request-qr.png";
   a.click();
 }
