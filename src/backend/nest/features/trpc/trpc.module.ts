@@ -4,20 +4,12 @@ import { AppConfigModule } from "../app-config/app-config.module";
 import { LedModule } from "../led/led.module";
 import { RekordboxDbModule } from "../rekordbox-db/rekordbox-db.module";
 import { SetBuilderModule } from "../set-builder/set-builder.module";
-import { SongAnalysisModule } from "../song-analysis/song-analysis.module";
 import { SongRequestModule } from "../song-request/song-request.module";
 import { TrpcControllerService } from "./trpc.controller";
 
 @Module({
   exports: [TrpcControllerService],
   providers: [TrpcControllerService],
-  imports: [
-    RekordboxDbModule,
-    LedModule,
-    SongAnalysisModule,
-    SetBuilderModule,
-    SongRequestModule,
-    AppConfigModule
-  ]
+  imports: [RekordboxDbModule, LedModule, SetBuilderModule, SongRequestModule, AppConfigModule]
 })
 export class TrpcModule {}

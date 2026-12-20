@@ -8,7 +8,7 @@ const backend = vi.hoisted(() => ({
     rekordbox: false,
     requests: false,
     firstLaunch: true,
-    folders: { rekordboxDir: "C:\\rb", analysisDir: "C:\\analysis" }
+    folders: { rekordboxDir: "C:\\rb" }
   },
   saveFolders: vi.fn(),
   saveRequests: vi.fn(),
@@ -79,25 +79,23 @@ describe("WelcomeScreen", () => {
 });
 
 describe("SetupCard", () => {
-  it("LED Show: prefilled folders, Browse picks one, Save sends both", async () => {
+  it("LED Show: prefilled folders, Browse picks one, Save sends it", async () => {
     const user = userEvent.setup();
     backend.pick.mockImplementation((_input, { onSuccess }) => onSuccess("D:\\Pioneer\\rekordbox"));
     render(<SetupCard tab="show" />);
-    expect(screen.getByRole("textbox", { name: "Analysis folder" })).toHaveValue("C:\\analysis");
     await user.click(screen.getByRole("button", { name: "Browse for the rekordbox folder" }));
     expect(screen.getByRole("textbox", { name: "rekordbox folder" })).toHaveValue(
       "D:\\Pioneer\\rekordbox"
     );
     await user.click(screen.getByRole("button", { name: "Save and open LED Show" }));
     expect(backend.saveFolders).toHaveBeenCalledWith(
-      { rekordboxDir: "D:\\Pioneer\\rekordbox", analysisDir: "C:\\analysis" },
+      { rekordboxDir: "D:\\Pioneer\\rekordbox" },
       expect.anything()
     );
   });
 
   it("Set Builder: only the rekordbox folder, Navidrome optional", async () => {
     render(<SetupCard tab="sets" />);
-    expect(screen.queryByRole("textbox", { name: "Analysis folder" })).not.toBeInTheDocument();
     expect(screen.getByText(/Optional: mirror your sets/)).toBeInTheDocument();
     await userEvent
       .setup()

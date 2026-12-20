@@ -11,7 +11,6 @@ const backend = vi.hoisted(() => ({
 }));
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
-    songMarks: { useQuery: () => ({ data: null, isFetched: true }) },
     getSong: { useQuery: () => backend.song },
     wledListDevices: { useQuery: () => backend.devices },
     wledGetCatalog: { useQuery: () => backend.catalog },
@@ -26,19 +25,7 @@ vi.mock("@render/utils/use-song-structure", () => ({
   useSongStructure: () => backend.structure
 }));
 
-const { SectionMarksButton } = await import("@render/components/SectionMarks");
 const { WledEffectSelect } = await import("@render/components/WledEffectSelect");
-const { useWavesurferStore } = await import("@render/store/wavesurfer.store");
-
-describe("SectionMarksButton", () => {
-  it("switches section marking on and off", async () => {
-    render(<SectionMarksButton songId="1" />);
-    await userEvent.click(screen.getByRole("button", { name: /Mark sections/ }));
-    expect(useWavesurferStore.getState().sectionMarks).toEqual([]);
-    await userEvent.click(screen.getByRole("button", { name: /Stop marking/ }));
-    expect(useWavesurferStore.getState().sectionMarks).toBeNull();
-  });
-});
 
 describe("WledEffectSelect", () => {
   const effects = [

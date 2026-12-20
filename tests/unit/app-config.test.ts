@@ -18,7 +18,6 @@ const { InMemoryTimelineRepository } =
   await import("@backend/nest/features/led/timeline.repository");
 const { masterDbPath, defaultRekordboxDir } =
   await import("@backend/nest/features/rekordbox-db/rekordbox-paths");
-const { analysisDir } = await import("@backend/nest/features/song-analysis/data-dir");
 
 let root: string;
 let store: InstanceType<typeof InMemoryTimelineRepository>;
@@ -40,14 +39,12 @@ describe("AppConfigService", () => {
     reopen.mockClear();
     setSavedFolders({});
     delete process.env.LEDROOM_REKORDBOX_DB;
-    delete process.env.LEDROOM_DATA_DIR;
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
     setSavedFolders({});
     delete process.env.LEDROOM_REKORDBOX_DB;
-    delete process.env.LEDROOM_DATA_DIR;
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -105,14 +102,10 @@ describe("AppConfigService", () => {
   it("a saved folder wins over the environment, and reopens the library", async () => {
     const dir = path.join(root, "rb");
     good.add(path.join(dir, "master.db"));
-    process.env.LEDROOM_DATA_DIR = path.join(root, "env-analysis");
     const service = makeService();
     await service.onModuleInit();
-    const analysis = path.join(root, "analysis");
-    const status = await service.save({ rekordboxDir: dir, analysisDir: analysis });
-    expect(status.folders).toEqual({ rekordboxDir: dir, analysisDir: analysis });
-    expect(fs.existsSync(analysis)).toBe(true); // created
-    expect(analysisDir()).toBe(analysis);
+    const status = await service.save({ rekordboxDir: dir });
+    expect(status.folders).toEqual({ rekordboxDir: dir });
     expect(masterDbPath()).toBe(path.join(dir, "master.db"));
     expect(reopen).toHaveBeenCalledOnce();
 
@@ -130,16 +123,6 @@ describe("AppConfigService", () => {
     );
     expect(service.status().rekordbox).toBe(false);
     expect(store.getAppData("folders")).toBeNull();
-  });
-
-  it("picking only the rekordbox folder keeps the analysis folder in use", async () => {
-    const dir = path.join(root, "rb");
-    good.add(path.join(dir, "master.db"));
-    const service = makeService();
-    await service.onModuleInit();
-    const before = analysisDir();
-    await service.save({ rekordboxDir: dir });
-    expect(store.getAppData("folders")).toEqual({ rekordboxDir: dir, analysisDir: before });
   });
 
   it("not a first launch once shows or devices were made", async () => {

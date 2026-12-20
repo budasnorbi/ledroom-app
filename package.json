@@ -17,7 +17,6 @@
     "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web",
     "test": "vitest run",
     "test:watch": "vitest",
-    "score:sections": "node --experimental-strip-types --no-warnings tools/section-score.ts",
     "start": "electron-vite preview",
     "dev": "electron-vite dev --watch",
     "build": "rimraf dist && pnpm run typecheck && pnpm --filter song-request-web build && electron-vite build",

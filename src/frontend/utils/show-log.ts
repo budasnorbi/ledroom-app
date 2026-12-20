@@ -10,7 +10,6 @@ import {
 } from "@backend/nest/features/led/show-example";
 import { useEffect } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
-import { labelsFromMarks, labelsFromStructure, type MarkKind } from "./section-score";
 import type { SongStructure } from "./song-structure";
 import { queryClient, trpc, trpcClient } from "./trpc";
 import { parseEffectControls } from "./wled-fxdata";
@@ -29,6 +28,26 @@ const LOG_DELAY_MS = 5000;
 const MAX_CURVE_POINTS = 6;
 const CURVE_PARAMS: PlanCurveParam[] = ["bri", "ix", "c1", "c2", "c3"];
 
+/** Section kind per beat, as the show log records it. */
+type MarkKind = "intro" | "calm" | "build" | "drop" | "break" | "outro";
+
+/**
+ * Label per beat from the detected structure: calm before the first build or
+ * drop is the intro, calm after the last drop the outro, and quiet beats inside
+ * a drop (`gap`) are breaks.
+ */
+function labelsFromStructure(s: Pick<SongStructure, "kind" | "gap">): MarkKind[] {
+  const first = s.kind.findIndex((k) => k !== "calm");
+  const lastDrop = s.kind.lastIndexOf("drop");
+  return s.kind.map((k, i) => {
+    if (k === "drop") return s.gap[i] ? "break" : "drop";
+    if (k === "build") return "build";
+    if (first < 0 || i < first) return "intro";
+    if (lastDrop >= 0 && i > lastDrop) return "outro";
+    return "calm";
+  });
+}
+
 /** The music the show is cut on: beat times, structure and section kind per beat. */
 export interface ShowMusic {
   beatMs: number[];
@@ -38,13 +57,11 @@ export interface ShowMusic {
 
 /** The open song's music, or null while it is still analysed. */
 export function currentMusic(): ShowMusic | null {
-  const { songEnergy, sectionMarks } = useWavesurferStore.getState();
+  const { songEnergy } = useWavesurferStore.getState();
   if (!songEnergy) return null;
   const { beatMs, structure } = songEnergy;
   const beats = Math.min(beatMs.length, structure.kind.length);
-  const labels = sectionMarks?.length
-    ? labelsFromMarks(sectionMarks, beats)
-    : labelsFromStructure(structure).slice(0, beats);
+  const labels = labelsFromStructure(structure).slice(0, beats);
   return { beatMs: beatMs.slice(0, beats), structure, labels };
 }
 

@@ -222,7 +222,7 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
       const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
       if (!digit) return;
       const state = useWavesurferStore.getState();
-      if (state.sectionMarks || !state.selectedIds.length) return;
+      if (!state.selectedIds.length) return;
       const look = latest.current.list[Number(digit) - 1];
       if (!look) return;
       e.preventDefault();

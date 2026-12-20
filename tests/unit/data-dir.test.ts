@@ -28,30 +28,20 @@ describe("where the app's own files are", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.doUnmock("electron");
-    delete process.env.LEDROOM_DATA_DIR;
   });
 
   it("outside the app (tests, tools): the working directory", async () => {
-    const { appFileRoots, analysisDir } = await load();
+    const { appFileRoots } = await load();
     expect(appFileRoots()).toEqual([process.cwd()]);
-    expect(analysisDir()).toBe(path.join(process.cwd(), "analysis-import"));
   });
 
   it("while developing: the repo first, then the app data folder", async () => {
-    const { appFileRoots, analysisDir } = await load({ isPackaged: false });
+    const { appFileRoots } = await load({ isPackaged: false });
     expect(appFileRoots()).toEqual([process.cwd(), userData]);
-    expect(analysisDir()).toBe(path.join(process.cwd(), "analysis-import"));
   });
 
   it("installed: the app data folder only, whatever the working directory", async () => {
-    const { appFileRoots, analysisDir } = await load({ isPackaged: true });
+    const { appFileRoots } = await load({ isPackaged: true });
     expect(appFileRoots()).toEqual([userData]);
-    expect(analysisDir()).toBe(path.join(userData, "analysis-import"));
-  });
-
-  it("LEDROOM_DATA_DIR overrides the folder", async () => {
-    process.env.LEDROOM_DATA_DIR = path.join("D:", "shows");
-    const { analysisDir } = await load({ isPackaged: true });
-    expect(analysisDir()).toBe(path.join("D:", "shows"));
   });
 });

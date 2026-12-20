@@ -31,7 +31,6 @@ import {
   NavidromeSyncService
 } from "../set-builder/navidrome-sync.service";
 import { TargetCurveSchema } from "../set-builder/set-builder.schemas";
-import { SongMarksSchema, SongMarksService } from "../song-analysis/song-marks.service";
 import {
   SongRequestService,
   SongRequestSettingsSchema
@@ -44,7 +43,6 @@ export class TrpcControllerService {
     private ledService: LedService,
     private deckReader: DeckReaderService,
     private deckMix: DeckMixService,
-    private songMarks: SongMarksService,
     private setBuilder: SetBuilderService,
     private sets: SetRepository,
     private rekordboxSync: RekordboxSyncService,
@@ -95,13 +93,6 @@ export class TrpcControllerService {
         z.object({ songId: z.string(), title: z.string(), regions: z.array(ExampleRegionSchema) })
       )
       .mutation(({ input }) => this.ledService.saveShowExample(input)),
-    /** The song's sections marked by hand (reference for the detection), or null. */
-    songMarks: this.trpc.procedure
-      .input(z.object({ songId: z.string() }))
-      .query(({ input }) => this.songMarks.find(input.songId)),
-    saveSongMarks: this.trpc.procedure
-      .input(SongMarksSchema)
-      .mutation(({ input }) => this.songMarks.save(input)),
 
     // --- LED transport control (renderer audio is the source of truth) ---
     ledLoadSong: this.trpc.procedure

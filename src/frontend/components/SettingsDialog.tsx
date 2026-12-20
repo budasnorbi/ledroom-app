@@ -56,7 +56,7 @@ export const SettingsDialog: FC = () => {
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="font-medium">Folders</span>
-        <FoldersForm withAnalysis submitLabel="Save folders" />
+        <FoldersForm submitLabel="Save folders" />
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="font-medium">Dependencies</span>

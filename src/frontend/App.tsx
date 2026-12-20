@@ -21,7 +21,6 @@ import { DjDecks } from "./components/DjDecks";
 import { EffectBank } from "./components/EffectBank";
 import { useDjStore } from "./store/dj.store";
 import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
-import { SectionMarksButton, SectionMarksPanel } from "./components/SectionMarks";
 import { SongPalette } from "./components/SongPalette";
 import { StripHealth } from "./components/StripHealth";
 import { LoopBand } from "./components/LoopBand";
@@ -56,6 +55,7 @@ import { cn } from "./utils/cn";
 import { focusPlayer, PLAYER_FOCUS_ID } from "./utils/player-focus";
 import { useShowLog } from "./utils/show-log";
 import { songMatches } from "./utils/song-search";
+import { useSongStructure } from "./utils/use-song-structure";
 import { queryClient, trpc } from "./utils/trpc";
 
 /** Last opened song, so the app reopens it (per user, in this browser profile). */
@@ -409,9 +409,9 @@ function App() {
                   <div className="flex-1" />
                   <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
                     <StripHealth />
+                    <SongStructure songId={selectedSong.ID} />
                     <SongPalette songId={selectedSong.ID} />
                     <EffectBank songId={selectedSong.ID} />
-                    <SectionMarksButton songId={selectedSong.ID} />
                     <CurveHelp />
                   </div>
                 </div>
@@ -419,7 +419,6 @@ function App() {
                 <div className="px-3 pt-2 mb-2 border-t">
                   <SelectedRegionEditor />
                 </div>
-                <SectionMarksPanel songId={selectedSong.ID} title={selectedSong.Title ?? ""} />
                 {/* focusable, so the player's keyboard shortcuts work after picking a song or effect */}
                 <div
                   id={PLAYER_FOCUS_ID}
@@ -482,6 +481,12 @@ function App() {
 }
 
 /** Logo and equalizer while the app or the rekordbox library loads. */
+/** Detects the open song's structure, which the minimap, region tints and show log read. */
+function SongStructure({ songId }: { songId: string }) {
+  useSongStructure(songId);
+  return null;
+}
+
 function StartupScreen() {
   return (
     <div className="flex flex-col items-center justify-center flex-1 w-full h-full gap-5">

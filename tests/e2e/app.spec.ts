@@ -30,16 +30,13 @@ interface StoredRegion {
   automation?: Record<string, { t: number; v: unknown }[]>;
 }
 
-/** Section marks go here, not into the real analysis-import/marks. */
-const marksDir = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-marks-"));
-
 function appEnv(): Record<string, string> {
   const env = Object.fromEntries(
     Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)
   );
   // VS Code runs Electron as Node for its tools
   delete env.ELECTRON_RUN_AS_NODE;
-  return { ...env, LEDROOM_MARKS_DIR: marksDir };
+  return env;
 }
 
 /** Calls a backend procedure through the app's own bridge (window.electron). */
@@ -93,7 +90,6 @@ test.describe.serial("LEDroom", () => {
     await app?.close();
     await strip?.close();
     fs.rmSync(userData, { recursive: true, force: true });
-    fs.rmSync(marksDir, { recursive: true, force: true });
   });
 
   test("starts, takes the fake strip and opens a song", async () => {
@@ -115,7 +111,7 @@ test.describe.serial("LEDroom", () => {
     await win.getByRole("option", { name: SONG }).first().click();
     const songs = await call<{ ID: string; Title: string }[]>(win, "getSongsList");
     songId = songs.find((s) => s.Title?.startsWith(SONG))!.ID;
-    await expect(win.getByRole("button", { name: /Mark sections/ })).toBeEnabled({
+    await expect(win.getByRole("button", { name: "Song colors" })).toBeVisible({
       timeout: 120_000
     });
   });
@@ -411,30 +407,6 @@ test.describe.serial("LEDroom", () => {
       )
       .toBeNull();
     await win.keyboard.press("Escape");
-  });
-
-  test("marking sections scores the detection and saves the marks", async () => {
-    const toggleMarking = (label: RegExp) => win.getByRole("button", { name: label }).click();
-    await toggleMarking(/^Mark sections/);
-    await expect(win.getByText("Mark at the playhead:")).toBeVisible();
-    // a drop where the detection has its first one
-    const drop = (await stored(win, songId))
-      .sort((a, b) => a.startMs - b.startMs)
-      .find((r) => r.label.startsWith("Drop"))!;
-    // Alt + click on a region puts the playhead at its start
-    await win.keyboard.press("Escape");
-    await win.locator(`[part~="region"][part~="${drop.id}"]`).click({ modifiers: ["Alt"] });
-    await win.keyboard.press("4");
-    await expect(win.locator("[data-section-score]")).toContainText("Drops");
-    await expect
-      .poll(() => fs.existsSync(path.join(marksDir, `${songId}.json`)), { timeout: 5000 })
-      .toBe(true);
-    const saved = JSON.parse(fs.readFileSync(path.join(marksDir, `${songId}.json`), "utf8"));
-    expect(saved.marks).toHaveLength(1);
-    expect(saved.marks[0].kind).toBe("drop");
-    expect(saved.features.loud.length).toBe(saved.features.beatMs.length);
-    await toggleMarking(/^Stop marking/);
-    await expect(win.getByText("Mark at the playhead:")).toBeHidden();
   });
 
   test("the effect bank saves a look and puts it on other regions with a number key", async () => {

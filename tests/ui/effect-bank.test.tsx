@@ -96,8 +96,7 @@ function load(regions: Region[], selectedIds: string[]) {
     bpm: 120,
     beatTimesMs: Array.from({ length: 64 }, (_, i) => i * 500),
     barTimesMs: [0],
-    livePreview: false,
-    sectionMarks: null
+    livePreview: false
   });
 }
 const open = () => userEvent.click(screen.getByRole("button", { name: /Bank/ }));
@@ -240,8 +239,6 @@ describe("EffectBank", () => {
     fireEvent.keyDown(input, { code: "Digit1" });
     fireEvent.keyDown(window, { code: "Digit1", ctrlKey: true });
     fireEvent.keyDown(window, { code: "Digit9" });
-    useWavesurferStore.setState({ sectionMarks: [] });
-    fireEvent.keyDown(window, { code: "Digit1" });
 
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(backend.upsert).not.toHaveBeenCalled();

@@ -2,7 +2,6 @@ import { Logger, Module } from "@nestjs/common";
 import { app } from "electron";
 import path from "path";
 import { RekordboxDbModule } from "../rekordbox-db/rekordbox-db.module";
-import { SongAnalysisModule } from "../song-analysis/song-analysis.module";
 import { DeckMixService } from "./deck-mix.service";
 import { DeckReaderService } from "./deck-reader.service";
 import { LayerSegments } from "./layer-segments";
@@ -41,7 +40,7 @@ const timelineProvider = {
 };
 
 @Module({
-  imports: [RekordboxDbModule, SongAnalysisModule],
+  imports: [RekordboxDbModule],
   providers: [
     WledClient,
     WledDiscovery,

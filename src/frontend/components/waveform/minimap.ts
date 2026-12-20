@@ -2,10 +2,7 @@ import type WaveSurfer from "wavesurfer.js";
 import type Minimap from "wavesurfer.js/dist/plugins/minimap.js";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
 import type { readThemeColors } from "../../utils/theme";
-import { MARK_COLOR_TOKEN } from "../SectionMarks";
 
-/** Height (px) of the minimap's top row showing the hand-marked sections (marking mode). */
-const MARKS_ROW_PX = 8;
 /** Opacity of the structure bars in the minimap: drops and builds stand out, calm parts recede. */
 const STRUCTURE_ALPHA = { calm: 0.25, build: 0.55, drop: 0.5 };
 
@@ -172,22 +169,6 @@ export function setupMinimap(
       if (structure.gap[i])
         ctx.fillRect(xOf(beatMs[i]), 0, Math.max(1, nextX(i) - xOf(beatMs[i])), 3);
     }
-    // marking mode: the hand-marked sections as a top row, a tick at each mark
-    const marks = useWavesurferStore.getState().sectionMarks;
-    if (marks) {
-      const end = xOf(duration * 1000);
-      marks.forEach((m, i) => {
-        const x = xOf(beatMs[Math.min(m.beat, beatMs.length - 1)]);
-        const next = marks[i + 1];
-        const x2 = next ? xOf(beatMs[Math.min(next.beat, beatMs.length - 1)]) : end;
-        ctx.globalAlpha = m.kind === "intro" || m.kind === "outro" ? 0.35 : 0.85;
-        ctx.fillStyle = color(MARK_COLOR_TOKEN[m.kind]);
-        ctx.fillRect(x, 0, x2 - x, MARKS_ROW_PX);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = color("--foreground");
-        ctx.fillRect(x, 0, 1, h);
-      });
-    }
     ctx.globalAlpha = 1;
   };
   ws.on("ready", draw);
@@ -195,7 +176,7 @@ export function setupMinimap(
   resize.observe(minimap.minimapWrapper);
 
   const unsubscribe = useWavesurferStore.subscribe((state, prev) => {
-    if (state.songEnergy !== prev.songEnergy || state.sectionMarks !== prev.sectionMarks) draw();
+    if (state.songEnergy !== prev.songEnergy) draw();
   });
 
   /** Recolor for a new theme. */

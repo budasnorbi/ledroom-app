@@ -32,14 +32,12 @@ interface StoredRegion {
   automation?: Record<string, { t: number; v: unknown; bend: number }[]>;
 }
 
-const marksDir = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-marks-"));
-
 function appEnv(): Record<string, string> {
   const env = Object.fromEntries(
     Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)
   );
   delete env.ELECTRON_RUN_AS_NODE;
-  return { ...env, LEDROOM_MARKS_DIR: marksDir };
+  return env;
 }
 
 const call = <T>(win: Page, procedure: string, input: unknown = null): Promise<T> =>
@@ -160,7 +158,6 @@ test.describe.serial("LEDroom editing", () => {
     await app?.close();
     await strip?.close();
     fs.rmSync(userData, { recursive: true, force: true });
-    fs.rmSync(marksDir, { recursive: true, force: true });
   });
 
   test("the song header shows the song id; a click copies it", async () => {

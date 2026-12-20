@@ -1,7 +1,6 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import { resolveChild, type SongGrid } from "@backend/nest/features/led/region-links";
 import type WaveSurfer from "wavesurfer.js";
-import type { SectionMark } from "../utils/section-score";
 import type { SongStructure } from "../utils/song-structure";
 import type RegionsPluginDef from "wavesurfer.js/dist/plugins/regions.js";
 import type { Region } from "wavesurfer.js/dist/plugins/regions.js";
@@ -43,8 +42,6 @@ interface WavesurferState {
   heardTimeMs: (() => number) | null;
   /** Energy (0..1) per beat of the loaded song, from its audio (null until analysed). */
   songEnergy: { beatMs: number[]; energy: number[]; structure: SongStructure } | null;
-  /** Marking mode: the loaded song's hand-marked sections (shown over the minimap); null when off. */
-  sectionMarks: SectionMark[] | null;
 
   setWs: (ws: WaveSurfer | null) => void;
   setRegionsPlugin: (plugin: Regions | null) => void;
@@ -63,7 +60,6 @@ interface WavesurferState {
   setLoopRegionId: (id: string | null) => void;
   setHeardTimeMs: (fn: (() => number) | null) => void;
   setSongEnergy: (energy: WavesurferState["songEnergy"]) => void;
-  setSectionMarks: (marks: SectionMark[] | null) => void;
   destroy: () => void;
 }
 
@@ -103,7 +99,6 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     loopRegionId: null,
     heardTimeMs: null,
     songEnergy: null,
-    sectionMarks: null,
 
     setWs: (ws) => set({ ws }),
     setRegionsPlugin: (regionsPlugin) => set({ regionsPlugin }),
@@ -117,7 +112,6 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     setLoopRegionId: (loopRegionId) => set({ loopRegionId }),
     setHeardTimeMs: (heardTimeMs) => set({ heardTimeMs }),
     setSongEnergy: (songEnergy) => set({ songEnergy }),
-    setSectionMarks: (sectionMarks) => set({ sectionMarks }),
     setBpm: (bpm) => {
       set({ bpm });
       set({ ledRegions: withLinks(get().ledRegions, grid()) });

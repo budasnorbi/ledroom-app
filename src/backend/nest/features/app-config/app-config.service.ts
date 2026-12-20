@@ -1,12 +1,11 @@
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { BrowserWindow, dialog } from "electron";
-import fs from "fs";
 import path from "path";
 import { TimelineRepository } from "../led/timeline.repository";
 import { checkMasterDb } from "../rekordbox-db/rekordbox-db.repository";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { defaultRekordboxDir, masterDbPath, rekordboxDir } from "../rekordbox-db/rekordbox-paths";
-import { analysisDir, setting } from "../song-analysis/data-dir";
+import { setting } from "../song-analysis/data-dir";
 import { SongRequestService } from "../song-request/song-request.service";
 import { Folders, FoldersSchema, savedFolders, setSavedFolders } from "./folders";
 
@@ -22,7 +21,7 @@ export interface AppConfigStatus {
   /** No welcome seen yet and nothing made in the app: show the welcome screen. */
   firstLaunch: boolean;
   /** The folders in use now (saved, else the defaults), to prefill the fields. */
-  folders: { rekordboxDir: string; analysisDir: string };
+  folders: { rekordboxDir: string };
   /** LEDROOM_PREVIEW_SETUP=1: the first-run flow shows again on every start. */
   preview: boolean;
 }
@@ -70,7 +69,7 @@ export class AppConfigService implements OnModuleInit {
     } catch {
       return; // not there: the setup card asks
     }
-    this.persist({ rekordboxDir: dir, analysisDir: analysisDir() });
+    this.persist({ rekordboxDir: dir });
     this.logger.log(`rekordbox found at ${dir}`);
   }
 
@@ -79,7 +78,7 @@ export class AppConfigService implements OnModuleInit {
     const madeSomething =
       Object.keys(this.store.countRegionsBySong()).length > 0 ||
       this.store.listDevices().length > 0;
-    const folders = { rekordboxDir: rekordboxDir(), analysisDir: analysisDir() };
+    const folders = { rekordboxDir: rekordboxDir() };
     if (this.preview)
       return {
         rekordbox: this.previewDone.has("rekordbox"),
@@ -98,10 +97,7 @@ export class AppConfigService implements OnModuleInit {
     };
   }
 
-  /**
-   * Checks and saves folders: the rekordbox one must hold a master.db the key
-   * unlocks, the analysis one is created if missing and must be writable.
-   */
+  /** Checks and saves the rekordbox folder: it must hold a master.db the key unlocks. */
   async save(input: Folders): Promise<AppConfigStatus> {
     const next: Folders = { ...savedFolders() };
     if (input.rekordboxDir) {
@@ -116,21 +112,6 @@ export class AppConfigService implements OnModuleInit {
       }
       next.rekordboxDir = dir;
     }
-    if (input.analysisDir) {
-      const dir = path.resolve(input.analysisDir);
-      try {
-        fs.mkdirSync(dir, { recursive: true });
-        fs.accessSync(dir, fs.constants.W_OK);
-      } catch (err) {
-        throw new Error(`Can't use ${dir} for analysis files: ${(err as Error).message}`, {
-          cause: err
-        });
-      }
-      next.analysisDir = dir;
-    }
-    // LED Show needs both: picking the rekordbox folder on the Set Builder keeps the default analysis folder
-    next.analysisDir ??= analysisDir();
-
     const before = masterDbPath();
     this.persist(next);
     if (masterDbPath() !== before) await this.rekordbox.reopen();

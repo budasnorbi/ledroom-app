@@ -73,23 +73,19 @@ export function refetchAfterSetup() {
 }
 
 const REKORDBOX_HINT = "The folder with master.db (rekordbox's own data folder).";
-const ANALYSIS_HINT = "Your section marks are kept here.";
 
-/** The rekordbox and analysis folders (setup card of LED Show / Set Builder, Settings). */
+/** The rekordbox folder (setup card of LED Show / Set Builder, Settings). */
 export const FoldersForm: FC<{
-  withAnalysis: boolean;
   submitLabel: string;
   extra?: ReactNode;
-}> = ({ withAnalysis, submitLabel, extra }) => {
+}> = ({ submitLabel, extra }) => {
   const status = useQuery(trpc.appConfigStatus.queryOptions());
   // null: not edited, the saved folder shows
   const [rekordboxDir, setRekordboxDir] = useState<string | null>(null);
-  const [analysisDir, setAnalysisDir] = useState<string | null>(null);
   const save = useMutation(trpc.appConfigSave.mutationOptions());
   if (!status.data) return null;
   const folders = status.data.folders;
   const rekordbox = rekordboxDir ?? folders.rekordboxDir;
-  const analysis = analysisDir ?? folders.analysisDir;
 
   return (
     <form
@@ -97,12 +93,11 @@ export const FoldersForm: FC<{
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate(
-          { rekordboxDir: rekordbox, ...(withAnalysis && { analysisDir: analysis }) },
+          { rekordboxDir: rekordbox },
           {
             onSuccess: (next) => {
               queryClient.setQueryData(trpc.appConfigStatus.queryKey(), next);
               setRekordboxDir(null);
-              setAnalysisDir(null);
               refetchAfterSetup();
             }
           }
@@ -115,14 +110,6 @@ export const FoldersForm: FC<{
         value={rekordbox}
         onChange={setRekordboxDir}
       />
-      {withAnalysis && (
-        <FolderField
-          label="Analysis folder"
-          hint={ANALYSIS_HINT}
-          value={analysis}
-          onChange={setAnalysisDir}
-        />
-      )}
       {extra}
       {save.error && (
         <p role="alert" className="text-sm text-destructive">
@@ -199,7 +186,7 @@ export const SetupCard: FC<{ tab: SetupTab }> = ({ tab }) => {
           <div>
             <h2 className="text-base font-semibold">Set up {title}</h2>
             <p className="text-sm text-muted-foreground">
-              Pick the folders it needs. You can change them later in Settings.
+              Pick the folder it needs. You can change it later in Settings.
             </p>
           </div>
         </div>
@@ -207,7 +194,6 @@ export const SetupCard: FC<{ tab: SetupTab }> = ({ tab }) => {
           <RequestsForm />
         ) : (
           <FoldersForm
-            withAnalysis={tab === "show"}
             submitLabel={`Save and open ${title}`}
             extra={
               tab === "sets" && (
