@@ -153,29 +153,16 @@ describe("SongRequestService", () => {
     expect(stored().partyKey).toMatch(/^[A-Za-z0-9_-]{16}$/);
   });
 
-  it("takes the first settings from SONG_REQUEST_* in LEDroom's .env, over the old .env", async () => {
+  it("takes the first settings from the old song-request/.env, not from LEDroom's .env", async () => {
     withLegacy(`PARTY_KEY=old\nRATE_MAX=3\nGUEST_PORT=4000\n`);
     fs.writeFileSync(
       path.join(paths.appPath, ".env"),
-      [
-        "MAIN_VITE_LLM_URL=http://x",
-        "SONG_REQUEST_PARTY_KEY=from-root",
-        "SONG_REQUEST_GUEST_PORT=4100",
-        "SONG_REQUEST_TUNNEL=none",
-        "SONG_REQUEST_PUBLIC_URL=https://tunnel.example.com",
-        "SONG_REQUEST_YTDLP=",
-        "RATE_MAX=99" // no prefix: not a song request setting
-      ].join("\n")
+      ["SONG_REQUEST_PARTY_KEY=from-root", "SONG_REQUEST_GUEST_PORT=4100"].join("\n")
     );
     service = new SongRequestService();
     const s = stored();
-    expect(s.partyKey).toBe("from-root");
-    expect(s.settings).toMatchObject({
-      guestPort: 4100,
-      rateMax: 3, // from the old .env, the root has none
-      tunnel: "none",
-      ytdlp: "yt-dlp" // empty = default
-    });
+    expect(s.partyKey).toBe("old");
+    expect(s.settings).toMatchObject({ guestPort: 4000, rateMax: 3 });
   });
 
   it("opens the download folder, creating it", async () => {
