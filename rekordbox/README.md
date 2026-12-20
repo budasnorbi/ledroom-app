@@ -33,8 +33,10 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
   DDJ-FLX4 pads are on/off only, no brightness steps).
   To use other buttons, open the panel
   (Ctrl+Alt+S), press MIDI LEARN under the deck, press the four buttons in the
-  order shown, then turn the jog. The `[Midi]` section of `StemMixer.ini`
-  describes the options. Turning with the modifier held never scratches or bends,
+  order shown, then turn the jog. Each controller has its own
+  `[Controller.<part of its MIDI name>]` section in `StemMixer.ini` (DDJ-FLX4 and
+  XDJ-RX2 ship with it), picked when rekordbox opens that controller; `[Midi]`
+  holds the shared options. Turning with the modifier held never scratches or bends,
   because those jog messages do not reach rekordbox.
 - Other layouts (4 decks, vertical) have no room for the knobs. There the floating
   panel (Ctrl+Alt+S) still works and shows as many decks as the layout has.
@@ -98,7 +100,7 @@ on macOS (built against 7.2.20, Apple Silicon; 7.2.19 also worked).
   Loading a track resets the deck to 0 dB. The faders only take effect once
   rekordbox has the track's stems (download/separate them first).
 - MIDI works as on Windows (hold a pad + turn the jog = stem level, MIDI LEARN
-  in the panel, `[Midi]` in the ini), including the IN / OUT pad tap rule. A stem
+  in the panel, `[Midi]` + `[Controller.*]` in the ini), including the IN / OUT pad tap rule. A stem
   name in the panel and the knob's right-click kill a stem or bring it back to 0 dB.
 - Pad LEDs (DDJ-FLX4; on/off only): a learned modifier pad is lit while its stem
   is IN and dark while OUT (BASS stays dark in 3-stem mode).

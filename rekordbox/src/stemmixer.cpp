@@ -2076,12 +2076,14 @@ void CreateStripWindows() {
 // function instead: its press is held back and replayed on release. If the jog
 // was turned meanwhile, the press and the release are both swallowed.
 //
-// StemMixer.ini, [Midi]:
+// StemMixer.ini, one [Controller.<MIDI name substring>] per controller, loaded
+// when rekordbox opens a matching input. Only the first controller opened is
+// handled; another one takes over once the first is unplugged:
 //   Deck1.VOCAL=97 00         modifier: status byte + data1, hex (Note On ch 8, note 0)
 //   Deck1.Jog=B0 21 B0 22 90 36   every message the jog sends (turns and touch)
 //   JogSensitivity=0.4        stem steps (of 255) per jog tick; fractions allowed
 //   JogEncoding=64            64 = centre 0x40 (Pioneer), 2 = two's complement
-//   Device=DDJ-FLX4           only this controller (name substring); empty = all
+// [Midi]:
 //   ModifierTap=2             what a press without jog movement does:
 //                             2 = kill/unkill the stem, 1 = reaches rekordbox on
 //                             release, 0 = nothing (modifiers never reach rekordbox)
@@ -2093,6 +2095,8 @@ struct MidiKey {
 
 struct MidiCtx {
   DWORD_PTR callback, instance;
+  std::wstring sec, name;  // its [Controller.*] section and MIDI input name
+  HMIDIIN port = nullptr;
 };
 
 struct HeldMod {
@@ -2133,7 +2137,8 @@ void LogJogStats(int d, int s) {
 }
 int g_jogEncoding = 64;
 int g_modifierTap = 2;  // 0 = swallow, 1 = replay to rekordbox, 2 = kill toggle
-wchar_t g_midiDevice[64] = L"DDJ-FLX4";  // MIDI input name (substring); empty = every controller
+std::wstring g_controller;      // "Controller.<name>" section of the handled controller, "" = none (g_midiMx)
+std::wstring g_controllerPort;  // its MIDI input name (g_midiMx)
 
 // learn wizard: steps 0..kStems-1 = modifiers, kStems = jog
 int g_learnDeck = -1, g_learnStep = 0;
@@ -2154,7 +2159,8 @@ std::atomic<bool> g_ledResend{false};  // output (re)opened: send every pad LED 
 // close can never land between reading g_midiOut and sending on it. Both paths take
 // it before calling into winmm (same order everywhere: g_ledMx, then winmm).
 std::mutex g_ledMx;
-std::atomic<HMIDIOUT> g_midiOut{nullptr};  // rekordbox's output handle to the configured controller
+std::atomic<HMIDIOUT> g_midiOut{nullptr};  // rekordbox's output handle to the handled controller
+std::vector<std::pair<HMIDIOUT, std::wstring>> g_outs;  // open outputs with a [Controller.*] section (g_ledMx)
 bool g_logMidiOut = false;                // [Midi] LogOut=1: log rekordbox's note messages to it
 bool g_logMidiIn = false;                 // [Midi] LogIn=1: log every message the controller sends
 bool g_midiReplay = false;                // [Midi] Replay=1: \\.\pipe\StemMixerMidi feeds rekordbox
@@ -2198,15 +2204,21 @@ std::wstring KeyText(const MidiKey& k) {
 }
 
 void SaveDeckMidi(int d) {
+  std::wstring sec;
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    sec = g_controller;
+  }
+  if (sec.empty()) return;  // learned without a controller section: nowhere to save
   wchar_t name[32];
   for (int s = 0; s < kStems; ++s) {
     swprintf(name, 32, L"Deck%d.%s", d + 1, kStemNames[s]);
-    WritePrivateProfileStringW(L"Midi", name, g_midi[d].hasMod[s] ? KeyText(g_midi[d].mod[s]).c_str() : nullptr, g_iniPath);
+    WritePrivateProfileStringW(sec.c_str(), name, g_midi[d].hasMod[s] ? KeyText(g_midi[d].mod[s]).c_str() : nullptr, g_iniPath);
   }
   std::wstring jog;
   for (const MidiKey& k : g_midi[d].jog) jog += (jog.empty() ? L"" : L" ") + KeyText(k);
   swprintf(name, 32, L"Deck%d.Jog", d + 1);
-  WritePrivateProfileStringW(L"Midi", name, jog.empty() ? nullptr : jog.c_str(), g_iniPath);
+  WritePrivateProfileStringW(sec.c_str(), name, jog.empty() ? nullptr : jog.c_str(), g_iniPath);
 }
 
 std::vector<MidiKey> ParseKeys(const wchar_t* text) {
@@ -2220,24 +2232,51 @@ std::vector<MidiKey> ParseKeys(const wchar_t* text) {
   return out;
 }
 
-void LoadMidiIni() {
-  wchar_t buf[256], name[32];
+// The "Controller.<name>" section whose <name> is part of a MIDI port name, or "".
+std::wstring ControllerFor(const wchar_t* port) {
+  wchar_t names[4096];
+  if (!GetPrivateProfileSectionNamesW(names, 4096, g_iniPath)) return L"";
+  for (const wchar_t* sec = names; *sec; sec += wcslen(sec) + 1)
+    if (!wcsncmp(sec, L"Controller.", 11) && sec[11] && wcsstr(port, sec + 11)) return sec;
+  return L"";
+}
+
+// True while a MIDI input with exactly this name is plugged in.
+bool InputPresent(const std::wstring& port) {
+  for (UINT i = 0, n = midiInGetNumDevs(); i < n; ++i) {
+    MIDIINCAPSW caps{};
+    if (midiInGetDevCapsW(i, &caps, sizeof(caps)) == MMSYSERR_NOERROR && port == caps.szPname) return true;
+  }
+  return false;
+}
+
+// Loads a controller's pad + jog mapping; it replaces the one in use.
+void LoadController(const std::wstring& sec, const wchar_t* port) {
+  wchar_t buf[256], name[32], sens[32];
+  DeckMidi decks[kDecks];
   for (int d = 0; d < kDecks; ++d) {
     for (int s = 0; s < kStems; ++s) {
       swprintf(name, 32, L"Deck%d.%s", d + 1, kStemNames[s]);
-      GetPrivateProfileStringW(L"Midi", name, L"", buf, 256, g_iniPath);
+      GetPrivateProfileStringW(sec.c_str(), name, L"", buf, 256, g_iniPath);
       auto keys = ParseKeys(buf);
-      g_midi[d].hasMod[s] = !keys.empty();
-      if (!keys.empty()) g_midi[d].mod[s] = keys[0];
+      decks[d].hasMod[s] = !keys.empty();
+      if (!keys.empty()) decks[d].mod[s] = keys[0];
     }
     swprintf(name, 32, L"Deck%d.Jog", d + 1);
-    GetPrivateProfileStringW(L"Midi", name, L"", buf, 256, g_iniPath);
-    g_midi[d].jog = ParseKeys(buf);
+    GetPrivateProfileStringW(sec.c_str(), name, L"", buf, 256, g_iniPath);
+    decks[d].jog = ParseKeys(buf);
   }
-  wchar_t sens[32];
-  GetPrivateProfileStringW(L"Midi", L"JogSensitivity", L"0.1", sens, 32, g_iniPath);
+  GetPrivateProfileStringW(sec.c_str(), L"JogSensitivity", L"0.1", sens, 32, g_iniPath);
+  int enc = GetPrivateProfileIntW(sec.c_str(), L"JogEncoding", 64, g_iniPath);
+  std::lock_guard<std::mutex> lk(g_midiMx);
+  for (int d = 0; d < kDecks; ++d) g_midi[d] = decks[d];
   g_jogSens = std::clamp(_wtof(sens), 0.01, 50.0);
-  g_jogEncoding = GetPrivateProfileIntW(L"Midi", L"JogEncoding", 64, g_iniPath);
+  g_jogEncoding = enc;
+  g_controller = sec;
+  g_controllerPort = port;
+}
+
+void LoadMidiIni() {
   g_modifierTap = std::clamp(int(GetPrivateProfileIntW(L"Midi", L"ModifierTap", 2, g_iniPath)), 0, 2);
   g_logMidiOut = GetPrivateProfileIntW(L"Midi", L"LogOut", 0, g_iniPath) != 0;
   g_logMidiIn = GetPrivateProfileIntW(L"Midi", L"LogIn", 0, g_iniPath) != 0;
@@ -2245,7 +2284,6 @@ void LoadMidiIni() {
   g_padLeds = GetPrivateProfileIntW(L"Midi", L"PadLeds", 1, g_iniPath) != 0;
   for (auto& row : g_ledSent)
     for (int& v : row) v = -1;
-  GetPrivateProfileStringW(L"Midi", L"Device", L"DDJ-FLX4", g_midiDevice, 64, g_iniPath);
 }
 
 void StartLearn(int d) {
@@ -2296,12 +2334,16 @@ void Forward(MidiCtx* ctx, HMIDIIN h, DWORD msg, DWORD_PTR time) {
   reinterpret_cast<MIDICALLBACK*>(ctx->callback)(reinterpret_cast<HDRVR>(h), MIM_DATA, ctx->instance, msg, time);
 }
 
+bool Activate(MidiCtx* ctx);
+bool TryTakeOver(MidiCtx* ctx);
+
 // Returns true when the message must not reach rekordbox.
 bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
   MidiKey key;
   bool pressed;
   int value;
   if (!MidiKeyOf(msg, &key, &pressed, &value)) return false;
+  if (ctx != g_replayCtx && !TryTakeOver(ctx)) return false;  // another controller came first: untouched
 
   int adjDeck = -1, delta = 0, killDeck = -1, killStem = -1;
   bool held[kStems] = {};
@@ -2461,28 +2503,80 @@ DWORD WINAPI MidiReplayThread(void*) {
 MMRESULT WINAPI HookMidiInOpen(LPHMIDIIN ph, UINT dev, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
   MIDIINCAPSW caps{};
   midiInGetDevCapsW(dev, &caps, sizeof(caps));
-  // only the configured controller goes through StemMixer; other ports stay untouched
-  bool ours = (flags & CALLBACK_TYPEMASK) == CALLBACK_FUNCTION && cb && (!g_midiDevice[0] || wcsstr(caps.szPname, g_midiDevice));
+  // only controllers with a [Controller.*] section go through StemMixer; other ports stay untouched
+  std::wstring sec = ControllerFor(caps.szPname);
+  bool ours = (flags & CALLBACK_TYPEMASK) == CALLBACK_FUNCTION && cb && !sec.empty();
   if (!ours) {
     Log("MIDI input opened: #%u '%ls' (not handled)", dev, caps.szPname);
     return g_origMidiInOpen(ph, dev, cb, inst, flags);
   }
-  auto ctx = new MidiCtx{cb, inst};  // lives as long as the process; ports are reopened rarely
+  auto ctx = new MidiCtx{cb, inst, sec, caps.szPname};  // lives as long as the process; ports are reopened rarely
   MMRESULT r = g_origMidiInOpen(ph, dev, reinterpret_cast<DWORD_PTR>(&MidiInProcHook), reinterpret_cast<DWORD_PTR>(ctx), flags);
-  if (r == MMSYSERR_NOERROR && ph) g_replayCtx = ctx, g_replayPort = *ph;
-  Log("MIDI input opened: #%u '%ls' -> %u (pad + jog control active)", dev, caps.szPname, r);
+  bool active = false;
+  if (r == MMSYSERR_NOERROR && ph) ctx->port = *ph, active = Activate(ctx);
+  Log("MIDI input opened: #%u '%ls' -> %u (%ls, [%ls])", dev, caps.szPname, r,
+      active ? L"pad + jog control active" : L"waiting: another controller came first", sec.c_str());
   return r;
 }
 
-// rekordbox opens the controller's output (pad LEDs etc.) separately from its input;
-// remember that handle so StemMixer can drive pad LEDs on the same port.
+// rekordbox opens the controller's output (pad LEDs etc.) separately from its input,
+// before or after it; every configured controller's output is remembered and the
+// handled controller's one gets the pad LEDs.
+// shortcut: two units of the same model share a section, the first output opened wins; match names if that matters.
+void PickLedOut() {
+  std::wstring sec;
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    sec = g_controller;
+  }
+  std::lock_guard<std::mutex> lk(g_ledMx);
+  HMIDIOUT h = nullptr;
+  for (auto& o : g_outs)
+    if (!h && !sec.empty() && o.second == sec) h = o.first;
+  if (g_midiOut.exchange(h) != h && h) g_ledResend = true;
+}
+
+// Makes ctx the handled controller, unless the one handled so far is still plugged
+// in (only the first controller works; the same input reopened is that one).
+bool Activate(MidiCtx* ctx) {
+  std::wstring first;
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    first = g_controllerPort;
+  }
+  if (!first.empty() && first != ctx->name && InputPresent(first)) return false;
+  LoadController(ctx->sec, ctx->name.c_str());
+  g_replayCtx = ctx, g_replayPort = ctx->port;
+  PickLedOut();
+  return true;
+}
+
+// A waiting controller sent something: it takes over once the first one is gone.
+// Checked at most once a second (the device list is enumerated).
+bool TryTakeOver(MidiCtx* ctx) {
+  static std::atomic<ULONGLONG> lastCheck{0};
+  ULONGLONG now = GetTickCount64();
+  if (now - lastCheck < 1000) return false;
+  lastCheck = now;
+  if (!Activate(ctx)) return false;
+  Log("MIDI: '%ls' took over the stem control ([%ls])", ctx->name.c_str(), ctx->sec.c_str());
+  return true;
+}
+
 MMRESULT WINAPI HookMidiOutOpen(LPHMIDIOUT ph, UINT dev, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
   MMRESULT r = g_origMidiOutOpen(ph, dev, cb, inst, flags);
   MIDIOUTCAPSW caps{};
   midiOutGetDevCapsW(dev, &caps, sizeof(caps));
-  bool ours = r == MMSYSERR_NOERROR && ph && (!g_midiDevice[0] || wcsstr(caps.szPname, g_midiDevice));
-  if (ours) g_midiOut = *ph, g_ledResend = true;
-  Log("MIDI output opened: #%u '%ls' -> %u%s", dev, caps.szPname, r, ours ? " (pad LEDs)" : " (not handled)");
+  std::wstring sec = r == MMSYSERR_NOERROR && ph ? ControllerFor(caps.szPname) : L"";
+  if (!sec.empty()) {
+    {
+      std::lock_guard<std::mutex> lk(g_ledMx);
+      g_outs.emplace_back(*ph, sec);
+    }
+    PickLedOut();
+  }
+  Log("MIDI output opened: #%u '%ls' -> %u%s", dev, caps.szPname, r,
+      sec.empty() ? " (not handled)" : g_midiOut == *ph ? " (pad LEDs)" : " (pad LEDs once its controller is handled)");
   return r;
 }
 
@@ -2494,6 +2588,7 @@ MMRESULT WINAPI HookMidiOutClose(HMIDIOUT h) {
   {
     std::lock_guard<std::mutex> lk(g_ledMx);  // waits for an LED update in flight on h
     ours = g_midiOut.compare_exchange_strong(expected, nullptr);
+    g_outs.erase(std::remove_if(g_outs.begin(), g_outs.end(), [h](auto& o) { return o.first == h; }), g_outs.end());
   }
   if (ours) Log("MIDI output closed (pad LEDs off until it reopens)");
   return g_origMidiOutClose(h);

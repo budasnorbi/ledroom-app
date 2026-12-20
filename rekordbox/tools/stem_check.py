@@ -141,19 +141,25 @@ def main():
     ap.add_argument('--rbdir', default=env('REKORDBOX_DIR'), help='Windows: the install with StemMixer.ini')
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--ticks', type=int, default=100)
+    ap.add_argument('--controller', help='the plugged-in controller\'s [Controller.<name>] (default: the first one)')
     a = ap.parse_args()
     ini = load_ini(a.rbdir)
     midi = ini['Midi'] if ini.has_section('Midi') else {}
+    ctrls = [x for x in ini.sections() if x.startswith('Controller.')]
+    sec = 'Controller.' + a.controller if a.controller else (ctrls[0] if ctrls else None)
+    if sec not in ini:
+        sys.exit('no [%s] in %s (have: %s)' % (sec or 'Controller.*', replay.stemmixer_ini(a.rbdir), ', '.join(ctrls) or 'none'))
+    ctrl = ini[sec]
     parts = {s: int(ini['Parts'].get(s, d)) for s, d in zip(STEMS, (1, 0, 3, 2))} if ini.has_section('Parts') \
         else dict(zip(STEMS, (1, 0, 3, 2)))
-    sens = float(midi.get('JogSensitivity', '0.1'))
-    enc = int(midi.get('JogEncoding', '64'))
+    sens = float(ctrl.get('JogSensitivity', '0.1'))
+    enc = int(ctrl.get('JogEncoding', '64'))
     down = '3F' if enc == 64 else '7F'  # one tick down
     up = '41' if enc == 64 else '01'    # one tick up
     decks = []
     for d in (1, 2):
-        pads = {s: midi.get('Deck%d.%s' % (d, s)) for s in STEMS}
-        jog = (midi.get('Deck%d.Jog' % d) or '').split()
+        pads = {s: ctrl.get('Deck%d.%s' % (d, s)) for s in STEMS}
+        jog = (ctrl.get('Deck%d.Jog' % d) or '').split()
         jogcc = ' '.join(jog[:2]) if len(jog) >= 2 and jog[0][0] in 'Bb' else None
         decks.append((d, pads, jogcc))
 
@@ -173,7 +179,7 @@ def main():
     if not C.check(view is not None, 'mapping', 'deck state %s' % ('open' if view else 'missing (%d)' % err)):
         return finish(C)
     live = LogLive(log_session()) if replay.IS_MAC else Live(log_session())
-    out('table %s, JogSensitivity %g, %d jog ticks' % (live.version, sens, a.ticks))
+    out('[%s], table %s, JogSensitivity %g, %d jog ticks' % (sec, live.version, sens, a.ticks))
     if replay.IS_MAC:
         out('macOS: "gain" = StemMixer\'s logged setPartIsoValue call + gain table entry, not rekordbox\'s live part gain')
     try:

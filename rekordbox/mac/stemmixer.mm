@@ -448,7 +448,8 @@ double g_jogRemainder[kDecks][kStems];
 int g_jogMsgs[kDecks][128], g_jogSum[kDecks][128];  // logged on release, for tuning JogSensitivity
 int g_jogEncoding = 64;
 int g_modifierTap = 1;  // tap: 0 = swallowed, 1 = reaches rekordbox, 2 = toggles the stem
-char g_midiDevice[64] = "DDJ-FLX4";  // MIDI input name (substring); empty = every controller
+std::string g_controller;      // "Controller.<name>" section of the handled controller, "" = none (g_midiMx)
+std::string g_controllerPort;  // its MIDI source name (g_midiMx)
 bool g_logMidiOut = false;  // [Midi] LogOut=1: log rekordbox's note messages to the controller
 bool g_padLeds = true;      // [Midi] PadLeds=0: no pad LED feedback
 bool g_midiReplay = false;  // [Midi] Replay=1: midi.sock feeds rekordbox (see MidiReplayThread)
@@ -495,38 +496,65 @@ std::vector<MidiKey> ParseKeys(const char* text) {
 }
 
 void SaveDeckMidi(int d) {
+  std::string sec;
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    sec = g_controller;
+  }
+  if (sec.empty()) return;  // learned without a controller section: nowhere to save
   char name[32];
   for (int s = 0; s < kStems; ++s) {
     snprintf(name, sizeof(name), "Deck%d.%s", d + 1, kStemNames[s]);
-    IniSet("Midi", name, g_midi[d].hasMod[s] ? KeyText(g_midi[d].mod[s]).c_str() : nullptr);
+    IniSet(sec.c_str(), name, g_midi[d].hasMod[s] ? KeyText(g_midi[d].mod[s]).c_str() : nullptr);
   }
   std::string jog;
   for (const MidiKey& k : g_midi[d].jog) jog += (jog.empty() ? "" : " ") + KeyText(k);
   snprintf(name, sizeof(name), "Deck%d.Jog", d + 1);
-  IniSet("Midi", name, jog.empty() ? nullptr : jog.c_str());
+  IniSet(sec.c_str(), name, jog.empty() ? nullptr : jog.c_str());
 }
 
-void LoadMidiIni() {
+// The "Controller.<name>" section whose <name> is part of a MIDI endpoint name, or "".
+std::string ControllerFor(const char* port) {
+  std::ifstream f(g_iniPath);
+  for (std::string l; std::getline(f, l);) {
+    if (l.rfind("[Controller.", 0) != 0) continue;
+    std::string sec = l.substr(1, l.find(']') - 1);
+    if (sec.size() > 11 && strstr(port, sec.c_str() + 11)) return sec;
+  }
+  return "";
+}
+
+// Loads a controller's pad + jog mapping; it replaces the one in use.
+void LoadController(const std::string& sec, const std::string& port) {
   char name[32];
   std::string v;
+  DeckMidi decks[kDecks];
   for (int d = 0; d < kDecks; ++d) {
     for (int s = 0; s < kStems; ++s) {
       snprintf(name, sizeof(name), "Deck%d.%s", d + 1, kStemNames[s]);
-      auto keys = ParseKeys(IniGet("Midi", name, &v) ? v.c_str() : "");
-      g_midi[d].hasMod[s] = !keys.empty();
-      if (!keys.empty()) g_midi[d].mod[s] = keys[0];
+      auto keys = ParseKeys(IniGet(sec.c_str(), name, &v) ? v.c_str() : "");
+      decks[d].hasMod[s] = !keys.empty();
+      if (!keys.empty()) decks[d].mod[s] = keys[0];
     }
     snprintf(name, sizeof(name), "Deck%d.Jog", d + 1);
-    g_midi[d].jog = ParseKeys(IniGet("Midi", name, &v) ? v.c_str() : "");
+    decks[d].jog = ParseKeys(IniGet(sec.c_str(), name, &v) ? v.c_str() : "");
   }
-  g_jogSens = std::clamp(IniGet("Midi", "JogSensitivity", &v) ? atof(v.c_str()) : 0.1, 0.01, 50.0);
-  g_jogEncoding = IniInt("Midi", "JogEncoding", 64);
+  double sens = std::clamp(IniGet(sec.c_str(), "JogSensitivity", &v) ? atof(v.c_str()) : 0.1, 0.01, 50.0);
+  int enc = IniInt(sec.c_str(), "JogEncoding", 64);
+  std::lock_guard<std::mutex> lk(g_midiMx);
+  for (int d = 0; d < kDecks; ++d) g_midi[d] = decks[d];
+  g_jogSens = sens;
+  g_jogEncoding = enc;
+  g_controller = sec;
+  g_controllerPort = port;
+}
+
+void LoadMidiIni() {
   g_modifierTap = IniInt("Midi", "ModifierTap", 1);
   g_logMidiOut = IniInt("Midi", "LogOut", 0) != 0;
   g_padLeds = IniInt("Midi", "PadLeds", 1) != 0;
   g_midiReplay = IniInt("Midi", "Replay", 0) != 0;
   g_logMidiIn = IniInt("Midi", "LogIn", 0) != 0;
-  if (IniGet("Midi", "Device", &v)) strlcpy(g_midiDevice, v.c_str(), sizeof(g_midiDevice));
 }
 
 void StartLearn(int d) {
@@ -736,13 +764,58 @@ struct PortCtx {
   MIDIReceiveBlock block = nil;  // rekordbox's (JUCE's) own receive block
   std::atomic<bool> ours{false};
   std::atomic<void*> connRef{nullptr};  // MIDIPortConnectSource refcon of the controller, for replay
+  std::string sec, name;  // its [Controller.*] section and source name, set before `ours`
 };
 std::mutex g_portMx;
 std::vector<PortCtx*> g_ports;  // shortcut: never freed; rekordbox opens a few ports per session
 // Serializes calls into rekordbox's block for the controller's port: the CoreMIDI
 // thread and the replay socket (JUCE's UMP -> bytestream state is per port, unlocked).
 std::mutex g_midiFwdMx;
-std::atomic<PortCtx*> g_replayCtx{nullptr};  // the controller's port, once rekordbox connected it
+std::atomic<PortCtx*> g_replayCtx{nullptr};  // the handled controller's port, once rekordbox connected it
+
+std::string EndpointName(MIDIEndpointRef e) {
+  CFStringRef cf = nullptr;
+  char name[256] = "";
+  if ((MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &cf) == noErr ||
+       MIDIObjectGetStringProperty(e, kMIDIPropertyName, &cf) == noErr) && cf) {
+    CFStringGetCString(cf, name, sizeof(name), kCFStringEncodingUTF8);
+    CFRelease(cf);
+  }
+  return name;
+}
+
+// True while a MIDI source with exactly this name is plugged in.
+bool SourcePresent(const std::string& name) {
+  for (ItemCount i = 0, n = MIDIGetNumberOfSources(); i < n; ++i)
+    if (EndpointName(MIDIGetSource(i)) == name) return true;
+  return false;
+}
+
+// Makes ctx the handled controller, unless the one handled so far is still plugged
+// in (only the first controller works; the same source reconnected is that one).
+bool Activate(PortCtx* ctx) {
+  std::string first;
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    first = g_controllerPort;
+  }
+  if (!first.empty() && first != ctx->name && SourcePresent(first)) return false;
+  LoadController(ctx->sec, ctx->name);
+  g_replayCtx = ctx;
+  return true;
+}
+
+// A waiting controller sent something: it takes over once the first one is gone.
+// Checked at most once a second (the source list is enumerated).
+bool TryTakeOver(PortCtx* ctx) {
+  static std::atomic<double> lastCheck{0};
+  double now = CFAbsoluteTimeGetCurrent();
+  if (now - lastCheck < 1.0) return false;
+  lastCheck = now;
+  if (!Activate(ctx)) return false;
+  Log("MIDI: '%s' took over the stem control ([%s])", ctx->name.c_str(), ctx->sec.c_str());
+  return true;
+}
 
 using PortCreateFn = OSStatus (*)(MIDIClientRef, CFStringRef, MIDIProtocolID, MIDIPortRef*, MIDIReceiveBlock);
 using ConnectFn = OSStatus (*)(MIDIPortRef, MIDIEndpointRef, void*);
@@ -755,7 +828,8 @@ OSStatus HookPortCreate(MIDIClientRef client, CFStringRef name, MIDIProtocolID p
   ctx->protocol = protocol;
   ctx->block = block;
   MIDIReceiveBlock wrapped = ^(const MIDIEventList* list, void* ref) {
-    if (ctx->ours) {
+    // a controller waiting behind the first one passes through untouched
+    if (ctx->ours && (ctx == g_replayCtx || TryTakeOver(ctx))) {
       std::lock_guard<std::mutex> lk(g_midiFwdMx);
       FilterEvents(list, ref, block);
     } else {
@@ -772,26 +846,26 @@ OSStatus HookPortCreate(MIDIClientRef client, CFStringRef name, MIDIProtocolID p
 }
 
 OSStatus HookConnect(MIDIPortRef port, MIDIEndpointRef source, void* ref) {
-  CFStringRef cf = nullptr;
-  char name[256] = "";
-  if (MIDIObjectGetStringProperty(source, kMIDIPropertyDisplayName, &cf) == noErr && cf) {
-    CFStringGetCString(cf, name, sizeof(name), kCFStringEncodingUTF8);
-    CFRelease(cf);
-  }
+  std::string name = EndpointName(source);
   PortCtx* ctx = nullptr;
   {
     std::lock_guard<std::mutex> lk(g_portMx);
     for (PortCtx* c : g_ports)
       if (c->port == port) ctx = c;
   }
-  bool ours = ctx && ctx->protocol == kMIDIProtocol_1_0 && (!g_midiDevice[0] || strstr(name, g_midiDevice));
+  std::string sec = ControllerFor(name.c_str());
+  bool ours = ctx && ctx->protocol == kMIDIProtocol_1_0 && !sec.empty();
+  bool active = false;
   if (ours) {
+    ctx->sec = sec, ctx->name = name;
     ctx->connRef = ref;
     ctx->ours = true;
-    g_replayCtx = ctx;
+    active = Activate(ctx);
   }
-  Log("MIDI input '%s' connected%s", name,
-      ours ? " (pad + jog control active)" : ctx ? " (not handled)" : " (port not created through the hook)");
+  Log("MIDI input '%s' connected%s%s", name.c_str(),
+      !ours ? (ctx ? " (not handled)" : " (port not created through the hook)")
+            : active ? " (pad + jog control active) as [" : " (waiting: another controller came first) as [",
+      ours ? (sec + "]").c_str() : "");
   return g_origConnect(port, source, ref);
 }
 
@@ -934,27 +1008,28 @@ std::atomic<MIDIPortRef> g_ledPort{0};  // rekordbox's output port and destinati
 std::atomic<MIDIEndpointRef> g_ledDest{0};
 std::atomic<bool> g_ledEventList{false};  // rekordbox talks to it with MIDISendEventList (else MIDISend)
 std::mutex g_destMx;
-std::map<MIDIEndpointRef, bool> g_destOurs;  // destination -> its name matches g_midiDevice
+std::map<MIDIEndpointRef, std::string> g_destSec;  // destination -> its [Controller.*] section, "" = none
 
-// True (and remembers port + destination) when `dest` is the configured controller.
+// True (and remembers port + destination) when `dest` belongs to the handled controller.
+// shortcut: two units of the same model share a section, both outputs count; match names if that matters.
 bool OurDest(MIDIPortRef port, MIDIEndpointRef dest, bool eventList) {
-  bool ours;
+  std::string sec;
   {
     std::lock_guard<std::mutex> lk(g_destMx);
-    auto it = g_destOurs.find(dest);
-    if (it != g_destOurs.end()) {
-      ours = it->second;
+    auto it = g_destSec.find(dest);
+    if (it != g_destSec.end()) {
+      sec = it->second;
     } else {
-      CFStringRef cf = nullptr;
-      char name[256] = "";
-      if ((MIDIObjectGetStringProperty(dest, kMIDIPropertyDisplayName, &cf) == noErr ||
-           MIDIObjectGetStringProperty(dest, kMIDIPropertyName, &cf) == noErr) && cf) {
-        CFStringGetCString(cf, name, sizeof(name), kCFStringEncodingUTF8);
-        CFRelease(cf);
-      }
-      ours = g_destOurs[dest] = !g_midiDevice[0] || strstr(name, g_midiDevice);
-      Log("MIDI output '%s' (%s)%s", name, eventList ? "MIDISendEventList" : "MIDISend", ours ? " (pad LEDs)" : " (not handled)");
+      std::string name = EndpointName(dest);
+      sec = g_destSec[dest] = ControllerFor(name.c_str());
+      Log("MIDI output '%s' (%s)%s", name.c_str(), eventList ? "MIDISendEventList" : "MIDISend",
+          sec.empty() ? " (not handled)" : " (pad LEDs while its controller is handled)");
     }
+  }
+  bool ours;
+  {
+    std::lock_guard<std::mutex> lk(g_midiMx);
+    ours = !sec.empty() && sec == g_controller;
   }
   if (ours) {
     g_ledPort = port;
