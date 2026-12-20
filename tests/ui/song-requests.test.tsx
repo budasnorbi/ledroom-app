@@ -43,6 +43,7 @@ vi.mock("@render/utils/trpc", async () =>
       songRequestQr: { invalidate: vi.fn() }
     }),
     songRequestStatus: { useQuery: () => ({ data: m.status, isError: false }) },
+    dependenciesStatus: { useQuery: () => ({ data: undefined }) },
     songRequestList: { useQuery: () => ({ data: m.list, isPending: false }) },
     songRequestQr: { useQuery: () => ({ data: m.qr, isPending: false, isError: false }) },
     songRequestStart: { useMutation: mutation(m.start) },

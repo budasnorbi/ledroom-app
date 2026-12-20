@@ -17,6 +17,7 @@ import {
 import { DeckReaderService } from "../led/deck-reader.service";
 import { TimelineRepository } from "../led/timeline.repository";
 import { writeFileAtomic } from "../song-analysis/data-dir";
+import { findTool, toolBinDir } from "../dependencies/tool-bin";
 import type { LibraryTrack } from "../set-builder/set-builder.schemas";
 import { SetBuilderService } from "../set-builder/set-builder.service";
 import { matchLibrary, searchCatalog } from "./catalog";
@@ -338,54 +339,15 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
 
   // ---------- tools ----------
 
-  /** yt-dlp: the configured command, else on PATH, else a `pip install --user` copy. */
+  /** yt-dlp: the configured command, else LEDroom's bin folder, PATH or a `pip install --user` copy. */
   private findYtdlp(): string | null {
     const configured = this.stored.settings.ytdlp || "yt-dlp";
     if (path.isAbsolute(configured)) return fs.existsSync(configured) ? configured : null;
-    const exe = process.platform === "win32" ? `${configured}.exe` : configured;
-    const dirs = (process.env.PATH ?? "").split(path.delimiter);
-    if (process.platform === "win32" && process.env.APPDATA) {
-      // `python -m pip install --user yt-dlp` (no admin needed) puts it here
-      const py = path.join(process.env.APPDATA, "Python");
-      try {
-        for (const v of fs.readdirSync(py)) dirs.push(path.join(py, v, "Scripts"));
-      } catch {
-        // no user Python packages
-      }
-    }
-    if (process.platform === "darwin") dirs.push("/opt/homebrew/bin", "/usr/local/bin");
-    for (const d of dirs) {
-      const p = path.join(d, exe);
-      if (d && fs.existsSync(p)) return p;
-    }
-    return null;
-  }
-
-  private onPath(cmd: string): boolean {
-    const exe = process.platform === "win32" ? `${cmd}.exe` : cmd;
-    const dirs = (process.env.PATH ?? "").split(path.delimiter);
-    if (process.platform === "darwin") dirs.push("/opt/homebrew/bin", "/usr/local/bin");
-    return dirs.some((d) => d && fs.existsSync(path.join(d, exe)));
+    return findTool(configured);
   }
 
   private findTailscale(): string | null {
-    const exe = process.platform === "win32" ? "tailscale.exe" : "tailscale";
-    const dirs = (process.env.PATH ?? "").split(path.delimiter);
-    if (process.platform === "win32" && process.env.ProgramFiles) {
-      dirs.push(path.join(process.env.ProgramFiles, "Tailscale"));
-    }
-    if (process.platform === "darwin") {
-      dirs.push(
-        "/Applications/Tailscale.app/Contents/MacOS",
-        "/opt/homebrew/bin",
-        "/usr/local/bin"
-      );
-    }
-    for (const d of dirs) {
-      const p = path.join(d, exe);
-      if (d && fs.existsSync(p)) return p;
-    }
-    return null;
+    return findTool("tailscale");
   }
 
   /** Updates yt-dlp (YouTube breaks old versions often); returns its output. */
@@ -479,6 +441,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     // Started from Finder, macOS apps get no Homebrew folders on PATH: add the ones searched above.
     const toolDirs = [
       ...(ytdlp ? [path.dirname(ytdlp)] : []),
+      toolBinDir(),
       ...(process.platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin"] : [])
     ];
     for (const dir of toolDirs.reverse()) {
@@ -605,7 +568,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
       ytdlp: { path: ytdlp, version: ytdlp ? (this.ytdlpVersion?.version ?? null) : null },
       guestPageBuilt: fs.existsSync(path.join(SongRequestService.webDist(), "index.html")),
       ffmpeg:
-        this.onPath("ffmpeg") ||
+        !!findTool("ffmpeg") ||
         (!!ytdlp &&
           fs.existsSync(
             path.join(path.dirname(ytdlp), process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg")

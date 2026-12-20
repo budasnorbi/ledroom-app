@@ -1,0 +1,56 @@
+import { findTool, toolBinDir } from "./tool-bin";
+import { stemMixerStatus, type StemMixerStatus } from "./stemmixer";
+
+export interface ToolCheck {
+  id: "yt-dlp" | "ffmpeg" | "deno" | "tailscale";
+  /** Where it was found, null when missing. */
+  path: string | null;
+  optional: boolean;
+  /** What LEDroom uses it for. */
+  purpose: string;
+  /** Where the user downloads it. */
+  url: string;
+}
+
+export interface DependenciesStatus {
+  tools: ToolCheck[];
+  stemMixer: StemMixerStatus;
+  /** A folder LEDroom always searches: downloaded tools can be put here instead of on PATH. */
+  binDir: string;
+}
+
+const TOOLS: Omit<ToolCheck, "path">[] = [
+  {
+    id: "yt-dlp",
+    optional: false,
+    purpose: "downloads requested songs",
+    url: "https://github.com/yt-dlp/yt-dlp/releases/latest"
+  },
+  {
+    id: "ffmpeg",
+    optional: false,
+    purpose: "converts the downloads (yt-dlp needs it)",
+    url: "https://ffmpeg.org/download.html"
+  },
+  {
+    id: "deno",
+    optional: false,
+    purpose: "lets yt-dlp read YouTube",
+    url: "https://docs.deno.com/runtime/getting_started/installation/"
+  },
+  {
+    id: "tailscale",
+    optional: true,
+    purpose: "public request page for guests off the WiFi",
+    url: "https://tailscale.com/download"
+  }
+];
+
+/** What LEDroom needs besides itself and rekordbox, and what was found of it. */
+export async function dependenciesStatus(): Promise<DependenciesStatus> {
+  return {
+    tools: TOOLS.map((t) => ({ ...t, path: findTool(t.id) })),
+    stemMixer: await stemMixerStatus(),
+    binDir: toolBinDir()
+  };
+}

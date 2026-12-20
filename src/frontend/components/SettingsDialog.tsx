@@ -5,6 +5,7 @@ import { FC } from "react";
 import { ThemePreference, useThemeStore } from "../store/theme.store";
 import { learnedTaste } from "../utils/learned-taste";
 import { Button } from "./ui/button";
+import { DependencyList, StemMixerCheck } from "./setup/Dependencies";
 import { FoldersForm } from "./setup/Setup";
 import { Segmented } from "./ui/segmented";
 
@@ -56,6 +57,11 @@ export const SettingsDialog: FC = () => {
       <div className="flex flex-col gap-1.5">
         <span className="font-medium">Folders</span>
         <FoldersForm withAnalysis submitLabel="Save folders" />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <span className="font-medium">Dependencies</span>
+        <StemMixerCheck />
+        <DependencyList />
       </div>
       <LearnedTasteList />
       <p className="text-muted-foreground">

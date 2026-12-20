@@ -33,6 +33,7 @@ import {
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "../ui/dialog";
 import { LoadError } from "../ui/loading";
+import { DependencyList } from "../setup/Dependencies";
 import { SongRequestSettingsForm } from "./SongRequestSettingsForm";
 import { Switch } from "../ui/switch";
 
@@ -340,10 +341,7 @@ function ServerStatus({ s }: { s: Status }) {
       {s.tunnel.message && <p className="text-warning break-words">{s.tunnel.message}</p>}
       <div className="flex flex-col gap-1 pt-1 text-xs text-muted-foreground">
         <span className={cn(!s.ytdlp.path && "text-destructive")}>
-          yt-dlp:{" "}
-          {s.ytdlp.path
-            ? `${s.ytdlp.version ?? "?"}`
-            : "not found (python -m pip install --user -U yt-dlp)"}
+          yt-dlp: {s.ytdlp.path ? `${s.ytdlp.version ?? "?"}` : "not found"}
           {s.ytdlp.path && update.data?.ok && " · up to date"}
           {s.ytdlp.path && !update.data?.ok && (
             <Button
@@ -362,6 +360,7 @@ function ServerStatus({ s }: { s: Status }) {
         </span>
         <span>Tailscale: {s.tailscale ? "installed" : "not installed (guests need the WiFi)"}</span>
       </div>
+      <DependencyList only={["yt-dlp", "ffmpeg", "deno"]} missingOnly />
     </div>
   );
 }

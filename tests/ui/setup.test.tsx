@@ -13,6 +13,21 @@ const backend = vi.hoisted(() => ({
   saveFolders: vi.fn(),
   saveRequests: vi.fn(),
   pick: vi.fn(),
+  deps: {
+    tools: [
+      {
+        id: "yt-dlp",
+        path: "C:\\bin\\yt-dlp.exe",
+        optional: false,
+        purpose: "downloads",
+        url: "https://yt"
+      },
+      { id: "ffmpeg", path: null, optional: false, purpose: "converts", url: "https://ff" },
+      { id: "deno", path: null, optional: false, purpose: "YouTube", url: "https://deno" }
+    ],
+    stemMixer: { available: false },
+    binDir: "C:\\LEDroom\\bin"
+  },
   saveError: null as Error | null
 }));
 
@@ -31,6 +46,7 @@ vi.mock("@render/utils/trpc", async () =>
     songRequestSaveSettings: {
       useMutation: () => ({ mutate: backend.saveRequests, isPending: false, error: null })
     },
+    dependenciesStatus: { useQuery: () => ({ data: backend.deps, refetch: vi.fn() }) },
     navidromeSyncStatus: {
       useQuery: () => ({ data: { state: "off", error: null, skipped: 0, servers: 0 } })
     }
@@ -106,5 +122,19 @@ describe("SetupCard", () => {
       { settings: { outDir: "D:\\Requests" } },
       expect.anything()
     );
+  });
+
+  it("Song Requests: lists the missing tools with where to download them", () => {
+    render(<SetupCard tab="requests" />);
+    expect(screen.getByRole("link", { name: /Download ffmpeg/ })).toHaveAttribute(
+      "href",
+      "https://ff"
+    );
+    expect(screen.getByRole("link", { name: /Download deno/ })).toHaveAttribute(
+      "href",
+      "https://deno"
+    );
+    expect(screen.queryByRole("link", { name: /Download yt-dlp/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/C:\\LEDroom\\bin/)).toBeInTheDocument();
   });
 });

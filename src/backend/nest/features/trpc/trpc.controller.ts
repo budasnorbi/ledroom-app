@@ -4,6 +4,7 @@ import type { DecorateRouterRecord } from "@trpc/server/unstable-core-do-not-imp
 import z from "zod";
 import { AppConfigService } from "../app-config/app-config.service";
 import { FoldersSchema } from "../app-config/folders";
+import { dependenciesStatus } from "../dependencies/dependencies";
 import { DeckMixService } from "../led/deck-mix.service";
 import { DeckReaderService } from "../led/deck-reader.service";
 import { LedService } from "../led/led.service";
@@ -75,6 +76,8 @@ export class TrpcControllerService {
     pickFolder: this.trpc.procedure
       .input(z.object({ defaultPath: z.string().max(500).optional() }))
       .mutation(({ input }) => this.appConfig.pickFolder(input.defaultPath)),
+    // --- Dependencies: tools and StemMixer the user installs by hand (Settings, Song Requests) ---
+    dependenciesStatus: this.trpc.procedure.query(() => dependenciesStatus()),
     getSong: this.trpc.procedure
       .input(DjmdContentSchema.pick({ ID: true }))
       .query(({ input }) => this.rekordboxDBService.getSongDetails(input.ID)),

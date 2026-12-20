@@ -12,6 +12,7 @@ import { queryClient, trpc } from "../../utils/trpc";
 import { NavidromeSyncButton } from "../set-builder/NavidromeSync";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { DependencyList } from "./Dependencies";
 
 /** The tabs a setup card or welcome card is for (App.tsx's pages). */
 export type SetupTab = "show" | "sets" | "requests";
@@ -156,6 +157,7 @@ const RequestsForm: FC = () => {
         value={value}
         onChange={setOutDir}
       />
+      <DependencyList only={["yt-dlp", "ffmpeg", "deno"]} missingOnly />
       {save.error && (
         <p role="alert" className="text-sm text-destructive">
           {save.error.message}
