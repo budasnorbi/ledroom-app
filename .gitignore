@@ -15,3 +15,6 @@ test-results/
 
 # graphify generated graph (rebuild: graphify update .)
 graphify-out/
+
+# show generator Python environment (tools/show-gen/README.md)
+.venv-showgen/

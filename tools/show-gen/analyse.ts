@@ -1,0 +1,85 @@
+/**
+ * Step 1 of the show generator: a song's music as the app sees it, run under
+ * Electron as Node (the rekordbox library needs Electron's native modules).
+ * Writes beats, the app's structure detection, rekordbox's phrases and the cues.
+ * Usage: analyse.cjs <songId> <out.json>
+ */
+import { RekordboxRepository } from "../../src/backend/nest/features/rekordbox-db/rekordbox-db.repository";
+import { RekordboxDBService } from "../../src/backend/nest/features/rekordbox-db/rekordbox-db.service";
+import { beatFeatures, detectStructure } from "../../src/frontend/utils/song-structure";
+import { execFileSync } from "child_process";
+import fs from "fs";
+
+/** Sample rate the audio is decoded at for the structure detection. */
+const RATE = 22050;
+
+async function main() {
+  const [id, out] = process.argv.slice(2);
+  const repo = new RekordboxRepository();
+  const song = await new RekordboxDBService(repo).getSongDetails(id);
+  const [names] = await repo.withOwnConnection(
+    (db) =>
+      new Promise<{ Artist: string | null; KeyName: string | null }[]>((res, rej) =>
+        db.all(
+          `SELECT a.Name AS Artist, k.ScaleName AS KeyName FROM djmdContent c
+           LEFT JOIN djmdArtist a ON a.ID = c.ArtistID LEFT JOIN djmdKey k ON k.ID = c.KeyID
+           WHERE c.ID = ?`,
+          [id],
+          (err, rows) => (err ? rej(err) : res(rows as never))
+        )
+      )
+  );
+  const cues = await repo.withOwnConnection(
+    (db) =>
+      new Promise<{ Kind: number; InMsec: number; Comment: string | null }[]>((res, rej) =>
+        db.all(
+          `SELECT Kind, InMsec, Comment FROM djmdCue
+           WHERE ContentID = ? AND rb_local_deleted = 0 AND InMsec IS NOT NULL ORDER BY InMsec`,
+          [id],
+          (err, rows) => (err ? rej(err) : res(rows as never))
+        )
+      )
+  );
+  const beatMs = song.beatGrid.beats.map((b) => b.offsetMs - song.encoderDelayMs);
+  const pcm = execFileSync(
+    "ffmpeg",
+    ["-v", "error", "-i", song.FolderPath, "-f", "f32le", "-ac", "2", "-ar", String(RATE), "-"],
+    { maxBuffer: 1 << 30 }
+  );
+  const all = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
+  const n = all.length / 2;
+  const left = new Float32Array(n);
+  const right = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    left[i] = all[2 * i];
+    right[i] = all[2 * i + 1];
+  }
+  const firstBar = Math.max(
+    0,
+    song.beatGrid.beats.findIndex((b) => b.beatWithinBar === 1)
+  );
+  const structure = detectStructure(beatFeatures([left, right], RATE, beatMs), firstBar);
+  fs.writeFileSync(
+    out,
+    JSON.stringify({
+      id,
+      title: song.Title,
+      artist: names?.Artist ?? null,
+      key: names?.KeyName ?? null,
+      path: song.FolderPath,
+      decodedS: n / RATE,
+      encoderDelayMs: song.encoderDelayMs,
+      firstBar,
+      beats: song.beatGrid.beats.map((b, i) => ({ ms: beatMs[i], bar: b.beatWithinBar })),
+      structure,
+      phrases: song.phrases,
+      cues
+    })
+  );
+  process.exit(0);
+}
+
+main().catch((e: Error) => {
+  console.error(e.message);
+  process.exit(1);
+});
