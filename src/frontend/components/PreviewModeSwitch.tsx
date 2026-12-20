@@ -1,5 +1,5 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient, trpc } from "@render/utils/trpc";
+import { useMutation } from "@tanstack/react-query";
+import { trpc } from "@render/utils/trpc";
 import { FC } from "react";
 import { LucideLightbulb, LucideMonitor, LucidePowerOff, type LucideIcon } from "lucide-react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
@@ -9,8 +9,8 @@ import { previewAnchor } from "../utils/preview-anchor";
 /**
  * Show modes, for playback and editing alike:
  *  - off:   nothing is sent to the devices; segments the app lit are switched off
- *  - app:   effects run on the device with its LED output muted (watch the Stage view)
- *  - strip: effects run on the device and the strip
+ *  - app:   nothing is sent to the devices; the Stage view draws the show itself
+ *  - strip: effects run on the devices and the strips
  */
 type PreviewMode = "off" | "app" | "strip";
 
@@ -27,7 +27,7 @@ const MODES: { mode: PreviewMode; label: string; icon: LucideIcon; title: string
     label: "Stage only",
     icon: LucideMonitor,
     title:
-      "Watch the show in the Stage panel only; the LED strips stay dark. Needs the festival_fx usermod on the strips."
+      "Watch the show in the Stage panel only; nothing is sent to the LED strips. Only Fest and Solid effects can be drawn in the panel."
   },
   {
     mode: "strip",
@@ -39,31 +39,30 @@ const MODES: { mode: PreviewMode; label: string; icon: LucideIcon; title: string
 
 /** Top-bar switch for where the show is shown: nowhere, in the app only, or also on the strip. */
 export const PreviewModeSwitch: FC = () => {
-  const { selectedRegion, ledRegions, livePreview, setLivePreview, setPreviewClock } =
-    useWavesurferStore();
-  const output = useQuery(trpc.wledGetOutput.queryOptions());
-  const setOutput = useMutation(
-    trpc.wledSetOutput.mutationOptions({
-      onSuccess: (enabled) =>
-        queryClient.setQueryData(trpc.wledGetOutput.queryKey(undefined), enabled)
-    })
-  );
+  const {
+    selectedRegion,
+    ledRegions,
+    livePreview,
+    setLivePreview,
+    stripsOn,
+    setStripsOn,
+    setPreviewClock
+  } = useWavesurferStore();
   const preview = useMutation(trpc.wledPreview.mutationOptions());
   const setEnabled = useMutation(trpc.ledSetEnabled.mutationOptions());
 
-  const outputOn = output.data ?? true;
-  const mode: PreviewMode = !livePreview ? "off" : outputOn ? "strip" : "app";
+  const mode: PreviewMode = !livePreview ? "off" : stripsOn ? "strip" : "app";
 
   const setMode = (next: PreviewMode) => {
     if (next === mode) return;
-    const outputWanted = next !== "app";
-    if (outputWanted !== outputOn) setOutput.mutate({ enabled: outputWanted });
     setLivePreview(next !== "off");
-    // Off stops the whole show: playback effects as well as previews.
-    setEnabled.mutate({ enabled: next !== "off" });
+    setStripsOn(next === "strip");
+    // Only "Stage + LEDs" sends to the devices (playback effects as well as previews);
+    // the Stage panel draws the show itself.
+    setEnabled.mutate({ enabled: next === "strip" });
     if (next === "off") {
       setPreviewClock(null);
-    } else if (!livePreview) {
+    } else if (next === "strip") {
       // Show the selected region right away.
       const region = selectedRegion ? ledRegions[selectedRegion.id] : undefined;
       if (region?.deviceId && !useWavesurferStore.getState().ws?.isPlaying()) {

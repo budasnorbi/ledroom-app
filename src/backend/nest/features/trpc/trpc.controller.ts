@@ -241,17 +241,10 @@ export class TrpcControllerService {
     wledEndPreview: this.trpc.procedure.mutation(() => {
       this.ledService.endPreview();
     }),
-    wledGetOutput: this.trpc.procedure.query(() => this.ledService.isOutputEnabled()),
     ledSetEnabled: this.trpc.procedure
       .input(z.object({ enabled: z.boolean() }))
       .mutation(({ input }) => {
         this.ledService.setEnabled(input.enabled);
-      }),
-    wledSetOutput: this.trpc.procedure
-      .input(z.object({ enabled: z.boolean() }))
-      .mutation(({ input }) => {
-        this.ledService.setOutputEnabled(input.enabled);
-        return input.enabled;
       }),
     // --- DJ mode: the strips follow both rekordbox decks ---
     djState: this.trpc.procedure.query(() => ({

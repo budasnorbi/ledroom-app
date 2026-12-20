@@ -669,18 +669,6 @@ export class LedService implements OnModuleDestroy {
     }
   }
 
-  /** Turn the physical LED output of all devices on/off (rendering and live view continue). */
-  setOutputEnabled(enabled: boolean): void {
-    this.wled.setMuted(
-      [...this.devices.values()].map((d) => d.host),
-      !enabled
-    );
-  }
-
-  isOutputEnabled(): boolean {
-    return !this.wled.isMuted();
-  }
-
   /** End live preview: previewed segments switch off (playback re-applies the timeline). */
   endPreview(): void {
     this.switchOff(this.previewed);

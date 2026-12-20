@@ -36,6 +36,8 @@ interface WavesurferState {
   previewClock: { regionId: string; atMs: number } | null;
   /** Send effect edits straight to the device while editing (off = save only). */
   livePreview: boolean;
+  /** Show also on the real strips (off = Stage only: nothing is sent to the devices). */
+  stripsOn: boolean;
   /** Region the player loops over (focus loop, L key); null when no loop runs. */
   loopRegionId: string | null;
   /** Song time (ms) the listener hears right now; set by the player. */
@@ -57,6 +59,7 @@ interface WavesurferState {
   setBeatTimesMs: (beats: number[], bars: number[]) => void;
   setPreviewClock: (clock: WavesurferState["previewClock"]) => void;
   setLivePreview: (on: boolean) => void;
+  setStripsOn: (on: boolean) => void;
   setLoopRegionId: (id: string | null) => void;
   setHeardTimeMs: (fn: (() => number) | null) => void;
   setSongEnergy: (energy: WavesurferState["songEnergy"]) => void;
@@ -96,6 +99,7 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     barTimesMs: [],
     previewClock: null,
     livePreview: true,
+    stripsOn: true,
     loopRegionId: null,
     heardTimeMs: null,
     songEnergy: null,
@@ -109,6 +113,7 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
       set({ ledRegions: withLinks({ ...get().ledRegions, [region.id]: region }, grid()) }),
     setLedRegions: (ledRegions) => set({ ledRegions: withLinks(ledRegions, grid()) }),
     setLivePreview: (livePreview) => set({ livePreview }),
+    setStripsOn: (stripsOn) => set({ stripsOn }),
     setLoopRegionId: (loopRegionId) => set({ loopRegionId }),
     setHeardTimeMs: (heardTimeMs) => set({ heardTimeMs }),
     setSongEnergy: (songEnergy) => set({ songEnergy }),

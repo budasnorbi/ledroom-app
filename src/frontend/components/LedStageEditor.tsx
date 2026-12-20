@@ -21,6 +21,7 @@ import Konva from "konva";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Group, Layer, Line, Rect, Shape, Stage, Text } from "react-konva";
 import { toast } from "sonner";
+import { useWavesurferStore } from "../store/wavesurfer.store";
 import { lastPointerArea } from "../utils/pointer-area";
 import { isTypingTarget } from "../utils/shortcut-target";
 import { ThemeColors, useThemeColors } from "../utils/theme";
@@ -394,7 +395,8 @@ export function LedStageEditor() {
   };
 
   // --- live colors: device frames (+ locally rendered Fest effects), redrawn every frame ---
-  useLiveDevices(strips.map((s) => s.id));
+  const stripsOn = useWavesurferStore((s) => s.stripsOn);
+  useLiveDevices(stripsOn ? strips.map((s) => s.id) : []);
   const live = useRef(new Map<string, Frame>());
   const catalogsRef = useRef(catalogs);
   catalogsRef.current = catalogs;
@@ -423,8 +425,10 @@ export function LedStageEditor() {
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const next = new Map<string, Frame>();
+      // Stage only: the strips show nothing of the show (maybe Home Assistant), so not their frame
+      const useFrames = useWavesurferStore.getState().stripsOn;
       for (const { id, variation } of stripsRef.current) {
-        const frame = received.get(id) ?? null;
+        const frame = useFrames ? (received.get(id) ?? null) : null;
         const composed = local.compose(id, catalogsRef.current.get(id), frame, variation) ?? frame;
         if (composed) next.set(id, composed);
       }
