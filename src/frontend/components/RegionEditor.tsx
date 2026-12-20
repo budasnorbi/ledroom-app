@@ -199,6 +199,19 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     // label above a 32px control = 52px a line; fields shrink, then wrap in a narrow column
     <div className="flex flex-wrap items-end text-sm gap-x-2 gap-y-2">
       <RegionName key={region.id} label={region.label} onChange={(label) => update({ label })} />
+      {/* the ID to point at a region, e.g. when asking for changes to it (linked copies have their own) */}
+      <button
+        type="button"
+        title={`Copy the region's ID (${region.id})`}
+        className="h-8 text-xs shrink-0 tabular-nums text-muted-foreground hover:text-foreground"
+        onClick={() =>
+          navigator.clipboard
+            .writeText(region.id)
+            .then(() => toast(`Copied region ID ${region.id}`))
+        }
+      >
+        #{region.id.slice(0, 8)}
+      </button>
       {region.parentId && (
         <LinkedCopyNote
           originalLabel={original?.label ?? region.label}

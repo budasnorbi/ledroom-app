@@ -127,6 +127,13 @@ describe("RegionEditor", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  it("copies the region's ID, a linked copy's own one", async () => {
+    const user = userEvent.setup();
+    show(region({ id: "copy-1234567890", parentId: "r0" }), region({ id: "r0" }));
+    await user.click(screen.getByRole("button", { name: "#copy-123" }));
+    expect(await navigator.clipboard.readText()).toBe("copy-1234567890");
+  });
+
   it("sends a region to all strips: the strip picker goes, and the change is saved", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     show(region());
