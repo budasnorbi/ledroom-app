@@ -48,11 +48,20 @@ function labelsFromStructure(s: Pick<SongStructure, "kind" | "gap">): MarkKind[]
   });
 }
 
-/** The music the show is cut on: beat times, structure and section kind per beat. */
+/** rekordbox's phrase as getSong gives it: 1-based beats of the grid. */
+export interface MusicPhrase {
+  label: string;
+  beat: number;
+  endBeat: number;
+  fillBeat: number | null;
+}
+
+/** The music the show is cut on: beat times, structure and section kind per beat, rekordbox's phrases. */
 export interface ShowMusic {
   beatMs: number[];
   structure: Pick<SongStructure, "energy" | "bass">;
   labels: MarkKind[];
+  phrases?: MusicPhrase[];
 }
 
 /** The open song's music, or null while it is still analysed. */
@@ -88,6 +97,26 @@ function kindOf(labels: MarkKind[], from: number, to: number): PhraseKind {
   for (let i = from; i < to && i < labels.length; i++)
     counts.set(labels[i], (counts.get(labels[i]) ?? 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "calm";
+}
+
+/** Where beats [from, to) sit in rekordbox's phrases: the phrase over most of them, and its fill. */
+function phraseOf(
+  phrases: MusicPhrase[] | undefined,
+  from: number,
+  to: number
+): Pick<ShowRegion, "phrase" | "phraseBeat" | "fill"> {
+  const overlap = (a: number, b: number) => Math.max(0, Math.min(to, b) - Math.max(from, a));
+  let best: MusicPhrase | undefined;
+  for (const p of phrases ?? []) {
+    // phrases count beats from 1, regions from 0
+    if (!best || overlap(p.beat - 1, p.endBeat - 1) > overlap(best.beat - 1, best.endBeat - 1))
+      best = p;
+  }
+  if (!best || overlap(best.beat - 1, best.endBeat - 1) === 0) return {};
+  const fill = (phrases ?? []).some(
+    (p) => p.fillBeat !== null && overlap(p.fillBeat - 1, p.endBeat - 1) > 0
+  );
+  return { phrase: best.label, phraseBeat: from - (best.beat - 1), fill };
 }
 
 /**
@@ -183,6 +212,7 @@ export function describeShow(
       beats: to - from,
       energy: mean(energy, from, to),
       bass: mean(bass, from, to),
+      ...phraseOf(music.phrases, from, to),
       look: regionLook(r, effects, controls),
       speed: regionSpeed(r, effects[r.effect.fx])
     };
@@ -203,6 +233,7 @@ export async function saveShowExample(songId: string): Promise<void> {
   const regions = baseRegions(useWavesurferStore.getState().ledRegions);
   // the store may hold another song's regions while songs switch
   if (!music || !song || regions.some((r) => r.songId !== songId)) return;
+  music.phrases = song.phrases?.phrases;
   const deviceId = regions[0]?.deviceId;
   const catalog = deviceId
     ? await queryClient.fetchQuery(

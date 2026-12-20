@@ -83,4 +83,26 @@ describe("show log", () => {
     expect(example).toMatchObject({ kind: "drop", startBeat: 32, beats: 32 });
     expect(example).not.toHaveProperty("index");
   });
+
+  it("logs rekordbox's phrase under a region and whether it plays over the fill-in", () => {
+    const phrases = [
+      { label: "Up 1", beat: 1, endBeat: 33, fillBeat: 29 },
+      { label: "Chorus 1", beat: 33, endBeat: 65, fillBeat: null }
+    ];
+    const show = describeShow(
+      [region("a", 0, 14_000, 1), region("b", 14_000, 16_000, 1), region("c", 18_000, 40_000, 1)],
+      { ...music, phrases },
+      EFFECTS,
+      CONTROLS
+    );
+    expect(show.map((r) => [r.phrase, r.phraseBeat, r.fill])).toEqual([
+      ["Up 1", 0, false],
+      ["Up 1", 28, true],
+      ["Chorus 1", 4, false]
+    ]);
+    // songs rekordbox has not analysed log no phrase
+    expect(describeShow([region("a", 0, 1000, 1)], music, EFFECTS, CONTROLS)[0]).not.toHaveProperty(
+      "phrase"
+    );
+  });
 });

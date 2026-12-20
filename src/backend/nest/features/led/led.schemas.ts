@@ -308,6 +308,9 @@ export const ExampleRegionSchema = z.object({
   beats: z.number(),
   energy: z.number(),
   bass: z.number(),
+  phrase: z.string().optional(),
+  phraseBeat: z.number().int().optional(),
+  fill: z.boolean().optional(),
   look: PlanLookSchema,
   speed: z.number()
 });

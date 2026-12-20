@@ -32,6 +32,12 @@ export interface ShowRegion {
   /** Mean energy and bass under it, 0..1 within the song. */
   energy: number;
   bass: number;
+  /** rekordbox's phrase under most of its beats ("Up 1", "Chorus 1"); absent when not analysed. */
+  phrase?: string;
+  /** Beats from that phrase's start to the region's start (negative: it starts before). */
+  phraseBeat?: number;
+  /** It plays over the phrase's fill-in (rekordbox's fill beats before the next phrase). */
+  fill?: boolean;
   /** Its look; null while it is a plain Solid (not set yet). */
   look: PlanLook | null;
   speed: number;
@@ -44,6 +50,9 @@ export interface ExampleRegion {
   beats: number;
   energy: number;
   bass: number;
+  phrase?: string;
+  phraseBeat?: number;
+  fill?: boolean;
   look: PlanLook;
   speed: number;
 }
