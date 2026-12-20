@@ -114,6 +114,8 @@ test.describe.serial("LEDroom editing", () => {
       env: appEnv()
     });
     win = await app.firstWindow();
+    // a fresh user data dir is a first launch: the welcome screen, then the LED Show tab
+    await win.getByRole("radio", { name: "LED Show" }).click();
     await call(win, "wledUpsertDevice", {
       name: "Fake strip",
       host: strip.host,

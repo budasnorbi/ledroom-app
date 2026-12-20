@@ -15,6 +15,7 @@ import {
   type SongRequestSettings
 } from "./server";
 import { DeckReaderService } from "../led/deck-reader.service";
+import { TimelineRepository } from "../led/timeline.repository";
 import { writeFileAtomic } from "../song-analysis/data-dir";
 import type { LibraryTrack } from "../set-builder/set-builder.schemas";
 import { SetBuilderService } from "../set-builder/set-builder.service";
@@ -45,9 +46,14 @@ export const SongRequestSettingsSchema = z
   })
   .partial();
 
-/** What LEDroom keeps for the song request server (user data, song-request.json). */
+/** Key of the song request state in the app DB (app_settings); song-request.json before. */
+const STORE_KEY = "songRequest";
+
+/** What LEDroom keeps for the song request server (app DB, see STORE_KEY). */
 interface Stored {
   settings: SongRequestSettings;
+  /** The download folder was chosen (setup card, settings form, or an install from before it). */
+  setupDone?: boolean;
   /** Secret inside the QR code; "" until the first start makes one. */
   partyKey: string;
   /** Tracks played tonight, { songId: epoch ms } (see PlayedTonight). */
@@ -155,10 +161,11 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   /** The library once read (for the key playing now and played marks without waiting). */
   private library: LibraryTrack[] | null = null;
 
-  /** Both optional: tests construct the service without the library and the decks. */
+  /** All optional: tests construct the service without the library, the decks and the app DB (song-request.json then). */
   constructor(
     private readonly setBuilder?: SetBuilderService,
-    private readonly decks?: DeckReaderService
+    private readonly decks?: DeckReaderService,
+    private readonly store?: TimelineRepository
   ) {
     this.stored = this.load();
     this.played = new PlayedTonight(this.stored.played);
@@ -207,17 +214,34 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   // ---------- settings ----------
 
   private load(): Stored {
+    const saved = this.store?.getAppData(STORE_KEY) as Partial<Stored> | null | undefined;
+    if (saved) return SongRequestService.complete(saved, !!saved.setupDone);
+    let stored: Stored;
     try {
+      // an install from before the app DB: its folder counts as chosen
       const s = JSON.parse(fs.readFileSync(this.storeFile, "utf8")) as Partial<Stored>;
-      return {
-        settings: { ...DEFAULT_SETTINGS, ...s.settings },
-        partyKey: s.partyKey ?? "",
-        played: s.played ?? {},
-        paused: s.paused ?? false
-      };
+      stored = SongRequestService.complete(s, s.setupDone ?? true);
     } catch {
       return this.importLegacy();
     }
+    // moved into the app DB once; song-request.json stays as a backup
+    if (this.store) this.save(stored);
+    return stored;
+  }
+
+  private static complete(s: Partial<Stored>, setupDone: boolean): Stored {
+    return {
+      settings: { ...DEFAULT_SETTINGS, ...s.settings },
+      setupDone,
+      partyKey: s.partyKey ?? "",
+      played: s.played ?? {},
+      paused: s.paused ?? false
+    };
+  }
+
+  /** False until the download folder is chosen: the tab shows its setup card. */
+  isSetUp(): boolean {
+    return !!this.stored.setupDone;
   }
 
   /**
@@ -261,6 +285,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
       }
     }
     if (imported || stored.partyKey) {
+      stored.setupDone = true; // the old standalone server's folder
       if (stored.settings.tunnel !== "none") stored.settings.tunnel = "tailscale";
       this.logger.log("took the first song request settings from .env");
     }
@@ -279,6 +304,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
 
   private save(stored = this.stored): void {
     try {
+      if (this.store) return this.store.saveAppData(STORE_KEY, stored);
       fs.mkdirSync(this.dir, { recursive: true });
       writeFileAtomic(this.storeFile, JSON.stringify(stored, null, 2));
     } catch (err) {
@@ -288,6 +314,18 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
 
   /** Saves new settings; a running server restarts with them. */
   async saveSettings(settings: Partial<SongRequestSettings>): Promise<void> {
+    if (settings.outDir !== undefined) {
+      const dir = expandHome(settings.outDir);
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.accessSync(dir, fs.constants.W_OK);
+      } catch (err) {
+        throw new Error(`Can't use ${dir} as the download folder: ${(err as Error).message}`, {
+          cause: err
+        });
+      }
+      this.stored.setupDone = true;
+    }
     this.stored.settings = { ...this.stored.settings, ...settings };
     this.save();
     // inside the queue: a start still running picks the new settings up too

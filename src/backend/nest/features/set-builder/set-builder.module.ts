@@ -1,6 +1,7 @@
 import { Logger, Module } from "@nestjs/common";
 import { app } from "electron";
 import path from "path";
+import { LedModule } from "../led/led.module";
 import { RekordboxDbModule } from "../rekordbox-db/rekordbox-db.module";
 import { InMemorySetRepository, SetRepository, SqliteSetRepository } from "./set.repository";
 import { SetBuilderService } from "./set-builder.service";
@@ -25,7 +26,8 @@ const setRepositoryProvider = {
 };
 
 @Module({
-  imports: [RekordboxDbModule],
+  // LedModule: the app DB the Navidrome servers are kept in
+  imports: [RekordboxDbModule, LedModule],
   providers: [SetBuilderService, setRepositoryProvider, RekordboxSyncService, NavidromeSyncService],
   exports: [SetBuilderService, SetRepository, RekordboxSyncService, NavidromeSyncService]
 })

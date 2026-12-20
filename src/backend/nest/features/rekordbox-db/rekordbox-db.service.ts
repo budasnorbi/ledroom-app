@@ -196,6 +196,12 @@ export class RekordboxDBService {
     return masterDbPath();
   }
 
+  /** After the rekordbox folder changed: drop the old connection and what was read through it. */
+  reopen() {
+    this.waveforms.clear();
+    return this.rekordboxRepository.reopen();
+  }
+
   withOwnConnection<T>(fn: (db: sqlite3.Database) => Promise<T>) {
     return this.rekordboxRepository.withOwnConnection<T>(fn);
   }

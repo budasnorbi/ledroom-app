@@ -85,6 +85,8 @@ test.describe.serial("LEDroom", () => {
       env: appEnv()
     });
     win = await app.firstWindow();
+    // a fresh user data dir is a first launch: the welcome screen, then the LED Show tab
+    await win.getByRole("radio", { name: "LED Show" }).click();
   });
 
   test.afterAll(async () => {

@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { savedFolders } from "../app-config/folders";
 
 /** Electron's `app`, or undefined outside the app (tests, tools run with node). */
 function electronApp(): import("electron").App | undefined {
@@ -30,7 +31,11 @@ export function appFileRoots(): string[] {
  * `analysis-import` in the repo while developing, in the user's app data folder once installed.
  */
 export function analysisDir(): string {
-  return process.env.LEDROOM_DATA_DIR ?? path.join(appFileRoots()[0], "analysis-import");
+  return (
+    savedFolders().analysisDir ||
+    process.env.LEDROOM_DATA_DIR ||
+    path.join(appFileRoots()[0], "analysis-import")
+  );
 }
 
 /**

@@ -17,6 +17,8 @@ vi.mock("electron", () => ({
 
 const { SongRequestService } =
   await import("@backend/nest/features/song-request/song-request.service");
+const { InMemoryTimelineRepository } =
+  await import("@backend/nest/features/led/timeline.repository");
 
 let root: string;
 let port = 3940;
@@ -183,5 +185,51 @@ describe("SongRequestService", () => {
     await service.openFolder();
     expect(fs.existsSync(out)).toBe(true);
     expect(openPath).toHaveBeenCalledWith(out);
+  });
+
+  describe("in the app DB", () => {
+    it("moves song-request.json in once; an install from before counts as set up", () => {
+      fs.mkdirSync(paths.userData, { recursive: true });
+      const outDir = path.join(root, "old-out");
+      fs.writeFileSync(
+        path.join(paths.userData, "song-request.json"),
+        JSON.stringify({ settings: { outDir }, partyKey: "k1" })
+      );
+      const store = new InMemoryTimelineRepository();
+      expect(new SongRequestService(undefined, undefined, store).isSetUp()).toBe(true);
+      expect(store.getAppData("songRequest")).toMatchObject({
+        settings: { outDir },
+        partyKey: "k1",
+        setupDone: true
+      });
+      // the DB wins from now on; the JSON is only a backup
+      fs.writeFileSync(
+        path.join(paths.userData, "song-request.json"),
+        JSON.stringify({ settings: {}, partyKey: "changed" })
+      );
+      expect(new SongRequestService(undefined, undefined, store)["stored"].partyKey).toBe("k1");
+    });
+
+    it("a fresh install is not set up until a download folder is saved", async () => {
+      const store = new InMemoryTimelineRepository();
+      service = new SongRequestService(undefined, undefined, store);
+      expect(service.isSetUp()).toBe(false);
+      const outDir = path.join(root, "downloads");
+      await service.saveSettings({ outDir });
+      expect(service.isSetUp()).toBe(true);
+      expect(fs.existsSync(outDir)).toBe(true);
+      expect(store.getAppData("songRequest")).toMatchObject({ settings: { outDir } });
+      expect(fs.existsSync(path.join(paths.userData, "song-request.json"))).toBe(false);
+    });
+
+    it("refuses a download folder it can't create", async () => {
+      const file = path.join(root, "a-file");
+      fs.writeFileSync(file, "");
+      service = new SongRequestService(undefined, undefined, new InMemoryTimelineRepository());
+      await expect(service.saveSettings({ outDir: path.join(file, "sub") })).rejects.toThrow(
+        /download folder/
+      );
+      expect(service.isSetUp()).toBe(false);
+    });
   });
 });

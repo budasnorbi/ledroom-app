@@ -2,6 +2,8 @@ import { Injectable } from "@nestjs/common";
 import { initTRPC, TRPCError } from "@trpc/server";
 import type { DecorateRouterRecord } from "@trpc/server/unstable-core-do-not-import";
 import z from "zod";
+import { AppConfigService } from "../app-config/app-config.service";
+import { FoldersSchema } from "../app-config/folders";
 import { DeckMixService } from "../led/deck-mix.service";
 import { DeckReaderService } from "../led/deck-reader.service";
 import { LedService } from "../led/led.service";
@@ -45,7 +47,8 @@ export class TrpcControllerService {
     private sets: SetRepository,
     private rekordboxSync: RekordboxSyncService,
     private navidromeSync: NavidromeSyncService,
-    private songRequests: SongRequestService
+    private songRequests: SongRequestService,
+    private appConfig: AppConfigService
   ) {}
 
   /** A set change: the rekordbox and Navidrome playlists follow it. */
@@ -63,6 +66,15 @@ export class TrpcControllerService {
   // NOTE: the IPC bridge resolves procedures with a FLAT `caller[name]` lookup
   // (see src/backend/index.ts), so procedures must stay flat — no sub-routers.
   appRouter = this.trpc.router({
+    // --- Setup: the folders each tab needs (setup cards, Settings) and the welcome screen ---
+    appConfigStatus: this.trpc.procedure.query(() => this.appConfig.status()),
+    appConfigSave: this.trpc.procedure
+      .input(FoldersSchema)
+      .mutation(({ input }) => this.appConfig.save(input)),
+    appWelcomeSeen: this.trpc.procedure.mutation(() => this.appConfig.welcomeSeen()),
+    pickFolder: this.trpc.procedure
+      .input(z.object({ defaultPath: z.string().max(500).optional() }))
+      .mutation(({ input }) => this.appConfig.pickFolder(input.defaultPath)),
     getSong: this.trpc.procedure
       .input(DjmdContentSchema.pick({ ID: true }))
       .query(({ input }) => this.rekordboxDBService.getSongDetails(input.ID)),

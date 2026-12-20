@@ -5,6 +5,7 @@ import { FC } from "react";
 import { ThemePreference, useThemeStore } from "../store/theme.store";
 import { learnedTaste } from "../utils/learned-taste";
 import { Button } from "./ui/button";
+import { FoldersForm } from "./setup/Setup";
 import { Segmented } from "./ui/segmented";
 
 /** App settings. WLED devices are managed on the Stage (one strip per device). */
@@ -51,6 +52,10 @@ export const SettingsDialog: FC = () => {
         <span className="text-muted-foreground">
           System follows the Windows light/dark setting and switches with it.
         </span>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <span className="font-medium">Folders</span>
+        <FoldersForm withAnalysis submitLabel="Save folders" />
       </div>
       <LearnedTasteList />
       <p className="text-muted-foreground">

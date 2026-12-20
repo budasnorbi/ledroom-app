@@ -4,6 +4,7 @@ import { app, safeStorage } from "electron";
 import fs from "fs";
 import path from "path";
 import z from "zod";
+import { TimelineRepository } from "../led/timeline.repository";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { writeFileAtomic } from "../song-analysis/data-dir";
 import { login, allSongs, playlists, scanLibrary, songMatcher, subsonic } from "./navidrome";
@@ -12,6 +13,8 @@ import type { DjSet } from "./set-builder.schemas";
 import { SetRepository } from "./set.repository";
 
 const DEBOUNCE_MS = 2000;
+/** Key of the server list in the app DB (app_settings); navidrome.json before. */
+const STORE_KEY = "navidromeServers";
 
 /** A server as the settings dialog sends it; an empty password keeps the saved one. */
 export const NavidromeServerInputSchema = z.object({
@@ -78,14 +81,22 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
   private pending = false;
   private destroyed = false;
 
+  /** `store` optional: tests run without the app DB (navidrome.json then). */
   constructor(
     private readonly rekordbox: RekordboxDBService,
-    private readonly sets: SetRepository
+    private readonly sets: SetRepository,
+    private readonly store?: TimelineRepository
   ) {
-    try {
-      this.servers = JSON.parse(fs.readFileSync(storeFile(), "utf8")).servers ?? [];
-    } catch {
-      // no servers saved yet
+    const saved = store?.getAppData(STORE_KEY) as { servers?: StoredServer[] } | null | undefined;
+    if (saved) this.servers = saved.servers ?? [];
+    else {
+      try {
+        this.servers = JSON.parse(fs.readFileSync(storeFile(), "utf8")).servers ?? [];
+        // moved into the app DB once; navidrome.json stays as a backup
+        if (store) this.save();
+      } catch {
+        // no servers saved yet
+      }
     }
     this.status.servers = this.servers.length;
   }
@@ -155,6 +166,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
   }
 
   private save() {
+    if (this.store) return this.store.saveAppData(STORE_KEY, { servers: this.servers });
     fs.mkdirSync(path.dirname(storeFile()), { recursive: true });
     writeFileAtomic(storeFile(), JSON.stringify({ servers: this.servers }, null, 2));
   }

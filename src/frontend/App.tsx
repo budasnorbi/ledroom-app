@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SongsList } from "@backend/nest/features/rekordbox-db/table.types";
@@ -27,6 +27,7 @@ import { StripHealth } from "./components/StripHealth";
 import { LoopBand } from "./components/LoopBand";
 import { SelectedRegionEditor } from "./components/RegionEditor";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { SetupCard, WelcomeScreen } from "./components/setup/Setup";
 import { VolumeControl } from "./components/VolumeControl";
 import { SetBuilderPage } from "./components/set-builder/SetBuilderPage";
 import { SongRequestsPage } from "./components/song-requests/SongRequestsPage";
@@ -74,18 +75,25 @@ const ALL_SONGS = "all";
 /** The app's pages: the LED show editor, the DJ set builder and the party song requests. */
 type Page = "show" | "sets" | "requests";
 const PAGE_KEY = "ledroom.page";
-const readPage = (): Page => {
+/** null: no page remembered (first launch, or never switched): the welcome screen may show. */
+const readPage = (): Page | null => {
   try {
     const stored = localStorage.getItem(PAGE_KEY);
-    return stored === "sets" || stored === "requests" ? stored : "show";
+    return stored === "show" || stored === "sets" || stored === "requests" ? stored : null;
   } catch {
-    return "show";
+    return null;
   }
 };
 
 function App() {
-  const [page, setPageState] = useState<Page>(readPage);
+  // what each tab needs (setup cards) and whether this is the first launch (welcome screen)
+  const config = useQuery(trpc.appConfigStatus.queryOptions());
+  const welcomeSeen = useMutation(trpc.appWelcomeSeen.mutationOptions());
+  const [storedPage, setPageState] = useState<Page | null>(readPage);
+  const welcome = storedPage === null && config.data?.firstLaunch === true;
+  const page: Page = storedPage ?? "show";
   const setPage = (next: Page) => {
+    if (welcome) welcomeSeen.mutate();
     setPageState(next);
     try {
       localStorage.setItem(PAGE_KEY, next);
@@ -93,12 +101,14 @@ function App() {
       // not remembered: the show page opens next time
     }
   };
+  const rekordboxReady = !!config.data?.rekordbox;
 
   // The library only changes when rekordbox does; don't refetch it on every window focus.
   const songsList = useQuery(
     trpc.getSongsList.queryOptions(undefined, {
       staleTime: Infinity,
-      refetchOnWindowFocus: false
+      refetchOnWindowFocus: false,
+      enabled: rekordboxReady
     })
   );
 
@@ -123,6 +133,7 @@ function App() {
 
   // the Set Builder's library, fetched while the app is idle: switching pages is then instant
   useEffect(() => {
+    if (!rekordboxReady) return;
     const prefetch = () =>
       void queryClient
         .prefetchQuery(trpc.setsLibrary.queryOptions(undefined, { staleTime: Infinity }))
@@ -133,7 +144,7 @@ function App() {
     }
     const timer = setTimeout(prefetch, 1000);
     return () => clearTimeout(timer);
-  }, []);
+  }, [rekordboxReady]);
 
   const bpm = useWavesurferStore((s) => s.bpm);
 
@@ -159,7 +170,9 @@ function App() {
   };
 
   // the song search can be narrowed to a rekordbox playlist (ALL_SONGS: the whole library)
-  const playlists = useQuery(trpc.getPlaylists.queryOptions());
+  const playlists = useQuery(
+    trpc.getPlaylists.queryOptions(undefined, { enabled: rekordboxReady })
+  );
   const [playlistId, setPlaylistId] = useState(ALL_SONGS);
   const playlist = playlists.data?.find((p) => p.id === playlistId);
 
@@ -197,31 +210,15 @@ function App() {
     if (song) selectSong(song);
   }, [djEnabled, deck1Song, songsList.data]);
 
-  if (songsList.isLoading) {
-    return (
-      <div className="flex flex-col items-center justify-center w-full h-full gap-5">
-        <div className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-          <LucideAudioWaveform className="size-7 text-primary" />
-          LEDroom
-        </div>
-        <EqualizerLoader bars={7} className="h-10 gap-1.5" />
-        <div className="text-sm text-muted-foreground">Loading your rekordbox library…</div>
-      </div>
-    );
-  }
-
-  // Without the library there is nothing to pick: say why instead of an empty search box.
-  if (songsList.isError && !songsList.data) {
+  if (config.isLoading) return <StartupScreen />;
+  if (config.isError) {
     return (
       <div className="flex items-center justify-center w-full h-full">
         <LoadError
           className="h-auto"
-          title="Could not read your rekordbox library"
-          detail={
-            `${songsList.error.message || "The rekordbox database could not be opened"}. ` +
-            "Is rekordbox installed for this user, and MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY set in .env?"
-          }
-          onRetry={() => void songsList.refetch()}
+          title="Could not start LEDroom"
+          detail={config.error.message}
+          onRetry={() => void config.refetch()}
         />
       </div>
     );
@@ -238,7 +235,8 @@ function App() {
           LEDroom
         </div>
         <Segmented
-          value={page}
+          // nothing chosen yet on the welcome screen
+          value={welcome ? ("" as Page) : page}
           onChange={setPage}
           aria-label="Page"
           className="shrink-0"
@@ -248,9 +246,12 @@ function App() {
             { value: "requests", label: "Song Requests" }
           ]}
         />
-        {page !== "show" && <div className="flex-1" />}
+        {(page !== "show" || welcome || !rekordboxReady) && <div className="flex-1" />}
         <div
-          className={cn("flex-1 min-w-0 flex justify-center gap-2", page !== "show" && "hidden")}
+          className={cn(
+            "flex-1 min-w-0 flex justify-center gap-2",
+            (page !== "show" || welcome || !rekordboxReady) && "hidden"
+          )}
         >
           <Select value={playlist ? playlistId : ALL_SONGS} onValueChange={setPlaylistId}>
             <SelectTrigger aria-label="Playlist" className="w-32 shrink-0">
@@ -312,7 +313,7 @@ function App() {
         </div>
         <div className="flex items-center justify-end gap-3 shrink-0">
           <DjDecks />
-          {page === "show" && (
+          {page === "show" && !welcome && rekordboxReady && (
             <>
               <VolumeControl />
               <PreviewModeSwitch />
@@ -336,10 +337,36 @@ function App() {
         settings under the song header; the stage as a live monitor in a column on
         the right (along the bottom in narrow windows).
       */}
-      {page === "sets" ? (
-        <SetBuilderPage />
+      {welcome ? (
+        <WelcomeScreen onPick={setPage} />
+      ) : page === "sets" ? (
+        rekordboxReady ? (
+          <SetBuilderPage />
+        ) : (
+          <SetupCard tab="sets" />
+        )
       ) : page === "requests" ? (
-        <SongRequestsPage />
+        config.data?.requests ? (
+          <SongRequestsPage />
+        ) : (
+          <SetupCard tab="requests" />
+        )
+      ) : !rekordboxReady ? (
+        <SetupCard tab="show" />
+      ) : songsList.isLoading ? (
+        <StartupScreen />
+      ) : songsList.isError && !songsList.data ? (
+        <div className="flex items-center justify-center flex-1">
+          <LoadError
+            className="h-auto"
+            title="Could not read your rekordbox library"
+            detail={
+              `${songsList.error.message || "The rekordbox database could not be opened"}. ` +
+              "Check the rekordbox folder in Settings, and MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY in .env."
+            }
+            onRetry={() => void songsList.refetch()}
+          />
+        </div>
       ) : (
         <main
           ref={mainRef}
@@ -446,6 +473,20 @@ function App() {
           </Panel>
         </main>
       )}
+    </div>
+  );
+}
+
+/** Logo and equalizer while the app or the rekordbox library loads. */
+function StartupScreen() {
+  return (
+    <div className="flex flex-col items-center justify-center flex-1 w-full h-full gap-5">
+      <div className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+        <LucideAudioWaveform className="size-7 text-primary" />
+        LEDroom
+      </div>
+      <EqualizerLoader bars={7} className="h-10 gap-1.5" />
+      <div className="text-sm text-muted-foreground">Loading your rekordbox library…</div>
     </div>
   );
 }

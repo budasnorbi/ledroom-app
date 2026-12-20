@@ -36,7 +36,10 @@ export type SongMarks = z.infer<typeof SongMarksSchema>;
  */
 @Injectable()
 export class SongMarksService {
-  private readonly dir = process.env.LEDROOM_MARKS_DIR ?? path.join(analysisDir(), "marks");
+  // a getter: the analysis folder can change in Settings while the app runs
+  private get dir() {
+    return process.env.LEDROOM_MARKS_DIR ?? path.join(analysisDir(), "marks");
+  }
 
   private file(songId: string): string | null {
     return /^\d+$/.test(songId) ? path.join(this.dir, `${songId}.json`) : null;

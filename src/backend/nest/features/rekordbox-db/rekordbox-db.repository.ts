@@ -103,31 +103,60 @@ export interface HotCueTimeRow {
  * query paid when each one opened the file anew. A query that fails drops the
  * connection, so the next one opens a fresh one (rekordbox may have swapped the file).
  */
+/** Opens master.db and unlocks it; rejects (nothing left open) on a missing key or a bad file. */
+async function openMasterDb(file: string): Promise<sqlite3.Database> {
+  const key = rekordboxDbKey(); // before opening: a missing key leaves no file open
+  const db = await new Promise<sqlite3.Database>((res, rej) => {
+    // OPEN_READWRITE without OPEN_CREATE: a wrong folder must not leave an empty master.db behind
+    const _db = new sqlite3DB.Database(file, sqlite3DB.OPEN_READWRITE, (error) => {
+      if (error) rej(error);
+      else res(_db);
+    });
+  });
+
+  await new Promise<void>((res, rej) => {
+    db.exec(`PRAGMA cipher_compatibility = 4; PRAGMA key = '${key}';`, (error) => {
+      if (!error) return res();
+      db.close(); // not handed out: closed here, or the file stays open
+      rej(error);
+    });
+  });
+
+  return db;
+}
+
+/**
+ * Throws unless `file` is a master.db the key unlocks (the setup card's check):
+ * SQLCipher only notices a wrong key at the first read.
+ */
+export async function checkMasterDb(file: string): Promise<void> {
+  const db = await openMasterDb(file);
+  try {
+    await new Promise<void>((res, rej) =>
+      db.get("SELECT count(*) FROM djmdContent", (error) => (error ? rej(error) : res()))
+    );
+  } finally {
+    await new Promise<void>((res) => db.close(() => res()));
+  }
+}
+
 @Injectable()
 export class RekordboxRepository implements OnModuleDestroy {
-  private databasePath = masterDbPath();
   private connection: Promise<sqlite3.Database> | null = null;
   /** Set on shutdown: no new connection opens after it. */
   private closed = false;
 
-  private async openDB(): Promise<sqlite3.Database> {
-    const key = rekordboxDbKey(); // before opening: a missing key leaves no file open
-    const db = await new Promise<sqlite3.Database>((res, rej) => {
-      const _db = new sqlite3DB.Database(this.databasePath, (error) => {
-        if (error) rej(error);
-        else res(_db);
-      });
-    });
+  // the folder can change in Settings while the app runs: read on every open
+  private openDB(): Promise<sqlite3.Database> {
+    return openMasterDb(masterDbPath());
+  }
 
-    await new Promise<void>((res, rej) => {
-      db.exec(`PRAGMA cipher_compatibility = 4; PRAGMA key = '${key}';`, (error) => {
-        if (!error) return res();
-        db.close(); // not handed out: closed here, or the file stays open
-        rej(error);
-      });
-    });
-
-    return db;
+  /** After the rekordbox folder changed: the next query opens the new master.db. */
+  async reopen(): Promise<void> {
+    const connection = this.connection;
+    this.connection = null;
+    const db = await connection?.catch(() => null);
+    if (db) await new Promise<void>((res) => db.close(() => res()));
   }
 
   /** The open connection, opened on first use. */

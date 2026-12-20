@@ -20,6 +20,7 @@ vi.mock("electron", () => ({
 
 import { NavidromeSyncService } from "@backend/nest/features/set-builder/navidrome-sync.service";
 import { InMemorySetRepository } from "@backend/nest/features/set-builder/set.repository";
+import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
 
 /** An in-memory Navidrome: login, the native song list and the Subsonic playlist calls. */
 class FakeNavidrome {
@@ -298,5 +299,31 @@ describe("NavidromeSyncService", () => {
     await expect(makeService().saveServers([input(server("http://nd1"))])).rejects.toThrow(
       /key store/
     );
+  });
+
+  it("keeps the servers in the app DB, moving navidrome.json in once", () => {
+    const old = { id: "s1", url: "http://nd1", username: "dj", password: null };
+    fs.writeFileSync(path.join(env.userData, "navidrome.json"), JSON.stringify({ servers: [old] }));
+    const store = new InMemoryTimelineRepository();
+    const service = new NavidromeSyncService(
+      { getLibrary: async () => library } as never,
+      sets,
+      store
+    );
+    services.push(service);
+    expect(service.listServers()).toEqual([
+      { id: "s1", url: "http://nd1", username: "dj", hasPassword: false }
+    ]);
+    expect(store.getAppData("navidromeServers")).toEqual({ servers: [old] });
+
+    // the DB wins from now on
+    fs.writeFileSync(path.join(env.userData, "navidrome.json"), JSON.stringify({ servers: [] }));
+    const again = new NavidromeSyncService(
+      { getLibrary: async () => library } as never,
+      sets,
+      store
+    );
+    services.push(again);
+    expect(again.listServers()).toHaveLength(1);
   });
 });
