@@ -73,7 +73,7 @@ export function refetchAfterSetup() {
 }
 
 const REKORDBOX_HINT = "The folder with master.db (rekordbox's own data folder).";
-const ANALYSIS_HINT = "Section marks and mix bands are kept here.";
+const ANALYSIS_HINT = "Your section marks are kept here.";
 
 /** The rekordbox and analysis folders (setup card of LED Show / Set Builder, Settings). */
 export const FoldersForm: FC<{

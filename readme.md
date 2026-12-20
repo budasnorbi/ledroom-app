@@ -91,8 +91,7 @@ matching). Run `pnpm test` after changes.
   - `features/set-builder/`: sets in SQLite, recommendation scoring, rekordbox XML export.
   - `features/song-request/`: the guest server and its rekordbox/catalog glue
     (see `song-request/README.md`).
-  - `features/song-analysis/`: per-song analysis files (section
-    marks, mix bands) under `analysis-import/` or `LEDROOM_DATA_DIR`.
+  - `features/song-analysis/`: per-song section marks under `analysis-import/` or `LEDROOM_DATA_DIR`.
 - **React frontend** (`src/frontend/`): Zustand stores, TanStack Query over tRPC,
   Tailwind, wavesurfer.js timeline, Konva stage editor.
 - App state lives in Electron's user data folder (SQLite + JSON settings); an installed
