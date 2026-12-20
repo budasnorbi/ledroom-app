@@ -164,7 +164,7 @@ every task (`sh tools/live.sh cycle` green).
 
 ```
 sh mac/build.sh && sh mac/install.sh   # rekordbox closed; or: sh tools/live.sh cycle
-python3 -m venv work/venv && work/venv/bin/pip install capstone lief numpy pyrekordbox   # system Python is PEP 668
+python3 -m venv work/venv && work/venv/bin/pip install capstone lief numpy pyrekordbox pefile   # system Python is PEP 668; pefile: check_evidence.py
 work/venv/bin/python tools/live_check.py ; work/venv/bin/python tools/stem_check.py      # needs [Midi] Replay=1
 ```
 
@@ -262,7 +262,7 @@ work/venv/bin/python tools/live_check.py ; work/venv/bin/python tools/stem_check
 | Script | What it does |
 |---|---|
 | `rb.py` | import-only library: pefile+numpy+capstone over `RB_EXE` (`dis()` prints capstone syntax: `[rcx + 0x420]`, direct call targets as VAs); `xrefs()` (cached RIP-relative scan), `func_of()` (.pdata bounds), `vtables_for()` (RTTI → vtable), `vt_owner()`, `call_refs()`, `dis()`, `cstr()`, `u32/u64` |
-| `glob.py` `glob2.py` `glob3.py` `glob4.py` | "who writes/uses this global RVA" variants, annotating nearby RTTI names and strings |
+| `glob1.py` `glob2.py` `glob3.py` `glob4.py` | "who writes/uses this global RVA" variants, annotating nearby RTTI names and strings |
 | `mem.py` | ReadProcessMemory against the live rekordbox (`pid()`, `image_base()`, `q/d/read`, `settings(base, kRvaSettingsInstance)`, `write_code()` for live patch experiments) |
 | `jtree.py` | dumps the live JUCE component tree (name/class/bounds); hardcodes the JUCE Component offsets (flags `0xe8`), keep them in sync with `juce_layout` |
 | `gains.py` | prints live per-part gains (graph array → sender +0x50 → core +0x100 → source +0x2c8, hardcoded); parses `graph <hex> registered` lines from the log, so changing that log format breaks it |

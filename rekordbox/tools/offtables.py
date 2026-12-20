@@ -2,7 +2,7 @@
 #   src/offsets/rb_<version>.h, e.g. rb_7_2_20.h for rekordbox 7.2.20
 #   exe: .env RB_EXE_<version with _> (RB_EXE_7_2_20); the newest table falls
 #   back to RB_EXE / REKORDBOX_DIR like every other tool.
-import os, re  # not glob: tools/glob.py shadows it
+import os, re
 from dotenv_lite import env
 
 DIR = os.path.join('src', 'offsets')

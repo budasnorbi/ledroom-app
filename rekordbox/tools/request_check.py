@@ -93,7 +93,7 @@ _db = None
 
 
 def db():
-    """pyrekordbox MasterDatabase (tools/glob.py must not shadow the stdlib glob it imports)."""
+    """pyrekordbox MasterDatabase (imported without tools/ on the path: no tools/ module may shadow a stdlib one)."""
     global _db
     if _db:
         return _db

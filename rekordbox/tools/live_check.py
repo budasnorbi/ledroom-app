@@ -46,8 +46,8 @@ def content_rows(ids):
     import logging, warnings
     warnings.filterwarnings('ignore')
     logging.disable(logging.WARNING)
-    # tools/glob.py would shadow the stdlib glob that pyrekordbox's imports need
-    # (construct -> pdb -> glob on Python 3.15): import it without tools/ on the path
+    # import it without tools/ on the path, so no tools/ module shadows a stdlib one
+    # (tools/glob.py did: construct -> pdb -> glob on Python 3.15; now glob1.py)
     here = os.path.dirname(os.path.abspath(__file__))
     saved = sys.path[:]
     sys.path[:] = [p for p in sys.path if os.path.abspath(p or '.') != here]
