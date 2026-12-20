@@ -6,7 +6,7 @@ import { TimelineRepository } from "../led/timeline.repository";
 import { checkMasterDb } from "../rekordbox-db/rekordbox-db.repository";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { defaultRekordboxDir, masterDbPath, rekordboxDir } from "../rekordbox-db/rekordbox-paths";
-import { analysisDir } from "../song-analysis/data-dir";
+import { analysisDir, setting } from "../song-analysis/data-dir";
 import { SongRequestService } from "../song-request/song-request.service";
 import { Folders, FoldersSchema, savedFolders, setSavedFolders } from "./folders";
 
@@ -23,6 +23,8 @@ export interface AppConfigStatus {
   firstLaunch: boolean;
   /** The folders in use now (saved, else the defaults), to prefill the fields. */
   folders: { rekordboxDir: string; analysisDir: string };
+  /** LEDROOM_PREVIEW_SETUP=1: the first-run flow shows again on every start. */
+  preview: boolean;
 }
 
 /**
@@ -32,6 +34,13 @@ export interface AppConfigStatus {
 @Injectable()
 export class AppConfigService implements OnModuleInit {
   private readonly logger = new Logger(AppConfigService.name);
+  /**
+   * LEDROOM_PREVIEW_SETUP=1 (.env): every start looks like a first launch (welcome
+   * screen, every setup card) without touching the saved setup; what is saved on a
+   * card counts until the app quits.
+   */
+  private readonly preview = setting("LEDROOM_PREVIEW_SETUP") === "1";
+  private readonly previewDone = new Set<"rekordbox" | "welcome">();
 
   constructor(
     private readonly store: TimelineRepository,
@@ -70,12 +79,22 @@ export class AppConfigService implements OnModuleInit {
     const madeSomething =
       Object.keys(this.store.countRegionsBySong()).length > 0 ||
       this.store.listDevices().length > 0;
+    const folders = { rekordboxDir: rekordboxDir(), analysisDir: analysisDir() };
+    if (this.preview)
+      return {
+        rekordbox: this.previewDone.has("rekordbox"),
+        requests: this.songRequests.outDirSavedThisRun,
+        firstLaunch: !this.previewDone.has("welcome"),
+        folders,
+        preview: true
+      };
     return {
       // the test copy (LEDROOM_REKORDBOX_DB) counts as set
       rekordbox: !!savedFolders().rekordboxDir || !!process.env.LEDROOM_REKORDBOX_DB,
       requests: this.songRequests.isSetUp(),
       firstLaunch: !welcomeSeen && !madeSomething,
-      folders: { rekordboxDir: rekordboxDir(), analysisDir: analysisDir() }
+      folders,
+      preview: false
     };
   }
 
@@ -115,10 +134,13 @@ export class AppConfigService implements OnModuleInit {
     const before = masterDbPath();
     this.persist(next);
     if (masterDbPath() !== before) await this.rekordbox.reopen();
+    if (next.rekordboxDir) this.previewDone.add("rekordbox");
     return this.status();
   }
 
   welcomeSeen(): void {
+    this.previewDone.add("welcome");
+    if (this.preview) return;
     this.store.saveAppData(WELCOME_KEY, true);
   }
 

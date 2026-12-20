@@ -24,11 +24,11 @@ let root: string;
 let store: InstanceType<typeof InMemoryTimelineRepository>;
 const reopen = vi.fn(async () => undefined);
 
-function makeService(requestsSetUp = false) {
+function makeService(requestsSetUp = false, outDirSavedThisRun = false) {
   return new AppConfigService(
     store,
     { reopen } as never,
-    { isSetUp: () => requestsSetUp } as never
+    { isSetUp: () => requestsSetUp, outDirSavedThisRun } as never
   );
 }
 
@@ -44,6 +44,7 @@ describe("AppConfigService", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     setSavedFolders({});
     delete process.env.LEDROOM_REKORDBOX_DB;
     delete process.env.LEDROOM_DATA_DIR;
@@ -60,6 +61,27 @@ describe("AppConfigService", () => {
     });
     service.welcomeSeen();
     expect(service.status().firstLaunch).toBe(false);
+  });
+
+  it("LEDROOM_PREVIEW_SETUP shows the first-run flow without touching the saved setup", async () => {
+    vi.stubEnv("LEDROOM_PREVIEW_SETUP", "1");
+    const dir = path.join(root, "rekordbox");
+    fs.mkdirSync(dir);
+    good.add(path.join(dir, "master.db"));
+    store.saveAppData("folders", { rekordboxDir: dir });
+    store.saveAppData("welcomeSeen", true);
+    const service = makeService(true);
+    await service.onModuleInit();
+    expect(service.status()).toMatchObject({
+      rekordbox: false,
+      requests: false,
+      firstLaunch: true,
+      preview: true
+    });
+    service.welcomeSeen();
+    await service.save({ rekordboxDir: dir });
+    expect(service.status()).toMatchObject({ rekordbox: true, firstLaunch: false });
+    expect(store.getAppData("folders")).toMatchObject({ rekordboxDir: dir });
   });
 
   it("saves rekordbox's default folder when its master.db opens (installs from before)", async () => {

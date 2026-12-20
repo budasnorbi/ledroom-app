@@ -90,10 +90,14 @@ function App() {
   const config = useQuery(trpc.appConfigStatus.queryOptions());
   const welcomeSeen = useMutation(trpc.appWelcomeSeen.mutationOptions());
   const [storedPage, setPageState] = useState<Page | null>(readPage);
-  const welcome = storedPage === null && config.data?.firstLaunch === true;
+  // the setup preview (LEDROOM_PREVIEW_SETUP) shows the welcome screen even with a page remembered
+  const [picked, setPicked] = useState(false);
+  const welcome =
+    config.data?.firstLaunch === true && (storedPage === null || (config.data.preview && !picked));
   const page: Page = storedPage ?? "show";
   const setPage = (next: Page) => {
     if (welcome) welcomeSeen.mutate();
+    setPicked(true);
     setPageState(next);
     try {
       localStorage.setItem(PAGE_KEY, next);

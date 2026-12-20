@@ -239,6 +239,9 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** False until the download folder is chosen: the tab shows its setup card. */
+  /** The download folder was saved since the app started (AppConfigService's setup preview). */
+  outDirSavedThisRun = false;
+
   isSetUp(): boolean {
     return !!this.stored.setupDone;
   }
@@ -324,6 +327,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
         });
       }
       this.stored.setupDone = true;
+      this.outDirSavedThisRun = true;
     }
     this.stored.settings = { ...this.stored.settings, ...settings };
     this.save();

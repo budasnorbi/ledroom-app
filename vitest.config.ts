@@ -21,6 +21,8 @@ export default defineConfig({
     include: ["tests/**/*.test.{ts,tsx}"],
     environment: "node",
     setupFiles: ["tests/setup.ts"],
+    // a setup preview in the repo's .env must not change what the tests see
+    env: { LEDROOM_PREVIEW_SETUP: "0" },
     restoreMocks: true
   }
 });
