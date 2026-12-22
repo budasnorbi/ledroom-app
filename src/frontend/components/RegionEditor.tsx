@@ -8,17 +8,8 @@ import type {
 } from "@backend/nest/features/led/led.types";
 import { trpc } from "@render/utils/trpc";
 import { effectWithDefaults, parseEffectControls, sortedEffects } from "@render/utils/wled-fxdata";
-import { alignToBars, fitPeriod, PARAM_RANGE } from "@backend/nest/features/led/automation";
-import {
-  beatsText,
-  defaultClockPeriod,
-  fitLabel,
-  isClockEffect,
-  PERIOD_SHAPES,
-  periodText,
-  REGION_FITS,
-  STRAIGHT_PERIODS
-} from "@render/utils/wled-timing";
+import { alignToBars } from "@backend/nest/features/led/automation";
+import { defaultClockPeriod, isClockEffect } from "@render/utils/wled-timing";
 import { childrenOf } from "@backend/nest/features/led/region-links";
 import { asOwnStep, undo } from "../utils/region-history";
 import {
@@ -50,12 +41,10 @@ import { cachedSongStructure } from "../utils/use-song-structure";
 import { useSongColors } from "../utils/use-song-main-color";
 import { effectParams } from "./curve-lanes/lane-params";
 import { WledEffectSelect } from "./WledEffectSelect";
+import { RegionNote } from "./RegionNote";
 
 /** Delay before an edit is saved (and previewed), so slider drags don't flood the device. */
 const SEND_DEBOUNCE_MS = 100;
-
-/** Fade in / out lengths offered (beats; 0 = none). */
-const FADE_BEATS = [0, 1, 2, 4, 8, 16];
 
 /**
  * Settings of one region: name, strip (WLED device), segment, effect and its
@@ -188,7 +177,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
       ? { ...effect, clock: true }
       : { ...effect, period: defaultClockPeriod(name), periodFit: undefined, clock: true };
   };
-  const clock = isClockEffect(catalog.data?.effects[fx]);
   /** The strip plays another effect than the region was made with, or the app can't draw it. */
   const issue = effectIssue(region, catalog.data);
 
@@ -199,19 +187,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     // label above a 32px control = 52px a line; fields shrink, then wrap in a narrow column
     <div className="flex flex-wrap items-end text-sm gap-x-2 gap-y-2">
       <RegionName key={region.id} label={region.label} onChange={(label) => update({ label })} />
-      {/* the ID to point at a region, e.g. when asking for changes to it (linked copies have their own) */}
-      <button
-        type="button"
-        title={`Copy the region's ID (${region.id})`}
-        className="h-8 text-xs shrink-0 tabular-nums text-muted-foreground hover:text-foreground"
-        onClick={() =>
-          navigator.clipboard
-            .writeText(region.id)
-            .then(() => toast(`Copied region ID ${region.id}`))
-        }
-      >
-        #{region.id.slice(0, 8)}
-      </button>
       {region.parentId && (
         <LinkedCopyNote
           originalLabel={original?.label ?? region.label}
@@ -274,13 +249,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
               }}
             />
           </Field>
-
-          {clock && (
-            <Field label="Period">
-              <PeriodSelect region={region} onChange={update} />
-            </Field>
-          )}
-
           {/* palettes are not offered: effects use their colors (curve lanes) */}
           {options.length > 0 && (
             <div className="flex flex-col gap-1 text-xs shrink-0 text-muted-foreground">
@@ -328,32 +296,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
               </Popover.Root>
             </div>
           )}
-
-          {(["fadeIn", "fadeOut"] as const).map((key) => (
-            <Field key={key} label={key === "fadeIn" ? "Fade in" : "Fade out"}>
-              <NativeSelect
-                aria-label={key === "fadeIn" ? "Fade in" : "Fade out"}
-                title={
-                  key === "fadeIn"
-                    ? "Beats the region fades in from black at its start"
-                    : "Beats the region fades out to black at its end"
-                }
-                value={region.effect[key] ?? 0}
-                onChange={(e) =>
-                  update({
-                    effect: { ...region.effect, [key]: Number(e.target.value) || undefined }
-                  })
-                }
-              >
-                {FADE_BEATS.map((b) => (
-                  <option key={b} value={b}>
-                    {b === 0 ? "None" : `${b} beat${b > 1 ? "s" : ""}`}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-          ))}
-
           {/* upper layers add light (screen) or darken what is under them (multiply) */}
           {!!region.layer && (
             <Field label="Blend">
@@ -374,7 +316,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
                 <option value="darken">Darken</option>
               </NativeSelect>
             </Field>
-          )}
+          )}{" "}
         </>
       )}
 
@@ -486,7 +428,10 @@ export const SelectedRegionEditor: FC = () => {
   }, [region?.id]);
 
   return region ? (
-    <RegionEditor region={region} />
+    <div className="flex flex-col gap-2">
+      <RegionEditor region={region} />
+      <RegionNote key={region.id} region={region} />
+    </div>
   ) : (
     <div className="text-sm truncate text-muted-foreground" title="Select a region to edit it.">
       Select a region to edit it.
@@ -522,90 +467,6 @@ const FieldWarning: FC<{ text: string; title: string }> = ({ text, title }) => (
     <span className="truncate">{text}</span>
   </span>
 );
-
-/**
- * Cycle length of a clock effect: a fit to the region (whole region, half …, kept
- * when the region is resized), a straight note length, or a dotted / triplet one.
- * A period curve lane would override it, so picking a period removes that curve.
- */
-const PeriodSelect: FC<{ region: LedRegion; onChange: (patch: Partial<LedRegion>) => void }> = ({
-  region,
-  onChange
-}) => {
-  const bpm = useWavesurferStore((s) => s.bpm);
-  const e = region.effect;
-  const lengthMs = region.endMs - region.startMs;
-  const regionBeats = bpm ? (lengthMs * bpm) / 60000 : null;
-  const named = STRAIGHT_PERIODS;
-  const curved = !!region.automation?.period?.length;
-  const value = curved
-    ? "curve"
-    : e.periodFit
-      ? `fit:${e.periodFit}`
-      : named.some((o) => Math.abs(o.beats - (e.period ?? 0)) < 1e-6)
-        ? `beats:${e.period}`
-        : "custom";
-
-  /** Apply a picked period; the period curve, if any, goes. */
-  const pick = (effect: WledEffect) => {
-    const { period: _curve, ...rest } = region.automation ?? {};
-    onChange({ effect, automation: Object.keys(rest).length ? rest : undefined });
-  };
-
-  /** Replace the period curve with a preset shape, starting from the current period. */
-  const applyShape = (id: string) => {
-    const shape = PERIOD_SHAPES.find((s) => s.id === id);
-    if (!shape) return;
-    const { min, max } = PARAM_RANGE.period;
-    const from = Math.log2(e.period ?? 1);
-    const keys = shape.points(from).map((p) => ({
-      t: p.at * lengthMs,
-      v: Math.max(min, Math.min(max, p.v)),
-      bend: p.bend
-    }));
-    onChange({ automation: { ...region.automation, period: keys } });
-  };
-
-  return (
-    <NativeSelect
-      value={value}
-      title={curved ? "Set by the period curve; picking a period removes the curve" : undefined}
-      onChange={(ev) => {
-        const [kind, n] = ev.target.value.split(":");
-        if (kind === "fit") pick(fitPeriod({ ...e, periodFit: Number(n) }, lengthMs, bpm));
-        else if (kind === "beats") pick({ ...e, period: Number(n), periodFit: undefined });
-        else if (kind === "shape") applyShape(n);
-      }}
-    >
-      {curved && <option value="curve">Period curve</option>}
-      {value === "custom" && (
-        <option value="custom">{e.period ? periodText(e.period) : "—"}</option>
-      )}
-      <optgroup label="Fit to region">
-        {REGION_FITS.map((n) => (
-          <option key={n} value={`fit:${n}`} disabled={!regionBeats}>
-            {fitLabel(n)}
-            {regionBeats ? ` (${beatsText(regionBeats / n)})` : ""}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup label="Straight">
-        {STRAIGHT_PERIODS.map((o) => (
-          <option key={o.beats} value={`beats:${o.beats}`}>
-            {o.label}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup label="Curve over the region">
-        {PERIOD_SHAPES.map((s) => (
-          <option key={s.id} value={`shape:${s.id}`}>
-            {s.label}
-          </option>
-        ))}
-      </optgroup>
-    </NativeSelect>
-  );
-};
 
 /**
  * The selected region's actions, kept off the waveform so a click on a region

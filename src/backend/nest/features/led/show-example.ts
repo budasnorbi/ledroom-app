@@ -62,6 +62,22 @@ export interface ShowExample {
   songId: string;
   title: string;
   regions: ExampleRegion[];
+  /**
+   * The show generator's version of the song, when it made one: with `regions`
+   * it is a correction pair (what the generator made, what the DJ kept).
+   */
+  generated?: { at: string; regions: ExampleRegion[] };
+}
+
+/** A show as tools/show-gen wrote it (appData "generatedShows", by song id). */
+export interface GeneratedShow {
+  /** When it was written (ISO time). */
+  at: string;
+  /** The regions as written, linked copies unresolved. */
+  regions: unknown[];
+  /** Why each region looks as it does, and the song's design choices, as the generator said. */
+  reasons?: unknown[];
+  design?: unknown;
 }
 
 /** The device's controls of an effect (labels from its fxdata). */

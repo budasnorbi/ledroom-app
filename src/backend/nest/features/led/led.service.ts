@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { BeatGrid } from "../rekordbox-analysis-parser/rekordbox-analysis.type";
-import { effectAt, regionClockAt, regionEffectAt } from "./automation";
+import { effectAt, regionClockAt } from "./automation";
 import { effectDef, normalizeEffect } from "./effect-catalog";
 import { withEffectName } from "./effect-names";
 import {
@@ -23,6 +23,7 @@ import {
   RegionInput,
   SongSettings,
   Stage,
+  StoredRegion,
   StageObject,
   Stages,
   TransportState,
@@ -32,10 +33,10 @@ import {
   WledDeviceInput,
   WledEffect
 } from "./led.types";
-import type { ShowExample } from "./show-example";
+import type { GeneratedShow, ShowExample } from "./show-example";
 import { LayerSegments } from "./layer-segments";
 import { SavedLooksSchema, type SavedLook } from "./look-library";
-import { StageObjectSchema, StagesSchema } from "./led.schemas";
+import { StageObjectSchema, StagesSchema, StoredRegionSchema } from "./led.schemas";
 import z from "zod";
 import {
   isChild,
@@ -353,6 +354,35 @@ export class LedService implements OnModuleDestroy {
     const rest = this.getShowExamples().filter((e) => e.songId !== example.songId);
     // shortcut: all examples in one appData JSON value, move to its own table past ~1000 songs
     this.timeline.saveAppData("showExamples", example.regions.length ? [...rest, example] : rest);
+  }
+
+  /** The show generator's version of a song (resolved like the song's regions), or null. */
+  getGeneratedShow(
+    songId: string
+  ): { at: string; regions: Region[]; why: Record<string, string> } | null {
+    const shows = this.timeline.getAppData("generatedShows") as Record<
+      string,
+      GeneratedShow
+    > | null;
+    const show = shows?.[songId];
+    if (!show || !Array.isArray(show.regions)) return null;
+    const grid = songId === this.songId ? this.grid : NO_GRID;
+    // the generator's file is outside data: regions that do not parse are left out
+    const regions: StoredRegion[] = [];
+    const why: Record<string, string> = {};
+    show.regions.forEach((raw, i) => {
+      const parsed = StoredRegionSchema.safeParse(raw);
+      if (!parsed.success) return;
+      regions.push(parsed.data);
+      // the generator's reason per region id (its reasons list runs parallel to its regions)
+      const reason = (show.reasons?.[i] as { why?: unknown } | undefined)?.why;
+      if (typeof reason === "string") why[parsed.data.id] = reason;
+    });
+    if (regions.length < show.regions.length)
+      this.logger.warn(
+        `Generated show: ${show.regions.length - regions.length} regions did not parse`
+      );
+    return { at: String(show.at ?? ""), regions: resolveRegions(regions, grid).regions, why };
   }
 
   listRegions(songId: string): Region[] {
@@ -873,6 +903,8 @@ export class LedService implements OnModuleDestroy {
   private resync(): void {
     this.applied = new Map();
     this.waiting.clear();
+    // show off: nothing was sent, so stop/pause must not switch the strips off (Home Assistant owns them)
+    if (!this.enabled) return;
     for (const region of this.regions) {
       for (const device of this.devicesOf(region)) {
         for (const segId of this.segmentsOf(region, device))
@@ -944,6 +976,7 @@ export class LedService implements OnModuleDestroy {
     for (const region of this.regions) {
       // regions are sorted by start: this one and all after it start later for every device
       if (region.startMs > latest) break;
+      if (region.hidden) continue; // eye off: plays nothing
       for (const { device, at, from } of targets) {
         if (!playsOn(region, device.id) || !sent(region, at, from)) continue;
         for (const segId of this.segmentsOf(region, device))
@@ -1082,9 +1115,9 @@ export class LedService implements OnModuleDestroy {
     };
   }
 
-  /** A region's effect at `tRel` ms into it: curves and fades. */
+  /** A region's effect at `tRel` ms into it, with its curves. */
   private effectNow(region: Region, tRel: number): WledEffect {
-    return regionEffectAt(region, tRel, 60000 / this.transport.getBpm());
+    return effectAt(region.effect, region.automation, tRel);
   }
 
   /**
@@ -1095,8 +1128,7 @@ export class LedService implements OnModuleDestroy {
     if (!this.transport.isPlaying()) return;
     const wall = Date.now();
     for (const [key, region] of owners) {
-      const fades = !!(region.effect.fadeIn || region.effect.fadeOut);
-      if ((!region.automation && !fades) || this.applied.get(key) !== region.id) continue;
+      if (!region.automation || this.applied.get(key) !== region.id) continue;
       const last = this.automationSent.get(key);
       if (last && wall - last.at < AUTOMATION_INTERVAL_MS) continue;
       const [deviceId, segId] = this.splitKey(key);

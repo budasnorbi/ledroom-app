@@ -90,9 +90,18 @@ export class TrpcControllerService {
     showExamples: this.trpc.procedure.query(() => this.ledService.getShowExamples()),
     saveShowExample: this.trpc.procedure
       .input(
-        z.object({ songId: z.string(), title: z.string(), regions: z.array(ExampleRegionSchema) })
+        z.object({
+          songId: z.string(),
+          title: z.string(),
+          regions: z.array(ExampleRegionSchema),
+          generated: z.object({ at: z.string(), regions: z.array(ExampleRegionSchema) }).optional()
+        })
       )
       .mutation(({ input }) => this.ledService.saveShowExample(input)),
+    /** The show generator's version of a song (tools/show-gen), for the show log's correction pairs. */
+    generatedShow: this.trpc.procedure
+      .input(z.object({ songId: z.string() }))
+      .query(({ input }) => this.ledService.getGeneratedShow(input.songId)),
 
     // --- LED transport control (renderer audio is the source of truth) ---
     ledLoadSong: this.trpc.procedure

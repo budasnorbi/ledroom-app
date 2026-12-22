@@ -160,14 +160,6 @@ test.describe.serial("LEDroom editing", () => {
     fs.rmSync(userData, { recursive: true, force: true });
   });
 
-  test("the song header shows the song id; a click copies it", async () => {
-    const chip = win.getByRole("button", { name: `#${songId}` });
-    await expect(chip).toBeVisible();
-    await chip.click();
-    await expect(win.getByText(`Copied song ID ${songId}`)).toBeVisible();
-    expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe(songId);
-  });
-
   test("only the curve lanes scroll: the header and the waveform stay put", async () => {
     await el(win, (await byLabel(win, songId, "A")).id).click();
     const lanes = win.locator("#waveform-player > div.overflow-y-auto");
@@ -176,11 +168,11 @@ test.describe.serial("LEDroom editing", () => {
     expect((await lanes.boundingBox())!.height).toBeGreaterThanOrEqual(159);
     const scrollable = await lanes.evaluate((e) => e.scrollHeight > e.clientHeight);
     test.skip(!scrollable, "the window is tall enough to show every lane");
-    const header = await win.getByRole("button", { name: `#${songId}` }).boundingBox();
+    const header = await win.getByTestId("song-title").boundingBox();
     const wave = await win.locator('[part~="region"]').first().boundingBox();
     await lanes.evaluate((e) => (e.scrollTop = e.scrollHeight));
     await expect.poll(() => lanes.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
-    expect(await win.getByRole("button", { name: `#${songId}` }).boundingBox()).toEqual(header);
+    expect(await win.getByTestId("song-title").boundingBox()).toEqual(header);
     expect(await win.locator('[part~="region"]').first().boundingBox()).toEqual(wave);
     await lanes.evaluate((e) => (e.scrollTop = 0));
   });

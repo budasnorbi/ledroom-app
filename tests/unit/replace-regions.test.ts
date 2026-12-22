@@ -82,6 +82,7 @@ function fakeWled() {
     cachedCatalog: () => undefined,
     segmentOff: vi.fn(),
     applySegment: vi.fn(),
+    ownSegmentIds: () => [0],
     measuredDelayMs: () => 0,
     onLive: () => () => {},
     onCatalogChanged: () => () => {},
@@ -406,5 +407,40 @@ describe("LedService stage placements", () => {
 
     led.selectStage("default");
     expect(led.listDevices()[0]).toMatchObject({ x: 100, y: 200, rotation: 0 });
+  });
+});
+
+describe("LedService with the show off (Off / Stage only)", () => {
+  const grid = {
+    startOffsetMs: 0,
+    bpm: 120,
+    totalBeats: 8,
+    beats: Array.from({ length: 8 }, (_, i) => ({
+      beatWithinBar: (i % 4) + 1,
+      bpm: 120,
+      offsetMs: i * 500
+    })),
+    encoderDelayMs: 0
+  };
+
+  function playAndStop(enabled: boolean) {
+    const { led, wled } = service();
+    const d = led.upsertDevice({ ...strip, ...placed });
+    led.upsertRegion(region("r", 0, { deviceId: d.id }));
+    led.loadSong("s", grid);
+    led.setEnabled(enabled);
+    led.play(0);
+    led.stop();
+    return wled;
+  }
+
+  it("stop leaves the strips alone: nothing was sent, so nothing is switched off", () => {
+    const wled = playAndStop(false);
+    expect(wled.applySegment).not.toHaveBeenCalled();
+    expect(wled.segmentOff).not.toHaveBeenCalled();
+  });
+
+  it("with the show on, stop switches off what playback lit", () => {
+    expect(playAndStop(true).segmentOff).toHaveBeenCalled();
   });
 });

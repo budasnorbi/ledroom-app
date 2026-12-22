@@ -188,10 +188,10 @@ export function regionSpeed(region: LedRegion, name: string | undefined): number
   );
 }
 
-/** The base layer's regions in time order (upper layers are not logged). */
-const baseRegions = (regions: Record<string, LedRegion>) =>
+/** The base layer's shown regions in time order (upper layers and hidden ones are not logged). */
+const baseRegions = (regions: Record<string, LedRegion> | LedRegion[]) =>
   Object.values(regions)
-    .filter((r) => !r.layer)
+    .filter((r) => !r.layer && !r.hidden)
     .sort((a, b) => a.startMs - b.startMs);
 
 /** The show with the music under each region. */
@@ -241,10 +241,18 @@ export async function saveShowExample(songId: string): Promise<void> {
       )
     : { effects: [], fxdata: [] };
   const controls = clockControls(catalog.effects, catalog.fxdata);
+  const describe = (rs: LedRegion[]) =>
+    examplesOf(describeShow(rs, music, catalog.effects, controls));
+  // a show the generator made: logged next to the DJ's version, a correction pair
+  // a broken generator file must not stop the DJ's own version from being logged
+  const generated = await trpcClient.generatedShow.query({ songId }).catch(() => null);
   await trpcClient.saveShowExample.mutate({
     songId,
     title: song.Title ?? "",
-    regions: examplesOf(describeShow(regions, music, catalog.effects, controls))
+    regions: describe(regions),
+    ...(generated && {
+      generated: { at: generated.at, regions: describe(baseRegions(generated.regions)) }
+    })
   });
 }
 

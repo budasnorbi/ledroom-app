@@ -198,12 +198,7 @@ test.describe.serial("LEDroom", () => {
     expect(sent.some((c) => Array.isArray(c.seg))).toBe(true);
   });
 
-  test("the editor saves a straight period and the All strips switch", async () => {
-    const period = win
-      .getByRole("combobox")
-      .filter({ has: win.getByRole("option", { name: "1 bar" }) })
-      .first();
-    await period.selectOption({ label: "1 bar" });
+  test("the editor saves the All strips switch", async () => {
     const toggle = win.getByRole("switch").filter({ hasText: "" }).first();
     const allStrips = win.locator('[role="switch"]').first();
     await allStrips.click();
@@ -211,9 +206,9 @@ test.describe.serial("LEDroom", () => {
       .poll(async () => {
         const r = (await stored(win, songId)).find((x) => x.label === "Drop 1");
         // the store keeps "off" as no value
-        return [r?.effect.period, !!r?.allStrips];
+        return !!r?.allStrips;
       })
-      .toEqual([4, false]);
+      .toBe(false);
     await toggle.click();
     await expect
       .poll(async () => (await stored(win, songId)).find((x) => x.label === "Drop 1")?.allStrips)

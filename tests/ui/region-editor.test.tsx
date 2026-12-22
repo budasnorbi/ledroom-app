@@ -117,21 +117,14 @@ describe("RegionEditor", () => {
     backend.preview.mockReset();
   });
 
-  it("shows the fields in order: name, effect, period, strip, segment", () => {
+  it("shows the fields in order: name, effect, strip, segment", () => {
     show(region());
     const labels = [...document.querySelectorAll("label")].map((l) => l.textContent ?? "");
-    const order = ["Name", "Effect", "Period", "Strip", "Segment"].map((name) =>
+    const order = ["Name", "Effect", "Strip", "Segment"].map((name) =>
       labels.findIndex((t) => t.startsWith(name))
     );
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-  });
-
-  it("copies the region's ID, a linked copy's own one", async () => {
-    const user = userEvent.setup();
-    show(region({ id: "copy-1234567890", parentId: "r0" }), region({ id: "r0" }));
-    await user.click(screen.getByRole("button", { name: "#copy-123" }));
-    expect(await navigator.clipboard.readText()).toBe("copy-1234567890");
   });
 
   it("sends a region to all strips: the strip picker goes, and the change is saved", async () => {
@@ -174,32 +167,6 @@ describe("RegionEditor", () => {
       .getAllByRole("combobox")
       .find((c) => within(c).queryByText(/Segment 1/))!;
     expect(within(segment).getByText(/Segment 1 .*occupied/)).toBeInTheDocument();
-  });
-
-  it("sets a straight period and drops a period curve", async () => {
-    show(
-      region({
-        automation: {
-          period: [
-            { t: 0, v: 0, bend: 0 },
-            { t: 4000, v: -2, bend: 0 }
-          ]
-        }
-      })
-    );
-    const period = screen.getAllByRole("combobox").find((c) => within(c).queryByText("1 bar"))!;
-    expect((period as HTMLSelectElement).value).toBe("curve");
-    await userEvent.selectOptions(period, within(period).getByText("1 bar"));
-    expect(current().effect.period).toBe(4);
-    expect(current().automation?.period).toBeUndefined();
-  });
-
-  it("fits the period to the region and keeps it fitted", async () => {
-    show(region({ endMs: 8000 })); // 16 beats at 120 BPM
-    const period = screen.getAllByRole("combobox").find((c) => within(c).queryByText("1 bar"))!;
-    await userEvent.selectOptions(period, within(period).getByText(/Region ÷ 4/));
-    expect(current().effect.periodFit).toBe(4);
-    expect(current().effect.period).toBeCloseTo(4);
   });
 
   it("renames a region but won't save an empty name", async () => {

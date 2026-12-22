@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SongsList } from "@backend/nest/features/rekordbox-db/table.types";
 import { LucideAudioWaveform, LucideFileQuestion, LucideMusic, LucideSettings } from "lucide-react";
-import { toast } from "sonner";
 import { useDebounce } from "use-debounce";
 import {
   COLUMNS_QUERY,
@@ -22,6 +21,7 @@ import { EffectBank } from "./components/EffectBank";
 import { useDjStore } from "./store/dj.store";
 import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
 import { SongPalette } from "./components/SongPalette";
+import { ApproveButton } from "./components/ApproveButton";
 import { StripHealth } from "./components/StripHealth";
 import { LoopBand } from "./components/LoopBand";
 import { SelectedRegionEditor } from "./components/RegionEditor";
@@ -383,20 +383,8 @@ function App() {
                 <div className="flex items-center h-[52px] gap-3 px-3 mt-3 mb-2">
                   <SongCover src={selectedSong.ImagePath} className="size-10" />
                   <div className="min-w-0">
-                    <div className="flex items-baseline gap-2 min-w-0">
-                      <span className="font-semibold truncate">{selectedSong.Title}</span>
-                      <button
-                        type="button"
-                        title="Copy song ID"
-                        className="text-xs shrink-0 tabular-nums text-muted-foreground hover:text-foreground"
-                        onClick={() =>
-                          navigator.clipboard
-                            .writeText(String(selectedSong.ID))
-                            .then(() => toast(`Copied song ID ${selectedSong.ID}`))
-                        }
-                      >
-                        #{selectedSong.ID}
-                      </button>
+                    <div className="font-semibold truncate" data-testid="song-title">
+                      {selectedSong.Title}
                     </div>
                     {(selectedSong.Artist || bpm) && (
                       <div className="text-xs truncate text-muted-foreground tabular-nums">
@@ -410,6 +398,7 @@ function App() {
                   <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
                     <StripHealth />
                     <SongStructure songId={selectedSong.ID} />
+                    <ApproveButton songId={selectedSong.ID} />
                     <SongPalette songId={selectedSong.ID} />
                     <EffectBank songId={selectedSong.ID} />
                     <CurveHelp />
