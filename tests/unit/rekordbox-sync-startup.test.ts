@@ -4,7 +4,13 @@ import {
   type FolderPlaylist
 } from "@backend/nest/features/set-builder/rekordbox-playlists";
 import { InMemorySetRepository } from "@backend/nest/features/set-builder/set.repository";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// rekordbox not running: tasklist finds nothing, pgrep exits 1
+vi.mock("child_process", () => ({
+  execFile: (cmd: string, _args: string[], cb: (e: unknown, out?: string) => void) =>
+    cmd === "tasklist" ? cb(null, "") : cb({ code: 1 })
+}));
 
 const services: RekordboxSyncService[] = [];
 afterEach(() => services.splice(0).forEach((s) => s.onModuleDestroy()));
@@ -65,5 +71,37 @@ describe("RekordboxSyncService start-up", () => {
     const service = await startup(sets, [], []);
     expect(sets.get(id)?.trackIds).toEqual(["a", "b"]);
     expect(service.getStatus().state).toBe("error");
+  });
+});
+
+describe("RekordboxSyncService watching rekordbox", () => {
+  it("syncs when rekordbox quits, to take in playlists edited there", async () => {
+    const service = new RekordboxSyncService({} as never, new InMemorySetRepository());
+    services.push(service);
+    const s = service as unknown as {
+      rekordboxOpen: boolean;
+      tick(): Promise<void>;
+      sync(): Promise<number>;
+    };
+    const sync = vi.spyOn(s, "sync").mockResolvedValue(0);
+    await s.tick(); // closed, nothing pending: no sync
+    expect(sync).not.toHaveBeenCalled();
+    s.rekordboxOpen = true; // seen open at the last look, closed now
+    await s.tick();
+    expect(sync).toHaveBeenCalledOnce();
+  });
+
+  it("runs one sync at a time when a press lands while rekordbox is being looked for", async () => {
+    const service = new RekordboxSyncService({} as never, new InMemorySetRepository());
+    services.push(service);
+    const s = service as unknown as {
+      pending: boolean;
+      tick(): Promise<void>;
+      sync(): Promise<number>;
+    };
+    const sync = vi.spyOn(s, "sync").mockResolvedValue(0);
+    s.pending = true;
+    await Promise.all([s.tick(), s.tick()]);
+    expect(sync).toHaveBeenCalledOnce();
   });
 });

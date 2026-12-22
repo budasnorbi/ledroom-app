@@ -20,6 +20,8 @@ const DEBOUNCE_MS = 2000;
 /** How often to look whether rekordbox has quit. */
 const POLL_MS = 3000;
 const KEEP_BACKUPS = 5;
+/** A failed start-up (database locked, not there yet) tries again after this. */
+const STARTUP_RETRY_MS = 30_000;
 
 export interface SyncStatus {
   state: "synced" | "pending" | "waiting" | "syncing" | "error";
@@ -68,6 +70,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   private readonly logger = new Logger(RekordboxSyncService.name);
   private status: SyncStatus = { state: "synced", error: null, skipped: 0, setsVersion: 0 };
   private timer: NodeJS.Timeout | null = null;
+  private startupTimer: NodeJS.Timeout | null = null;
   private busy = false;
   private pending = false;
   /** Asked for with the button: backs up first. */
@@ -75,6 +78,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   /** One backup before the first write after each app start. */
   private backedUp = false;
   private destroyed = false;
+  /** rekordbox was open at the last look (its quit triggers a sync). */
+  private rekordboxOpen = false;
 
   constructor(
     private readonly rekordbox: RekordboxDBService,
@@ -88,6 +93,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   onModuleDestroy() {
     this.destroyed = true;
     if (this.timer) clearTimeout(this.timer);
+    if (this.startupTimer) clearTimeout(this.startupTimer);
   }
 
   getStatus(): SyncStatus {
@@ -110,8 +116,27 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
 
   private async tick() {
     this.timer = null;
-    if (this.busy || !this.pending) return;
-    if (await rekordboxRunning()) {
+    // the running tick schedules the next one when it ends (a request meanwhile is kept in `pending`)
+    if (this.busy) return;
+    this.busy = true;
+    let next = POLL_MS;
+    try {
+      next = await this.step();
+    } finally {
+      this.busy = false;
+      this.schedule(next);
+    }
+  }
+
+  /** One look at rekordbox, and a sync when one is due; returns the delay to the next look. */
+  private async step(): Promise<number> {
+    const running = await rekordboxRunning();
+    // rekordbox just quit: playlists edited there come into the sets now, before an app
+    // edit could meet them (rekordbox has priority, it would undo that edit)
+    if (!running && this.rekordboxOpen) this.pending = true;
+    this.rekordboxOpen = running;
+    if (!this.pending) return POLL_MS; // idle: keep watching for that quit
+    if (running) {
       // nothing to write: no need to wait for rekordbox to quit
       const matches = await this.rekordbox
         .withOwnConnection((db) => syncFolderMatches(db, this.syncSets()))
@@ -120,13 +145,11 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         this.pending = false;
         this.manual = false;
         this.status = { ...this.status, state: "synced", error: null };
-        return;
+        return POLL_MS;
       }
       this.status = { ...this.status, state: "waiting" };
-      this.schedule(POLL_MS);
-      return;
+      return POLL_MS;
     }
-    this.busy = true;
     this.pending = false;
     const manual = this.manual;
     this.manual = false;
@@ -137,10 +160,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     } catch (error) {
       this.logger.error(`Syncing the sets to rekordbox failed: ${(error as Error).message}`);
       this.status = { ...this.status, state: "error", error: (error as Error).message };
-    } finally {
-      this.busy = false;
-      if (this.pending) this.schedule(0);
     }
+    return this.pending ? 0 : POLL_MS;
   }
 
   private async sync(manual: boolean): Promise<number> {
@@ -155,7 +176,10 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         sets,
         await readSyncFolder(db),
         this.sets.syncedTracks(),
-        await collectionIds(db, sets.flatMap((s) => s.trackIds))
+        await collectionIds(
+          db,
+          sets.flatMap((s) => s.trackIds)
+        )
       );
       for (const set of sets) {
         if (!edits[set.id]) continue;
@@ -250,6 +274,10 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     } catch (error) {
       this.logger.warn(`rekordbox sync start-up skipped: ${(error as Error).message}`);
       this.status = { ...this.status, state: "error", error: (error as Error).message };
+      // rekordbox's quit is not watched until a start-up passes: a wrong master.db must not
+      // be pulled from
+      if (!this.destroyed)
+        this.startupTimer = setTimeout(() => void this.startup(), STARTUP_RETRY_MS);
       return;
     } finally {
       if (changed) this.status = { ...this.status, setsVersion: this.status.setsVersion + 1 };
