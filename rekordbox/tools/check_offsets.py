@@ -59,7 +59,7 @@ def bytes_at(rva, b): return rva is not None and img[rva:rva + len(b)] == b
 # 1) byte patterns pinned at their RVA (the same memcmp the DLL does at runtime)
 for a, r in (('kSetPartIsoBytes', 'kRvaSetPartIso'), ('kSetPartIsoBytes', 'kRvaSetPartMute'),
              ('kZoomStemGateBytes', 'kRvaZoomStemGate'), ('kZoomPartReadBytes', 'kRvaZoomPartRead'),
-             ('kCreateDeckPlayerPrologue', 'kRvaCreateDeckPlayer')):
+             ('kCreateDeckPlayerPrologue', 'kRvaCreateDeckPlayer'), ('kFxBeatDownBytes', 'kRvaFxBeatDown')):
     check(bytes_at(rv.get(r), arrs[a]), '%s @ %s = %s' % (a, r, h(rv.get(r))))
 gap = b'\xb9' + struct.pack('<I', num['kMixerGap2Deck'])  # mov ecx, imm32
 check(bytes_at(rv.get('kRvaMixerGapImm'), gap),
@@ -69,7 +69,10 @@ check(gate + 10 + struct.unpack_from('<i', img, gate + 6)[0] == rv['kRvaZoomFull
       'kRvaZoomFullMixPath == je target of the stem gate')
 
 # 2) every kRva* has the right shape
-MIDFUNC = {'kRvaZoomStemGate', 'kRvaZoomPartRead', 'kRvaZoomFullMixPath', 'kRvaMixerGapImm', 'kRvaUpdaterAutoCall'}
+BEAT_CALLS = ('kRvaFxBeatDownCallMultiClick', 'kRvaFxBeatDownCallMulti', 'kRvaFxBeatDownCallSingleClick',
+              'kRvaFxBeatDownCallSingle')
+MIDFUNC = {'kRvaZoomStemGate', 'kRvaZoomPartRead', 'kRvaZoomFullMixPath', 'kRvaMixerGapImm', 'kRvaUpdaterAutoCall',
+           *BEAT_CALLS}
 GLOBALS = {'kRvaSettingsInstance', 'kRvaMainDb'}
 OWN_SECTION = {'kRvaIatMidiInOpen', 'kRvaIatMidiOutOpen', 'kRvaIatMidiOutShortMsg', 'kRvaIatMidiOutClose',
                'kRvaIsoGainTable'}  # checked in 4) and 5)
@@ -166,6 +169,12 @@ if site is not None and launch is not None:
           uses=('kRvaUpdaterLaunch',))
 else:
     check(False, 'kRvaUpdaterAutoCall/kRvaUpdaterLaunch', 'missing', uses=('kRvaUpdaterAutoCall', 'kRvaUpdaterLaunch'))
+
+# 6b) the 1 ms echo patches these calls: each must be call kRvaFxBeatDown (InstallEchoMs)
+for n in BEAT_CALLS:
+    site, fn = rv.get(n), rv.get('kRvaFxBeatDown')
+    ok = site is not None and fn is not None and img[site] == 0xe8 and site + 5 + struct.unpack_from('<i', img, site + 1)[0] == fn
+    check(ok, '%s = %s' % (n, h(site)), 'call kRvaFxBeatDown %s' % h(fn), uses=(n, 'kRvaFxBeatDown'))
 
 # 7) build identity the DLL selects this table by (SelectTable in stemmixer.cpp)
 check(pe.FILE_HEADER.TimeDateStamp == num.get('kBuildStamp'), 'kBuildStamp = %s' % h(num.get('kBuildStamp')),

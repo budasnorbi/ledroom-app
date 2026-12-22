@@ -407,6 +407,27 @@ constexpr uint32_t kRvaUpdaterLaunch = 0x1ecc380;  // 48 89 5C 24 08 57 48 83 EC
 // InstallUpdateBlock NOPs this call ([Update] BlockAutoCheck=1).
 constexpr uint32_t kRvaUpdaterAutoCall = 0x1acff98;
 
+// 1 ms echo (InstallEchoMs): effectGui::FxBeatParameter::beatDown(this, double bpm), a leaf
+// (no .pdata; int3 padding before it). Found by its code, unique in .text: flags at +0x00
+// (bit 0 = has a ms mode, bit 16 = reversed list: bt edi, 0x10), ms mode on at +0x04, step
+// index at +0x28, step count at +0x14 (the nums Array's size):
+//   0x1787a60: push rdi / mov edi, dword ptr [rcx] / ... / cmp dword ptr [rcx + 4], r8d /
+//   mov eax, dword ptr [rcx + 0x28] / lea rsi, [rcx + 0x14] / bt edi, 0x10
+// The same layout as the macOS FxBeatParameter (ms at +0x2c, its floor / ceiling at +0x30 /
+// +0x34, juce::String name at +0x38; 7.2.20 getText 0x1787530 / getTimeMsec 0x1787860 /
+// create 0x1787fe0). ECHO's entry in createInstances: "echo", ms 10..4000 (0xa / 0xfa0).
+constexpr uint32_t kRvaFxBeatDown = 0x1787a60;
+constexpr uint8_t kFxBeatDownBytes[] = {0x40, 0x57, 0x8b, 0x39, 0x48, 0x8b, 0xd1, 0xc5, 0xf8, 0x28, 0xe1, 0x85, 0xff, 0x0f, 0x84, 0xa9, 0x01, 0x00, 0x00, 0xc5, 0xfb, 0x10, 0x2d, 0x3d, 0x1c, 0x14, 0x04, 0x45, 0x33, 0xc0, 0x48, 0x89, 0x74, 0x24, 0x20, 0x48, 0x89, 0x5c, 0x24, 0x10, 0x44, 0x39, 0x41, 0x04, 0x75, 0x2c, 0x8b, 0x41, 0x28, 0x48, 0x8d, 0x71, 0x14, 0x0f, 0xba, 0xe7, 0x10};
+// Its four calls (e8 rel32), patched to HookBeatDown; second clue = the caller:
+//   0x179558b: in 0x17953d0, RbxMultiFxUnitPanel vtable slot 1 (COL offset 240: its button click)
+//   0x17981db: in 0x1798150, RbxMultiFxUnitPanel::beatDown(int) (3 direct callers, like single's)
+//   0x17a425a: in 0x17a4100, RbxSingleFxUnitPanel vtable slot 1 (COL offset 240: its button click)
+//   0x17a76cc: in 0x17a7640, RbxSingleFxUnitPanel::beatDown() (3 direct callers)
+constexpr uint32_t kRvaFxBeatDownCallMultiClick = 0x179558b;
+constexpr uint32_t kRvaFxBeatDownCallMulti = 0x17981db;
+constexpr uint32_t kRvaFxBeatDownCallSingleClick = 0x17a425a;
+constexpr uint32_t kRvaFxBeatDownCallSingle = 0x17a76cc;
+
 }  // namespace rb
 
 }  // namespace v7_2_20

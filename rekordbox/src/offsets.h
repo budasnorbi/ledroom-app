@@ -157,7 +157,13 @@ struct OffsetBytes {  // expected-bytes pattern
   X(U32, rb, kRvaVarProperty)            \
   X(U32, rb, kRvaVarToString)            \
   X(U32, rb, kRvaUpdaterLaunch)          \
-  X(U32, rb, kRvaUpdaterAutoCall)
+  X(U32, rb, kRvaUpdaterAutoCall)        \
+  X(U32, rb, kRvaFxBeatDown)             \
+  X(BYTES, rb, kFxBeatDownBytes)         \
+  X(U32, rb, kRvaFxBeatDownCallMultiClick) \
+  X(U32, rb, kRvaFxBeatDownCallMulti)    \
+  X(U32, rb, kRvaFxBeatDownCallSingleClick) \
+  X(U32, rb, kRvaFxBeatDownCallSingle)
 
 #define RB_FIELD_TYPE_U32 uint32_t
 #define RB_FIELD_TYPE_I32 int

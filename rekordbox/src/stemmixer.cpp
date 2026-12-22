@@ -1641,6 +1641,82 @@ void InstallUpdateBlock() {
     Log("update check: unexpected code at the Upmgr launch - not blocked");
 }
 
+// ---- 1 ms echo ----
+// BEAT < on ECHO's shortest step (1/16) goes one step further, to 1 ms (the DJM's TIME
+// minimum, Garrix-style builds); BEAT > from there is rekordbox's own: back to 1/16
+// (beatUp's ms-mode branch picks the first step longer than the ms). Same as mac/.
+// FxBeatParameter layout (src/offsets/rb_<v>.h, kRvaFxBeatDown): kFxBeatDownBytes pins
+// the reads of +0x00 / +0x04 / +0x14 / +0x28; ms at +0x2c (getTimeMsec returns it in
+// ms mode, getText shows "<ms>ms"), its floor at +0x30 (ECHO: 10), name at +0x38.
+constexpr uint32_t kBeatFlags = 0x00, kBeatMsMode = 0x04, kBeatIndex = 0x28, kBeatMs = 0x2c, kBeatMinMs = 0x30,
+                   kBeatName = 0x38;
+
+using BeatDownFn = void(__fastcall*)(void* param, double bpm);
+BeatDownFn g_beatDown = nullptr;
+
+bool IsEchoBeat(char* p) {
+  const char* name = nullptr;  // juce::String: a pointer to its UTF-8 text
+  if (!SafeRead(p + kBeatName, &name) || !name) return false;
+  __try {
+    return _stricmp(name, "echo") == 0;  // "ECHO" here, "echo" on macOS
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+void __fastcall HookBeatDown(void* param, double bpm) {
+  auto p = static_cast<char*>(param);
+  auto at = [p](uint32_t off) -> int32_t& { return *reinterpret_cast<int32_t*>(p + off); };
+  if ((at(kBeatFlags) & 0x10001) == 1 && IsEchoBeat(p)) {
+    if (!at(kBeatMsMode) && at(kBeatIndex) == 0) {
+      at(kBeatMinMs) = 1;  // the TIME encoder clamps the ms to [+0x30, +0x34]; ECHO's +0x30 is 10
+      at(kBeatMs) = 1;
+      at(kBeatMsMode) = 1;
+      return;
+    }
+    if (at(kBeatMsMode) && at(kBeatMs) <= 1) return;  // already at the bottom
+  }
+  g_beatDown(param, bpm);
+}
+
+// The four calls to beatDown (both panels' button click and beatDown) go through a
+// jump stub to HookBeatDown; each site is byte-verified.
+void InstallEchoMs() {
+  const uint32_t sites[] = {R->kRvaFxBeatDownCallMultiClick, R->kRvaFxBeatDownCallMulti,
+                            R->kRvaFxBeatDownCallSingleClick, R->kRvaFxBeatDownCallSingle};
+  if (!Has(R->kRvaFxBeatDown) || std::any_of(std::begin(sites), std::end(sites), [](uint32_t s) { return !Has(s); })) {
+    Log("1 ms echo: not ported for rekordbox %s", R->versionName);
+    return;
+  }
+  if (memcmp(reinterpret_cast<void*>(g_base + R->kRvaFxBeatDown), R->kFxBeatDownBytes.p, R->kFxBeatDownBytes.len) != 0) {
+    Log("1 ms echo: unexpected code at FxBeatParameter::beatDown - off");
+    return;
+  }
+  uint8_t* stub = AllocNear(4096);
+  if (!stub) {
+    Log("1 ms echo: no memory near the exe - off");
+    return;
+  }
+  Asm a{stub};
+  a.movRaxImm(reinterpret_cast<uintptr_t>(&HookBeatDown));
+  a.b({0xff, 0xe0});  // jmp rax (rcx = param, xmm1 = bpm untouched)
+  FlushInstructionCache(GetCurrentProcess(), stub, 4096);
+  g_beatDown = reinterpret_cast<BeatDownFn>(g_base + R->kRvaFxBeatDown);
+  int patched = 0;
+  for (uint32_t site : sites) {
+    uint8_t expect[5] = {0xe8}, call[5] = {0xe8};
+    const int32_t rel = int32_t(R->kRvaFxBeatDown - (site + 5));
+    const int32_t relStub = int32_t(reinterpret_cast<intptr_t>(stub) - intptr_t(g_base + site + 5));
+    memcpy(expect + 1, &rel, 4);
+    memcpy(call + 1, &relStub, 4);
+    if (PatchCode(g_base + site, expect, call, sizeof(call)))
+      ++patched;
+    else
+      Log("1 ms echo: unexpected code at the beatDown call 0x%x - that one left alone", site);
+  }
+  Log("1 ms echo: %s (%d of 4 calls)", patched ? "on" : "off", patched);
+}
+
 bool InstallHooks() {
   if (memcmp(reinterpret_cast<void*>(g_base + R->kRvaSetPartIso), R->kSetPartIsoBytes.p, R->kSetPartIsoBytes.len) != 0) {
     Log("unexpected code at setPartIsoValue - does not match table %s? StemMixer disabled", R->versionName);
@@ -1663,6 +1739,7 @@ bool InstallHooks() {
   LoadMidiIni();
   if (!InstallMidiHook()) Log("midiInOpen hook failed - MIDI pad + jog control disabled");
   InstallUpdateBlock();
+  InstallEchoMs();
   return true;
 }
 
@@ -2250,20 +2327,23 @@ bool InputPresent(const std::wstring& port) {
   return false;
 }
 
+// Longest ini value read (a jog or pad mapping lists many keys); longer ones count as truncated.
+constexpr DWORD kIniValueChars = 4096;
+
 // Loads a controller's pad + jog mapping; it replaces the one in use.
 void LoadController(const std::wstring& sec, const wchar_t* port) {
-  wchar_t buf[256], name[32], sens[32];
+  wchar_t buf[kIniValueChars], name[32], sens[32];
   DeckMidi decks[kDecks];
   for (int d = 0; d < kDecks; ++d) {
     for (int s = 0; s < kStems; ++s) {
       swprintf(name, 32, L"Deck%d.%s", d + 1, kStemNames[s]);
-      GetPrivateProfileStringW(sec.c_str(), name, L"", buf, 256, g_iniPath);
+      GetPrivateProfileStringW(sec.c_str(), name, L"", buf, kIniValueChars, g_iniPath);
       auto keys = ParseKeys(buf);
       decks[d].hasMod[s] = !keys.empty();
       if (!keys.empty()) decks[d].mod[s] = keys[0];
     }
     swprintf(name, 32, L"Deck%d.Jog", d + 1);
-    GetPrivateProfileStringW(sec.c_str(), name, L"", buf, 256, g_iniPath);
+    GetPrivateProfileStringW(sec.c_str(), name, L"", buf, kIniValueChars, g_iniPath);
     decks[d].jog = ParseKeys(buf);
   }
   GetPrivateProfileStringW(sec.c_str(), L"JogSensitivity", L"0.1", sens, 32, g_iniPath);
@@ -2276,7 +2356,38 @@ void LoadController(const std::wstring& sec, const wchar_t* port) {
   g_controllerPort = port;
 }
 
+// An ini from before [Controller.*] (install.ps1 keeps the old one): its [Midi] pad + jog
+// mapping moves to [Controller.<Device>], else no controller would be handled.
+void MigrateMidiIni() {
+  const wchar_t* none = L"\x01";  // "key absent" (an empty value is a real one)
+  wchar_t v[kIniValueChars], cur[kIniValueChars], dev[64], name[32];
+  GetPrivateProfileStringW(L"Midi", L"Device", L"", dev, 64, g_iniPath);
+  std::wstring sec = std::wstring(L"Controller.") + (dev[0] ? dev : L"DDJ-FLX4");
+  std::vector<std::wstring> keys = {L"JogSensitivity", L"JogEncoding"};
+  for (int d = 0; d < kDecks; ++d) {
+    for (int s = 0; s < kStems; ++s) swprintf(name, 32, L"Deck%d.%s", d + 1, kStemNames[s]), keys.push_back(name);
+    swprintf(name, 32, L"Deck%d.Jog", d + 1), keys.push_back(name);
+  }
+  int moved = 0;
+  for (const std::wstring& k : keys) {
+    // a value cut off by the buffer stays where it is: moving it would lose its end
+    if (GetPrivateProfileStringW(L"Midi", k.c_str(), none, v, kIniValueChars, g_iniPath) >= kIniValueChars - 1) {
+      Log("MIDI: [Midi] %ls is too long to move - left there", k.c_str());
+      continue;
+    }
+    if (!wcscmp(v, none)) continue;
+    GetPrivateProfileStringW(sec.c_str(), k.c_str(), none, cur, kIniValueChars, g_iniPath);
+    if (!wcscmp(cur, none)) WritePrivateProfileStringW(sec.c_str(), k.c_str(), v, g_iniPath);  // a migrated section wins
+    WritePrivateProfileStringW(L"Midi", k.c_str(), nullptr, g_iniPath);
+    ++moved;
+  }
+  GetPrivateProfileStringW(L"Midi", L"Device", none, v, kIniValueChars, g_iniPath);
+  if (wcscmp(v, none)) WritePrivateProfileStringW(L"Midi", L"Device", nullptr, g_iniPath);
+  if (moved) Log("MIDI: moved %d old [Midi] mapping keys to [%ls]", moved, sec.c_str());
+}
+
 void LoadMidiIni() {
+  MigrateMidiIni();
   g_modifierTap = std::clamp(int(GetPrivateProfileIntW(L"Midi", L"ModifierTap", 2, g_iniPath)), 0, 2);
   g_logMidiOut = GetPrivateProfileIntW(L"Midi", L"LogOut", 0, g_iniPath) != 0;
   g_logMidiIn = GetPrivateProfileIntW(L"Midi", L"LogIn", 0, g_iniPath) != 0;
@@ -2551,16 +2662,23 @@ bool Activate(MidiCtx* ctx) {
   return true;
 }
 
-// A waiting controller sent something: it takes over once the first one is gone.
-// Checked at most once a second (the device list is enumerated).
+// A waiting controller sent something: it takes over once the first one is gone, from
+// its next message on. Checked at most once a second, on a worker thread: the device
+// list is winmm too, and winmm calls from inside a MIDI callback can deadlock.
 bool TryTakeOver(MidiCtx* ctx) {
   static std::atomic<ULONGLONG> lastCheck{0};
+  static std::atomic<bool> checking{false};
   ULONGLONG now = GetTickCount64();
-  if (now - lastCheck < 1000) return false;
+  if (now - lastCheck < 1000 || checking.exchange(true)) return false;
   lastCheck = now;
-  if (!Activate(ctx)) return false;
-  Log("MIDI: '%ls' took over the stem control ([%ls])", ctx->name.c_str(), ctx->sec.c_str());
-  return true;
+  auto check = [](LPVOID p) -> DWORD {
+    auto c = static_cast<MidiCtx*>(p);
+    if (Activate(c)) Log("MIDI: '%ls' took over the stem control ([%ls])", c->name.c_str(), c->sec.c_str());
+    checking = false;
+    return 0;
+  };
+  if (!QueueUserWorkItem(check, ctx, WT_EXECUTEDEFAULT)) checking = false;
+  return false;
 }
 
 MMRESULT WINAPI HookMidiOutOpen(LPHMIDIOUT ph, UINT dev, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {

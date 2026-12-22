@@ -549,7 +549,30 @@ void LoadController(const std::string& sec, const std::string& port) {
   g_controllerPort = port;
 }
 
+// An ini from before [Controller.*] (install.sh keeps the old one): its [Midi] pad + jog
+// mapping moves to [Controller.<Device>], else no controller would be handled.
+void MigrateMidiIni() {
+  std::string v, old;
+  std::string sec = "Controller." + (IniGet("Midi", "Device", &v) && !v.empty() ? v : std::string("DDJ-FLX4"));
+  std::vector<std::string> keys = {"JogSensitivity", "JogEncoding"};
+  char name[32];
+  for (int d = 0; d < kDecks; ++d) {
+    for (int s = 0; s < kStems; ++s) snprintf(name, sizeof(name), "Deck%d.%s", d + 1, kStemNames[s]), keys.push_back(name);
+    snprintf(name, sizeof(name), "Deck%d.Jog", d + 1), keys.push_back(name);
+  }
+  int moved = 0;
+  for (const std::string& k : keys) {
+    if (!IniGet("Midi", k.c_str(), &v)) continue;
+    if (!IniGet(sec.c_str(), k.c_str(), &old)) IniSet(sec.c_str(), k.c_str(), v.c_str());  // a migrated section wins
+    IniSet("Midi", k.c_str(), nullptr);
+    ++moved;
+  }
+  if (IniGet("Midi", "Device", &v)) IniSet("Midi", "Device", nullptr);
+  if (moved) Log("MIDI: moved %d old [Midi] mapping keys to [%s]", moved, sec.c_str());
+}
+
 void LoadMidiIni() {
+  MigrateMidiIni();
   g_modifierTap = IniInt("Midi", "ModifierTap", 1);
   g_logMidiOut = IniInt("Midi", "LogOut", 0) != 0;
   g_padLeds = IniInt("Midi", "PadLeds", 1) != 0;

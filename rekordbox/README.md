@@ -51,6 +51,11 @@ real `version.dll` export is forwarded to `C:\Windows\System32\version.dll`.
 - Update popup: with `[Update] BlockAutoCheck=1` (default) rekordbox no longer
   starts its update manager (`Upmgr rekordbox.exe -ua`) at launch, so the
   "new version available" window does not appear. `0` restores it.
+- 1 ms echo: BEAT < on ECHO's shortest step (1/16) goes one step further, to
+  1 ms (shown as `1ms`), for Garrix-style build echoes; BEAT > goes back to 1/16.
+  Patched in both FX panel modes (single and multi), on the button click and on
+  the panel's own beatDown that other inputs call. Log `1 ms echo: on (4 of 4
+  calls)`. Same on macOS.
 - Watch folders: list folders as `WatchFolder1=...` (up to 9) in the `[Import]`
   section of `StemMixer.ini`. New audio files that appear there, subfolders
   included, are added to the collection the way File > Import > Import Folder
