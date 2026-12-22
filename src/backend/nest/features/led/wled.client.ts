@@ -91,8 +91,11 @@ const WS_RESEND_DELAY_MS = 30;
 const WS_MAX_RESENDS = 5;
 const WS_DROPPED = '{"error":3}';
 
-/** Tries of a JSON GET that WLED refuses as busy (503), and the wait between them (ms). */
-const WLED_BUSY_ATTEMPTS = 4;
+/**
+ * Tries of a JSON GET that WLED refuses as busy (503) or cuts short, and the wait between
+ * them (ms). WLED-Room cut ~1 in 5 /json/fxdata answers even when idle, so 4 tries weren't enough.
+ */
+const WLED_BUSY_ATTEMPTS = 8;
 const WLED_BUSY_RETRY_MS = 150;
 
 /** Segment fields WLED reads as one byte each (wled00/json.cpp: getVal). */

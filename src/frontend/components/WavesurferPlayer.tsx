@@ -355,9 +355,12 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     };
 
     // The region the playhead enters becomes the selected one (playback, seeking,
-    // DJ mode). Only on entering: a region picked by hand stays selected until the
+    // DJ mode). Only on entering: a region picked by hand stays selected while the
+    // playhead is in it, even as regions of other lanes start over it, then until the
     // playhead reaches the next one. Overlapping regions: the one that started last.
     let regionUnderCursor: string | null = null;
+    /** The region last clicked (picked by hand), until the playhead selects another one. */
+    let handPicked: string | null = null;
     ws.on("timeupdate", (timeS) => {
       const t = timeS * 1000;
       let hit: LedRegion | null = null;
@@ -367,8 +370,12 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const id = hit?.id ?? null;
       if (id === regionUnderCursor) return;
       regionUnderCursor = id;
+      const { selectedIds, selectedRegion, ledRegions } = useWavesurferStore.getState();
       // a selection of several regions (Ctrl / Shift + click) stays
-      if (useWavesurferStore.getState().selectedIds.length > 1) return;
+      if (selectedIds.length > 1) return;
+      const picked = selectedRegion ? ledRegions[selectedRegion.id] : undefined;
+      if (picked?.id === handPicked && picked && t >= picked.startMs && t < picked.endMs) return;
+      handPicked = null;
       const region = id ? regionsPlugin.getRegions().find((r) => r.id === id) : undefined;
       if (region) selectRegion(region);
     });
@@ -815,6 +822,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     /** Shift bypasses snapping for fine placement. */
     let freeSnap = false;
     let pointerX = 0;
+    let pointerY = 0;
     let downTime = 0;
     let edgeScrollFrame = 0;
 
@@ -931,6 +939,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const beginGesture = (next: Gesture) => {
       if (!gesture) holdAutoScroll(true);
       gesture = next;
+      handPicked = next.region.id;
       edgeScrollFrame ||= requestAnimationFrame(edgeScroll);
       const { selectedIds, setSelection } = useWavesurferStore.getState();
       // moving one of several selected regions: the selection stays, this one shown in the editor
@@ -953,11 +962,20 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       groupMoved = false;
       freeSnap = e.shiftKey;
       pointerX = e.clientX;
+      pointerY = e.clientY;
       downTime = timeAtX(e.clientX);
     };
     const handlePointerMove = (e: PointerEvent) => {
       freeSnap = e.shiftKey;
       pointerX = e.clientX;
+      pointerY = e.clientY;
+    };
+
+    /** The layer of the lane under the pointer (where a dragged region is dropped). */
+    const laneUnderPointer = () => {
+      const rect = ws.getWrapper().getBoundingClientRect();
+      const rows = laneCount(useWavesurferStore.getState().ledRegions);
+      return rect.height ? laneAtY((pointerY - rect.top) / rect.height, rows) : 0;
     };
 
     regionsPlugin.on("region-update", (region, side) => {
@@ -1003,7 +1021,13 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const original = ended?.data;
       const group = ended?.group ?? [];
       const before = settled.get(region);
-      if (before && before.start === region.start && before.end === region.end) return;
+      // one region moved (not resized): it goes to the lane it was dropped in, when free there
+      const store = useWavesurferStore.getState();
+      const current = store.ledRegions[region.id];
+      const lane = ended && !ended.side && !group.length ? laneUnderPointer() : null;
+      const toLane = current && lane !== null && lane !== (current.layer ?? 0);
+      if (!toLane && before && before.start === region.start && before.end === region.end) return;
+      if (toLane) store.setLedRegion({ ...current, layer: lane || undefined });
       groupMoved = group.length > 0;
       // every layer taken where it was dropped: back to where it was (the whole selection)
       const back = () => {
@@ -1020,6 +1044,14 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         back();
         for (const g of [region, ...group.map((x) => x.region)]) persistRegion(g);
       } else repack();
+      // dropped on a lane that is taken there: say by what (it went to a free lane)
+      const placed = useWavesurferStore.getState().ledRegions[region.id];
+      if (toLane && placed && (placed.layer ?? 0) !== lane) {
+        const blocker = Object.values(useWavesurferStore.getState().ledRegions).find(
+          (r) => r.id !== region.id && clashes({ [r.id]: r }, { ...placed, layer: lane })
+        );
+        if (blocker) toast(`Lane ${lane + 1} is taken there by "${blocker.label || "a region"}"`);
+      }
       settle(region);
       for (const g of group) settle(g.region);
     });
@@ -1034,6 +1066,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       e.preventDefault();
     };
     regionsPlugin.on("region-clicked", (region, e) => {
+      handPicked = region.id;
       if (groupMoved) return; // the release of a moved selection: it stays selected
       const store = useWavesurferStore.getState();
       // Ctrl + click: add the region to the selection, or take it out

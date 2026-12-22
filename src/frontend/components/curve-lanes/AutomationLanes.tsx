@@ -7,6 +7,7 @@ import type {
 } from "@backend/nest/features/led/led.types";
 import { trpc } from "@render/utils/trpc";
 import { FC, useEffect, useRef, useState } from "react";
+import type WaveSurfer from "wavesurfer.js";
 import { toast } from "sonner";
 import { undo } from "../../utils/region-history";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
@@ -205,7 +206,8 @@ export const AutomationLanes: FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-1 pt-2">
+    <div className="relative flex flex-col gap-1 pt-2">
+      <LanePlayhead ws={ws} width={width} />
       {lanes.map((p) => (
         <LaneRow
           key={p}
@@ -219,6 +221,35 @@ export const AutomationLanes: FC = () => {
         />
       ))}
     </div>
+  );
+};
+
+/**
+ * The waveform's playhead continued over the lanes (display only: clicks go to the
+ * curves under it). Moved every frame from the player's time, without re-rendering.
+ */
+const LanePlayhead: FC<{ ws: WaveSurfer; width: number }> = ({ ws, width }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    const draw = () => {
+      frame = requestAnimationFrame(draw);
+      const el = ref.current;
+      const duration = ws.getDuration();
+      if (!el || !duration) return;
+      const x = (ws.getCurrentTime() / duration) * ws.getWrapper().scrollWidth - ws.getScroll();
+      el.style.display = x < 0 || x > width ? "none" : "block";
+      el.style.transform = `translateX(${x}px)`;
+    };
+    draw();
+    return () => cancelAnimationFrame(frame);
+  }, [ws, width]);
+  return (
+    <div
+      ref={ref}
+      aria-hidden
+      className="pointer-events-none absolute top-0 bottom-0 left-0 z-10 w-px bg-(--playhead)"
+    />
   );
 };
 

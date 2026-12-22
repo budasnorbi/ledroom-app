@@ -371,6 +371,8 @@ export const RegionCurve: FC<{
             keys.slice(0, -1).map((k, i) => {
               const next = keys[i + 1];
               if (keyX(next) - keyX(k) < MIN_BEND_SEGMENT_PX) return null;
+              // one color on both ends: no blend to ease (a double-click on the band adds a point)
+              if (color && rgbToHex(k.v as Rgb) === rgbToHex(next.v as Rgb)) return null;
               const mx = (keyX(k) + keyX(next)) / 2;
               const my = color
                 ? COLOR_BAND_Y
@@ -448,16 +450,14 @@ export const RegionCurve: FC<{
                 onDoubleClick={(e) => {
                   e.stopPropagation();
                   if (!color) return;
-                  const value = k.v as Rgb;
-                  // without a curve the region has one color: the picker sets it
-                  if (!part.curved) pickColor(keyX(k), value, part.setConstant);
-                  else
-                    pickColor(
-                      keyX(k),
-                      value,
-                      (v) => onChange(keys.map((kk, j) => (j === i ? { ...kk, v } : kk))),
-                      part.setConstant
-                    );
+                  // just this point: on a one-color region a new end color starts a gradient
+                  // (the picker's "whole region" button still sets one color)
+                  pickColor(
+                    keyX(k),
+                    k.v as Rgb,
+                    (v) => onChange(keys.map((kk, j) => (j === i ? { ...kk, v } : kk))),
+                    part.setConstant
+                  );
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();

@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { effectIssue, effectIssueText } from "../utils/effect-status";
 import { Popover } from "radix-ui";
-import { FC, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { FC, ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { previewAnchor } from "../utils/preview-anchor";
@@ -427,17 +427,31 @@ export const SelectedRegionEditor: FC = () => {
     // Only on selection change; edits preview through RegionEditor.
   }, [region?.id]);
 
+  // the hint keeps the editor's last height, so the waveform below doesn't jump when
+  // the selection empties (and back when a region is picked again)
+  const editor = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (editor.current) lastEditorHeight = editor.current.offsetHeight;
+  });
+
   return region ? (
-    <div className="flex flex-col gap-2">
+    <div ref={editor} className="flex flex-col gap-2">
       <RegionEditor region={region} />
       <RegionNote key={region.id} region={region} />
     </div>
   ) : (
-    <div className="text-sm truncate text-muted-foreground" title="Select a region to edit it.">
+    <div
+      className="text-sm truncate text-muted-foreground"
+      style={{ minHeight: lastEditorHeight }}
+      title="Select a region to edit it."
+    >
       Select a region to edit it.
     </div>
   );
 };
+
+/** Height (px) of the region editor when last shown, kept across songs. */
+let lastEditorHeight = 0;
 
 /** A labelled field; it takes a share of the row's width and wraps when narrow. */
 const Field: FC<{ label: string; wide?: boolean; note?: ReactNode; children: ReactNode }> = ({
