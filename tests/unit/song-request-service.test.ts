@@ -36,7 +36,8 @@ function withLegacy(env: string, requests?: unknown[]) {
 const stored = () =>
   JSON.parse(fs.readFileSync(path.join(paths.userData, "song-request.json"), "utf8"));
 
-describe("SongRequestService", () => {
+// starting the real server takes over 5 s while the whole suite loads the machine (3 s alone)
+describe("SongRequestService", { timeout: 20_000 }, () => {
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "song-request-svc-"));
     paths.userData = path.join(root, "userData");

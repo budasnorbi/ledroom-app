@@ -970,7 +970,6 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     });
   });
 
-  /** The guest a request came from (older requests only know the IP). */
   /** A guest's songs this window, links and library picks together (skipped ones give the slot back). */
   function guestRequests(who: string, now: number): StoredRequest[] {
     return requests.filter(
@@ -983,6 +982,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     error: `You already requested ${RATE.max === 1 ? "a song" : `${RATE.max} songs`}. It's ${songs(RATE.max)} ${perWindow}, give the others a chance!`
   });
 
+  /** The guest a request came from (older requests only know the IP). */
   function guestOf(r: StoredRequest): string {
     return r.guest || `ip:${r.ip}`;
   }

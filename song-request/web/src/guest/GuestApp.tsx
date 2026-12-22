@@ -350,7 +350,7 @@ export function GuestApp() {
           <h1 className="text-[34px] leading-tight font-bold tracking-tight">
             {t.title}
           </h1>
-          {!paused && info.data?.perGuest && (
+          {!paused && !!info.data?.perGuest && (
             <p className="mt-1 text-white/60">
               {t.limit(info.data.perGuest, info.data.windowMin)}
             </p>
