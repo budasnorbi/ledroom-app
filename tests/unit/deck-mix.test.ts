@@ -69,6 +69,7 @@ describe("DeckMixService", () => {
   let showEnabled: boolean;
   const wled = {
     canStream: () => true,
+    showCapacity: () => 0,
     ownSegmentIds: () => [],
     measuredDelayMs: () => 0,
     streamSegments: vi.fn((_host: string, segs: StreamSegment[]) => sent.push(segs)),
@@ -284,5 +285,41 @@ describe("DeckMixService", () => {
     decks = [deck("4", 1550), null];
     const clock = tick()[0].clock!;
     expect(clock.position).toBeCloseTo(1); // 500 ms into the region at 120 BPM
+  });
+
+  it("uploads a deck's show once the device takes shows, then streams only the deck's time", async () => {
+    const w = wled as unknown as Record<string, unknown>;
+    const uploads: Buffer[] = [];
+    const times: unknown[][] = [];
+    Object.assign(w, {
+      showCapacity: () => 100_000,
+      status: () => ({ connected: true }),
+      uploadShow: async (_host: string, body: Buffer) => (uploads.push(body), true),
+      streamTime: (_host: string, t: unknown[]) => times.push(t)
+    });
+    try {
+      grids["5"] = { bpm: 120, startOffsetMs: 0, encoderDelayMs: 50 };
+      regions["5"] = [region("5", 0, 0, 10_000)];
+      decks = [deck("5", 1000, { bpm: 126, playing: false }), null]; // loaded, not playing yet
+      tick();
+      await vi.advanceTimersByTimeAsync(0); // the beat grid is read
+      tick(); // builds and uploads
+      await vi.advanceTimersByTimeAsync(0);
+      expect(uploads).toHaveLength(1);
+      decks = [deck("5", 1000, { bpm: 126, fader: 0.5 }), null];
+      sent = [];
+      tick();
+      expect(sent).toEqual([]); // nothing live: the device plays the show
+      expect(times.at(-1)).toEqual([
+        expect.objectContaining({ deck: 0, playing: true, level: 0.5, songMs: 950, rate: 1.05 })
+      ]);
+      tick();
+      expect(uploads).toHaveLength(1); // unchanged show: not sent again
+      decks = [null, null];
+      tick();
+      expect(times.at(-1)).toEqual([]); // the deck is gone: the device stops the show
+    } finally {
+      Object.assign(w, { showCapacity: () => 0 });
+    }
   });
 });

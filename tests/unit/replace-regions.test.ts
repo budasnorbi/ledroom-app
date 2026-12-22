@@ -79,6 +79,7 @@ function fakeWled() {
     connect: vi.fn(),
     forget: vi.fn(),
     canStream: () => false,
+    canStreamAhead: () => false,
     cachedCatalog: () => undefined,
     segmentOff: vi.fn(),
     applySegment: vi.fn(),

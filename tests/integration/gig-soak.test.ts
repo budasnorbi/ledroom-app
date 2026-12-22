@@ -80,6 +80,8 @@ describe("gig rehearsal (DJ mode soak)", () => {
 
     const wled = {
       canStream: () => online,
+      canStreamAhead: () => false,
+      showCapacity: () => 0,
       measuredDelayMs: () => 4,
       streamSegments: (_host: string, segments: StreamSegment[]) =>
         packets.push({ at: Date.now() - start, segments }),

@@ -63,6 +63,7 @@ describe("region layers on the strip (scheduler)", () => {
     const wled = {
       connect: () => {},
       canStream: () => true,
+      canStreamAhead: () => false,
       streamSegments: (_host: string, segments: StreamSegment[]) => packets.push(segments),
       getCatalog: async () => ({
         segments: [
@@ -157,6 +158,7 @@ describe("region layers held still (paused preview)", () => {
     const wled = {
       connect: () => {},
       canStream: () => true,
+      canStreamAhead: () => false,
       streamSegments: () => {},
       applySegment: (
         _d: unknown,

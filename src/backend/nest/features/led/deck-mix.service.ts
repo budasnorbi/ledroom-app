@@ -20,7 +20,8 @@ import { playsOn, segIdsOf } from "./region-targets";
 import { TimelineRepository } from "./timeline.repository";
 import { WledClient } from "./wled.client";
 import { withVariation } from "./variation";
-import { StreamSegment } from "./wled.stream";
+import { ShowTime, StreamSegment } from "./wled.stream";
+import { BuiltShow, buildShow } from "./show-upload";
 
 /** How often the mix is evaluated (ms). Packets go out at most every WLED_STREAM_INTERVAL_MS. */
 const MIX_TICK_MS = 10;
@@ -28,6 +29,23 @@ const MIX_TICK_MS = 10;
 const CATALOG_RETRY_MS = 5000;
 /** Regions of a song are re-read from the store at most this often (edits show up). */
 const REGIONS_TTL_MS = 2000;
+/** A show upload that failed is tried again after this long (ms). */
+const UPLOAD_RETRY_MS = 5000;
+
+/**
+ * A deck's show on one device (festival_fx uploaded shows): built from the regions
+ * of the deck's song, uploaded once, then only the deck's time is streamed.
+ */
+interface DeckShow {
+  songId: string;
+  /** The regions list it was built from (regionsOf hands out a new one after edits). */
+  from: Region[];
+  built: BuiltShow | null;
+  /** The show the device holds and plays (may be an older build while a new one uploads). */
+  ready: BuiltShow | null;
+  uploading: boolean;
+  retryAt: number;
+}
 /**
  * Deck 2 plays on its own WLED segments over the same LEDs, named like this so
  * a later session finds and reuses them. WLED appends new segments at the end of
@@ -73,6 +91,10 @@ export class DeckMixService implements OnModuleDestroy {
   private readonly catalogs = new Map<string, WledCatalog | null | number>();
   /** Drop guesses per deck for songs without a show. */
   private readonly drops = [new DropGuess(), new DropGuess()];
+  /** Uploaded shows per "host#deck". */
+  private readonly shows = new Map<string, DeckShow>();
+  /** Hosts last sent a time packet naming a deck (they get one naming none when that ends). */
+  private readonly timed = new Set<string>();
 
   constructor(
     private readonly reader: DeckReaderService,
@@ -170,22 +192,48 @@ export class DeckMixService implements OnModuleDestroy {
       if (!this.wled.canStream(device.host)) continue;
       if (wall - (this.sentAt.get(device.host) ?? 0) < WLED_STREAM_INTERVAL_MS) continue;
       this.overlays.ensure(device, LAYER_NAME);
-      const segments = this.deviceState(device, decks);
+      const times: ShowTime[] = [];
+      const segments = this.deviceState(device, decks, times);
       if (segments.length) this.wled.streamSegments(device.host, segments);
+      if (times.length || this.timed.has(device.host)) this.wled.streamTime(device.host, times);
+      if (times.length) this.timed.add(device.host);
+      else this.timed.delete(device.host);
       this.sentAt.set(device.host, wall);
     }
   }
 
   /**
    * Every layer segment of one device: lit by its deck's region on air, or off.
+   * Decks whose show the device holds (uploaded) get a time entry in `times` instead.
    */
-  private deviceState(device: WledDevice, decks: (DeckState | null)[]): StreamSegment[] {
+  private deviceState(
+    device: WledDevice,
+    decks: (DeckState | null)[],
+    times: ShowTime[]
+  ): StreamSegment[] {
     const now = performance.now();
     const out = new Map<number, StreamSegment>();
+    /** Segments the device's uploaded shows drive: not switched off from here. */
+    const shown = new Set<number>();
     decks.forEach((deck, index) => {
-      if (!deck?.songId || !deck.playing || deck.fader <= 0) return;
+      if (!deck?.songId) return;
       // the deck's position on rekordbox's time line, which its beat grid shares
       const deckT = (this.reader.deckTimeMs(index, now) ?? deck.timeMs) + this.leadMs(device);
+      const show = this.showOf(device, index, deck.songId);
+      if (show) {
+        const grid = this.gridOf(deck.songId)!;
+        times.push({
+          deck: index,
+          hash: show.hash,
+          playing: deck.playing && deck.fader > 0,
+          level: deckLevel(deck),
+          songMs: deckT - grid.encoderDelayMs,
+          rate: deck.bpm / grid.bpm
+        });
+        for (const id of show.segIds) shown.add(id);
+        return;
+      }
+      if (!deck.playing || deck.fader <= 0) return;
       const regions = this.regionsOf(deck.songId);
       if (!regions.length) {
         this.genericState(device, index, deck, deckT, now, out);
@@ -216,11 +264,80 @@ export class DeckMixService implements OnModuleDestroy {
         out.set(layerId, this.layerState(layerId, region, t, deck, this.cfxOf(index, deck)));
       }
     });
-    // layers lit before and not now: off
+    // layers lit before and not now: off (an uploaded show's segments are the device's)
     const lit = this.lit.get(device.host) ?? new Set<number>();
-    for (const id of lit) if (!out.has(id)) out.set(id, { segId: id });
-    this.lit.set(device.host, new Set([...out].filter(([, s]) => s.effect).map(([id]) => id)));
+    for (const id of lit) if (!out.has(id) && !shown.has(id)) out.set(id, { segId: id });
+    this.lit.set(
+      device.host,
+      new Set([...[...out].filter(([, s]) => s.effect).map(([id]) => id), ...shown])
+    );
     return [...out.values()].map((s) => withVariation(s, device.variation ?? undefined));
+  }
+
+  /**
+   * The show of deck `index`'s song the device holds, or null (the deck streams
+   * live meanwhile). Builds the show when the song or its regions change and
+   * uploads it in the background; songs without regions, or without a beat grid
+   * yet, aren't uploaded. CFX is left out of uploaded shows.
+   */
+  private showOf(device: WledDevice, index: number, songId: string): BuiltShow | null {
+    const capacity = this.wled.showCapacity(device.host);
+    if (!capacity) return null;
+    const grid = this.gridOf(songId);
+    const regions = this.regionsOf(songId);
+    if (!grid || !regions.length) return null;
+    const key = `${device.host}#${index}`;
+    let entry = this.shows.get(key);
+    if (!entry || entry.songId !== songId) {
+      entry = { songId, from: [], built: null, ready: null, uploading: false, retryAt: 0 };
+      this.shows.set(key, entry);
+    }
+    if (entry.from !== regions || !entry.built) {
+      const ownSegIds = this.wled.ownSegmentIds(device.host);
+      const built = buildShow(regions, {
+        deviceId: device.id,
+        deck: index,
+        ownSegIds,
+        songBpm: grid.bpm,
+        variation: device.variation ?? undefined,
+        layerId: (segId, layer) => {
+          const name = index > 0 ? LAYER_NAME : layer > 0 ? regionLayerSegmentName(layer) : null;
+          if (!name) return segId;
+          this.overlays.ensure(device, name);
+          return this.overlays.get(device.host, name, segId);
+        }
+      });
+      if (built) {
+        if (built.hash !== entry.built?.hash) entry.retryAt = 0; // changed: a too big show may fit now
+        entry.from = regions;
+        entry.built = built;
+      }
+    }
+    // a device that lost its link may have restarted and lost the show: upload again
+    if (!this.wled.status(device.host).connected) entry.ready = null;
+    const built = entry.built;
+    if (
+      built &&
+      built.hash !== entry.ready?.hash &&
+      !entry.uploading &&
+      performance.now() >= entry.retryAt
+    ) {
+      if (built.body.length > capacity) {
+        // shortcut: a show over the device's limit plays live; thin out curve samples if long shows hit it
+        if (!entry.retryAt)
+          this.logger.warn(`show of ${songId} too big for ${device.host} (${built.body.length} B)`);
+        entry.retryAt = Infinity;
+      } else {
+        entry.uploading = true;
+        const current = entry;
+        void this.wled.uploadShow(device.host, built.body).then((ok) => {
+          current.uploading = false;
+          if (ok) current.ready = built;
+          else current.retryAt = performance.now() + UPLOAD_RETRY_MS;
+        });
+      }
+    }
+    return entry.ready;
   }
 
   /**
@@ -319,6 +436,7 @@ export class DeckMixService implements OnModuleDestroy {
 
   private switchAllOff(): void {
     for (const device of this.show.listDevices()) {
+      if (this.timed.delete(device.host)) this.wled.streamTime(device.host, []);
       const lit = this.lit.get(device.host);
       if (!lit?.size || !this.wled.canStream(device.host)) continue;
       this.wled.streamSegments(

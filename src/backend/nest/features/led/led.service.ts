@@ -10,6 +10,7 @@ import {
   MULTIPLY_BLEND_MODE,
   regionLayerSegmentName,
   SCHEDULER_INTERVAL_MS,
+  STREAM_LOOKAHEAD_MS,
   SWITCH_AHEAD_MS,
   WLED_STREAM_INTERVAL_MS
 } from "./led.constants";
@@ -652,7 +653,8 @@ export class LedService implements OnModuleDestroy {
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
     this.stillAt = null; // one region previewed (editing): no longer the song's still frame
     this.switchOff([...this.previewed].filter((k) => !keys.has(k)));
-    for (const { device, seg } of targets) this.applyStill(device, seg, effect, automation, anchor, layer);
+    for (const { device, seg } of targets)
+      this.applyStill(device, seg, effect, automation, anchor, layer);
     this.previewed = keys;
   }
 
@@ -705,7 +707,9 @@ export class LedService implements OnModuleDestroy {
     anchor: PreviewAnchor | undefined,
     layer: number
   ): void {
-    const shown = anchor ? effectAt(effect, automation, anchor.atMs - anchor.regionStartMs) : effect;
+    const shown = anchor
+      ? effectAt(effect, automation, anchor.atMs - anchor.regionStartMs)
+      : effect;
     const clock = anchor
       ? this.regionClock({ effect, automation, startMs: anchor.regionStartMs }, anchor.atMs, true)
       : this.clockFor(effect);
@@ -1117,6 +1121,7 @@ export class LedService implements OnModuleDestroy {
     if (!this.transport.isPlaying()) return;
     const wall = Date.now();
     const packets = new Map<string, StreamSegment[]>();
+    const upcoming = new Map<string, Map<number, StreamSegment["next"]>>();
     for (const [key, regionId] of this.applied) {
       const [deviceId, segId] = this.splitKey(key);
       const device = this.devices.get(deviceId);
@@ -1126,14 +1131,34 @@ export class LedService implements OnModuleDestroy {
         wall - (this.streamSentAt.get(device.host) ?? 0) >= WLED_STREAM_INTERVAL_MS;
       if (!due) continue;
       const region = owners.get(key);
-      const segment = region
+      if (region) {
+        // a region sent ahead holds its first frame until the tick releases it (see tick)
+        if (this.sentAt(device) < region.startMs) this.waiting.add(key);
+        else this.waiting.delete(key);
+      }
+      const segment: StreamSegment | null = region
         ? this.streamedSegment(region, device, segId)
         : regionId === null
           ? { segId }
           : null;
       if (!segment) continue;
+      if (this.wled.canStreamAhead(device.host)) {
+        if (!upcoming.has(device.id)) upcoming.set(device.id, this.upcoming(device));
+        segment.next = upcoming.get(device.id)!.get(segId);
+      }
+      const variation = device.variation ?? undefined;
       const list = packets.get(device.host) ?? [];
-      list.push(withVariation(segment, device.variation ?? undefined));
+      list.push(
+        withVariation(
+          segment.next
+            ? {
+                ...segment,
+                next: { ...segment.next, state: withVariation(segment.next.state, variation) }
+              }
+            : segment,
+          variation
+        )
+      );
       packets.set(device.host, list);
     }
     for (const [host, segments] of packets) {
@@ -1142,13 +1167,63 @@ export class LedService implements OnModuleDestroy {
     }
   }
 
-  /** A region's state on WLED segment `segId` as the device should show it when the packet arrives. */
-  private streamedSegment(region: Region, device: WledDevice, segId: number): StreamSegment {
-    const early = this.sentAt(device) < region.startMs;
-    const key = segKey(device.id, segId);
-    if (early) this.waiting.add(key);
-    else this.waiting.delete(key);
-    const tRel = Math.max(0, this.sentAt(device) - region.startMs);
+  /**
+   * Lookahead for a device: per segment, its first change within STREAM_LOOKAHEAD_MS
+   * of the song time it is sent (a region starting, or ending into off), and how
+   * long after the current state that change is due.
+   */
+  private upcoming(device: WledDevice): Map<number, StreamSegment["next"]> {
+    const next = new Map<number, StreamSegment["next"]>();
+    const at = this.sentAt(device);
+    const horizon = at + STREAM_LOOKAHEAD_MS;
+    // shortcut: no lookahead across the loop's end (switches there come as they did before)
+    if (this.playLoop && horizon >= this.playLoop.endMs) return next;
+    const times = new Set<number>();
+    for (const region of this.regions) {
+      if (region.startMs > horizon) break;
+      if (region.hidden || !playsOn(region, device.id)) continue;
+      if (region.startMs > at) times.add(region.startMs);
+      if (region.endMs > at && region.endMs <= horizon) times.add(region.endMs);
+    }
+    let before = this.ownersOn(device, at);
+    for (const t of [...times].sort((a, b) => a - b)) {
+      const after = this.ownersOn(device, t);
+      for (const segId of new Set([...before.keys(), ...after.keys()])) {
+        const was = before.get(segId);
+        const now = after.get(segId);
+        if (next.has(segId) || was === now) continue;
+        if (now)
+          next.set(segId, { inMs: t - at, state: this.streamedSegment(now, device, segId, t) });
+        else if (device.idle === "off") next.set(segId, { inMs: t - at, state: { segId } });
+      }
+      before = after;
+    }
+    return next;
+  }
+
+  /** Owner region per segment of a device at song time `t` (regions on air only, nothing sent ahead). */
+  private ownersOn(device: WledDevice, t: number): Map<number, Region> {
+    const owners = new Map<number, Region>();
+    for (const region of this.regions) {
+      if (region.startMs > t) break;
+      if (region.hidden || t >= region.endMs || !playsOn(region, device.id)) continue;
+      for (const segId of this.segmentsOf(region, device)) owners.set(segId, region);
+    }
+    return owners;
+  }
+
+  /**
+   * A region's state on WLED segment `segId` as the device should show it at song
+   * time `at` (default: when the packet arrives).
+   */
+  private streamedSegment(
+    region: Region,
+    device: WledDevice,
+    segId: number,
+    at = this.sentAt(device)
+  ): StreamSegment {
+    const early = at < region.startMs;
+    const tRel = Math.max(0, at - region.startMs);
     const effect = this.effectNow(region, tRel);
     const multiply = layerBlendMode(region) === MULTIPLY_BLEND_MODE || undefined;
     if (!effect.clock || !effect.period) return { segId, effect, multiply };

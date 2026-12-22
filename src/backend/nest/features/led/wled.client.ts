@@ -18,7 +18,7 @@ import {
 } from "./led.constants";
 import { WledCatalogSchema } from "./led.schemas";
 import { WledCatalog, WledDevice, WledEffect } from "./led.types";
-import { encodeStatePacket, StreamSegment } from "./wled.stream";
+import { encodeStatePacket, encodeTimePacket, ShowTime, StreamSegment } from "./wled.stream";
 
 /** Tries to reload a strip's effect list after it reconnected, and the wait between them. */
 const CATALOG_RECHECK_ATTEMPTS = 6;
@@ -73,6 +73,10 @@ interface Connection {
   streamPort: number | null;
   /** The stream takes LRF3 packets (`faud` in the WLED state); see wled.stream.ts. */
   streamAudio: boolean;
+  /** The stream takes the lookahead block (`fahead`; see wled.stream.ts). */
+  streamAhead: boolean;
+  /** Largest show upload the device takes (`fshow`, bytes; 0 = none). */
+  showBytes: number;
   /** JSON commands sent over the socket lately, kept to resend when WLED drops one (see resendDropped). */
   recent: { body: string; at: number }[];
   /** Resends in a row without a command going through. */
@@ -293,6 +297,40 @@ export class WledClient implements OnModuleDestroy {
     this.send(device.host, payload);
   }
 
+  /** Largest show the device takes as an upload (bytes; 0 = it doesn't take shows). */
+  showCapacity(host: string): number {
+    const conn = this.connections.get(host);
+    return conn?.streamPort != null ? conn.showBytes : 0;
+  }
+
+  /** Upload a deck's show (wled.stream.ts encodeShowUpload); true once the device took it. */
+  async uploadShow(host: string, body: Buffer): Promise<boolean> {
+    try {
+      const res = await fetch(`http://${host}/fshow`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: new Uint8Array(body),
+        signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS)
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Where the decks with uploaded shows are (wled.stream.ts encodeTimePacket); [] stops them all. */
+  streamTime(host: string, decks: ShowTime[]): void {
+    const port = this.connections.get(host)?.streamPort;
+    if (port == null) return;
+    this.streamSeq = (this.streamSeq + 1) >>> 0;
+    this.getUdp().send(encodeTimePacket(this.streamSeq, decks), port, host);
+  }
+
+  /** Whether the stream takes each segment's next state ahead of time (`fahead`). */
+  canStreamAhead(host: string): boolean {
+    return !!this.connections.get(host)?.streamAhead;
+  }
+
   /** Whether the device takes segment state over UDP (festival_fx usermod reported `fudp`). */
   canStream(host: string): boolean {
     return this.connections.get(host)?.streamPort != null;
@@ -308,7 +346,14 @@ export class WledClient implements OnModuleDestroy {
     const port = conn?.streamPort;
     if (port == null || segments.length === 0) return;
     this.streamSeq = (this.streamSeq + 1) >>> 0;
-    const packet = encodeStatePacket(this.streamSeq, this.muted, segments, !!conn?.streamAudio);
+    // the lookahead block's sender time: monotonic, the device maps it to its own clock
+    const packet = encodeStatePacket(
+      this.streamSeq,
+      this.muted,
+      segments,
+      !!conn?.streamAudio,
+      conn?.streamAhead ? performance.now() : undefined
+    );
     this.getUdp().send(packet, port, host);
   }
 
@@ -698,6 +743,8 @@ export class WledClient implements OnModuleDestroy {
         live: false,
         streamPort: null,
         streamAudio: false,
+        streamAhead: false,
+        showBytes: 0,
         recent: [],
         resends: 0,
         resendTimer: null
@@ -774,7 +821,15 @@ export class WledClient implements OnModuleDestroy {
 
   /** Pick the stream port out of a state message; messages without a state are acks. */
   private readState(conn: Connection, text: string): void {
-    let msg: { state?: { fudp?: unknown; faud?: unknown; seg?: { id: number; n?: string }[] } };
+    let msg: {
+      state?: {
+        fudp?: unknown;
+        faud?: unknown;
+        fahead?: unknown;
+        fshow?: unknown;
+        seg?: { id: number; n?: string }[];
+      };
+    };
     try {
       msg = JSON.parse(text);
     } catch {
@@ -788,6 +843,8 @@ export class WledClient implements OnModuleDestroy {
       );
     conn.streamPort = port;
     conn.streamAudio = msg.state.faud === 1;
+    conn.streamAhead = msg.state.fahead === 1;
+    conn.showBytes = typeof msg.state.fshow === "number" ? msg.state.fshow : 0;
     const segments = msg.state.seg;
     if (Array.isArray(segments)) {
       const seen = segments.map((s) => ({ id: s.id, name: s.n ?? "" }));

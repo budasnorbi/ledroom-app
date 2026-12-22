@@ -22,6 +22,13 @@ export const WLED_STREAM_INTERVAL_MS = 25;
  */
 export const SWITCH_AHEAD_MS = 20;
 
+/**
+ * Devices that take the lookahead block (festival_fx `fahead`) get each segment's
+ * next state up to this long (ms) before it is due and switch on their own, so a
+ * late or lost packet (WiFi stall) doesn't delay a region switch.
+ */
+export const STREAM_LOOKAHEAD_MS = 500;
+
 /** Per-address timeout of the network scan for WLED devices. */
 export const WLED_DISCOVERY_PROBE_TIMEOUT_MS = 800;
 /** Background rescan, so saved devices follow IP changes (DHCP). */

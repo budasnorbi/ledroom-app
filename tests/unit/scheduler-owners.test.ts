@@ -42,6 +42,7 @@ describe("scheduler: region owners", () => {
   const wled = {
     connect: () => {},
     canStream: (host: string) => host === streaming.host,
+    canStreamAhead: () => false,
     ownSegmentIds: () => [],
     measuredDelayMs: (host: string) => (host === streaming.host ? 17 : null),
     onLive: () => () => {},
@@ -124,6 +125,7 @@ describe("scheduler: a region on all segments", () => {
     const wled = {
       connect: () => {},
       canStream: () => false,
+      canStreamAhead: () => false,
       ownSegmentIds: () => [0, 1, 2, 3],
       measuredDelayMs: () => null,
       onLive: () => () => {},
