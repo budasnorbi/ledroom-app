@@ -980,7 +980,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
       break;
     }
     case "Fest Aurora": {
-      const t = (cycle & 0x7f) + f;
+      const t = (cycle & 0xff) + f; // t/2 needs 256 cycles for whole noise periods
       const scale = 1 + e.ix / 32;
       const shimmer = e.c1 / 255;
       each((i) => {
@@ -1331,6 +1331,8 @@ function zoneOrder(block: number, zones: number): number[] {
  * previous run ended on.
  */
 function randomZone(cycle: number, k: number, zones: number): number {
+  // two zones: no repeat means taking turns (the swap below would undo the previous run's)
+  if (zones === 2) return (cycle + k) & 1;
   const block = Math.floor(cycle / zones);
   const idx = cycle - block * zones;
   const order = zoneOrder(block, zones);

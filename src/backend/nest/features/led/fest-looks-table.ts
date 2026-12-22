@@ -723,13 +723,6 @@ export const LOOKS = {
     env: "SWELL",
     color: "ALONG"
   },
-  "Fest Bars Pulse Gate Hue": {
-    shape: "BAR",
-    motion: "FIXED",
-    frame: "STRIP",
-    env: "GATE",
-    color: "PER_CYCLE"
-  },
   "Fest Bars Pulse In Swell Duo": {
     shape: "BAR",
     motion: "FIXED",
@@ -1112,6 +1105,13 @@ export const LOOKS = {
     frame: "ENDS",
     env: "SWELL",
     color: "ALTERNATE"
+  },
+  "Fest Bars Pulse Fade Spread": {
+    shape: "BAR",
+    motion: "FIXED",
+    frame: "STRIP",
+    env: "DECAY",
+    color: "ALONG"
   }
 } as const satisfies Record<string, Look>;
 
@@ -1119,340 +1119,249 @@ export type LookName = keyof typeof LOOKS;
 
 /** Each look's WLED effect data after its name (sliders;colors;palette;flags;defaults), as in the firmware. */
 export const LOOK_DATA: Record<LookName, string> = {
-  "Fest Beams Sweep":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+  "Fest Beams Sweep": "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Sweep Fade Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Sweep Flash Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Sweep In Swell Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Sweep In Gate":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Sweep Out Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Sweep Out Swell Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Sweep Out Gate Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Swing Flash":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Swing Gate Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Swing In Fade Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Swing In Flash Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Swing Out Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Swing Out Flash Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
-  "Fest Beams Bounce Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
+  "Fest Beams Bounce Mix": "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Bounce Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Bounce Gate Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Bounce In Fade":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Bounce In Gate Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Bounce Out Fade Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Bounce Out Flash Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
-  "Fest Beams Rush":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c1=96,c3=2",
+  "Fest Beams Rush": "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Rush Fade Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Rush In Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Rush In Swell Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Rush In Gate":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Rush Out Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Rush Out Swell Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Glide Fade Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Glide Flash":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Glide Gate Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Glide In Fade Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Glide In Flash Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Glide Out Swell":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Glide Out Flash Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
-  "Fest Beams Sway Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
+  "Fest Beams Sway Mix": "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Sway Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Sway Gate Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Sway In Swell Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Sway In Gate Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=2",
   "Fest Beams Sway Out Fade Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Sway Out Flash Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=2",
-  "Fest Beams Orbit":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c1=96,c3=2",
+  "Fest Beams Orbit": "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c1=96,c3=1",
   "Fest Beams Orbit Fade Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c2=128,c3=1",
-  "Fest Dots Swing":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Swing Swell Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Swing Gate Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Swing In Fade Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Swing In Flash Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Swing Out Flash Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Bounce Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Bounce Swell Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Bounce Gate Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Bounce In Swell":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Bounce In Gate Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Bounce Out Fade Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Bounce Out Flash Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Sway Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Sway In Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Sway In Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Sway In Gate Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Sway Out Fade Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Sway Out Gate":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Orbit Fade Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Orbit Flash Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Orbit In Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Orbit In Swell Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Orbit Out Swell Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Orbit Out Gate Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Jump Fade Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Jump Flash Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Jump In Fade":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Jump In Flash Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Jump Out Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Jump Out Swell Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Jump Out Gate Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Pulse Swell":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Pulse In Fade Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Pulse In Flash Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Pulse Out Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Pulse Out Flash":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Rush Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Rush Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Dots Rush Gate Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=24,c1=0,c2=128,c3=3",
-  "Fest Bars Sweep":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c1=96,c3=1",
+  "Fest Dots Swing": "Rate (no clock),Size,,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Swing Swell Duo": "Rate (no clock),Size,,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c3=3",
+  "Fest Dots Swing Gate Spread": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Swing In Fade Mix": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Swing In Flash Hue": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Swing Out Flash Duo": "Rate (no clock),Size,,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c3=3",
+  "Fest Dots Bounce Spread": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Bounce Swell Mix": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Bounce Gate Hue": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Bounce In Swell": "Rate (no clock),Size,,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Bounce In Gate Duo": "Rate (no clock),Size,,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c3=3",
+  "Fest Dots Bounce Out Fade Spread": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Bounce Out Flash Mix": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Sway Hue": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Sway In Duo": "Rate (no clock),Size,,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c3=3",
+  "Fest Dots Sway In Swell Spread": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Sway In Gate Mix": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Sway Out Fade Hue": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Sway Out Gate": "Rate (no clock),Size,,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Orbit Fade Duo": "Rate (no clock),Size,,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c3=3",
+  "Fest Dots Orbit Flash Spread": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Orbit In Mix": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Orbit In Swell Hue": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Orbit Out Swell Duo": "Rate (no clock),Size,,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c3=3",
+  "Fest Dots Orbit Out Gate Spread": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Jump Fade Mix": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Jump Flash Hue": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Jump In Fade": "Rate (no clock),Size,,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Jump In Flash Duo": "Rate (no clock),Size,,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c3=3",
+  "Fest Dots Jump Out Spread": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Jump Out Swell Mix": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Jump Out Gate Hue": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Pulse Swell": "Rate (no clock),Size,,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Pulse In Fade Spread": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Pulse In Flash Mix": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Pulse Out Hue": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Pulse Out Flash": "Rate (no clock),Size,,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Rush Duo": "Rate (no clock),Size,,,Copies;Fx,Bg,B;;1;sx=200,ix=24,c3=3",
+  "Fest Dots Rush Swell Spread": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Dots Rush Gate Mix": "Rate (no clock),Size,,,Copies;Fx,Bg,B;!;1;sx=200,ix=24,c3=3",
+  "Fest Bars Sweep": "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Sweep Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Sweep Gate Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Sweep In Swell Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Sweep Out Swell":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Sweep Out Gate Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Swing Fade Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Swing Gate Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Swing In Fade Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Swing In Gate":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Swing Out Fade Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Swing Out Flash Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Sway Flash Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Sway In Fade":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Sway In Flash Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
-  "Fest Bars Sway Out Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
+  "Fest Bars Sway Out Hue": "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Sway Out Flash Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
-  "Fest Bars Jump Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=64,c1=32,c3=2",
+  "Fest Bars Jump Mix": "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Jump Flash":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Jump In Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
-  "Fest Bars Jump Out Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
+  "Fest Bars Jump Out Duo": "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Jump Out Swell Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
-  "Fest Bars Pulse":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
+  "Fest Bars Pulse": "Rate (no clock),Size,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Pulse Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
-  "Fest Bars Pulse Gate Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Pulse In Swell Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;;1;sx=200,ix=64,c1=32,c3=2",
   "Fest Bars Pulse In Gate Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c2=128,c3=2",
-  "Fest Fills Sweep":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Sweep Swell Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Sweep In Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Sweep In Swell Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Sweep Out Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Sweep Out Flash":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Rush Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Rush Flash Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Rush In Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Rush In Flash Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Rush Out Fade":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Rush Out Flash Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Glide Fade Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Glide Flash Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Glide In Fade Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Glide In Gate":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Glide Out Fade Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Glide Out Gate Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Swing Fade Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Swing Gate Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Swing In Swell":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Swing In Gate Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Swing Out Swell Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Fills Swing Out Gate Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Sway Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Sway In":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=1",
-  "Fest Fills Sway In Swell Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=32,c1=32,c2=128,c3=2",
-  "Fest Waves Fade Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=2",
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2",
+  "Fest Fills Sweep": "Rate (no clock),,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Sweep Swell Mix": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=2",
+  "Fest Fills Sweep In Duo": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;;1;sx=200,c1=32,c3=2",
+  "Fest Fills Sweep In Swell Hue": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Sweep Out Spread": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Sweep Out Flash": "Rate (no clock),,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Rush Mix": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=2",
+  "Fest Fills Rush Flash Duo": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;;1;sx=200,c1=32,c3=2",
+  "Fest Fills Rush In Hue": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Rush In Flash Spread": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Rush Out Fade": "Rate (no clock),,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Rush Out Flash Mix": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=2",
+  "Fest Fills Glide Fade Duo": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;;1;sx=200,c1=32,c3=2",
+  "Fest Fills Glide Flash Hue": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Glide In Fade Spread": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Glide In Gate": "Rate (no clock),,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Glide Out Fade Mix": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=2",
+  "Fest Fills Glide Out Gate Duo": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;;1;sx=200,c1=32,c3=2",
+  "Fest Fills Swing Fade Hue": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Swing Gate Spread": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Swing In Swell": "Rate (no clock),,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Swing In Gate Mix": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=2",
+  "Fest Fills Swing Out Swell Duo": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;;1;sx=200,c1=32,c3=2",
+  "Fest Fills Swing Out Gate Hue": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Sway Swell Spread": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Sway In": "Rate (no clock),,Tail,,Copies,Palette;Fx,Bg;!;1;sx=200,c1=32,c3=1",
+  "Fest Fills Sway In Swell Mix": "Rate (no clock),,Tail,,Copies;Fx,Bg,B;!;1;sx=200,c1=32,c3=2",
+  "Fest Waves Fade Duo": "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;;1;sx=200,ix=128,c2=96,c3=2",
   "Fest Waves Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=128,c2=96,c3=1",
   "Fest Waves Flash Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=2",
-  "Fest Waves Gate Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=128,c2=96,c3=2",
+  "Fest Waves Gate Hue": "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=128,c2=96,c3=1",
   "Fest Waves In Fade":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
+    "Rate (no clock),Size,,Amount,Copies,Palette;Fx,Bg;!;1;sx=200,ix=128,c2=96,c3=1",
   "Fest Waves In Swell Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=2",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;;1;sx=200,ix=128,c2=96,c3=2",
   "Fest Waves In Flash Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=128,c2=96,c3=1",
   "Fest Waves In Gate Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=2",
-  "Fest Waves Out Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=128,c2=96,c3=2",
+  "Fest Waves Out Hue": "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=128,c2=96,c3=1",
   "Fest Waves Out Swell":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
+    "Rate (no clock),Size,,Amount,Copies,Palette;Fx,Bg;!;1;sx=200,ix=128,c2=96,c3=1",
   "Fest Waves Out Flash Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=2",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;;1;sx=200,ix=128,c2=96,c3=2",
   "Fest Waves Out Gate Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
-  "Fest Sparks":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
-  "Fest Sparks Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=2",
-  "Fest Sparks Fade Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=2",
-  "Fest Sparks Fade Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
-  "Fest Sparks Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
-  "Fest Sparks Flash":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=1",
-  "Fest Sparks Flash Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=2",
-  "Fest Sparks Gate Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=128,c1=0,c2=96,c3=2",
-  "Fest Clouds":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=1",
-  "Fest Clouds Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=1",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=128,c2=96,c3=1",
+  "Fest Sparks": "Rate (no clock),,,Amount,Copies,Palette;Fx,Bg;!;1;sx=200,c2=96,c3=1",
+  "Fest Sparks Mix": "Rate (no clock),,,Amount,Copies;Fx,Bg,B;!;1;sx=200,c2=96,c3=2",
+  "Fest Sparks Fade Duo": "Rate (no clock),,,Amount,Copies;Fx,Bg,B;;1;sx=200,c2=96,c3=2",
+  "Fest Sparks Fade Hue": "Rate (no clock),,,Amount,Copies;Fx,Bg,B;!;1;sx=200,c2=96,c3=1",
+  "Fest Sparks Swell Spread": "Rate (no clock),,,Amount,Copies;Fx,Bg,B;!;1;sx=200,c2=96,c3=1",
+  "Fest Sparks Flash": "Rate (no clock),,,Amount,Copies,Palette;Fx,Bg;!;1;sx=200,c2=96,c3=1",
+  "Fest Sparks Flash Mix": "Rate (no clock),,,Amount,Copies;Fx,Bg,B;!;1;sx=200,c2=96,c3=2",
+  "Fest Sparks Gate Duo": "Rate (no clock),,,Amount,Copies;Fx,Bg,B;;1;sx=200,c2=96,c3=2",
+  "Fest Clouds": "Rate (no clock),Size,,Amount,Copies,Palette;Fx,Bg;!;1;sx=200,ix=64,c2=128,c3=1",
+  "Fest Clouds Hue": "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c2=128,c3=1",
   "Fest Clouds Fade Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=2",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c2=128,c3=2",
   "Fest Clouds Swell Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=1",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c2=128,c3=1",
   "Fest Clouds Flash Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=2",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;;1;sx=200,ix=64,c2=128,c3=2",
   "Fest Clouds Gate":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=1",
+    "Rate (no clock),Size,,Amount,Copies,Palette;Fx,Bg;!;1;sx=200,ix=64,c2=128,c3=1",
   "Fest Clouds Gate Hue":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=1",
-  "Fest Clouds In Mix":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=2",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c2=128,c3=1",
+  "Fest Clouds In Mix": "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c2=128,c3=2",
   "Fest Clouds In Fade Spread":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=1",
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c2=128,c3=1",
   "Fest Clouds In Swell Duo":
-    "Rate (no clock),Size,Tail,Amount,Copies,Palette;Fx,Bg,B;!;1;sx=200,ix=64,c1=0,c2=128,c3=2"
+    "Rate (no clock),Size,,Amount,Copies;Fx,Bg,B;;1;sx=200,ix=64,c2=128,c3=2",
+  "Fest Bars Pulse Fade Spread":
+    "Rate (no clock),Size,Tail,,Copies;Fx,Bg,B;!;1;sx=200,ix=64,c1=32,c3=2"
 };

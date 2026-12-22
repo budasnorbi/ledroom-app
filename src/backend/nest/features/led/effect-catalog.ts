@@ -236,7 +236,7 @@ const FEST_EFFECTS = [
   },
   {
     name: "Fest Rainbow Strobe",
-    data: "Rate (no clock),Duty,Hue step,Decay,,,Split;,Bg;!;1;sx=200,ix=60,c1=64,c2=0,pal=11",
+    data: "Rate (no clock),Duty,Hue step,Decay,,,Split;Fx,Bg;!;1;sx=200,ix=60,c1=64,c2=0,pal=11",
     direction: "reverse",
     startPeriod: 1 / 2
   },
@@ -342,11 +342,11 @@ const FEST_EFFECTS = [
   { name: "Beat Fade", data: ";!,!;!;01", direction: "reverse", startPeriod: 4 },
   {
     name: "Beat Colorloop",
-    data: ",Saturation;;!;01;ix=255",
+    data: ",Saturation;;;01;ix=255",
     direction: "reverse",
     startPeriod: 8
   },
-  { name: "Beat Rainbow", data: ",Size;;!", direction: "mirror", startPeriod: 8 },
+  { name: "Beat Rainbow", data: ",Size;;", direction: "mirror", startPeriod: 8 },
   { name: "Beat Running", data: ",Wave width;!,!;!", direction: "mirror", startPeriod: 2 },
   { name: "Beat Chase", data: ",Width;!,!,!;!", direction: "mirror", startPeriod: 4 },
   { name: "Beat Scan", data: ",# of dots,,,,,Overlay;!,!;!", direction: "mirror", startPeriod: 2 },
@@ -358,10 +358,10 @@ const FEST_EFFECTS = [
   },
   { name: "Beat Wipe", data: ";!,!;!", direction: "mirror", startPeriod: 4 },
   { name: "Beat Sweep", data: ";!,!;!", direction: "mirror", startPeriod: 4 },
-  { name: "Beat Running Dual", data: ",Wave width;L,!,R;!", direction: "reverse", startPeriod: 2 },
-  { name: "Beat Tri Wipe", data: ";1,2,3;!", direction: "mirror", startPeriod: 4 },
+  { name: "Beat Running Dual", data: ",Wave width;L,!,R;", direction: "reverse", startPeriod: 2 },
+  { name: "Beat Tri Wipe", data: ";1,2,3;", direction: "mirror", startPeriod: 4 },
   { name: "Beat Theater", data: ",Gap size;!,!;!", direction: "mirror", startPeriod: 1 / 4 },
-  { name: "Beat Dynamic", data: ",,,,,Smooth;;!", direction: "reverse", startPeriod: 1 },
+  { name: "Beat Dynamic", data: ",,,,,Smooth;;", direction: "reverse", startPeriod: 1 },
   {
     name: "Fest Chase Sparkle",
     data: "Rate (no clock),Width,Sparkles,Trail,,Palette;Fx,Bg,Sparkle;!;1;sx=200,ix=48,c1=96,c2=96",
