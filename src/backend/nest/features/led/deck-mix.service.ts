@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { performance } from "perf_hooks";
-import { type ClockState, regionClockAt, regionEffectAt } from "./automation";
+import { type ClockState, effectAt, regionClockAt } from "./automation";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { withCfx } from "./cfx";
 import { deckLevel } from "./deck-level";
@@ -202,7 +202,7 @@ export class DeckMixService implements OnModuleDestroy {
       for (const r of regions) {
         const layer = r.layer ?? 0;
         if (index > 0 && layer > 0) continue;
-        if (!playsOn(r, device.id) || t < r.startMs || t >= r.endMs) continue;
+        if (r.hidden || !playsOn(r, device.id) || t < r.startMs || t >= r.endMs) continue;
         for (const segId of segIdsOf(r, ownSegIds))
           owners.set(`${segId}:${layer}`, { region: r, segId });
       }
@@ -284,8 +284,7 @@ export class DeckMixService implements OnModuleDestroy {
     cfx: number
   ): StreamSegment {
     const tRel = Math.max(0, t - region.startMs);
-    const grid = deck.songId ? this.gridOf(deck.songId) : null;
-    const e = regionEffectAt(region, tRel, 60000 / (grid?.bpm ?? deck.bpm));
+    const e = effectAt(region.effect, region.automation, tRel);
     return this.mixed(layerId, e, deck, cfx, (songBeatMs) =>
       regionClockAt(region, songBeatMs, tRel)
     );

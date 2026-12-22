@@ -66,6 +66,34 @@ describe.skipIf(!sqliteAvailable)("SqliteTimelineRepository", () => {
     ]);
   });
 
+  it("keeps a hidden region hidden (eye off), a linked copy's too, and shows it again", () => {
+    const repo = SqliteTimelineRepository.tryOpen(path.join(tmpDir, "hidden.db"))!;
+    const placement = { songId: "song", deviceId: "strip", segId: 0 };
+    const a = {
+      ...placement,
+      id: "a",
+      label: "A",
+      startMs: 0,
+      endMs: 1000,
+      effect: DEFAULT_WLED_EFFECT
+    };
+    repo.upsertRegion({ ...a, hidden: true });
+    repo.upsertRegion({
+      ...placement,
+      id: "b",
+      startMs: 1000,
+      endMs: 2000,
+      parentId: "a",
+      hidden: true
+    });
+    expect(repo.listRegions("song").map((r) => [r.id, r.hidden])).toEqual([
+      ["a", true],
+      ["b", true]
+    ]);
+    repo.upsertRegion(a);
+    expect(repo.getRegion("a")?.hidden).toBeUndefined();
+  });
+
   it("moves version 2 regions to all segments, except ones that would clash", () => {
     const file = path.join(tmpDir, "segments.db");
     const repo = SqliteTimelineRepository.tryOpen(file)!;

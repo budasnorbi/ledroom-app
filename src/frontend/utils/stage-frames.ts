@@ -2,7 +2,7 @@ import type { Region as LedRegion, WledCatalog } from "@backend/nest/features/le
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { paletteLut, PaletteLut, renderFest } from "./fest-render";
 import { isClockEffect } from "./wled-timing";
-import { regionClockAt, regionEffectAt } from "@backend/nest/features/led/automation";
+import { effectAt, regionClockAt } from "@backend/nest/features/led/automation";
 import { playsOn, segIdsOf } from "@backend/nest/features/led/region-targets";
 import { isAppSegment } from "@backend/nest/features/led/led.constants";
 import type { StripVariation } from "@backend/nest/features/led/variation";
@@ -30,7 +30,8 @@ export function festOwners(
   for (const r of sortedByStart(regions)) {
     // sorted by start: the rest start later
     if (r.startMs > timeMs) break;
-    if (playsOn(r, deviceId) && timeMs < r.endMs) owners.set(`${r.segId}:${r.layer ?? 0}`, r);
+    if (!r.hidden && playsOn(r, deviceId) && timeMs < r.endMs)
+      owners.set(`${r.segId}:${r.layer ?? 0}`, r);
   }
   return [...owners.values()]
     .filter((r) => r.effect.clock || r.effect.fx === SOLID_FX)
@@ -128,7 +129,7 @@ export class LocalFest {
       regions = festOwners(deviceId, timeMs, store.ledRegions);
     } else if (store.livePreview && store.previewClock) {
       const r = store.ledRegions[store.previewClock.regionId];
-      if (!r || !playsOn(r, deviceId)) return null;
+      if (!r || r.hidden || !playsOn(r, deviceId)) return null;
       // Paused preview: the still frame of that moment with every region on air
       // then, so overlapping layers show blended while editing.
       timeMs = store.previewClock.atMs;
@@ -155,7 +156,7 @@ export class LocalFest {
       if (!seg || (!solid && (!isClockEffect(name) || !r.effect.period))) continue;
       // curves: parameter values and the (integrated) cycle position at this moment
       const tRel = Math.max(0, timeMs - r.startMs);
-      const curved = regionEffectAt(r, tRel, beatMs);
+      const curved = effectAt(r.effect, r.automation, tRel);
       const [c0, c1, c2] = curved.col;
       const effect = variation?.swapColors
         ? { ...curved, col: [c2, c1, c0] as typeof curved.col }

@@ -55,9 +55,6 @@ export const WledEffectSchema = z.object({
    * -1 = backward at full speed, 0 = standing still). Set by the direction curve.
    */
   dir: z.number().min(-1).max(1).optional(),
-  /** App-only: beats the region fades in from black at its start / out at its end. */
-  fadeIn: z.number().min(0).max(64).optional(),
-  fadeOut: z.number().min(0).max(64).optional(),
   /**
    * App-only: on an upper layer, "darken" multiplies the layers under it instead
    * of adding light (white = untouched, black = cut); the region's brightness is
@@ -110,7 +107,9 @@ export const RegionPlacementSchema = z.object({
    */
   layer: z.number().int().min(0).max(MAX_REGION_LAYER).optional(),
   /** Regions grouped together share this id: selected, moved and copied as one. */
-  groupId: z.string().optional()
+  groupId: z.string().optional(),
+  /** Eye off on the waveform: plays nothing (strip and preview), stays in the show. */
+  hidden: z.boolean().optional()
 });
 
 /** A region with its own look: name, effect, curves. */

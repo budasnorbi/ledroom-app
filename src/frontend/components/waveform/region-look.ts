@@ -1,5 +1,5 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
-import { queryClient, trpc } from "@render/utils/trpc";
+import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import type { Region } from "wavesurfer.js/dist/plugins/regions.js";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
 import { effectIssue, effectIssueText } from "../../utils/effect-status";
@@ -90,9 +90,69 @@ const effectName = (data: LedRegion) =>
     .getQueryData(trpc.wledGetCatalog.queryKey({ deviceId: data.deviceId }))
     ?.effects[data.effect.fx]?.replace(/^Fest /, "");
 
+// lucide's eye and eye-off icons (this is plain DOM, not React)
+const SVG = (paths: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const EYE = SVG(
+  '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>'
+);
+const EYE_OFF = SVG(
+  '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>'
+);
+
+/** Eye off: the region plays nothing (strip and preview) but stays in the show; saved at once. */
+const toggleHidden = (id: string) => {
+  const store = useWavesurferStore.getState();
+  const region = store.ledRegions[id];
+  if (!region) return;
+  const next = { ...region, hidden: region.hidden ? undefined : true };
+  store.setLedRegion(next);
+  trpcClient.ledUpsertRegion.mutate(next).catch((error) => console.error(error));
+};
+
+/** The eye button in the region's top right corner; a hidden region is faded out. */
+const showEye = (region: Region, data: LedRegion) => {
+  const el = region.element;
+  if (!el) return;
+  let eye = el.querySelector<HTMLButtonElement>("[data-region-eye]");
+  if (!eye) {
+    eye = document.createElement("button");
+    eye.type = "button";
+    eye.dataset.regionEye = "1";
+    Object.assign(eye.style, {
+      position: "absolute",
+      top: "3px",
+      right: `calc(${HANDLE_WIDTH} + 2px)`,
+      zIndex: "4",
+      display: "flex",
+      padding: "2px",
+      border: "none",
+      borderRadius: "4px",
+      background: "color-mix(in oklab, var(--background) 70%, transparent)",
+      color: "var(--foreground)",
+      cursor: "pointer"
+    });
+    // the region must not start a drag, select or seek from a click on its eye
+    for (const type of ["pointerdown", "mousedown", "dblclick", "contextmenu"])
+      eye.addEventListener(type, (e) => e.stopPropagation());
+    eye.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleHidden(region.id);
+    });
+    el.append(eye);
+  }
+  eye.innerHTML = data.hidden ? EYE_OFF : EYE;
+  const label = data.hidden ? "Show region (plays again)" : "Hide region (plays nothing)";
+  eye.title = label;
+  eye.setAttribute("aria-label", label);
+  eye.setAttribute("aria-pressed", String(!!data.hidden));
+  el.style.opacity = data.hidden ? "0.35" : "";
+};
+
 /** The region's name and effect on the waveform, its times and effect issue on hover. */
 export const labelRegion = (region: Region, data: LedRegion | undefined) => {
   if (!data) return showLabel(region, undefined);
+  showEye(region, data);
   const effect = effectName(data);
   const issue = effectIssue(
     data,
@@ -102,6 +162,7 @@ export const labelRegion = (region: Region, data: LedRegion | undefined) => {
   const title = [
     [data.label, effect].filter(Boolean).join(" · "),
     regionSpanText(data, useWavesurferStore.getState().barTimesMs),
+    data.hidden && "Hidden: plays nothing",
     warning && `⚠ ${warning}`
   ]
     .filter(Boolean)

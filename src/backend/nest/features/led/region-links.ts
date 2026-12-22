@@ -79,6 +79,7 @@ export function resolveChild(child: ChildRegion, parent: ParentRegion, grid: Son
     allSegments: child.allSegments,
     layer: child.layer,
     groupId: child.groupId,
+    hidden: child.hidden,
     parentId: parent.id,
     label: parent.label,
     effect,

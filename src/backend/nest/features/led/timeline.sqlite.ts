@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { roundAutomation } from "./automation";
 import { StoredRegionSchema } from "./led.schemas";
 import { RegionInput, SongSettings, StoredRegion, WledDevice, WledDeviceInput } from "./led.types";
 import { TimelineRepository } from "./timeline.repository";
@@ -34,6 +35,7 @@ interface RegionRow {
   automation: string | null;
   parentId: string | null;
   groupId: string | null;
+  hidden: number;
 }
 
 /**
@@ -121,6 +123,10 @@ export class SqliteTimelineRepository extends TimelineRepository {
     if (!regionColumns.some((c) => c.name === "groupId")) {
       this.db.exec("ALTER TABLE regions ADD COLUMN groupId TEXT;");
     }
+    // eye off on the waveform: the region plays nothing
+    if (!regionColumns.some((c) => c.name === "hidden")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;");
+    }
     if (regionColumns.some((c) => c.name === "linkId")) this.migrateLinkGroups();
     // Regions play on every segment by default since version 3: move the older ones over,
     // except where that would make them clash with a region on another segment.
@@ -207,7 +213,8 @@ export class SqliteTimelineRepository extends TimelineRepository {
       allStrips: row.allStrips === 1 || undefined,
       allSegments: row.allSegments === 1 || undefined,
       layer: row.layer || undefined,
-      groupId: row.groupId ?? undefined
+      groupId: row.groupId ?? undefined,
+      hidden: row.hidden === 1 || undefined
     };
     let raw: unknown;
     try {
@@ -256,17 +263,17 @@ export class SqliteTimelineRepository extends TimelineRepository {
         : {
             label: stored.label,
             effect: JSON.stringify(stored.effect),
-            automation: stored.automation ? JSON.stringify(stored.automation) : null,
+            automation: stored.automation ? JSON.stringify(roundAutomation(stored.automation)) : null,
             parentId: null
           };
     this.db
       .prepare(
-        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, allSegments, layer, effect, automation, parentId, groupId)
-         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @allSegments, @layer, @effect, @automation, @parentId, @groupId)
+        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, allSegments, layer, effect, automation, parentId, groupId, hidden)
+         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @allSegments, @layer, @effect, @automation, @parentId, @groupId, @hidden)
          ON CONFLICT(id) DO UPDATE SET
            songId=@songId, label=@label, startMs=@startMs, endMs=@endMs, deviceId=@deviceId,
            segId=@segId, allStrips=@allStrips, allSegments=@allSegments, layer=@layer, effect=@effect, automation=@automation,
-           parentId=@parentId, groupId=@groupId`
+           parentId=@parentId, groupId=@groupId, hidden=@hidden`
       )
       .run({
         id: stored.id,
@@ -279,6 +286,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
         allSegments: stored.allSegments ? 1 : 0,
         layer: stored.layer ?? 0,
         groupId: stored.groupId ?? null,
+        hidden: stored.hidden ? 1 : 0,
         ...look
       });
     return stored;

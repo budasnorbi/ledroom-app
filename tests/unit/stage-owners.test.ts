@@ -38,6 +38,11 @@ describe("Stage preview: regions on air", () => {
     expect(festOwners("d", 9500, regions)).toEqual([]);
   });
 
+  it("leaves a hidden region (eye off) out: the one under it shows", () => {
+    const hidden = { ...regions, late: region("late", 4000, 9000, { hidden: true }) };
+    expect(festOwners("d", 5000, hidden).map((r) => r.id)).toEqual(["early"]);
+  });
+
   it("sees an edit: a new regions object is sorted again", () => {
     const moved = { ...regions, early: region("early", 4500, 9000) };
     expect(festOwners("d", 5000, moved).map((r) => r.id)).toEqual(["early"]);

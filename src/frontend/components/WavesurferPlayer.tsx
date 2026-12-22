@@ -218,7 +218,9 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const previewAt = (timeMs: number) => {
       const { livePreview, ledRegions, setPreviewClock } = useWavesurferStore.getState();
       if (!livePreview) return;
-      const hit = Object.values(ledRegions).find((r) => timeMs >= r.startMs && timeMs < r.endMs);
+      const hit = Object.values(ledRegions).find(
+        (r) => !r.hidden && timeMs >= r.startMs && timeMs < r.endMs
+      );
       if (!hit?.deviceId) {
         setPreviewClock(null);
         api.wledEndPreview.mutate().catch(logError);
@@ -470,6 +472,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           now?.effect.fx !== before?.effect.fx ||
           now?.effect.fxName !== before?.effect.fxName ||
           now?.deviceId !== before?.deviceId ||
+          now?.hidden !== before?.hidden ||
           // the hover text gives the length and times
           now?.startMs !== before?.startMs ||
           now?.endMs !== before?.endMs
