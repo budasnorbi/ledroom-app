@@ -83,6 +83,11 @@ function withLinks(regions: Record<string, LedRegion>, grid: SongGrid): Record<s
   return out;
 }
 
+/** Remembers the top-bar "Show lights" switch (off / app / strip) across restarts. */
+export const SHOW_LIGHTS_KEY = "ledroom.showLights";
+// globalThis: unit tests import the store under node, which has no localStorage.
+const storedShowLights = globalThis.localStorage?.getItem(SHOW_LIGHTS_KEY);
+
 export const useWavesurferStore = create<WavesurferState>((set, get) => {
   const grid = (): SongGrid => {
     const { bpm, beatTimesMs, barTimesMs } = get();
@@ -98,8 +103,8 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     beatTimesMs: [],
     barTimesMs: [],
     previewClock: null,
-    livePreview: true,
-    stripsOn: true,
+    livePreview: storedShowLights !== "off",
+    stripsOn: storedShowLights !== "off" && storedShowLights !== "app",
     loopRegionId: null,
     heardTimeMs: null,
     songEnergy: null,

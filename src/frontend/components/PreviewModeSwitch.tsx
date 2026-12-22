@@ -1,8 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { trpc } from "@render/utils/trpc";
-import { FC } from "react";
+import { FC, useEffect } from "react";
 import { LucideLightbulb, LucideMonitor, LucidePowerOff, type LucideIcon } from "lucide-react";
-import { useWavesurferStore } from "../store/wavesurfer.store";
+import { SHOW_LIGHTS_KEY, useWavesurferStore } from "../store/wavesurfer.store";
 import { Segmented } from "./ui/segmented";
 import { previewAnchor } from "../utils/preview-anchor";
 
@@ -53,8 +53,15 @@ export const PreviewModeSwitch: FC = () => {
 
   const mode: PreviewMode = !livePreview ? "off" : stripsOn ? "strip" : "app";
 
+  // The backend starts with the show on: tell it the remembered mode once.
+  useEffect(() => {
+    setEnabled.mutate({ enabled: mode === "strip" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const setMode = (next: PreviewMode) => {
     if (next === mode) return;
+    localStorage.setItem(SHOW_LIGHTS_KEY, next);
     setLivePreview(next !== "off");
     setStripsOn(next === "strip");
     // Only "Stage + LEDs" sends to the devices (playback effects as well as previews);
