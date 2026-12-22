@@ -1,6 +1,6 @@
 """Deeper music analysis for show generation: allin1 (beats, sections with labels,
 Demucs stems) plus, per beat of rekordbox's grid, 3-band energy, stem activity and
-hits on 16th-note slots. Usage: deep_analyse.py song.json out.json work_dir"""
+hits on 16th-note slots (music_facts.py). Usage: deep_analyse.py song.json out.json work_dir"""
 import json
 import os
 import sys
@@ -13,9 +13,10 @@ natten_shim.install()
 import allin1  # noqa: E402
 import librosa  # noqa: E402
 import numpy as np  # noqa: E402
+import music_facts  # noqa: E402
 
 def main():
-    song = json.load(open(sys.argv[1]))
+    song = json.load(open(sys.argv[1], encoding="utf-8"))  # paths can hold any letter
     out_path, work = sys.argv[2], sys.argv[3]
     beat_s = np.array([b["ms"] for b in song["beats"]]) / 1000.0
     beat_len = np.median(np.diff(beat_s))
@@ -51,18 +52,10 @@ def main():
     freqs = librosa.fft_frequencies(sr=SR, n_fft=2048)
     times = librosa.frames_to_time(np.arange(S.shape[1]), sr=SR, hop_length=HOP)
     BANDS = {"low": (20, 150), "mid": (150, 2500), "high": (4000, 11000)}
-    bands, hits = {}, {}
-    slot_edges = np.concatenate([np.linspace(edges[i], edges[i + 1], 5)[:-1] for i in range(len(beat_s))]
-                                + [[edges[-1]]])
+    bands = {}
     for name, (lo, hi) in BANDS.items():
         e = S[(freqs >= lo) & (freqs < hi)].sum(0)
         bands[name] = scale(per_beat(e, times)).round(3).tolist()
-        # onset strength in the band: rise of its log energy, its peak per 16th-note slot
-        flux = np.maximum(0, np.diff(np.log(e + 1e-9), prepend=np.log(e[0] + 1e-9)))
-        slot = np.searchsorted(slot_edges, times, side="right") - 1
-        peaks = np.zeros(len(slot_edges) - 1)
-        np.maximum.at(peaks, slot[(slot >= 0) & (slot < len(peaks))], flux[(slot >= 0) & (slot < len(peaks))])
-        hits[name] = np.clip(peaks / (np.percentile(peaks, 98) + 1e-9), 0, 1).round(2).tolist()
 
     # stem activity per beat from the Demucs stems allin1 made
     stems = {}
@@ -81,8 +74,8 @@ def main():
         "allin1": {"bpm": res.bpm, "beats": res.beats, "downbeats": res.downbeats,
                    "segments": [{"start": s.start, "end": s.end, "label": s.label} for s in res.segments]},
         "bands": bands,
-        "hits16": hits,
         "stems": stems,
+        "facts": music_facts.facts(stem_dir, beat_s),
     }, open(out_path, "w"))
     print("segments:", [(round(s.start, 1), s.label) for s in res.segments])
 

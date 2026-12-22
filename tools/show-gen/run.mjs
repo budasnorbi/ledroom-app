@@ -35,7 +35,8 @@ fs.mkdirSync(work, { recursive: true });
 const run = (cmd, argv, env = {}) =>
   execFileSync(cmd, argv, {
     cwd: repo,
-    env: { ...process.env, TQDM_DISABLE: "1", PYTHONWARNINGS: "ignore", ...env },
+    // UTF-8 mode: song paths can hold any letter, and Windows consoles default to cp1252
+    env: { ...process.env, TQDM_DISABLE: "1", PYTHONWARNINGS: "ignore", PYTHONUTF8: "1", ...env },
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 1 << 28
   }).toString();
@@ -57,7 +58,7 @@ const asNode = (script, argv) =>
 const pnpmStore = path.join(repo, "node_modules", ".pnpm");
 const esbuildDir = fs.readdirSync(pnpmStore).find((d) => d.startsWith("esbuild@"));
 if (!esbuildDir) throw new Error("esbuild not found in node_modules/.pnpm (pnpm install)");
-for (const name of ["analyse", "db"]) {
+for (const name of ["analyse", "db", "light"]) {
   run(process.execPath, [
     path.join(pnpmStore, esbuildDir, "node_modules", "esbuild", "bin", "esbuild"),
     path.join(here, `${name}.ts`),
@@ -67,6 +68,8 @@ for (const name of ["analyse", "db"]) {
     "--packages=external",
     "--log-level=error",
     "--tsconfig=tsconfig.node.json",
+    `--alias:@backend=${path.join(repo, "src", "backend")}`,
+    `--alias:@render=${path.join(repo, "src", "frontend")}`,
     "--define:__REKORDBOX_DB_KEY__=undefined",
     `--outfile=${path.join(work, `${name}.cjs`)}`
   ]);
@@ -88,8 +91,33 @@ const catalog = path.join(
   "wled-catalogs",
   `${(device.mac ?? device.id).replace(/[^a-zA-Z0-9_-]/g, "")}.json`
 );
+// every song's show unique: the effects other songs already use are picked last
+const used = path.join(work, "used.json");
+fs.writeFileSync(used, asNode(path.join(work, "db.cjs"), [timelineDb, "used", songId]));
+// the library's songs by energy, so a song's colors are chosen against the others
+const libraryFile = path.join(userData, "show-gen-library.json");
+const library = fs.existsSync(libraryFile) ? JSON.parse(fs.readFileSync(libraryFile, "utf8")) : {};
+library[songId] = JSON.parse(fs.readFileSync(deep, "utf8")).facts.energy;
+fs.writeFileSync(libraryFile, JSON.stringify(library));
+// how much light each effect gives and whether it moves: what the looks are picked by
+const light = path.join(work, "light.cjs");
+const profiles = path.join(work, "profiles.json");
+asNode(light, ["profiles", catalog, profiles]);
 console.log(`3/4 the show for ${device.name}`);
-console.log(run(python, [path.join(here, "make_show.py"), song, deep, catalog, device.id, show]));
+console.log(
+  run(python, [
+    path.join(here, "make_show.py"),
+    song,
+    deep,
+    catalog,
+    device.id,
+    show,
+    used,
+    profiles,
+    libraryFile
+  ])
+);
+console.log(`Light per phrase:\n${asNode(light, ["show", catalog, song, show])}`);
 
 if (write) {
   console.log(`4/4 ${asNode(path.join(work, "db.cjs"), [timelineDb, "write", show]).trim()}`);

@@ -12,7 +12,7 @@ import { playsOn } from "@backend/nest/features/led/region-targets";
  */
 const sameTrack = (
   a: Pick<LedRegion, "deviceId" | "segId" | "allStrips" | "allSegments" | "layer">,
-  b: LedRegion
+  b: Pick<LedRegion, "deviceId" | "segId" | "allStrips" | "allSegments" | "layer">
 ) =>
   (a.segId === b.segId || !!a.allSegments || !!b.allSegments) &&
   (a.layer ?? 0) === (b.layer ?? 0) &&
@@ -26,13 +26,16 @@ const sameTrack = (
  */
 const TOUCH_MS = 5;
 
+/** Where a region sits: all `clashes` needs (linked copies, which carry no look, have it too). */
+type RegionPlacement = Pick<
+  LedRegion,
+  "id" | "startMs" | "endMs" | "deviceId" | "segId" | "allStrips" | "allSegments" | "layer"
+>;
+
 /** Whether `region` placed on device/segment/layer would overlap another region there. */
 export function clashes(
-  regions: Record<string, LedRegion>,
-  region: Pick<
-    LedRegion,
-    "id" | "startMs" | "endMs" | "deviceId" | "segId" | "allStrips" | "allSegments" | "layer"
-  >
+  regions: Record<string, RegionPlacement>,
+  region: RegionPlacement
 ): boolean {
   return Object.values(regions).some(
     (r) =>

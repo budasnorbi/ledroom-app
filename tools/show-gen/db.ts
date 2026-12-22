@@ -3,10 +3,102 @@
  * Node for better-sqlite3). Safe while the app runs: it rereads a song's regions
  * when the song is opened.
  *   db.cjs <timeline.db> devices          prints the strips as JSON
- *   db.cjs <timeline.db> write <show.json> replaces the song's regions, sets its colors
+ *   db.cjs <timeline.db> used <songId>    prints what the other songs' shows use, and the DJ's taste:
+ *                                          {effects: {name: songs}, palettes: {colors: songs},
+ *                                           taste: {name: added minus removed by the DJ}}
+ *   db.cjs <timeline.db> write <show.json> replaces the song's regions, sets its colors,
+ *                                          keeps the show as generated (appData generatedShows)
+ *                                          and the DJ's edited one it replaces (showCorrections);
+ *                                          refuses a show that breaks the editor's region rules
  */
 import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
+import type { GeneratedShow } from "../../src/backend/nest/features/led/show-example";
+import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.constants";
+import type { Region } from "../../src/backend/nest/features/led/led.types";
+import { clashes } from "../../src/frontend/utils/region-clash";
 import fs from "fs";
+
+/** What in `regions` breaks the editor's rules: overlaps on a layer, layers past the last. */
+function ruleBreaks(regions: Region[]): string[] {
+  const name = (r: Region) =>
+    r.label || `copy of ${regions.find((p) => p.id === r.parentId)?.label}`;
+  const out: string[] = [];
+  regions.forEach((r, i) => {
+    if ((r.layer ?? 0) > MAX_REGION_LAYER) out.push(`${name(r)}: layer ${r.layer} past the last`);
+    // each pair once: against the regions after it
+    for (const o of regions.slice(i + 1))
+      if (clashes({ [o.id]: o }, r))
+        out.push(
+          `${name(r)} overlaps ${name(o)} on layer ${r.layer ?? 0} at ${Math.round(r.startMs)} ms`
+        );
+  });
+  return out;
+}
+
+type Generated = Record<string, GeneratedShow>;
+
+/** A show's regions in one comparable form: key order, float noise and empty fields left out. */
+const canonical = (regions: unknown[]) =>
+  regions
+    .map((r) =>
+      JSON.stringify(r, (_, v) => {
+        if (typeof v === "number") return Math.round(v);
+        if (v && typeof v === "object" && !Array.isArray(v))
+          return Object.fromEntries(
+            Object.entries(v)
+              .filter(([, x]) => x !== null && x !== undefined)
+              .sort(([a], [b]) => a.localeCompare(b))
+          );
+        return v;
+      })
+    )
+    .sort()
+    .join("\n");
+/** The DJ changed the generated show. */
+const edited = (generated: GeneratedShow, now: unknown[]) =>
+  now.length > 0 && canonical(generated.regions) !== canonical(now);
+
+/** The effects of a show, each once (linked copies carry none of their own). */
+const effectsOf = (regions: unknown[]) =>
+  new Set(
+    regions
+      .map((r) => (r as { effect?: { fxName?: string } }).effect?.fxName)
+      .filter((n): n is string => !!n && n !== "Solid")
+  );
+
+/**
+ * What the DJ thinks of each effect: +1 for each song they added it to (or used it in a show
+ * made by hand), -1 for each generated show they took it out of.
+ */
+function djTaste(generated: Generated): Record<string, number> {
+  const taste: Record<string, number> = {};
+  const add = (name: string, n: number) => (taste[name] = (taste[name] ?? 0) + n);
+  const pairs = ((repo!.getAppData("showCorrections") ?? []) as Correction[]).map((c) => ({
+    made: c.generated as unknown[],
+    kept: c.edited as unknown[]
+  }));
+  for (const songId of Object.keys(repo!.countRegionsBySong())) {
+    const now = repo!.listRegions(songId);
+    if (!generated[songId]) pairs.push({ made: [], kept: now });
+    else if (edited(generated[songId], now))
+      pairs.push({ made: generated[songId].regions, kept: now });
+  }
+  for (const { made, kept } of pairs) {
+    const before = effectsOf(made);
+    const after = effectsOf(kept);
+    for (const name of after) if (!before.has(name)) add(name, 1);
+    for (const name of before) if (!after.has(name)) add(name, -1);
+  }
+  return taste;
+}
+
+/** A generated show and the DJ's version of it, kept when a new show replaces both. */
+interface Correction {
+  songId: string;
+  at: string;
+  generated: unknown[];
+  edited: unknown[];
+}
 
 const [dbPath, command, file] = process.argv.slice(2);
 const repo = SqliteTimelineRepository.tryOpen(dbPath);
@@ -14,13 +106,57 @@ if (!repo) throw new Error(`Cannot open ${dbPath}`);
 
 if (command === "devices") {
   console.log(JSON.stringify(repo.listDevices()));
+} else if (command === "used") {
+  // effect name -> how many other songs' shows use it (linked copies carry no effect of their own)
+  const songId = file;
+  const used: Record<string, number> = {};
+  for (const other of Object.keys(repo.countRegionsBySong())) {
+    if (other === songId) continue;
+    const names = new Set(
+      repo.listRegions(other).map((r) => ("effect" in r ? r.effect.fxName : undefined))
+    );
+    for (const name of names) if (name) used[name] = (used[name] ?? 0) + 1;
+  }
+  const palettes: Record<string, number> = {};
+  for (const { songId: other, palette } of repo.listSongSettings())
+    if (other !== songId && palette) {
+      const key = JSON.stringify(palette);
+      palettes[key] = (palettes[key] ?? 0) + 1;
+    }
+  const taste = djTaste((repo.getAppData("generatedShows") ?? {}) as Generated);
+  console.log(JSON.stringify({ effects: used, palettes, taste }));
 } else if (command === "write") {
   const show = JSON.parse(fs.readFileSync(file, "utf8"));
-  const before = repo.listRegions(show.songId).length;
+  const breaks = ruleBreaks(show.regions);
+  if (breaks.length)
+    throw new Error(`Not written, the show breaks the region rules:\n${breaks.join("\n")}`);
+  const before = repo.listRegions(show.songId);
+  const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
+  const last = generated[show.songId];
+  if (last && edited(last, before)) {
+    // the DJ's edits are what the generator learns from: kept before they are replaced
+    const corrections = (repo.getAppData("showCorrections") ?? []) as Correction[];
+    corrections.push({
+      songId: show.songId,
+      at: new Date().toISOString(),
+      generated: last.regions,
+      edited: before
+    });
+    repo.saveAppData("showCorrections", corrections);
+    console.log(`${show.songId}: the DJ's edited show kept in showCorrections`);
+  }
   const saved = repo.replaceRegions(show.songId, show.regions);
+  // kept for the show log: the generator's version next to what the DJ makes of it
+  generated[show.songId] = {
+    at: new Date().toISOString(),
+    regions: show.regions,
+    reasons: show.reasons,
+    design: show.design
+  };
+  repo.saveAppData("generatedShows", generated);
   const settings = repo.getSongSettings(show.songId);
   repo.saveSongSettings({ ...settings, songId: show.songId, palette: show.palette });
-  console.log(`${show.songId}: ${before} regions replaced by ${saved.length}`);
+  console.log(`${show.songId}: ${before.length} regions replaced by ${saved.length}`);
 } else {
   throw new Error(`Unknown command ${command}`);
 }

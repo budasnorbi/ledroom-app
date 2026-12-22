@@ -1,0 +1,133 @@
+"""What plays when, measured on the Demucs stems: kick and hat hits per 16th note,
+how loud each stem really is, and the song's energy. Self-check: python music_facts.py"""
+import os
+
+import librosa
+import numpy as np
+import scipy.signal as sg
+
+SR = 22050
+HOP = 44  # 2 ms
+# (low, high) Hz of the drums stem each sound is told by
+# (no snare: the kick's click fills its band, it read as a snare on every beat)
+DRUMS = {"kick": (35, 150), "hat": (7000, 10500)}
+SEARCH = 0.09  # the drums may sit this far (s) off rekordbox's grid
+VOICE_MS = 10  # step of the voice curve
+
+
+def rises(y, lo, hi):
+    """How fast a band's level rises, per 2 ms frame: a peak at each hit."""
+    band = sg.sosfiltfilt(sg.butter(4, [lo, hi], "band", fs=SR, output="sos"), y)
+    n = SR // 100  # 10 ms
+    level = np.sqrt(np.convolve(band ** 2, np.ones(n) / n, "same"))[::HOP]
+    out = np.zeros_like(level)
+    out[5:] = np.maximum(0, level[5:] - level[:-5])
+    return out
+
+
+def at(env, times):
+    return env[np.clip((np.asarray(times) * SR / HOP).astype(int), 0, len(env) - 1)]
+
+
+def grid_offset(env, beats):
+    """Seconds the kicks come after rekordbox's beats."""
+    shifts = np.arange(-SEARCH, SEARCH, 0.002)
+    return float(shifts[np.argmax([at(env, beats + s).mean() for s in shifts])])
+
+
+def drum_hits(y, beats):
+    """({kick, hat: strength 0..1 per 16th note of the beats}, grid offset in ms)."""
+    ends = np.append(beats[1:], beats[-1] + np.median(np.diff(beats)))
+    slots = np.concatenate([np.linspace(a, b, 5)[:-1] for a, b in zip(beats, ends)])
+    envs = {k: rises(y, *band) for k, band in DRUMS.items()}
+    offset = grid_offset(envs["kick"], beats)
+    near = np.arange(-0.03, 0.031, 0.002)
+    hits = {}
+    for name, env in envs.items():
+        peak = at(env, (slots + offset)[:, None] + near).max(1)
+        # against the song's own loud hits: the strongest slot of each beat, its 90th percentile
+        loud = np.percentile(peak.reshape(-1, 4).max(1), 90) + 1e-9
+        hits[name] = np.clip(peak / loud, 0, 1).round(2).tolist()
+    return hits, round(offset * 1000)
+
+
+def voice_curve(y):
+    """How strongly the voice sings, 0..1 every VOICE_MS over the whole song: up at once when it
+    comes in, falling with the sound, 0 in the breaths. Syllables ripple it, they do not blink."""
+    n = SR // 50  # 20 ms
+    # not every 220th sample: 10 ms is 220.5, which would drift 0.1 s in 45 s
+    frames = (np.arange(0, len(y) * 1000 // SR, VOICE_MS) * SR / 1000).astype(int)
+    y = sg.sosfiltfilt(sg.butter(4, 150, "high", fs=SR, output="sos"), y)  # bass bleed out
+    power = np.convolve(y ** 2, np.ones(n) / n, "same")[frames]
+    db = 10 * np.log10(power + 1e-12)
+    db -= np.percentile(db, 95)  # against the song's own loud vocals
+    sings = db > -14
+    edges = np.flatnonzero(np.diff(np.r_[0, sings, 0]))
+    for a, b in zip(edges[::2], edges[1::2]):
+        if b - a < 80 // VOICE_MS:  # a click or bleed, not a voice
+            sings[a:b] = False
+    level = np.where(sings, 0.5 + 0.5 * np.clip((db + 14) / 12, 0, 1), 0)
+    # hold each peak 150 ms, then fall to dark in 250 ms at the fastest
+    hold = 150 // VOICE_MS
+    held = np.array([level[max(0, i - hold):i + 1].max() for i in range(len(level))])
+    for i in range(1, len(held)):
+        held[i] = max(held[i], held[i - 1] - VOICE_MS / 250)
+    return held.round(2).tolist()
+
+
+def facts(stem_dir, beats):
+    """All measurements for deep.json's `facts`."""
+    y = {n: librosa.load(os.path.join(stem_dir, f"{n}.wav"), sr=SR, mono=True)[0]
+         for n in ("vocals", "drums", "bass", "other")}
+    hits, offset = drum_hits(y["drums"], beats)
+    power = {n: np.percentile(librosa.feature.rms(y=v, frame_length=2048, hop_length=512)[0] ** 2, 95)
+             for n, v in y.items()}
+    top = max(power.values())
+    mix = sum(y.values())
+    centroid = librosa.feature.spectral_centroid(y=mix, sr=SR, hop_length=2048)[0]
+    rms = librosa.feature.rms(y=mix, frame_length=2048, hop_length=2048)[0]
+    loud = rms > np.percentile(rms, 60)
+    count = {n: float(np.mean(np.array(h) > 0.4)) for n, h in hits.items()}
+    return {
+        "hits": hits,
+        "gridOffsetMs": offset,
+        "voice": {"stepMs": VOICE_MS, "level": voice_curve(y["vocals"])},
+        # dB under the song's loudest stem: a stem far down is only bleed from the others
+        "stemDb": {n: round(float(10 * np.log10(p / top + 1e-9)), 1) for n, p in power.items()},
+        # what the library's songs are compared by
+        "energy": {"tempo": round(60 / float(np.median(np.diff(beats))), 1),
+                   "brightness": round(float(np.median(centroid[loud]))),
+                   "drums": round(count["kick"] + count["hat"], 3),
+                   "loudShare": round(float(np.mean(rms > 0.6 * np.percentile(rms, 95))), 3)},
+    }
+
+
+if __name__ == "__main__":
+    # a kick on each beat 20 ms late, a noise burst (hat) between the beats
+    beats = np.arange(32) * 0.5 + 0.5
+    y = np.zeros(int(SR * 17))
+    k = np.arange(int(0.15 * SR)) / SR
+    kick = np.sin(2 * np.pi * 55 * k) * np.exp(-k * 18)
+    hat = np.random.default_rng(0).normal(size=k.size) * np.exp(-k * 80) * 0.3
+    for b in beats:
+        for t, sound in ((b + 0.02, kick), (b + 0.27, hat)):
+            i = int(t * SR)
+            y[i:i + k.size] += sound
+    hits, offset = drum_hits(y, beats)
+    kicks, hats = (np.array(hits[n]).reshape(-1, 4) for n in ("kick", "hat"))
+    assert abs(offset - 20) <= 8, offset
+    assert (kicks[:, 0] > 0.8).all() and (kicks[:, 2] < 0.3).all()
+    assert (hats[:, 2] > 0.5).all() and (hats[:, 0] < 0.3).all()
+    # a voice from 2.875 s to 4.5 s with a 100 ms gap between syllables, and a 20 ms click
+    voice = np.zeros(SR * 120)
+    for a, b in ((2.875, 3.5), (3.6, 4.5), (6, 6.02)):
+        i, j = int(a * SR), int(b * SR)
+        voice[i:j] = np.sin(2 * np.pi * 440 * np.arange(j - i) / SR)
+    voice[100 * SR:] = np.sin(2 * np.pi * 440 * np.arange(20 * SR) / SR)  # no drift by then
+    lit = np.flatnonzero(voice_curve(voice)) * VOICE_MS / 1000
+    late = lit[lit > 50]
+    lit = lit[lit < 50]
+    assert abs(late[0] - 100) <= 0.02, late[0]
+    assert abs(lit[0] - 2.875) <= 0.02 and 4.5 < lit[-1] < 5, (lit[0], lit[-1])
+    assert (np.diff(lit) < 0.015).all()  # no blink between the syllables
+    print("selfcheck ok, offset", offset)
