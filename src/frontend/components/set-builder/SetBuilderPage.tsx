@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { useSetBuilderStore } from "../../store/set-builder.store";
 import { cn } from "../../utils/cn";
 import { keepListKeys } from "../../utils/list-nav";
-import { insertTrack, visibleRows } from "../../utils/set-order";
+import { insertTrack, takenIds, visibleRows } from "../../utils/set-order";
 import { queryClient, trpc } from "../../utils/trpc";
 import { EqualizerLoader, LoadError } from "../ui/loading";
 import { EnergyCurve } from "./EnergyCurve";
@@ -184,7 +184,10 @@ export const SetBuilderPage: FC = () => {
     () => visibleRows(set.trackIds, byId),
     [set.trackIds, byId]
   );
-  const inSet = useMemo(() => new Set(set.trackIds), [set.trackIds]);
+  const inSet = useMemo(
+    () => takenIds(set.trackIds, library.data ?? []),
+    [set.trackIds, library.data]
+  );
   // Added tracks go in right after the picked set track (else the last one), so a track can be put between two others.
   const anchorIndex = anchorId ? tracks.findIndex((t) => t.id === anchorId) : -1;
   const picked = anchorIndex >= 0;

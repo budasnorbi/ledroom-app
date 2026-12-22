@@ -1,4 +1,4 @@
-import { insertTrack, visibleRows } from "@render/utils/set-order";
+import { insertTrack, takenIds, visibleRows } from "@render/utils/set-order";
 import { describe, expect, it } from "vitest";
 
 describe("insertTrack", () => {
@@ -38,5 +38,13 @@ describe("visibleRows", () => {
     const { rows, positions } = visibleRows(ids, byId);
     const last = rows.length - 1;
     expect(ids.filter((_, j) => j !== positions[last])).toEqual(["a", "gone", "b"]);
+  });
+});
+
+describe("takenIds", () => {
+  const t = (id: string, title: string, artist: string | null = "A") => ({ id, title, artist });
+  it("takes the set's ids and other copies of the same song", () => {
+    const library = [t("1", "Houdini"), t("2", "houdini"), t("3", "Houdini", "B"), t("4", "Other")];
+    expect([...takenIds(["1", "gone"], library)].sort()).toEqual(["1", "2", "gone"]);
   });
 });

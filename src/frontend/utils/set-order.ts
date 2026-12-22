@@ -28,3 +28,20 @@ export function visibleRows<T>(
   });
   return { rows, positions };
 }
+
+/**
+ * Ids of every library track already in the set: the set's own, plus copies
+ * of them (same title and artist, another file in rekordbox).
+ */
+export function takenIds<T extends { id: string; title: string; artist?: string | null }>(
+  ids: string[],
+  library: T[]
+): Set<string> {
+  const song = (t: T) => `${t.title}\n${t.artist ?? ""}`.toLowerCase();
+  const inSet = new Set(ids);
+  // untitled tracks are not copies of each other
+  const songs = new Set(library.filter((t) => inSet.has(t.id) && t.title.trim()).map(song));
+  const taken = new Set(ids);
+  for (const t of library) if (t.title.trim() && songs.has(song(t))) taken.add(t.id);
+  return taken;
+}
