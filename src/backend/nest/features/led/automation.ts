@@ -95,6 +95,22 @@ export const isSteppedParam = (param: AutomationParam): boolean =>
   param === "period" || param === "c3";
 
 /**
+ * Curve points with whole values (the direction in 1 % steps, colors in whole
+ * channels), so the curve editor never shows or stores values like 119.4999.
+ */
+export function roundAutomation(automation: Automation): Automation {
+  const out: Automation = {};
+  for (const [param, keys] of Object.entries(automation) as [AutomationParam, Keyframe[]][]) {
+    const round = (v: number) => (param === "dir" ? Math.round(v * 100) / 100 : Math.round(v));
+    out[param] = keys.map((k) => ({
+      ...k,
+      v: typeof k.v === "number" ? round(k.v) : (k.v.map(Math.round) as Rgb)
+    }));
+  }
+  return out;
+}
+
+/**
  * Value of one lane at `t` (ms from region start); undefined for an empty lane.
  * `stepped`: hold each point's value until the next point.
  */
@@ -145,36 +161,6 @@ export function effectAt(
     if (Array.isArray(v)) out.col[i] = v;
   });
   return out;
-}
-
-/**
- * The region's fade in / fade out (effect.fadeIn / fadeOut, beats) as a brightness
- * factor 0..1 at `t` ms into a region `lengthMs` long. Linear: the firmware's
- * brightness is perceptual, so a linear ramp looks even.
- */
-export function fadeFactor(
-  effect: WledEffect,
-  t: number,
-  lengthMs: number,
-  beatMs: number
-): number {
-  const fadeIn = (effect.fadeIn ?? 0) * beatMs;
-  const fadeOut = (effect.fadeOut ?? 0) * beatMs;
-  let k = 1;
-  if (fadeIn > 0) k *= Math.max(0, Math.min(1, t / fadeIn));
-  if (fadeOut > 0) k *= Math.max(0, Math.min(1, (lengthMs - t) / fadeOut));
-  return k;
-}
-
-/** A region's effect at `t` ms into it: its curves and its fades (beats of `beatMs`). */
-export function regionEffectAt(
-  region: { effect: WledEffect; automation?: Automation; startMs: number; endMs: number },
-  t: number,
-  beatMs: number
-): WledEffect {
-  const e = effectAt(region.effect, region.automation, t);
-  const k = fadeFactor(region.effect, t, region.endMs - region.startMs, beatMs);
-  return k < 1 ? { ...e, bri: (e.bri ?? 255) * k } : e;
 }
 
 /** A region's place on the song, for {@link fitAutomation}. */

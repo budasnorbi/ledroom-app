@@ -83,10 +83,10 @@ describe("lookFromRegion (saving a region's look)", () => {
       ]
     };
     const look = saved(
-      region("a", 4000, 12000, { effect: effect({ ix: 200, fadeOut: 2 }), automation })
+      region("a", 4000, 12000, { effect: effect({ ix: 200 }), automation })
     );
     expect(look).toMatchObject({ name: "Big strobe", kind: "drop", effectName: "Fest Strobe" });
-    expect(look.effect).toMatchObject({ ix: 200, fadeOut: 2, fxName: "Fest Strobe" });
+    expect(look.effect).toMatchObject({ ix: 200, fxName: "Fest Strobe" });
     expect(look.automation).toEqual(automation);
     expect(look.lengthMs).toBe(8000);
     expect(SavedLookSchema.safeParse(look).success).toBe(true);

@@ -50,7 +50,7 @@ const songGrid = (): SongGrid => {
 };
 
 /**
- * The effect bank: looks saved from regions (effect, settings, curves, fades),
+ * The effect bank: looks saved from regions (effect, settings, curves),
  * put on the selected regions with a click or the number keys 1–9. A look
  * takes the song's colors, stretches its curves to the region and lines its
  * cycles up with the bars (look-library.ts), so a look made once works in every
@@ -388,12 +388,12 @@ const PIXEL_PX = 2;
 const DEFAULT_BPM = 128;
 const SLOWDOWN = 1.5;
 
-/** The preview's stand-in region: 16 beats long, so curves and fades have room. */
+/** The preview's stand-in region: 16 beats long, so curves have room. */
 const PREVIEW_BEATS = 16;
 
 /**
  * A look as a small animated strip, in the colors it would take in this song
- * (its own settings; curves and fades left out). Nothing for effects the app
+ * (its own settings; curves left out). Nothing for effects the app
  * can't draw.
  */
 const LookStrip: FC<{ look: SavedLook; palette: [Rgb, Rgb] | null }> = ({ look, palette }) => {

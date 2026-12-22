@@ -23,12 +23,12 @@ export const COLOR_BAND_HEIGHT = COLOR_LANE_HEIGHT - PAD_Y - COLOR_BAND_TOP;
 export const COLOR_BAND_Y = COLOR_BAND_TOP + COLOR_BAND_HEIGHT / 2;
 /** Snap step for 0–255 values while dragging (Alt: no snapping). */
 export const VALUE_SNAP_STEP = 5;
-/** Brightness is shown and edited in percent; stored 0–255, fractions kept (fine fades on 16 bit LEDs). */
+/** Brightness is shown and edited in whole percent; stored 0–255 in whole steps (roundAutomation). */
 const BRI_PERCENT = 255 / 100;
 
 /** The step a lane value snaps to (`fine`: the Alt step), in stored units. */
 export function snapStep(param: AutomationParam, fine: boolean): number {
-  if (param === "bri") return fine ? BRI_PERCENT / 10 : BRI_PERCENT;
+  if (param === "bri") return BRI_PERCENT; // whole percent, also with Alt
   if (param === "dir") return fine ? 0.01 : 0.05; // 1 % / 5 % of full speed
   const range = PARAM_RANGE[param as (typeof NUMERIC_PARAMS)[number]];
   return fine || param === "period" || range.max - range.min < 255 ? 1 : VALUE_SNAP_STEP;
@@ -110,7 +110,7 @@ export function baseValue(region: LedRegion, p: AutomationParam): number | Rgb {
 /** Display text of a lane value. */
 export function formatValue(param: AutomationParam, v: number): string {
   if (param === "period") return periodText(Math.pow(2, v));
-  if (param === "bri") return `${Math.round((v / BRI_PERCENT) * 10) / 10} %`;
+  if (param === "bri") return `${Math.round(v / BRI_PERCENT)} %`;
   if (param === "dir") {
     const pct = Math.round(Math.abs(v) * 100);
     return pct === 0 ? "stop" : `${v > 0 ? "▶" : "◀"} ${pct} %`;

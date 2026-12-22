@@ -82,8 +82,6 @@ describe("WledClient", () => {
       ...DEFAULT_WLED_EFFECT,
       period: 4,
       phase: 0.5,
-      fadeIn: 1,
-      fadeOut: 1,
       fxName: "Fest Strobe",
       dir: -1
     });
@@ -94,8 +92,6 @@ describe("WledClient", () => {
       "phase",
       "clock",
       "audio",
-      "fadeIn",
-      "fadeOut",
       "fxName",
       "dir"
     ])

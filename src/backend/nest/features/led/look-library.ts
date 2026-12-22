@@ -5,7 +5,7 @@ import type { Automation, AutomationParam, Keyframe, Region, Rgb, WledEffect } f
 import type { SongGrid } from "./region-links";
 
 /**
- * The effect bank: looks saved from regions (effect, settings, curves, fades)
+ * The effect bank: looks saved from regions (effect, settings, curves)
  * to put on other regions, in any song, without making them again. A look
  * adapts to where it lands: its colors become that song's colors, its curves
  * stretch to that region's length, its cycles line up with that song's bars, and
@@ -137,7 +137,7 @@ export interface LookTarget {
 
 /**
  * `region` with a saved look: the look's effect (by its name on the strip),
- * settings, curves and fades, in the song's colors, fitted to the region.
+ * settings and curves, in the song's colors, fitted to the region.
  * The region keeps its place, name and layer. Null when the strip doesn't have
  * the look's effect.
  */

@@ -1,4 +1,3 @@
-import { fadeFactor, regionEffectAt } from "@backend/nest/features/led/automation";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import {
   layerBlendMode,
@@ -12,28 +11,6 @@ import { describe, expect, it } from "vitest";
 
 const BEAT = 500;
 const fx = (over: Partial<WledEffect> = {}): WledEffect => ({ ...DEFAULT_WLED_EFFECT, ...over });
-
-describe("region fades", () => {
-  it("ramps in over the fade-in beats and out over the fade-out beats", () => {
-    const e = fx({ fadeIn: 2, fadeOut: 4 });
-    expect(fadeFactor(e, 0, 8000, BEAT)).toBe(0);
-    expect(fadeFactor(e, 500, 8000, BEAT)).toBe(0.5);
-    expect(fadeFactor(e, 4000, 8000, BEAT)).toBe(1);
-    expect(fadeFactor(e, 7000, 8000, BEAT)).toBe(0.5);
-    expect(fadeFactor(e, 8000, 8000, BEAT)).toBe(0);
-  });
-
-  it("scales the region's brightness, curves included", () => {
-    const region = { effect: fx({ bri: 200, fadeIn: 1 }), startMs: 1000, endMs: 5000 };
-    expect(regionEffectAt(region, 250, BEAT).bri).toBe(100);
-    expect(regionEffectAt(region, 2000, BEAT).bri).toBe(200);
-  });
-
-  it("leaves a region without fades as it is", () => {
-    const region = { effect: fx({ bri: 200 }), startMs: 0, endMs: 1000 };
-    expect(regionEffectAt(region, 0, BEAT)).toBe(region.effect);
-  });
-});
 
 describe("darkening layers", () => {
   it("multiply only on upper layers set to darken", () => {

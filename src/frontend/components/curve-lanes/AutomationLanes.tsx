@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { isColorParam, isSteppedParam } from "@backend/nest/features/led/automation";
+import { isColorParam, isSteppedParam, roundAutomation } from "@backend/nest/features/led/automation";
 import type {
   Automation,
   AutomationParam,
@@ -93,6 +93,7 @@ export const AutomationLanes: FC = () => {
     }
     const next: LedRegion = { ...base, ...change(base) };
     if (next.automation && !Object.keys(next.automation).length) next.automation = undefined;
+    if (next.automation) next.automation = roundAutomation(next.automation);
     setLedRegion(next);
     const timers = saveTimers.current;
     clearTimeout(timers.get(id));

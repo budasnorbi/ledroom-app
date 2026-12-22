@@ -7,7 +7,8 @@ import {
   fitAutomation,
   fitPeriod,
   laneValue,
-  regionClockAt
+  regionClockAt,
+  roundAutomation
 } from "@backend/nest/features/led/automation";
 import { directionMode } from "@backend/nest/features/led/effect-catalog";
 import type { Keyframe, WledEffect } from "@backend/nest/features/led/led.types";
@@ -300,5 +301,23 @@ describe("period staircase", () => {
   it("counts whole cycles per step", () => {
     // 500 ms beats: 8 cycles of 1 beat, then 2 cycles of 1/2 beat in 500 ms
     expect(cyclePosition(effect({ period: 1 }), { period: keys }, 500, 4500)).toBeCloseTo(10);
+  });
+});
+
+describe("roundAutomation", () => {
+  it("stores whole values: the direction in 1 % steps, colors in whole channels", () => {
+    expect(
+      roundAutomation({
+        bri: [{ t: 0, v: 152.0000013, bend: 0 }],
+        ix: [{ t: 500, v: 119.4999, bend: 0.5 }],
+        dir: [{ t: 0, v: -0.3333, bend: 0 }],
+        col0: [{ t: 0, v: [10.4, 200.6, 0], bend: 0 }]
+      })
+    ).toEqual({
+      bri: [{ t: 0, v: 152, bend: 0 }],
+      ix: [{ t: 500, v: 119, bend: 0.5 }],
+      dir: [{ t: 0, v: -0.33, bend: 0 }],
+      col0: [{ t: 0, v: [10, 201, 0], bend: 0 }]
+    });
   });
 });
