@@ -423,6 +423,7 @@ def pool(pattern, *extra):
 
 
 MOVES = r"(Sweep|Swing|Bounce|Sway|Jump|Glide|Orbit|Rush)"
+PULSING = r"(Fade|Swell|Flash|Gate)"
 # role: (pool, period, colors, label)
 ROLES = {
     # grooves, by what plays: kick alone, bass in, synth-led
@@ -430,7 +431,8 @@ ROLES = {
     # peaks between the beats, the DJ wants the light on the beat (song 39226353)
     "pulse": (pool(r"Fest (Bars|Dots) Pulse(?!.*Swell).*", "Fest Bump", "Fest Pulse Wave"), 2, "M", "Kick pulse"),
     "motion": (pool(rf"Fest (Beams|Bars|Dots|Fills) {MOVES}( .*)?"), 2, "MA", "Bass groove"),
-    "flow": (pool(r"Fest (Waves|Clouds)( .*)?", "Fest Drift", "Fest Plasma", "Fest Hue Drift"), 8, "MA",
+    # quiet roles: still looks only (no Fade/Swell/Flash/Gate envelope pulsing on its own)
+    "flow": (pool(rf"Fest (Waves|Clouds)(?!.*{PULSING})( .*)?", "Fest Drift", "Fest Plasma", "Fest Hue Drift"), 8, "MA",
              "Synth flow"),
     "accent": (pool(r"Fest Sparks( .*)?", "Fest Twinkle", "Fest Shimmer", "Fest Chase Sparkle", "Fest Comet",
                     "Fest Meteor", "Fest Ripple", "Fest Note Ripples", "Fest Note Dots", "Fest Sinelon"),
@@ -450,7 +452,7 @@ ROLES = {
                   "Drop fill"),
     "fillup": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Shake Fill"), None, "A", "Fill"),
     "rise": (pool("", "Fest Fill Up", "Fest Ramp"), 8, "W", "Rise"),
-    "break": (pool(r"Fest Clouds( .*)?", "Fest Aurora", "Fest Drift", "Fest Plasma", "Fest Gradient",
+    "break": (pool(rf"Fest Clouds(?!.*{PULSING})( .*)?", "Fest Aurora", "Fest Drift", "Fest Plasma", "Fest Gradient",
                    "Fest Hue Drift"), 8, "MA", "Break"),
     "heartbeat": (pool("", "Fest Heartbeat"), 1, "M", "Heartbeat"),  # the DJ's own pick, not rotated
     "vocal": (pool("", "Fest Glow", "Fest Gradient", "Fest Shimmer"), 4, "AM", "Vocal"),
@@ -734,17 +736,27 @@ def vocal_overlay(a, b, why):
         i = j + 1
 
 
-def vocal_bri(a, b, on):
+def follow_sound(key, role, a, b, top, why):
+    """A quiet part with no beat to show: `key`'s still look, its light following how loud the
+    music plays (dark when it stops) instead of pulsing on its own. Own region, not a linked
+    copy: a copy would stretch the first region's curve over this one's music."""
+    label, mk = make(key, role)
+    place(label, a, b, mk(), {"bri": vocal_bri(a, b, top, "sound")[0]},
+          why=f"{why}; a still look, its light following how loud the music plays")
+
+
+def vocal_bri(a, b, on, curve="voice"):
     """Brightness keyframes over beats [a, b), following how loud the voice sings (music_facts
-    voice_curve): up exactly when it comes in, dark in the breaths. Also the seconds sung."""
+    voice_curve; `curve` "sound": the music bed): up exactly when it comes in, dark in the
+    breaths. Also the seconds sung."""
     s0, s1 = beat_ms(a), beat_ms(b)
-    step, level = FACTS["voice"]["stepMs"], FACTS["voice"]["level"]
+    step, level = FACTS[curve]["stepMs"], FACTS[curve]["level"]
     at = lambda ms: level[min(len(level) - 1, round(ms / step))]
     inside = range(math.floor(s0 / step) + 1, math.ceil(s1 / step))
     pts = [(0, at(s0))] + [(i * step - s0, at(i * step)) for i in inside] + [(s1 - s0, at(s1))]
     # the tail of a line sung before the region would only blink at its start
     dark = next((i for i, (_, v) in enumerate(pts) if v == 0), len(pts))
-    if dark < len(pts) and pts[dark][0] <= beat_ms(a + 1) - s0:
+    if curve == "voice" and dark < len(pts) and pts[dark][0] <= beat_ms(a + 1) - s0:
         pts[:dark] = [(t, 0) for t, _ in pts[:dark]]
     sung = sum(v > 0 for _, v in pts) * step / 1000
     return [kf(t, round(v * on)) for t, v in simplify(pts, 0.12)], round(sung)
@@ -785,7 +797,11 @@ def groove(s, base):
 
             def auto(L, bars=bars, lo=lo, hi=hi):
                 return {"bri": [kf(0, lo), kf(L, hi)]} | ({"ix": [kf(0, 120), kf(L, 105)]} if bars else {})
-            use(f"groove_{role}", role, x, y, auto, why=f"{base}: {what} (bars {x // 4 + 1}-{y // 4})")
+            why = f"{base}: {what} (bars {x // 4 + 1}-{y // 4})"
+            if role == "flow" and not intro and "sound" in FACTS:
+                follow_sound(f"groove_{role}", role, x, y, hi, why)
+                continue
+            use(f"groove_{role}", role, x, y, auto, why=why)
     if intro:
         return
     unit("groove_accent", "accent", s["a"], spans, base + ": groove accents")
@@ -822,9 +838,12 @@ def breakdown(s, base):
                                f"bass {mean(BASS, x, y):.2f}): a heartbeat on the beat, nothing on top")
                 continue
             top, low, end = bri("break", "break", [255, 110, 150])
-            use("break", "break", x, y,
-                lambda L, n=y - x: {"bri": [kf(0, top), kf(L / max(1, n / 4), low, -0.5), kf(L, end)]},
-                why=base + ": break, slow and calm")
+            if "sound" in FACTS:
+                follow_sound("break", "break", x, y, top, base + ": break")
+            else:
+                use("break", "break", x, y,
+                    lambda L, n=y - x: {"bri": [kf(0, top), kf(L / max(1, n / 4), low, -0.5), kf(L, end)]},
+                    why=base + ": break, slow and calm")
             vocal_overlay(x, y, base)
 
 

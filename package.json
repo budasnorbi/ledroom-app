@@ -17,6 +17,7 @@
     "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:live": "vitest run -c vitest.live.config.ts",
     "start": "electron-vite preview",
     "dev": "electron-vite dev --watch",
     "build": "rimraf dist && pnpm run typecheck && pnpm --filter song-request-web build && electron-vite build",

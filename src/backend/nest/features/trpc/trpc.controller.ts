@@ -250,6 +250,12 @@ export class TrpcControllerService {
     wledEndPreview: this.trpc.procedure.mutation(() => {
       this.ledService.endPreview();
     }),
+    /** Paused: the strips hold the song's frame at `timeMs`, every layer on air then. */
+    ledPreviewAt: this.trpc.procedure
+      .input(z.object({ timeMs: z.number() }))
+      .mutation(({ input }) => {
+        this.ledService.previewAt(input.timeMs);
+      }),
     ledSetEnabled: this.trpc.procedure
       .input(z.object({ enabled: z.boolean() }))
       .mutation(({ input }) => {

@@ -11,6 +11,7 @@ import Minimap from "wavesurfer.js/dist/plugins/minimap.js";
 import Regions, { Region } from "wavesurfer.js/dist/plugins/regions.js";
 import WebAudioPlayer from "wavesurfer.js/dist/webaudio.js";
 import { useThemeStore } from "../store/theme.store";
+import { formatSongTime } from "../utils/region-span";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { useDjStore } from "../store/dj.store";
 import { lastPointerArea } from "../utils/pointer-area";
@@ -212,8 +213,9 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       api.ledPlay.mutate({ fromMs: heardTimeMs() }).catch(logError);
     });
     /**
-     * While paused with live preview on, show the still frame of the region under
-     * `timeMs` (device + Stage view); outside every region, stop the preview.
+     * While paused with live preview on, show the still frame of `timeMs`: every
+     * region on air then, every layer (strips + Stage view alike); outside every
+     * region, stop the preview.
      */
     const previewAt = (timeMs: number) => {
       const { livePreview, ledRegions, setPreviewClock } = useWavesurferStore.getState();
@@ -227,19 +229,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         return;
       }
       setPreviewClock({ regionId: hit.id, atMs: timeMs });
-      api.wledPreview
-        .mutate({
-          deviceId: hit.deviceId,
-          segId: hit.segId,
-          effect: hit.effect,
-          anchor: { regionStartMs: hit.startMs, atMs: timeMs },
-          automation: hit.automation,
-          allStrips: hit.allStrips,
-          // on its overlay segment with its blend, as playback shows it
-          layer: hit.layer,
-          allSegments: hit.allSegments
-        })
-        .catch(logError);
+      api.ledPreviewAt.mutate({ timeMs }).catch(logError);
     };
 
     ws.on("pause", () => {
@@ -725,6 +715,37 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     };
 
     const { toggleLoop, stopLoop, dispose: stopFocusLoop } = focusLoop(ws);
+    // development control (src/backend/dev-control.ts): Claude loops a region (as the L key)
+    // or goes to an exact moment, playing on or held still for a look or a photo
+    const stopDevControl = window.electron.onDevCommand?.((command) => {
+      const state = useWavesurferStore.getState();
+      const dark = state.livePreview ? "" : " (show lights are off: the strip stays dark)";
+      if (command.name === "loop") {
+        if (!command.regionId) {
+          stopLoop();
+          return "loop off";
+        }
+        const region = regionsPlugin.getRegions().find((r) => r.id === command.regionId);
+        if (!region) return `region ${command.regionId} is not in the open song`;
+        if (state.loopRegionId !== command.regionId) toggleLoop(region);
+        const label = state.ledRegions[command.regionId]?.label ?? "";
+        return `looping "${label}" ${formatSongTime(region.start * 1000)}-${formatSongTime(region.end * 1000)}${dark}`;
+      }
+      if (command.name !== "seek") return `${command.name}: done by the app, not the window`;
+      if (useDjStore.getState().enabled) return "DJ mode is on: rekordbox moves the playhead, not this player";
+      const timeS = Math.min(command.ms / 1000, ws.getDuration());
+      if (!command.play && ws.isPlaying()) ws.pause();
+      // already there: setTime fires no seek event, so send the held frame here
+      const unmoved = Math.abs(ws.getCurrentTime() - timeS) < 0.001;
+      ws.setTime(timeS);
+      if (unmoved && !command.play && !ws.isPlaying()) previewAt(timeS * 1000);
+      if (command.play && !ws.isPlaying()) ws.play().catch(logError);
+      const onAir = Object.values(state.ledRegions)
+        .filter((r) => !r.hidden && command.ms >= r.startMs && command.ms < r.endMs)
+        .sort((a, b) => (a.layer ?? 0) - (b.layer ?? 0));
+      const regions = onAir.map((r) => `layer ${(r.layer ?? 0) + 1} "${r.label}"`).join(", ") || "no region";
+      return `${command.play ? "playing from" : "holding"} ${formatSongTime(timeS * 1000)} · on air: ${regions}${dark}`;
+    });
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
@@ -1395,6 +1416,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     return () => {
       disposed = true;
       stopCatalogWatch?.();
+      stopDevControl?.();
       stopFocusLoop();
       window.removeEventListener("pointerdown", boxDown, true);
       window.removeEventListener("pointermove", boxMove, true);

@@ -118,6 +118,9 @@ console.log(
   ])
 );
 console.log(`Light per phrase:\n${asNode(light, ["show", catalog, song, show])}`);
+const check = JSON.parse(asNode(light, ["check", catalog, song, show, deep]));
+fs.writeFileSync(path.join(work, "check.json"), JSON.stringify(check));
+console.log(`Timing check: ${JSON.stringify(check.summary)}\n${check.findings.map((f) => `  ${f}`).join("\n")}`);
 
 if (write) {
   console.log(`4/4 ${asNode(path.join(work, "db.cjs"), [timelineDb, "write", show]).trim()}`);

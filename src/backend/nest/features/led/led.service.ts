@@ -91,6 +91,8 @@ export class LedService implements OnModuleDestroy {
   private loopId: NodeJS.Timeout | null = null;
   private songId: string | null = null;
   private regions: Region[] = [];
+  /** Song time of the still frame held now (previewAt), null when none: a late re-send checks it. */
+  private stillAt: number | null = null;
   /** The loaded song's beat grid: linked children are fitted to it. */
   private grid: SongGrid = NO_GRID;
   private devices = new Map<string, WledDevice>();
@@ -648,33 +650,80 @@ export class LedService implements OnModuleDestroy {
       this.segmentsOf({ segId, allSegments, layer }, device).map((seg) => ({ device, seg }))
     );
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
+    this.stillAt = null; // one region previewed (editing): no longer the song's still frame
     this.switchOff([...this.previewed].filter((k) => !keys.has(k)));
-    // Previews only happen while paused, so they show a still frame: the frame
-    // the effect (with its curves) has at `atMs` in the song (exact for clock effects).
-    const shown = anchor
-      ? effectAt(effect, automation, anchor.atMs - anchor.regionStartMs)
-      : effect;
+    for (const { device, seg } of targets) this.applyStill(device, seg, effect, automation, anchor, layer);
+    this.previewed = keys;
+  }
+
+  /**
+   * The still frame of the song at `atMs` (paused with live preview on): every
+   * region on air then, on every strip it plays on, each layer on its overlay
+   * segment with its blend, as playback shows that moment and the stage view
+   * draws it. Exactly at `atMs` (no early switch as in playback). Segments
+   * previewed before and not on air now switch off.
+   */
+  previewAt(atMs: number): void {
+    if (!this.enabled) return;
+    this.stillAt = atMs;
+    const owners = new Map<string, { device: WledDevice; seg: number; region: Region }>();
+    /** Strips whose overlay segments for a layer on air are still being set up. */
+    const pending = new Set<WledDevice>();
+    // sorted by start: on overlap within a layer the later region wins, as in playback
+    for (const region of this.regions) {
+      if (region.startMs > atMs) break;
+      if (region.hidden || atMs >= region.endMs) continue;
+      for (const device of this.devicesOf(region)) {
+        const segs = this.segmentsOf(region, device);
+        if (region.layer && !segs.length) pending.add(device);
+        for (const seg of segs) owners.set(segKey(device.id, seg), { device, seg, region });
+      }
+    }
+    // a one-off still frame: once the overlays exist, send it again with its layers
+    for (const device of pending)
+      void this.overlays.idle(device.host).then(() => {
+        if (this.stillAt === atMs && !this.transport.isPlaying()) this.previewAt(atMs);
+      });
+    this.switchOff([...this.previewed].filter((k) => !owners.has(k)));
+    for (const { device, seg, region } of owners.values()) {
+      const anchor = { regionStartMs: region.startMs, atMs };
+      this.applyStill(device, seg, region.effect, region.automation, anchor, region.layer ?? 0);
+    }
+    this.previewed = new Set(owners.keys());
+  }
+
+  /**
+   * One previewed segment, held still: the frame the effect (with its curves) has
+   * at `anchor.atMs` in the song (exact for clock effects), or without an anchor
+   * the effect as it is. Previews only happen while paused.
+   */
+  private applyStill(
+    device: WledDevice,
+    seg: number,
+    effect: WledEffect,
+    automation: Automation | undefined,
+    anchor: PreviewAnchor | undefined,
+    layer: number
+  ): void {
+    const shown = anchor ? effectAt(effect, automation, anchor.atMs - anchor.regionStartMs) : effect;
     const clock = anchor
       ? this.regionClock({ effect, automation, startMs: anchor.regionStartMs }, anchor.atMs, true)
       : this.clockFor(effect);
-    for (const { device, seg } of targets) {
-      // the strip's variation, as the state stream plays it (see withVariation)
-      const { mirror = false, offset = 0, swapColors = false } = device.variation ?? {};
-      const [c0, c1, c2] = shown.col;
-      this.wled.applySegment(device, seg, swapColors ? { ...shown, col: [c2, c1, c0] } : shown, {
-        clock:
-          clock && offset && clock.startMs !== undefined
-            ? { ...clock, startMs: clock.startMs - offset * clock.periodMs }
-            : clock,
-        timebaseMs: clock && anchor ? anchor.atMs + this.leadMs(device) : undefined,
-        hold: true,
-        reverse: mirror,
-        blendMode: layerBlendMode({ layer, effect })
-      });
-      // The strip no longer shows whatever the scheduler last applied there.
-      this.applied.delete(segKey(device.id, seg));
-    }
-    this.previewed = keys;
+    // the strip's variation, as the state stream plays it (see withVariation)
+    const { mirror = false, offset = 0, swapColors = false } = device.variation ?? {};
+    const [c0, c1, c2] = shown.col;
+    this.wled.applySegment(device, seg, swapColors ? { ...shown, col: [c2, c1, c0] } : shown, {
+      clock:
+        clock && offset && clock.startMs !== undefined
+          ? { ...clock, startMs: clock.startMs - offset * clock.periodMs }
+          : clock,
+      timebaseMs: clock && anchor ? anchor.atMs + this.leadMs(device) : undefined,
+      hold: true,
+      reverse: mirror,
+      blendMode: layerBlendMode({ layer, effect })
+    });
+    // The strip no longer shows whatever the scheduler last applied there.
+    this.applied.delete(segKey(device.id, seg));
   }
 
   /** Whether the show is on (top-bar switch not on "Off"). */
@@ -693,6 +742,7 @@ export class LedService implements OnModuleDestroy {
       this.switchOff(new Set([...this.applied.keys(), ...this.previewed]));
       this.applied.clear();
       this.previewed.clear();
+      this.stillAt = null;
       this.waiting.clear();
     } else if (this.transport.isPlaying()) {
       this.resync();
@@ -703,6 +753,7 @@ export class LedService implements OnModuleDestroy {
   endPreview(): void {
     this.switchOff(this.previewed);
     this.previewed.clear();
+    this.stillAt = null;
   }
 
   // --- live LED view ---
@@ -732,6 +783,7 @@ export class LedService implements OnModuleDestroy {
     this.transport.play(fromMs);
     // The scheduler takes over every segment, previewed ones included.
     this.previewed.clear();
+    this.stillAt = null;
     this.resync();
     this.startLoop();
   }
@@ -757,6 +809,7 @@ export class LedService implements OnModuleDestroy {
     this.switchOff(new Set([...this.applied.keys(), ...this.previewed]));
     this.applied.clear();
     this.previewed.clear();
+    this.stillAt = null;
     this.waiting.clear();
   }
 
@@ -1167,6 +1220,7 @@ export class LedService implements OnModuleDestroy {
     }
     this.applied = new Map();
     this.previewed.clear();
+    this.stillAt = null;
     await Promise.all([...perHost].map(([host, ids]) => this.wled.segmentsOffNow(host, ids)));
   }
 

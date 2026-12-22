@@ -1,4 +1,5 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
+import { playsOn } from "@backend/nest/features/led/region-targets";
 import { useQuery } from "@tanstack/react-query";
 import { LucideSend } from "lucide-react";
 import { FC, useState } from "react";
@@ -31,11 +32,34 @@ export const RegionNote: FC<{ region: LedRegion }> = ({ region }) => {
 
   const send = () => {
     if (!note.trim()) return;
+    const nameOf = (r: LedRegion) =>
+      // the catalog is this region's strip's: another strip's numbers mean other effects
+      r.deviceId === region.deviceId
+        ? catalog.data?.effects[r.effect.fx]?.replace(/^Fest /, "")
+        : r.effect.fxName?.replace(/^Fest /, "");
+    // the playhead now: what is heard while playing, else where it stands
+    const { ws, heardTimeMs, ledRegions } = useWavesurferStore.getState();
+    const atMs = ws ? (ws.isPlaying() && heardTimeMs ? heardTimeMs() : ws.getCurrentTime() * 1000) : undefined;
+    const onAir =
+      atMs === undefined
+        ? []
+        : Object.values(ledRegions)
+            .filter(
+              (r) =>
+                r.id !== region.id &&
+                r.songId === region.songId &&
+                r.startMs <= atMs &&
+                atMs < r.endMs &&
+                playsOn(r, region.deviceId)
+            )
+            .map((r) => ({ region: r, effectName: nameOf(r) }));
     const message = regionNoteMessage(region, note, {
       span: regionSpanText(region, barTimesMs),
-      effectName: catalog.data?.effects[region.effect.fx]?.replace(/^Fest /, ""),
+      effectName: nameOf(region),
       originalLabel: original?.label,
-      why: generated.data?.why[region.id]
+      why: generated.data?.why[region.id],
+      atMs,
+      onAir
     });
     navigator.clipboard
       .writeText(message)

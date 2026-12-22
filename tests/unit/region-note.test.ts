@@ -46,6 +46,39 @@ describe("regionNoteMessage (a region note pasted into the Claude chat)", () => 
     );
   });
 
+  it("carries the playhead and every other region on air then, lowest layer first", () => {
+    const glitter = {
+      ...region,
+      id: "r2",
+      label: "Glitter",
+      layer: 1,
+      startMs: 4000,
+      endMs: 12000,
+      automation: undefined,
+      effect: { ...region.effect, fx: 224, period: undefined, o2: false }
+    } as Region;
+    const base = { ...glitter, id: "r3", label: "Base", layer: 0, hidden: true } as Region;
+    const text = regionNoteMessage(region, "x", {
+      span: "",
+      effectName: "Glow",
+      atMs: 5000,
+      onAir: [
+        { region: glitter, effectName: "Glitter" },
+        { region: base, effectName: "Pulse" }
+      ]
+    });
+    expect(text).toContain("Playhead 0:05.0 (inside this region), also on air then:");
+    const lines = text.split("\n");
+    const at = lines.findIndex((l) => l.startsWith("Playhead"));
+    expect(lines[at + 1]).toBe(
+      '- layer 1 · region r3 "Base" · 0:04.0–0:12.0 · Pulse · sx 200, ix 128 · colors #ff0028 #000000 #aa00ff · hidden'
+    );
+    expect(lines[at + 2]).toContain('- layer 2 · region r2 "Glitter"');
+
+    const alone = regionNoteMessage(region, "x", { span: "", atMs: 20000, onAir: [] });
+    expect(alone).toContain("Playhead 0:20.0 (outside this region), nothing else on air then");
+  });
+
   it("says when the region is a linked copy or hidden", () => {
     const text = regionNoteMessage({ ...region, parentId: "p1", hidden: true }, "x", {
       span: "",

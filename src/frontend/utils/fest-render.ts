@@ -1,5 +1,5 @@
 import type { WledEffect } from "@backend/nest/features/led/led.types";
-import { lookEnvelope, lookMotion, MAX_LOOK_COPIES } from "./fest-looks";
+import { cosApprox, lookEnvelope, lookMotion, MAX_LOOK_COPIES, sinApprox } from "./fest-looks";
 import { lookRecipe } from "@backend/nest/features/led/effect-catalog";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 
@@ -167,16 +167,16 @@ function squareAvg(u0: number, u1: number): number {
 const tri = (f: number) => 1 - Math.abs(2 * f - 1);
 
 /** 0 at the start of a cycle, 1 in its middle, back to 0 at its end (a smooth breath). */
-const breath = (f: number) => 0.5 - 0.5 * Math.cos(2 * Math.PI * f);
+const breath = (f: number) => 0.5 - 0.5 * cosApprox(2 * Math.PI * f);
 
 /** Brightness of a beat pulse: full at the cycle start, dimming by `amount` (0..1) toward its end. */
 const beatPulse = (f: number, amount: number) => 1 - amount * (1 - (1 - f) * (1 - f));
 
 /** Color c (0..255) with its hue turned by `angle` (radians): a rotation around the gray axis. */
 function rotateHue(c: Rgb, angle: number): Rgb {
-  const cs = Math.cos(angle);
+  const cs = cosApprox(angle);
   const k = (1 - cs) / 3;
-  const s = Math.sin(angle) / Math.sqrt(3);
+  const s = sinApprox(angle) / Math.sqrt(3);
   const ch = (v: number) => Math.max(0, Math.min(255, v));
   return [
     ch(c[0] * (cs + k) + c[1] * (k - s) + c[2] * (k + s)),
@@ -469,7 +469,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
         if ((h & 0xff) < e.ix) {
           const start = (((h >>> 8) & 0xffff) / 65536) * (1 - twinkleLen);
           const u = (f - start) / twinkleLen;
-          if (u >= 0 && u < 1) level = 0.5 - 0.5 * Math.cos(2 * Math.PI * u);
+          if (u >= 0 && u < 1) level = 0.5 - 0.5 * cosApprox(2 * Math.PI * u);
         }
         return mix(bg, e.o1 ? paletteAt(h >>> 24) : col0, level);
       });
@@ -570,7 +570,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
       const trail = (0.25 * e.c2) / 255;
       const span = e.o2 ? len / 2 : len;
       const beams = Array.from({ length: dots }, (_, k) => {
-        const at = (t: number) => ((1 - Math.cos(2 * Math.PI * t * (k + 1))) / 2) * (span - size);
+        const at = (t: number) => ((1 - cosApprox(2 * Math.PI * t * (k + 1))) / 2) * (span - size);
         const now = at(f);
         const before = at(f - trail);
         const dir = now >= before ? 1 : -1;
@@ -599,7 +599,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
       each((i) => {
         let x = (i + 0.5) / len;
         if (e.o2) x = Math.abs(2 * x - 1);
-        const wave = (1 + Math.cos(2 * Math.PI * (x * waves - t))) / 2;
+        const wave = (1 + cosApprox(2 * Math.PI * (x * waves - t))) / 2;
         return mix(bg, fxColor(i), Math.pow(wave, sharp));
       });
       break;
@@ -626,7 +626,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
         let amount = 0;
         for (let k = 0; k < layers; k++) {
           const dir = k & 1 ? -1 : 1;
-          const w = (1 + Math.cos(2 * Math.PI * (x * (1.3 + 0.9 * k) + dir * f * (k + 1)))) / 2;
+          const w = (1 + cosApprox(2 * Math.PI * (x * (1.3 + 0.9 * k) + dir * f * (k + 1)))) / 2;
           level = Math.max(level, w); // the highest layer: crests at full brightness
           if (k === 1 || layers === 1) amount = w;
         }
@@ -707,7 +707,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
       fillLevel(strobeLevel(8, 0), beatColor);
       break;
     case "Beat Breathe":
-      fillLevel(0.12 + 0.88 * (0.5 - 0.5 * Math.cos(2 * Math.PI * f)), beatColor);
+      fillLevel(0.12 + 0.88 * (0.5 - 0.5 * cosApprox(2 * Math.PI * f)), beatColor);
       break;
     case "Beat Fade":
       fillLevel(tri(f), beatColor);
@@ -725,7 +725,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
     case "Beat Running": {
       const waves = 1 + Math.floor(e.ix / 32);
       each((i) =>
-        mix(bg, beatColor(i), 0.5 + 0.5 * Math.sin(2 * Math.PI * (((i + 0.5) / len) * waves - f)))
+        mix(bg, beatColor(i), 0.5 + 0.5 * sinApprox(2 * Math.PI * (((i + 0.5) / len) * waves - f)))
       );
       break;
     }
@@ -733,8 +733,8 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
       const waves = 1 + Math.floor(e.ix / 32);
       each((i) => {
         const x = (i + 0.5) / len;
-        const a = 0.5 + 0.5 * Math.sin(2 * Math.PI * (x * waves - f));
-        const b = 0.5 + 0.5 * Math.sin(2 * Math.PI * (x * waves + f));
+        const a = 0.5 + 0.5 * sinApprox(2 * Math.PI * (x * waves - f));
+        const b = 0.5 + 0.5 * sinApprox(2 * Math.PI * (x * waves + f));
         return screen(mix(bg, col0, a), mix(BLACK, col2, b));
       });
       break;
@@ -825,7 +825,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
         let sparkle = 0;
         if (u >= 0 && u < 1 && cycleRandom(lap, i) < density)
           sparkle =
-            (1 - u) * (0.5 + 0.5 * Math.cos(2 * Math.PI * (u * 4 + cycleRandom(lap, i + 7919))));
+            (1 - u) * (0.5 + 0.5 * cosApprox(2 * Math.PI * (u * 4 + cycleRandom(lap, i + 7919))));
         return mix(mix(bg, second, sparkle), fxColor(i), band);
       });
       break;
@@ -836,8 +836,8 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
       const highlight = e.c2 / 255;
       each((i) => {
         const x = (i + 0.5) / len;
-        const a = Math.pow(0.5 + 0.5 * Math.cos(2 * Math.PI * (x * waves - f)), sharp);
-        const b = Math.pow(0.5 + 0.5 * Math.cos(2 * Math.PI * (x * waves + f)), sharp);
+        const a = Math.pow(0.5 + 0.5 * cosApprox(2 * Math.PI * (x * waves - f)), sharp);
+        const b = Math.pow(0.5 + 0.5 * cosApprox(2 * Math.PI * (x * waves + f)), sharp);
         return mix(addLight(mix(bg, col0, a), second, b), WHITE, a * b * highlight);
       });
       break;
@@ -998,9 +998,9 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
       each((i) => {
         const x = (i + 0.5) / len;
         const v =
-          (Math.sin(2 * Math.PI * (x * k - f)) +
-            Math.sin(2 * Math.PI * (x * k * 1.7 + 2 * f)) +
-            Math.sin(2 * Math.PI * (x * k * 0.6 + f + 0.25))) /
+          (sinApprox(2 * Math.PI * (x * k - f)) +
+            sinApprox(2 * Math.PI * (x * k * 1.7 + 2 * f)) +
+            sinApprox(2 * Math.PI * (x * k * 0.6 + f + 0.25))) /
           3;
         return mix(bg, spreadColor((0.5 + 0.5 * v) * 256), 1 - contrast * (0.5 - 0.5 * v));
       });
@@ -1018,7 +1018,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
           pos: (p - Math.floor(p)) * len,
           pulse:
             0.6 +
-            0.4 * Math.sin(2 * Math.PI * (f * (1 + ((h >>> 3) & 1)) + ((h >>> 24) & 0xff) / 256)),
+            0.4 * sinApprox(2 * Math.PI * (f * (1 + ((h >>> 3) & 1)) + ((h >>> 24) & 0xff) / 256)),
           color: spreadColor((h >>> 16) & 0xff)
         };
       });
@@ -1027,7 +1027,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
           let dist = Math.abs(i + 0.5 - p.pos);
           dist = Math.min(dist, len - dist);
           return dist < r
-            ? addLight(col, p.color, (0.5 + 0.5 * Math.cos((Math.PI * dist) / r)) * p.pulse)
+            ? addLight(col, p.color, (0.5 + 0.5 * cosApprox((Math.PI * dist) / r)) * p.pulse)
             : col;
         }, bg)
       );
@@ -1239,7 +1239,7 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
               break;
             case "WAVE":
               l = Math.pow(
-                0.5 + 0.5 * Math.cos(2 * Math.PI * ((x / span) * (1 + e.ix / 64) - cp.u)),
+                0.5 + 0.5 * cosApprox(2 * Math.PI * ((x / span) * (1 + e.ix / 64) - cp.u)),
                 1 + amount * 7
               );
               break;

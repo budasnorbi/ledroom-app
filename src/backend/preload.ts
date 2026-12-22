@@ -25,5 +25,12 @@ electron.contextBridge.exposeInMainWorld("electron", {
     const handler = (_event: unknown, state: Parameters<typeof cb>[0]): void => cb(state);
     ipcRenderer.on("dj:decks", handler);
     return () => ipcRenderer.removeListener("dj:decks", handler);
+  },
+  onDevCommand: (cb) => {
+    // the answer goes back to the control, which reports it to the caller
+    const handler = (_event: unknown, id: number, command: Parameters<typeof cb>[0]): void =>
+      ipcRenderer.send("dev:command:done", id, cb(command));
+    ipcRenderer.on("dev:command", handler);
+    return () => ipcRenderer.removeListener("dev:command", handler);
   }
 } satisfies Window["electron"]);

@@ -141,6 +141,20 @@ function parseLiveFrame(data: ArrayBuffer): LiveLeds | null {
   return width > 0 ? { width, height, rgb } : null;
 }
 
+/** A new effect list, effect metadata or LED count (the stage plan draws the strip that long). */
+export function catalogChanged(
+  old: Pick<WledCatalog, "effects" | "fxdata" | "ledCount">,
+  fresh: Pick<WledCatalog, "effects" | "fxdata" | "ledCount">
+): boolean {
+  const same = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((v, i) => v === b[i]);
+  return !(
+    same(old.effects, fresh.effects) &&
+    same(old.fxdata, fresh.fxdata) &&
+    old.ledCount === fresh.ledCount
+  );
+}
+
 /**
  * Talks to WLED devices over the stock JSON API.
  *
@@ -508,6 +522,14 @@ export class WledClient implements OnModuleDestroy {
       this.catalogs.set(device.host, catalog);
       this.catalogDevices.set(device.host, device);
       this.saveCatalog(device, catalog);
+      // checked on every fetch, whoever asks: a refresh that only replaced the cache
+      // would leave regions on their old effect numbers (they follow names on this event)
+      if (cached && catalogChanged(cached, catalog)) {
+        this.logger.log(
+          `WLED ${device.host}: catalog changed (effects ${cached.effects.length} -> ${catalog.effects.length}, LEDs ${cached.ledCount} -> ${catalog.ledCount})`
+        );
+        for (const listener of this.catalogListeners) listener(device.host, catalog);
+      }
       return catalog;
     } catch (error) {
       // the strip is off (prepping songs at home): the last effect list it gave
@@ -522,12 +544,11 @@ export class WledClient implements OnModuleDestroy {
 
   /**
    * Fetch a cached catalog again (the device reconnected: it may have rebooted
-   * into new firmware) and tell the listeners when its effects changed.
+   * into new firmware); getCatalog() tells the listeners when it changed.
    */
   private async recheckCatalog(host: string, attempt = 1): Promise<void> {
-    const old = this.catalogs.get(host);
     const device = this.catalogDevices.get(host);
-    if (!old || !device) return;
+    if (!this.catalogs.has(host) || !device) return;
     // right after a reboot the WebSocket is often back before the HTTP API answers:
     // try again a few times instead of keeping the old list
     const retry = (why: string) => {
@@ -538,19 +559,6 @@ export class WledClient implements OnModuleDestroy {
     try {
       const fresh = await this.getCatalog(device, true);
       if (fresh.offline) return retry("no answer");
-      const same = (a: readonly string[], b: readonly string[]) =>
-        a.length === b.length && a.every((v, i) => v === b[i]);
-      // the LED count too: the stage plan draws the strip that long
-      if (
-        same(old.effects, fresh.effects) &&
-        same(old.fxdata, fresh.fxdata) &&
-        old.ledCount === fresh.ledCount
-      )
-        return;
-      this.logger.log(
-        `WLED ${host}: catalog changed (effects ${old.effects.length} -> ${fresh.effects.length}, LEDs ${old.ledCount} -> ${fresh.ledCount})`
-      );
-      for (const listener of this.catalogListeners) listener(host, fresh);
     } catch (err) {
       retry((err as Error).message);
     }
@@ -818,7 +826,14 @@ export class WledClient implements OnModuleDestroy {
       return this.getJson<T>(url, attempt + 1);
     }
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-    return (await res.json()) as T;
+    try {
+      return (await res.json()) as T;
+    } catch (error) {
+      // WLED sometimes closes a large response (/json/fxdata, ~17 KB) early: the body is a cut-off prefix
+      if (!(error instanceof SyntaxError) || attempt >= WLED_BUSY_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, WLED_BUSY_RETRY_MS));
+      return this.getJson<T>(url, attempt + 1);
+    }
   }
 
   onModuleDestroy(): void {

@@ -41,5 +41,7 @@ interface Window {
     onWledCatalog: (cb: (deviceId: string) => void) => () => void;
     /** Subscribe to rekordbox deck updates (DJ mode readout). Returns an unsubscribe fn. */
     onDjDecks: (cb: (state: DjDecksPush) => void) => () => void;
+    /** Development: a command from the local control (src/backend/dev-control.ts); `cb` says what it did. Returns an unsubscribe fn. */
+    onDevCommand: (cb: (command: import("./src/backend/dev-control").DevCommand) => string) => () => void;
   };
 }

@@ -240,6 +240,53 @@ describe("WledClient", () => {
     expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/json/si"))).toHaveLength(3);
   });
 
+  it("asks again when WLED cuts a large catalog answer short (truncated JSON)", async () => {
+    let cut = 1;
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        if (url.endsWith("/json/fxdata") && cut-- > 0) return JSON.parse('["a","b');
+        return url.endsWith("/json/si")
+          ? { state: { seg: [] }, info: { name: "Room", ver: "x", leds: { count: 900 } } }
+          : url.includes("palx")
+            ? { m: 0, p: {} }
+            : ["x"];
+      }
+    }));
+    const catalog = client.getCatalog(device("10.0.0.9"), true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(catalog).resolves.toMatchObject({ fxdata: ["x"] });
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/json/fxdata"))).toHaveLength(2);
+  });
+
+  it("any refresh that finds a new effect list tells the listeners (regions follow names)", async () => {
+    let effects = ["Solid", "Fest Clouds Fade Mix"];
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        url.endsWith("/json/si")
+          ? { state: { seg: [] }, info: { name: "Room", ver: "x", leds: { count: 900 } } }
+          : url.endsWith("/json/eff")
+            ? effects
+            : url.includes("palx")
+              ? { m: 0, p: {} }
+              : []
+    }));
+    const told: string[][] = [];
+    client.onCatalogChanged((_host, catalog) => told.push(catalog.effects));
+    const d = device("10.0.0.9");
+    await client.getCatalog(d, true);
+    await client.getCatalog(d, true);
+    expect(told).toEqual([]); // first load and same list: nothing to tell
+
+    // new firmware: an effect slots in before the clouds (not via the reconnect recheck)
+    effects = ["Solid", "Fest New", "Fest Clouds Fade Mix"];
+    await client.getCatalog(d, true);
+    expect(told).toEqual([effects]);
+  });
+
   it("freezes a held effect without a cycle clock shortly after it started", () => {
     const d = device("10.0.0.3");
     client.connect(d);

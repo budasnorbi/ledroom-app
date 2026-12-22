@@ -75,6 +75,22 @@ def voice_curve(y):
     return held.round(2).tolist()
 
 
+def sound_curve(y):
+    """How loud the music bed plays, 0..1 every VOICE_MS: what quiet parts' light follows, so it
+    shows what plays instead of pulsing on its own. 24 dB under the song's loud parts is dark;
+    up at once with the sound, falling in 400 ms at the fastest so a pad's notes do not flicker."""
+    n = SR // 50  # 20 ms
+    frames = (np.arange(0, len(y) * 1000 // SR, VOICE_MS) * SR / 1000).astype(int)
+    power = np.convolve(y ** 2, np.ones(n) / n, "same")[frames]
+    db = 10 * np.log10(power + 1e-12)
+    level = np.clip(1 + (db - np.percentile(db, 95)) / 24, 0, 1)
+    hold = 100 // VOICE_MS
+    held = np.array([level[max(0, i - hold):i + 1].max() for i in range(len(level))])
+    for i in range(1, len(held)):
+        held[i] = max(held[i], held[i - 1] - VOICE_MS / 400)
+    return held.round(2).tolist()
+
+
 def facts(stem_dir, beats):
     """All measurements for deep.json's `facts`."""
     y = {n: librosa.load(os.path.join(stem_dir, f"{n}.wav"), sr=SR, mono=True)[0]
@@ -92,6 +108,8 @@ def facts(stem_dir, beats):
         "hits": hits,
         "gridOffsetMs": offset,
         "voice": {"stepMs": VOICE_MS, "level": voice_curve(y["vocals"])},
+        # the music bed without drums and voice (they have their own looks): pads, synths, bass
+        "sound": {"stepMs": VOICE_MS, "level": sound_curve(y["other"] + y["bass"])},
         # dB under the song's loudest stem: a stem far down is only bleed from the others
         "stemDb": {n: round(float(10 * np.log10(p / top + 1e-9)), 1) for n, p in power.items()},
         # what the library's songs are compared by
@@ -130,4 +148,13 @@ if __name__ == "__main__":
     assert abs(late[0] - 100) <= 0.02, late[0]
     assert abs(lit[0] - 2.875) <= 0.02 and 4.5 < lit[-1] < 5, (lit[0], lit[-1])
     assert (np.diff(lit) < 0.015).all()  # no blink between the syllables
+    # a loud pad 1-3 s, a 12 dB quieter one 4-6 s, silence between
+    pad = np.zeros(SR * 8)
+    for a, b, amp in ((1, 3, 1.0), (4, 6, 0.25)):
+        pad[a * SR:b * SR] = amp * np.sin(2 * np.pi * 220 * np.arange((b - a) * SR) / SR)
+    snd = np.array(sound_curve(pad))
+    at_s = lambda s: snd[int(s * 1000 / VOICE_MS)]
+    assert at_s(2) > 0.95 and 0.4 < at_s(5) < 0.6, (at_s(2), at_s(5))
+    assert at_s(1.03) > 0.9 and at_s(3.2) > 0.3 and at_s(3.8) == 0, (at_s(1.03), at_s(3.2), at_s(3.8))
+    assert (np.abs(np.diff(snd[int(1.2 * 100):int(2.8 * 100)])) < 0.01).all()  # a held pad holds still
     print("selfcheck ok, offset", offset)

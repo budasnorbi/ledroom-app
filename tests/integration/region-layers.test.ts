@@ -132,3 +132,82 @@ describe("region layers on the strip (scheduler)", () => {
     led.stop();
   });
 });
+
+describe("region layers held still (paused preview)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("holds every layer on air at the paused moment, as the stage view draws it", async () => {
+    const timeline = new InMemoryTimelineRepository();
+    const device = timeline.upsertDevice({
+      name: "strip",
+      host: "10.0.0.9",
+      mac: null,
+      latencyMs: 0,
+      idle: "off",
+      x: null,
+      y: null,
+      rotation: 0
+    });
+    timeline.upsertRegion({ ...region("base", 0, 8000, undefined, 3), deviceId: device.id });
+    timeline.upsertRegion({ ...region("top", 2000, 6000, 1, 7), deviceId: device.id });
+    timeline.upsertRegion({ ...region("later", 6000, 8000, 1, 9), deviceId: device.id });
+
+    const applied: { seg: number; fx: number; hold?: boolean; blendMode?: number }[] = [];
+    const off: number[] = [];
+    const wled = {
+      connect: () => {},
+      canStream: () => true,
+      streamSegments: () => {},
+      applySegment: (
+        _d: unknown,
+        seg: number,
+        effect: { fx: number },
+        opts: { hold?: boolean; blendMode?: number }
+      ) => applied.push({ seg, fx: effect.fx, hold: opts.hold, blendMode: opts.blendMode }),
+      getCatalog: async () => ({
+        segments: [{ id: 0, start: 0, stop: 144, name: "" }],
+        maxSegments: 32
+      }),
+      setLayerSegments: () => {},
+      segmentOff: (_d: unknown, seg: number) => off.push(seg),
+      ownSegmentIds: () => [0],
+      measuredDelayMs: () => 0,
+      onLive: () => () => {},
+      onCatalogChanged: () => () => {},
+      onSegments: () => () => {},
+      setLive: () => {},
+      setMuted: () => {},
+      isMuted: () => false
+    } as unknown as WledClient;
+    const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;
+    const overlays = new LayerSegments(wled);
+    const led = new LedService(new TransportService(), timeline, wled, discovery, overlays);
+    led.loadSong("s", {
+      startOffsetMs: 0,
+      bpm: 120,
+      totalBeats: 20,
+      beats: Array.from({ length: 20 }, (_, i) => ({
+        beatWithinBar: (i % 4) + 1,
+        bpm: 120,
+        offsetMs: i * 500
+      })),
+      encoderDelayMs: 0
+    });
+
+    led.previewAt(3000); // sets up the layer's overlay segment (1)
+    await overlays.idle(device.host);
+    applied.length = 0;
+    led.previewAt(3000);
+    // the base on its segment, the layer on its overlay, both held, the layer screened
+    expect(applied).toEqual([
+      { seg: 0, fx: 3, hold: true, blendMode: undefined },
+      { seg: 1, fx: 7, hold: true, blendMode: 10 }
+    ]);
+
+    // later, only the base: the layer's overlay switches off
+    applied.length = 0;
+    led.previewAt(1000);
+    expect(applied).toEqual([{ seg: 0, fx: 3, hold: true, blendMode: undefined }]);
+    expect(off).toContain(1);
+  });
+});

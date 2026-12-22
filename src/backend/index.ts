@@ -32,6 +32,7 @@ protocol.registerSchemesAsPrivileged([
 
 import { bootstrapNest } from "./nest/main";
 import { callProcedure } from "./trpc-bridge";
+import { startDevControl } from "./dev-control";
 
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
 
@@ -217,6 +218,27 @@ async function init() {
     led.onDevicesChanged(() => {
       if (!mainWindow.isDestroyed()) mainWindow.webContents.send("wled:devices");
     });
+    // Development: Claude drives the editor (loop, seek) over a local port while it measures the strips.
+    if (!app.isPackaged) {
+      const answers = new Map<number, (answer: string) => void>();
+      let nextId = 0;
+      ipcMain.on("dev:command:done", (_, id: number, answer: unknown) => {
+        answers.get(id)?.(String(answer));
+        answers.delete(id);
+      });
+      const control = startDevControl((command) => {
+        if (mainWindow.isDestroyed()) return Promise.resolve("no window");
+        // done here: a window running old code is what a reload is for
+        if (command.name === "reload") {
+          mainWindow.webContents.reload();
+          return Promise.resolve("reloading the editor window");
+        }
+        const id = ++nextId;
+        mainWindow.webContents.send("dev:command", id, command);
+        return new Promise((resolve) => answers.set(id, resolve));
+      });
+      app.on("will-quit", () => control.close());
+    }
     // A strip's effect list changed (new firmware): the renderer reloads it.
     led.onCatalogChanged((deviceId) => {
       if (!mainWindow.isDestroyed()) mainWindow.webContents.send("wled:catalog", deviceId);

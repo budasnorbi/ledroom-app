@@ -87,6 +87,33 @@ Inputs: rekordbox's beat grid, phrases and fill-ins, plus Demucs stems
 - Do not soften the drop rule (drums 0.88, bass 0.85): at 0.82 and 0.8 the build the DJ
   corrected in 236069467 (bars 9-16) reads as a drop again.
 
+## Goals (grilling session with the DJ, 2026-12-22)
+- Early stage: the shows play at home only, no gigs yet.
+- The shows should **look like a show** (contrast, big builds, hits on accents, movement),
+  not just a meter of what plays.
+- **The generator must be good alone.** The DJ edits only when a moment does not feel in
+  sync with the music.
+- Judged both on the app's views and on the real strip.
+- **Problem to fix first: timing.** Sections that start a bar early or late, pulses that
+  peak between the beats, and moments that "just feel off".
+- **Wow factor: movement**, especially light that follows the melody and sweeps that grow
+  with the builds.
+- **Every song unique across the library stays** (the DJ chose it over fit first).
+- **Proof:** automatic checks on every generator change (light lands on the real hits,
+  sections start where the music changes, drops brighter than builds, no look unchanged too
+  long), then the DJ watches 2-3 songs.
+
+## Quiet parts show what plays (2026-12-22, asked for by the DJ; awaiting their verdict)
+- "When nothing is happening, pulsating is bad: show on the strip what is happening."
+- Breaks and synth-led or kickless grooves (not the intro, not builds) take still looks only:
+  no Fade, Swell, Flash or Gate variant (their envelope pulses on its own). Their
+  brightness follows how loud the music bed (other + bass stems) plays every 10 ms
+  (`music_facts.sound_curve`: 24 dB under the song's loud parts is dark, falling in 400 ms
+  at the fastest), peaking at the role's planned brightness. Each one is its own region,
+  not a linked copy, so the curve fits its own music.
+- The DJ's room (green walls, 4 wall segments) is a test rig: other venues have other
+  stages. Rules must not depend on that room's layout.
+
 ## Brightness plan (2026-12-22, from the DJ's own versions; awaiting their verdict)
 Measured with the app's renderer as light on the strip (mean of the LEDs, 0-100 %), since
 effects differ up to 20 times at the same brightness value. Before this, breakdowns came
