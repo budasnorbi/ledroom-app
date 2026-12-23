@@ -7,6 +7,8 @@ export const LOOKAHEAD_SLOTS = 4;
 
 const PAD = { left: 28, right: 36, top: 10, bottom: 20 };
 const HEIGHT = 170;
+/** Room a two-digit slot number needs (px). */
+const MIN_LABEL_PX = 14;
 
 /**
  * The set's energy flow: energy (1-10) per track as a line, phase colours on the
@@ -42,6 +44,9 @@ export const EnergyCurve: FC<{
   const innerW = width - PAD.left - PAD.right;
   const innerH = HEIGHT - PAD.top - PAD.bottom;
   const x = (i: number) => PAD.left + (slots === 1 ? innerW / 2 : (i / (slots - 1)) * innerW);
+  // slot numbers thinned out on a long set, so they never run into each other
+  const labelStep =
+    [1, 2, 5, 10, 20, 50].find((s) => (s * innerW) / (slots - 1) >= MIN_LABEL_PX) ?? 100;
   const y = (energy: number) => PAD.top + (1 - (energy - 1) / 9) * innerH;
 
   const bpms = tracks.map((t) => t.bpm).filter((b): b is number => b !== null);
@@ -127,18 +132,20 @@ export const EnergyCurve: FC<{
         </text>
 
         {/* slot columns, the set's end marked */}
-        {Array.from({ length: slots }, (_, i) => (
-          <text
-            key={i}
-            x={x(i)}
-            y={HEIGHT - 6}
-            textAnchor="middle"
-            fontSize={9}
-            fill="var(--muted-foreground)"
-          >
-            {i + 1}
-          </text>
-        ))}
+        {Array.from({ length: slots }, (_, i) =>
+          i === 0 || (i + 1) % labelStep === 0 ? (
+            <text
+              key={i}
+              x={x(i)}
+              y={HEIGHT - 6}
+              textAnchor="middle"
+              fontSize={9}
+              fill="var(--muted-foreground)"
+            >
+              {i + 1}
+            </text>
+          ) : null
+        )}
         {tracks.length > 0 && (
           <line
             x1={x(tracks.length - 0.5)}

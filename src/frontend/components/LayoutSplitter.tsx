@@ -8,7 +8,7 @@ export type StageLayout = "stacked" | "columns";
 
 const LAYOUTS = {
   // stage height; the timeline above keeps at least `minTimeline` px
-  stacked: { key: "ledroom.stageHeight", initial: 416, min: 120, minTimeline: 160 },
+  stacked: { key: "ledroom.stageHeight", initial: 416, min: 120, minTimeline: 360 },
   // stage width; the timeline on the left keeps at least `minTimeline` px
   columns: { key: "ledroom.stageWidth", initial: 880, min: 320, minTimeline: 560 }
 } as const;

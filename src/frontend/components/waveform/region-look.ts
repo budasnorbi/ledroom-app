@@ -4,34 +4,47 @@ import type { Region } from "wavesurfer.js/dist/plugins/regions.js";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
 import { effectIssue, effectIssueText } from "../../utils/effect-status";
 import { regionSpanText } from "../../utils/region-span";
-import { energyBetween } from "../../utils/song-structure";
 
 /** Width of the region resize handles; the plugin default (6px) is hard to grab. */
 const HANDLE_WIDTH = "10px";
 
-/** Region energy shown as calm blue (at or below the first value) to red (at or above the second). */
-const ENERGY_HUE_RANGE: [number, number] = [0.3, 0.9];
-const CALM_HUE = 230;
+/** Region tints: neighbours in the list are far apart, so a show's first effects differ the most. */
+const EFFECT_COLORS = [
+  "350, 90%, 60%", // red
+  "170, 85%, 45%", // teal
+  "42, 95%, 55%", // amber
+  "270, 85%, 68%", // violet
+  "120, 60%, 50%", // green
+  "318, 85%, 62%", // pink
+  "20, 90%, 52%", // orange
+  "195, 95%, 60%", // cyan
+  "75, 80%, 50%", // lime
+  "235, 85%, 70%", // indigo
+  "295, 60%, 45%", // plum
+  "150, 55%, 72%" // mint
+];
 
-/**
- * Region tint from the energy of the music under it: blue for calm parts over
- * green and yellow to red for the loudest. Until the song's audio is analysed,
- * a stable hue from the region id.
- */
+/** Colors given out so far in the open song: kept while editing, so moving a region recolors nothing. */
+let given = { songId: "", byEffect: new Map<number, string>() };
+
+/** Region tint: one color per effect, handed out in the order the effects first play in the song. */
 export const regionColor = (id: string, selected = false) => {
-  const { ledRegions, songEnergy } = useWavesurferStore.getState();
+  const { ledRegions } = useWavesurferStore.getState();
   const region = ledRegions[id];
-  const energy =
-    region && songEnergy
-      ? energyBetween(songEnergy.beatMs, songEnergy.energy, region.startMs, region.endMs)
-      : null;
-  let h = 0;
-  if (energy !== null) {
-    const [low, high] = ENERGY_HUE_RANGE;
-    h = CALM_HUE * (1 - Math.max(0, Math.min(1, (energy - low) / (high - low))));
-  } else for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return `hsla(${h}, 75%, 55%, ${selected ? 0.5 : 0.3})`;
+  const alpha = selected ? 0.65 : 0.4;
+  // not stored yet (being drawn)
+  if (!region) return `hsla(215, 15%, 60%, ${alpha})`;
+  if (given.songId !== region.songId) given = { songId: region.songId, byEffect: new Map() };
+  if (!given.byEffect.has(region.effect.fx)) {
+    for (const r of Object.values(ledRegions).sort((a, b) => a.startMs - b.startMs))
+      if (!given.byEffect.has(r.effect.fx))
+        given.byEffect.set(r.effect.fx, EFFECT_COLORS[given.byEffect.size % EFFECT_COLORS.length]);
+  }
+  return `hsla(${given.byEffect.get(region.effect.fx)}, ${alpha})`;
 };
+
+/** Thin line at a region's start: neighbours with the same effect share a color. */
+export const REGION_SEAM = "inset 1px 0 0 var(--background)";
 
 /**
  * Region name on the waveform, followed by its effect's name (when known) in a lighter
@@ -110,6 +123,15 @@ const toggleHidden = (id: string) => {
   trpcClient.ledUpsertRegion.mutate(next).catch((error) => console.error(error));
 };
 
+/** The eye covers the region's name: shown on hover or focus, always on a hidden region. */
+const revealEye = (el: HTMLElement, eye: HTMLElement) => {
+  const shown =
+    eye.getAttribute("aria-pressed") === "true" ||
+    el.matches(":hover") ||
+    eye.matches(":focus-visible");
+  eye.style.opacity = shown ? "1" : "0";
+};
+
 /** The eye button in the region's top right corner; a hidden region is faded out. */
 const showEye = (region: Region, data: LedRegion) => {
   const el = region.element;
@@ -139,6 +161,9 @@ const showEye = (region: Region, data: LedRegion) => {
       e.stopPropagation();
       toggleHidden(region.id);
     });
+    const button = eye;
+    for (const type of ["mouseenter", "mouseleave", "focusin", "focusout"])
+      el.addEventListener(type, () => revealEye(el, button));
     el.append(eye);
   }
   eye.innerHTML = data.hidden ? EYE_OFF : EYE;
@@ -146,6 +171,7 @@ const showEye = (region: Region, data: LedRegion) => {
   eye.title = label;
   eye.setAttribute("aria-label", label);
   eye.setAttribute("aria-pressed", String(!!data.hidden));
+  revealEye(el, eye);
   el.style.opacity = data.hidden ? "0.35" : "";
 };
 

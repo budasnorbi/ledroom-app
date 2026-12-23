@@ -53,7 +53,8 @@ async function showActiveStage(): Promise<void> {
  * Picks the stage the show plays on (the room, a club): each has its own strips
  * and objects. Switching reloads everything that depends on the strips.
  */
-export function StageSelector() {
+/** `editing`: also rename, add and delete stages (the stage's setup mode). */
+export function StageSelector({ editing }: { editing: boolean }) {
   const list = useQuery(trpc.stageList.queryOptions());
   const reload = () =>
     showActiveStage().catch((error: Error) =>
@@ -87,7 +88,7 @@ export function StageSelector() {
           ))}
         </SelectContent>
       </Select>
-      {active && (
+      {editing && active && (
         // saved on blur / Enter; key: a new stage's name fills the field
         <Input
           key={active.id + active.name}
@@ -104,39 +105,43 @@ export function StageSelector() {
           }}
         />
       )}
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={() => create.mutate({ name: `Stage ${stages.length + 1}` })}
-        title="A new empty stage (e.g. a club): add its strips, the other stages keep theirs"
-      >
-        + Stage
-      </Button>
-      <AlertDialog>
-        <AlertDialogTrigger asChild>
-          <Button size="sm" variant="ghost" disabled={stages.length < 2 || !active}>
-            Delete stage
+      {editing && (
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => create.mutate({ name: `Stage ${stages.length + 1}` })}
+            title="A new empty stage (e.g. a club): add its strips, the other stages keep theirs"
+          >
+            + Stage
           </Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete the stage “{active?.name}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Its plan and objects are removed. Its strips and their regions stay saved: add a strip
-              to another stage to play on it there.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => active && remove.mutate({ id: active.id })}
-            >
-              Delete stage
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button size="sm" variant="ghost" disabled={stages.length < 2 || !active}>
+                Delete stage
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete the stage “{active?.name}”?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Its plan and objects are removed. Its strips and their regions stay saved: add a
+                  strip to another stage to play on it there.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep it</AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  onClick={() => active && remove.mutate({ id: active.id })}
+                >
+                  Delete stage
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
+      )}
     </div>
   );
 }

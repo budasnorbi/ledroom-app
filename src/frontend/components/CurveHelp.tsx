@@ -122,15 +122,15 @@ export const CurveHelp: FC = () => (
       <Popover.Content
         align="end"
         sideOffset={6}
-        className="z-50 w-80 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0"
+        className="z-50 w-[36rem] max-w-[calc(100vw-2rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0"
       >
         <h3 className="mb-2 text-xs font-semibold tracking-wider uppercase text-muted-foreground">
           Editing
         </h3>
-        <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5">
+        <dl className="grid grid-cols-[minmax(0,13rem)_1fr] items-center gap-x-3 gap-y-1.5">
           {SHORTCUTS.map(({ keys, action }, i) => (
             <div key={i} className="contents">
-              <dt className="whitespace-nowrap">{keys}</dt>
+              <dt className="flex flex-wrap items-center gap-1">{keys}</dt>
               <dd className="text-muted-foreground">{action}</dd>
             </div>
           ))}

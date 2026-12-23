@@ -22,6 +22,7 @@ import { useDjStore } from "./store/dj.store";
 import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
 import { SongPalette } from "./components/SongPalette";
 import { ApproveButton } from "./components/ApproveButton";
+import { PlayerTransport } from "./components/PlayerTransport";
 import { StripHealth } from "./components/StripHealth";
 import { LoopBand } from "./components/LoopBand";
 import { SelectedRegionEditor } from "./components/RegionEditor";
@@ -182,19 +183,20 @@ function App() {
 
   const comboboxItems = useMemo(() => {
     if (!songsList.data) return [];
+    // the box shows the open song's title: that is not a search, so the whole list shows
+    const query =
+      debouncedSearchValue === selectedSong?.Title ? "" : debouncedSearchValue.toLowerCase();
     if (playlist) {
       // the whole playlist, in its own order
       const byId = new Map(songsList.data.map((song) => [song.ID, song]));
       const songs = playlist.songIds.flatMap((id) => byId.get(id) ?? []);
-      const query = debouncedSearchValue.toLowerCase();
       return query ? songs.filter((song) => songMatches(song, query)) : songs;
     }
 
-    const query = debouncedSearchValue.toLowerCase();
     if (!query) return songsList.data.slice(0, 100); // show first 100 when empty
 
     return songsList.data.filter((song) => songMatches(song, query)).slice(0, 100); // cap results
-  }, [songsList.data, debouncedSearchValue, playlist]);
+  }, [songsList.data, debouncedSearchValue, playlist, selectedSong?.Title]);
 
   // The remembered song as the library has it now (artist, artwork); a track removed
   // from rekordbox since is no longer opened.
@@ -293,7 +295,8 @@ function App() {
                 placeholder={playlist ? `Search ${playlist.name}…` : "Search songs or artists…"}
                 aria-label="Search songs or artists"
               />
-              <ComboboxContent>
+              {/* never narrower than a readable title, even when the search box is squeezed */}
+              <ComboboxContent className="min-w-[max(var(--anchor-width),26rem)]">
                 <ComboboxList>
                   {(item: SongsList[number]) => (
                     <ComboboxItem key={item.ID} value={item.ID}>
@@ -394,9 +397,10 @@ function App() {
                       </div>
                     )}
                   </div>
+                  {/* stacked: height is scarce and the header is wide, so no row of its own */}
+                  {!columns && <PlayerTransport />}
                   <div className="flex-1" />
                   <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
-                    <StripHealth />
                     <SongStructure songId={selectedSong.ID} />
                     <ApproveButton songId={selectedSong.ID} />
                     <SongPalette songId={selectedSong.ID} />
@@ -414,6 +418,11 @@ function App() {
                   tabIndex={-1}
                   className="flex flex-col flex-1 min-h-0 px-3 pb-3 outline-none"
                 >
+                  {columns && (
+                    <div className="mb-2 shrink-0">
+                      <PlayerTransport />
+                    </div>
+                  )}
                   <div className="relative shrink-0">
                     <WavesurferPlayer songId={selectedSong.ID} />
                     <LoopBand />
@@ -448,6 +457,7 @@ function App() {
           {/* a size saved on a bigger window must not squeeze the timeline out of a smaller one */}
           <Panel
             title="Stage"
+            actions={<StripHealth />}
             className="shrink-0"
             style={
               columns
@@ -469,13 +479,13 @@ function App() {
   );
 }
 
-/** Logo and equalizer while the app or the rekordbox library loads. */
 /** Detects the open song's structure, which the minimap, region tints and show log read. */
 function SongStructure({ songId }: { songId: string }) {
   useSongStructure(songId);
   return null;
 }
 
+/** Logo and equalizer while the app or the rekordbox library loads. */
 function StartupScreen() {
   return (
     <div className="flex flex-col items-center justify-center flex-1 w-full h-full gap-5">
@@ -492,11 +502,13 @@ function StartupScreen() {
 /** Card with a small header row; the body scrolls on its own. */
 function Panel({
   title,
+  actions,
   className,
   style,
   children
 }: {
   title: string;
+  actions?: React.ReactNode;
   className?: string;
   style?: React.CSSProperties;
   children: React.ReactNode;
@@ -509,9 +521,12 @@ function Panel({
       )}
       style={style}
     >
-      <h2 className="px-3 pt-2.5 pb-1 text-xs font-semibold tracking-wider uppercase text-muted-foreground">
-        {title}
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2 pb-1 min-h-9">
+        <h2 className="text-xs font-semibold tracking-wider uppercase text-muted-foreground">
+          {title}
+        </h2>
+        {actions}
+      </div>
       <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
     </section>
   );

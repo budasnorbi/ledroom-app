@@ -54,6 +54,8 @@ const patternOf = (lane: Keyframe[], keys: Keyframe[], lengthMs: number, stepped
 
 /** Narrowest region (px) whose caption gets the info icon. */
 const INFO_MIN_WIDTH = 72;
+/** Room the selected region's captions get at least (px), however narrow it is. */
+const SELECTED_CAPTION_WIDTH = 120;
 const REPEAT_HANDLE_SIZE = 18;
 /** Opacity of the curves of regions other than the selected one. */
 const OTHER_REGION_OPACITY = 0.45;
@@ -347,11 +349,12 @@ export const RegionCurve: FC<{
           pointerEvents="none"
         />
       )}
-      {/* caption top left in the region, on a backing; cut with "…" when narrow */}
+      {/* caption top left in the region, on a backing; cut with "…" when narrow, except the
+          selected region's: it may run past the region, so its lanes can be told apart */}
       <foreignObject
         x={left + 4}
         y={2}
-        width={Math.max(0, right - left - 8)}
+        width={Math.max(selected ? SELECTED_CAPTION_WIDTH : 0, right - left - 8)}
         height={CAPTION_HEIGHT}
         pointerEvents="none"
       >

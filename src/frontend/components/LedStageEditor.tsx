@@ -568,6 +568,7 @@ export function LedStageEditor() {
 
   // --- add strip = add device ---
   const [adding, setAdding] = useState<{ name: string; host: string; mac?: string } | null>(null);
+  const [editingStage, setEditingStage] = useState(false);
   /** WLED devices on the network; rescanned while the add form is open. */
   const discovered = useQuery(
     trpc.wledDiscover.queryOptions(undefined, {
@@ -665,6 +666,9 @@ export function LedStageEditor() {
         ? "Connecting…"
         : "Offline";
 
+  // the setup tools only while editing the stage (always with no strips yet): the show page stays a monitor
+  const setup = editingStage || strips.length === 0;
+
   return (
     <div
       data-area="stage"
@@ -674,8 +678,8 @@ export function LedStageEditor() {
       <div className="flex flex-wrap items-center gap-2">
         {!adding && (
           <>
-            <StageSelector />
-            <ToolbarDivider />
+            <StageSelector editing={setup} />
+            {setup && <ToolbarDivider />}
           </>
         )}
         {adding ? (
@@ -730,11 +734,13 @@ export function LedStageEditor() {
             </Button>
           </form>
         ) : (
-          <Button size="sm" onClick={() => setAdding({ name: defaultStripName, host: "" })}>
-            + Add strip
-          </Button>
+          setup && (
+            <Button size="sm" onClick={() => setAdding({ name: defaultStripName, host: "" })}>
+              + Add strip
+            </Button>
+          )
         )}
-        {!adding && (
+        {!adding && setup && (
           <>
             <Button
               size="sm"
@@ -760,6 +766,17 @@ export function LedStageEditor() {
           </>
         )}
         <div className="ml-auto flex items-center gap-2">
+          {strips.length > 0 && (
+            <Button
+              size="sm"
+              variant={editingStage ? "default" : "ghost"}
+              aria-pressed={editingStage}
+              onClick={() => setEditingStage((on) => !on)}
+              title="Add, arrange and remove strips, objects and stages"
+            >
+              {editingStage ? "Done" : "Edit stage"}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="outline"

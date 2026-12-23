@@ -17,7 +17,7 @@ const DOT: Record<HealthLevel, string> = {
 };
 
 /**
- * One small badge per strip in the header: reachable, measured delay, and a warning
+ * One small badge per strip in the Stage panel's header: reachable, measured delay, and a warning
  * when something makes the LEDs late or wrong (delay spike, unknown firmware).
  */
 export const StripHealth: FC = () => {
@@ -40,7 +40,7 @@ export const StripHealth: FC = () => {
 
   if (!health.data?.length) return null;
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
       {health.data.map((h) => {
         const samples = recent.current.get(h.id);
         const view = healthView(h, samples?.length ? Math.min(...samples) : null);

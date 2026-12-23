@@ -34,6 +34,7 @@ import {
   labelRegion,
   layoutRows,
   paintLinks,
+  REGION_SEAM,
   regionColor,
   styleHandles
 } from "./waveform/region-look";
@@ -373,7 +374,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const highlightRegion = (region: Region | null, selected: boolean) => {
       if (!region?.element) return;
       region.setOptions({ color: regionColor(region.id, selected) });
-      region.element.style.boxShadow = selected ? `inset 0 0 0 2px ${theme.regionRing}` : "";
+      region.element.style.boxShadow = selected ? `inset 0 0 0 2px ${theme.regionRing}` : REGION_SEAM;
       region.element.dataset.selected = selected ? "1" : "";
     };
 
@@ -481,24 +482,11 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
     const unsubscribeSelection = useWavesurferStore.subscribe((state, prev) => {
       const selection = state.selectedIds !== prev.selectedIds;
-      // tints follow the energy under each region: recolor when it or a region's times change
-      if (
-        !selection &&
-        state.songEnergy === prev.songEnergy &&
-        state.ledRegions === prev.ledRegions
-      )
-        return;
+      if (!selection && state.ledRegions === prev.ledRegions) return;
+      // tints follow the effect (and the selection): recolor when either changes
       for (const region of regionsPlugin.getRegions()) {
-        const now = state.ledRegions[region.id];
-        const before = prev.ledRegions[region.id];
-        const moved = now?.startMs !== before?.startMs || now?.endMs !== before?.endMs;
         const selected = state.selectedIds.includes(region.id);
-        if (
-          state.songEnergy !== prev.songEnergy ||
-          moved ||
-          selected !== prev.selectedIds.includes(region.id)
-        )
-          highlightRegion(region, selected);
+        if (region.color !== regionColor(region.id, selected)) highlightRegion(region, selected);
       }
       // the selected region's link group stays outlined
       if (selection) refreshLinks();
@@ -1281,6 +1269,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         resize: true
       });
       styleHandles(region);
+      if (region.element) region.element.style.boxShadow = REGION_SEAM;
       settle(region);
       labelRegion(region, useWavesurferStore.getState().ledRegions[id]);
       // the link group under the pointer gets outlined

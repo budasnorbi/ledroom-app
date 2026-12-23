@@ -12,6 +12,7 @@ import { queryClient, trpc } from "../../utils/trpc";
 import { NavidromeSyncButton } from "../set-builder/NavidromeSync";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { EqualizerLoader, LoadError } from "../ui/loading";
 import { DependencyList } from "./Dependencies";
 
 /** The tabs a setup card or welcome card is for (App.tsx's pages). */
@@ -128,7 +129,16 @@ const RequestsForm: FC = () => {
   const status = useQuery(trpc.songRequestStatus.queryOptions());
   const [outDir, setOutDir] = useState<string | null>(null);
   const save = useMutation(trpc.songRequestSaveSettings.mutationOptions());
-  if (!status.data) return null;
+  if (status.isError && !status.data)
+    return (
+      <LoadError
+        className="h-auto"
+        title="Could not read the song request settings"
+        detail={status.error.message}
+        onRetry={() => void status.refetch()}
+      />
+    );
+  if (!status.data) return <EqualizerLoader className="self-center" />;
   const value = outDir ?? status.data.settings.outDir;
   return (
     <form

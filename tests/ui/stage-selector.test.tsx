@@ -74,9 +74,12 @@ beforeEach(() => {
 describe("StageSelector", () => {
   it("shows the active stage and switches to another", async () => {
     const user = userEvent.setup();
-    render(<StageSelector />);
+    render(<StageSelector editing={false} />);
     const select = screen.getByRole("combobox", { name: "Stage" });
     expect(select).toHaveTextContent("Room");
+    // not editing the stage: no rename, new or delete
+    expect(screen.queryByRole("button", { name: "+ Stage" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Stage name" })).toBeNull();
 
     await user.click(select);
     await user.click(await screen.findByRole("option", { name: "Club" }));
@@ -91,14 +94,14 @@ describe("StageSelector", () => {
 
   it("makes a new stage with the next free number", async () => {
     const user = userEvent.setup();
-    render(<StageSelector />);
+    render(<StageSelector editing />);
     await user.click(screen.getByRole("button", { name: "+ Stage" }));
     expect(backend.create).toHaveBeenCalledWith({ name: "Stage 3" });
   });
 
   it("renames the active stage on Enter, and not when the name is blank", async () => {
     const user = userEvent.setup();
-    render(<StageSelector />);
+    render(<StageSelector editing />);
     const name = screen.getByLabelText("Stage name");
     await user.clear(name);
     await user.type(name, "Living room{Enter}");
@@ -113,7 +116,7 @@ describe("StageSelector", () => {
 
   it("deletes the active stage only after confirming", async () => {
     const user = userEvent.setup();
-    render(<StageSelector />);
+    render(<StageSelector editing />);
     await user.click(screen.getByRole("button", { name: "Delete stage" }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete the stage “Room”?");
 
@@ -131,7 +134,7 @@ describe("StageSelector", () => {
 
   it("can't delete the last stage", () => {
     backend.list = { activeId: "room", stages: [{ id: "room", name: "Room" }] };
-    render(<StageSelector />);
+    render(<StageSelector editing />);
     expect(screen.getByRole("button", { name: "Delete stage" })).toBeDisabled();
   });
 });

@@ -643,6 +643,15 @@ describe("EnergyCurve", () => {
     expect(slotLabels(container)).toHaveLength(14);
   });
 
+  it("thins out the slot numbers of a long set", () => {
+    const long = Array.from({ length: 81 }, (_, i) => track(String(i)));
+    const { container } = render(<EnergyCurve tracks={long} />);
+    expect(slotLabels(container).map((t) => t.textContent)).toEqual([
+      "1",
+      ...Array.from({ length: 17 }, (_, i) => String((i + 1) * 5))
+    ]);
+  });
+
   it("selects a track from its point", () => {
     const onSelect = vi.fn();
     const { container } = render(<EnergyCurve tracks={tracks} onSelect={onSelect} />);

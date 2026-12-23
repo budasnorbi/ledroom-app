@@ -443,7 +443,9 @@ test.describe.serial("LEDroom editing", () => {
     await win.keyboard.press("Escape");
     const c = await byLabel(win, songId, "C");
     await el(win, c.id).click();
-    await zoom(win, -12);
+    // zoomed in around C, so it stays in view
+    const atC = (await el(win, c.id).boundingBox())!;
+    await zoom(win, -12, atC.x + atC.width / 2);
     await el(win, c.id).scrollIntoViewIfNeeded();
     const box = (await el(win, c.id).boundingBox())!;
     const beatPx = box.width / 8;
