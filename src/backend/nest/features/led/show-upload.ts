@@ -121,6 +121,20 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
   };
 }
 
+/** All a show is built from, to tell whether it has to be built again. */
+export function showInputs(regions: Region[], target: ShowTarget): string {
+  const groups = [...new Set(regions.map((r) => r.stripGroup))];
+  const layers = target.deck > 0 ? [0] : [...new Set(regions.map((r) => r.layer ?? 0))];
+  return JSON.stringify([
+    regions,
+    target,
+    target.ownSegIds.map((id) => [
+      groups.map((group) => target.placeOf(id, group)),
+      layers.map((layer) => target.layerId(id, layer))
+    ])
+  ]);
+}
+
 /** Same state, apart from the cycle position (a running clock gets there by itself). */
 function sameState(a: Buffer, b: Buffer): boolean {
   return a.subarray(0, 24).equals(b.subarray(0, 24)) && a.subarray(28).equals(b.subarray(28));

@@ -53,6 +53,12 @@ describe("clashes", () => {
 });
 
 describe("freeLayer (regions over each other)", () => {
+  it("takes no layer below the floor (a pasted copy stays above the one under it)", () => {
+    expect(freeLayer({}, region("x", 0, 1000), 1)).toBe(1);
+    const taken = { a: { ...region("a", 0, 1000), layer: 1 } };
+    expect(freeLayer(taken, region("x", 0, 1000), 1)).toBe(2);
+  });
+
   const regions = byId(region("a", 0, 1000), region("b", 1000, 3000));
   it("keeps a free region on its layer", () => {
     expect(freeLayer(regions, region("x", 4000, 5000))).toBe(0);

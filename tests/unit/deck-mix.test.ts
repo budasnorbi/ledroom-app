@@ -120,6 +120,7 @@ describe("DeckMixService", () => {
     const timeline = { listRegions: (songId: string) => regions[songId] ?? [] };
     const show = {
       isEnabled: () => showEnabled,
+      holdScans: () => undefined,
       listDevices: () => [device],
       placeOf: (...args: Parameters<LedService["placeOf"]>) => placeOf(...args),
       effectFor: (_device: unknown, effect: unknown) => effect
@@ -346,6 +347,22 @@ describe("DeckMixService", () => {
       ]);
       tick();
       expect(uploads).toHaveLength(1); // unchanged show: not sent again
+
+      // a layer added whose overlay can't be made: live, the old show isn't uploaded again
+      const before = regions["5"];
+      regions["5"] = [...before, { ...region("5", 0, 10_000), id: "over", layer: 1 }];
+      vi.mocked(performance.now).mockReturnValue(5000); // regions are read again
+      overlays.ensure = () => undefined;
+      for (let i = 0; i < 5; i++) {
+        tick();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(uploads).toHaveLength(1);
+      expect(sent.at(-1)!.length).toBeGreaterThan(0);
+      regions["5"] = before;
+      vi.mocked(performance.now).mockReturnValue(10_000);
+      tick();
+      await vi.advanceTimersByTimeAsync(0);
       decks = [null, null];
       tick();
       expect(times.at(-1)).toEqual([]); // the deck is gone: the device stops the show

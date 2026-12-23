@@ -17,6 +17,7 @@ import {
 import { LucideRepeat } from "lucide-react";
 import { InfoTip } from "../ui/info-tip";
 import type { ColorTarget } from "./ColorPopover";
+import { curveDrag } from "@render/utils/timeline-view";
 import { addPoint, isAnchor, movePoint, removePoint, setBend, setValue } from "./curve-keys";
 import { CurvePattern, findPattern } from "./curve-pattern";
 import {
@@ -238,15 +239,20 @@ export const RegionCurve: FC<{
     const target = e.currentTarget as Element;
     target.setPointerCapture(e.pointerId);
     const startY = e.clientY;
+    curveDrag.set(true);
     const onMove = (ev: PointerEvent) =>
       move({ ...localXY(ev), dy: ev.clientY - startY, free: ev.altKey });
     const onUp = () => {
       target.removeEventListener("pointermove", onMove as EventListener);
-      target.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onUp, true);
+      curveDrag.set(false);
       onEnd?.();
     };
     target.addEventListener("pointermove", onMove as EventListener);
-    target.addEventListener("pointerup", onUp);
+    // on the window: the dragged element may be gone by the release (scrolled out of view)
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onUp, true);
   };
 
   // the curve, sampled across the visible part of the region

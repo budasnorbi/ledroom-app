@@ -1,6 +1,6 @@
 import type { Region, Rgb } from "@backend/nest/features/led/led.types";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
-import { recolorRegions, showColors } from "@render/utils/recolor";
+import { recolorRegions, showColors, usesColors } from "@render/utils/recolor";
 import { describe, expect, it } from "vitest";
 
 const RED: Rgb = [255, 0, 0];
@@ -21,6 +21,12 @@ const region = (id: string, col: [Rgb, Rgb, Rgb]): Region =>
   }) as Region;
 
 describe("recolorRegions", () => {
+  it("counts picked colors as the show's only while it has all of them", () => {
+    const show = [region("a", [RED, BLACK, BLUE])];
+    expect(usesColors(show, [RED, BLUE])).toBe(true);
+    expect(usesColors(show, [PINK, BLUE])).toBe(false);
+  });
+
   it("recolors color curves too", () => {
     const r = {
       ...region("a", [RED, BLACK, BLUE]),

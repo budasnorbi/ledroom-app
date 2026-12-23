@@ -14,6 +14,7 @@ import { useThemeStore } from "../store/theme.store";
 import { formatSongTime } from "../utils/region-span";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { useDjStore } from "../store/dj.store";
+import { curveDrag } from "../utils/timeline-view";
 import { lastPointerArea } from "../utils/pointer-area";
 import { isTextField, isTypingTarget } from "../utils/shortcut-target";
 import {
@@ -22,7 +23,8 @@ import {
   setHistoryApplier,
   stopHistory,
   undo,
-  undoOfLast
+  undoOfLast,
+  unrecorded
 } from "../utils/region-history";
 import { generatedColors } from "../utils/song-colors";
 import { useSongMainColor } from "../utils/use-song-main-color";
@@ -212,6 +214,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       holdAutoScroll,
       dispose: stopViewFollow
     } = viewFollow(ws, containerRef.current);
+    curveDrag.hold = holdAutoScroll;
     const minimap = setupMinimap(ws, minimapPlugin, theme, { setFollow, holdAutoScroll });
 
     // --- backend transport: the audio heard here is the master clock ---
@@ -339,6 +342,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     ws.on("timeupdate", (timeS) => {
       // a name or number being typed belongs to the region it was started in
       if (isTextField(document.activeElement)) return;
+      if (curveDrag.active) return; // its lanes must stay under the pointer
       const t = timeS * 1000;
       let hit: LedRegion | null = null;
       for (const r of Object.values(useWavesurferStore.getState().ledRegions)) {
@@ -624,10 +628,19 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           effect: alignToBars(r.effect, startMs, store.beatTimesMs, store.barTimesMs[0])
         };
       });
-      // each copy on a free layer, counting the copies placed before it
+      // each copy on a free layer, counting the copies placed before it: lower layers
+      // first, so a copy stays above the ones its original is above
       const taken = { ...store.ledRegions };
-      for (const copy of copies) {
-        const layer = freeLayer(taken, copy);
+      const placed: { copy: LedRegion; from: number }[] = [];
+      const byLayer = copies
+        .map((copy) => ({ copy, from: copy.layer ?? 0 }))
+        .sort((a, b) => a.from - b.from);
+      for (const { copy, from } of byLayer) {
+        const under = placed.filter(
+          (p) => p.from < from && clashes({ [p.copy.id]: p.copy }, { ...copy, layer: p.copy.layer })
+        );
+        const floor = Math.max(0, ...under.map((p) => (p.copy.layer ?? 0) + 1));
+        const layer = freeLayer(taken, copy, floor);
         if (layer === null) {
           toast.error(
             `Every layer is taken there (${MAX_REGION_LAYER + 1} regions at once at most)`
@@ -636,6 +649,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         }
         copy.layer = layer || undefined;
         taken[copy.id] = copy;
+        placed.push({ copy, from });
       }
       const added = copies.map((copy) => {
         store.setLedRegion(copy);
@@ -1264,12 +1278,9 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         .query({ songId })
         .then((fresh) => {
           if (disposed) return;
-          for (const data of fresh) {
-            // unchanged ones stay the same object: a new one would count as an edit (undo)
-            const now = useWavesurferStore.getState().ledRegions[data.id];
-            if (JSON.stringify(now) !== JSON.stringify(data))
-              useWavesurferStore.getState().setLedRegion(data);
-          }
+          unrecorded(() => {
+            for (const data of fresh) useWavesurferStore.getState().setLedRegion(data);
+          });
           const { ledRegions } = useWavesurferStore.getState();
           for (const region of regionsPlugin.getRegions())
             labelRegion(region, ledRegions[region.id]);
@@ -1427,6 +1438,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       window.removeEventListener("pointerup", endGesture, true);
       window.removeEventListener("pointercancel", endGesture, true);
       endGesture();
+      curveDrag.hold = null;
+      curveDrag.active = false;
       stopViewFollow();
       unsubscribeSelection();
       unsubscribeLabels();

@@ -152,7 +152,7 @@ export class LocalFest {
 
     // every region plays on each of the strip's own segments (in its strip group), as on the device
     const own = catalog.segments.filter((sg) => !isAppSegment(sg.name));
-    const base = ownersAt(timeMs, store.ledRegions).find((r) => !r.layer);
+    const onAir = ownersAt(timeMs, store.ledRegions);
     /** Segments whose picture below the layers is drawn here, not the live frame's. */
     const drawn = new Set<number>();
     const onSegments = regions.flatMap((r) => own.map((seg) => ({ r, seg })));
@@ -196,7 +196,10 @@ export class LocalFest {
         else if (!drawn.has(seg.id)) {
           // the live frame has the layers blended in already: over an effect that runs on
           // the device it stays as it is, over nothing the layers are drawn on black
-          if (frame && base && placeOf?.(seg, base.stripGroup) !== null) continue;
+          const under = onAir.some(
+            (o) => (o.layer ?? 0) < r.layer! && placeOf?.(seg, o.stripGroup) !== null
+          );
+          if (frame && under) continue;
           rgb.fill(0, start * 3, stop * 3);
           drawn.add(seg.id);
         }

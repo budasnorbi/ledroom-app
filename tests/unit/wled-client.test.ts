@@ -436,6 +436,51 @@ describe("WledClient", () => {
     });
   });
 
+  it("splits the state of many segments into packets the ESP32 can read", () => {
+    const d = device("10.0.0.8");
+    client.connect(d);
+    socketsOf(d.host)[0].open();
+    const state = { fudp: 21324, faud: 1, fahead: 1, fwin: 1, seg: [] };
+    socketsOf(d.host)[0].emit("message", { data: JSON.stringify({ state }) });
+    const sent: Buffer[] = [];
+    (client as unknown as { getUdp(): unknown }).getUdp = () => ({
+      send: (packet: Buffer) => sent.push(packet)
+    });
+    const effect = DEFAULT_WLED_EFFECT;
+    client.streamSegments(
+      d.host,
+      Array.from({ length: 40 }, (_, segId) => ({
+        segId,
+        effect,
+        next: { inMs: 100, state: { segId, effect } }
+      }))
+    );
+    expect(sent).toHaveLength(3);
+    expect(Math.max(...sent.map((b) => b.length))).toBeLessThanOrEqual(1460);
+  });
+
+  it("reads a strip's effect list once for all who ask at the same time", async () => {
+    let answer: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => (answer = resolve));
+    fetchMock.mockImplementation(async (url: string) => {
+      await slow;
+      const json = url.endsWith("/json/si")
+        ? { state: { seg: [] }, info: { name: "Room", ver: "x", leds: { count: 60 } } }
+        : url.includes("palx")
+          ? { m: 0, p: {} }
+          : [];
+      return { ok: true, status: 200, json: async () => json };
+    });
+    const told = vi.fn();
+    client.onCatalogChanged(told);
+    const d = device("10.0.0.9");
+    const reads = [client.getCatalog(d), client.getCatalog(d, true)];
+    answer();
+    await Promise.all(reads);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/json/eff"))).toHaveLength(1);
+    expect(told).not.toHaveBeenCalled();
+  });
+
   it("always gives the brightness, and leaves a segment at 0 off (WLED ignores a 0 with on)", () => {
     const d = device("10.0.0.1");
     client.connect(d);

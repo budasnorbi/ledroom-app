@@ -95,6 +95,10 @@ describe("LocalFest on a downsampled live frame", () => {
     // over an effect that runs on the device: the frame has both
     const device = { ...region, id: "b", effect: { ...region.effect, fx: 5, clock: undefined } };
     expect([...new Set(compose(90, { b: device as Region }))]).toEqual([90]);
+    // the same with that effect on a layer in between
+    const between = { ...device, layer: 1 } as Region;
+    layer.layer = 2;
+    expect([...new Set(compose(90, { b: between }))]).toEqual([90]);
   });
 
   it("draws the effect LED by LED over the whole strip", () => {

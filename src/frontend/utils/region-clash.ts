@@ -69,16 +69,17 @@ export function packLayers(regions: Record<string, LedRegion>): LedRegion[] {
 
 /**
  * The layer `region` can play on without overlapping another region there: its
- * own layer when that is free, else the lowest free one; null when every layer is
- * taken at that time.
+ * own layer when that is free, else the lowest free one, none below `floor`; null
+ * when every layer is taken at that time.
  */
 export function freeLayer(
   regions: Record<string, LedRegion>,
-  region: RegionPlacement
+  region: RegionPlacement,
+  floor = 0
 ): number | null {
-  const own = region.layer ?? 0;
-  if (!clashes(regions, region)) return own;
-  for (let layer = 0; layer <= MAX_REGION_LAYER; layer++)
+  const own = Math.max(floor, region.layer ?? 0);
+  if (own <= MAX_REGION_LAYER && !clashes(regions, { ...region, layer: own })) return own;
+  for (let layer = floor; layer <= MAX_REGION_LAYER; layer++)
     if (layer !== own && !clashes(regions, { ...region, layer })) return layer;
   return null;
 }

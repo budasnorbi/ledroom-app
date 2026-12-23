@@ -91,6 +91,12 @@ interface Connection {
   unanswered: number;
 }
 
+/**
+ * Segments per state packet: with a next state each, 18 make 1422 bytes; the ESP32
+ * reads at most 1460 of a packet, and a larger one is split up and lost.
+ */
+const MAX_PACKET_SEGMENTS = 18;
+
 /** Probes in a row without a reply before the WebSocket is opened again, and before the strip counts as gone. */
 const REOPEN_AFTER_PINGS = 4;
 const GONE_AFTER_PINGS = 6;
@@ -185,6 +191,8 @@ export class WledClient implements OnModuleDestroy {
   private readonly catalogs = new Map<string, WledCatalog>();
   /** The device each cached catalog was fetched for (to fetch it again on a reconnect). */
   private readonly catalogDevices = new Map<string, WledDevice>();
+  /** Catalog reads under way per host. */
+  private readonly reading = new Map<string, Promise<WledCatalog>>();
   private readonly catalogListeners = new Set<(host: string, catalog: WledCatalog) => void>();
   /** Pending delayed freezes per "host:segment" (see ApplyOptions.hold). */
   private readonly freezeTimers = new Map<string, NodeJS.Timeout>();
@@ -357,7 +365,7 @@ export class WledClient implements OnModuleDestroy {
   }
 
   /**
-   * Send the complete state of these segments in one UDP packet (see wled.stream.ts),
+   * Send the complete state of these segments over UDP (see wled.stream.ts),
    * with the audio levels when the device takes them. No delivery guarantee:
    * callers resend the full state continuously.
    */
@@ -365,6 +373,11 @@ export class WledClient implements OnModuleDestroy {
     const conn = this.connections.get(host);
     const port = conn?.streamPort;
     if (port == null || segments.length === 0) return;
+    if (segments.length > MAX_PACKET_SEGMENTS) {
+      this.streamSegments(host, segments.slice(0, MAX_PACKET_SEGMENTS));
+      this.streamSegments(host, segments.slice(MAX_PACKET_SEGMENTS));
+      return;
+    }
     this.streamSeq = (this.streamSeq + 1) >>> 0;
     // the lookahead block's sender time: monotonic, the device maps it to its own clock
     const packet = encodeStatePacket(
@@ -504,9 +517,10 @@ export class WledClient implements OnModuleDestroy {
   setLayerSegments(
     device: WledDevice,
     segments: { id: number; start: number; stop: number; name: string; blendMode: number }[]
-  ): void {
+  ): boolean {
     // forgotten meanwhile (strip removed): sending would open its connection again
-    if (segments.length === 0 || !this.connections.has(device.host)) return;
+    if (!this.connections.has(device.host)) return false;
+    if (segments.length === 0) return true;
     this.send(device.host, {
       seg: segments.map((s) => ({
         id: s.id,
@@ -521,7 +535,7 @@ export class WledClient implements OnModuleDestroy {
     });
     // the rest of the catalog (effect names, LED count) stays known: only the segments changed
     const catalog = this.catalogs.get(device.host);
-    if (!catalog) return;
+    if (!catalog) return true;
     const ids = new Set(segments.map((s) => s.id));
     this.catalogs.set(device.host, {
       ...catalog,
@@ -530,6 +544,7 @@ export class WledClient implements OnModuleDestroy {
         ...segments.map(({ id, start, stop, name }) => ({ id, start, stop, name }))
       ]
     });
+    return true;
   }
 
   /** Open the socket ahead of time so the first region doesn't pay the connect cost. */
@@ -586,6 +601,7 @@ export class WledClient implements OnModuleDestroy {
     }
     this.catalogs.delete(host);
     this.catalogDevices.delete(host);
+    this.reading.delete(host);
     this.seenSegments.delete(host);
   }
 
@@ -606,12 +622,23 @@ export class WledClient implements OnModuleDestroy {
   async getCatalog(device: WledDevice, refresh = false): Promise<WledCatalog> {
     const cached = this.catalogs.get(device.host);
     if (cached && !refresh) return cached;
+    // one read at a time per strip: it answers from a single JSON buffer
+    const running = this.reading.get(device.host);
+    if (running) return running;
+    const read = this.readCatalog(device, cached).finally(() => {
+      if (this.reading.get(device.host) === read) this.reading.delete(device.host);
+    });
+    this.reading.set(device.host, read);
+    return read;
+  }
+
+  private async readCatalog(device: WledDevice, cached?: WledCatalog): Promise<WledCatalog> {
     // asked for before while the strip was off: whoever asked got the saved copy or nothing
     const missed = !cached && this.catalogDevices.has(device.host);
-    this.catalogDevices.set(device.host, device);
     try {
       const catalog = await this.fetchCatalog(device);
       this.catalogs.set(device.host, catalog);
+      this.catalogDevices.set(device.host, device);
       this.saveCatalog(device, catalog);
       // checked on every fetch, whoever asks: a refresh that only replaced the cache
       // would leave regions on their old effect numbers (they follow names on this event)
@@ -625,6 +652,7 @@ export class WledClient implements OnModuleDestroy {
       }
       return catalog;
     } catch (error) {
+      this.catalogDevices.set(device.host, device);
       // the strip is off (prepping songs at home): the last effect list it gave
       const saved = this.savedCatalog(device);
       if (!saved) throw error;

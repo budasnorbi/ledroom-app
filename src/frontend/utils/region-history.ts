@@ -61,6 +61,15 @@ export function asOwnStep(change: () => void): void {
   commit();
 }
 
+/** `change` that isn't the user's (regions read again from the database): no undo step. */
+export function unrecorded(change: () => void): void {
+  commit();
+  const was = recording;
+  recording = false;
+  change();
+  recording = was;
+}
+
 /** Close the change in progress as one undo step. */
 function commit(): void {
   clearTimeout(settleTimer);
@@ -102,9 +111,12 @@ export function undo(): void {
 export function undoOfLast(): () => boolean {
   commit();
   const step = past.at(-1);
+  const after = useWavesurferStore.getState().ledRegions;
   return () => {
     commit();
     if (!step || past.at(-1) !== step) return false;
+    // undone with Ctrl+Z, then edited: the step on top starts from the same regions
+    if (useWavesurferStore.getState().ledRegions !== after) return false;
     undo();
     return true;
   };

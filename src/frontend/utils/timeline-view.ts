@@ -21,6 +21,21 @@ export interface TimelineView {
   toSongMs: (x: number) => number;
 }
 
+/**
+ * A point or handle of a curve lane is being dragged: the playhead must not select
+ * another region (its lanes would replace the dragged one) nor scroll the view.
+ * `hold` stops the player's follow-scroll (set by the player).
+ */
+export const curveDrag = {
+  active: false,
+  hold: null as ((on: boolean) => void) | null,
+  set(on: boolean) {
+    if (this.active === on) return;
+    this.active = on;
+    this.hold?.(on);
+  }
+};
+
 /** The waveform's current time mapping; re-renders the caller on zoom, scroll and redraw. */
 export function useTimelineView(): TimelineView | null {
   const ws = useWavesurferStore((s) => s.ws);
@@ -41,7 +56,8 @@ export function useTimelineView(): TimelineView | null {
     width: ws.getWidth(),
     pxPerMs,
     toX: (songMs) => songMs * pxPerMs - scroll,
-    toSongMs: (x) => (x + scroll) / pxPerMs
+    // the scroll of the moment it is asked: a drag keeps the function it started with
+    toSongMs: (x) => (x + ws.getScroll()) / pxPerMs
   };
 }
 

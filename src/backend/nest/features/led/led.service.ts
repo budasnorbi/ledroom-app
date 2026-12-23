@@ -616,6 +616,11 @@ export class LedService implements OnModuleDestroy {
     this.refreshDevices();
   }
 
+  /** DJ mode: no network scans in the background while the decks play. */
+  holdScans(on: boolean): void {
+    this.discovery.held = on;
+  }
+
   /** WLED devices on the network, with the id of the saved device each one is (if any). */
   async discoverDevices(): Promise<(DiscoveredWled & { deviceId: string | null })[]> {
     const found = await this.discovery.discover();
@@ -882,7 +887,11 @@ export class LedService implements OnModuleDestroy {
     this.stillAt = null;
     this.resync();
     // a previewed region deleted or moved since: its segments aren't in the timeline any more
-    this.switchOff(previewed.filter((key) => !this.applied.has(key)));
+    this.switchOff(
+      previewed.filter(
+        (key) => !this.applied.has(key) && this.devices.get(this.splitKey(key)[0])?.idle !== "keep"
+      )
+    );
     this.startLoop();
   }
 

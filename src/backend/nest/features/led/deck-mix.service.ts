@@ -22,7 +22,7 @@ import { TimelineRepository } from "./timeline.repository";
 import { WledClient } from "./wled.client";
 import { onStrip } from "./variation";
 import { ShowTime, StreamSegment } from "./wled.stream";
-import { BuiltShow, buildShow } from "./show-upload";
+import { BuiltShow, buildShow, showInputs, ShowTarget } from "./show-upload";
 
 /** How often the mix is evaluated (ms). Packets go out at most every WLED_STREAM_INTERVAL_MS. */
 const MIX_TICK_MS = 10;
@@ -43,6 +43,8 @@ interface DeckShow {
   songId: string;
   /** The regions list it was built from (regionsOf hands out a new one after edits). */
   from: Region[];
+  /** Everything it was built from (showInputs). */
+  inputs: string;
   built: BuiltShow | null;
   /** The show the device holds and plays (may be an older build while a new one uploads). */
   ready: BuiltShow | null;
@@ -117,6 +119,7 @@ export class DeckMixService implements OnModuleDestroy {
 
   setEnabled(enabled: boolean): void {
     if (enabled === this.isEnabled()) return;
+    this.show.holdScans(enabled);
     if (enabled) {
       this.overlays.clear();
       this.timer = setInterval(() => this.tick(), MIX_TICK_MS);
@@ -170,6 +173,9 @@ export class DeckMixService implements OnModuleDestroy {
 
   /** A device's effect list, fetched in the background on first use (null until then). */
   private catalogOf(device: WledDevice): WledCatalog | null {
+    // the client's is the newest (new firmware, or back after it was off)
+    const newest = this.wled.cachedCatalog(device.host);
+    if (newest) return newest;
     const known = this.catalogs.get(device.host);
     if (known === undefined || (typeof known === "number" && performance.now() >= known)) {
       this.catalogs.set(device.host, null);
@@ -196,7 +202,9 @@ export class DeckMixService implements OnModuleDestroy {
     const wall = Date.now();
     const decks = this.reader.getDecks();
     const devices = this.show.listDevices();
-    // strips that left the stage (another stage picked)
+    // strips that left the stage (another stage picked); they may restart until they are back
+    for (const key of this.shows.keys())
+      if (!devices.some((d) => key.startsWith(`${d.host}#`))) this.shows.delete(key);
     for (const [host, lit] of this.lit) {
       if (devices.some((d) => d.host === host)) continue;
       void this.wled.segmentsOffNow(host, [...lit.keys()]);
@@ -321,12 +329,20 @@ export class DeckMixService implements OnModuleDestroy {
     const key = `${device.host}#${index}`;
     let entry = this.shows.get(key);
     if (!entry || entry.songId !== songId) {
-      entry = { songId, from: [], built: null, ready: null, uploading: false, retryAt: 0 };
+      entry = {
+        songId,
+        from: [],
+        inputs: "",
+        built: null,
+        ready: null,
+        uploading: false,
+        retryAt: 0
+      };
       this.shows.set(key, entry);
     }
     if (entry.from !== regions || !entry.built) {
       const ownSegIds = this.ownSegIds(device);
-      const built = buildShow(regions, {
+      const target: ShowTarget = {
         deck: index,
         ownSegIds,
         placeOf: (segId, group) => this.show.placeOf(device, segId, group),
@@ -340,7 +356,13 @@ export class DeckMixService implements OnModuleDestroy {
           this.overlays.ensure(device, name);
           return this.overlays.get(device.host, name, segId);
         }
-      });
+      };
+      // building samples every curve (up to 0.4 s for a long song on many segments) and
+      // the regions are read again every 2 s: only when something in it changed
+      const inputs = showInputs(regions, target);
+      const built =
+        entry.built && inputs === entry.inputs ? entry.built : buildShow(regions, target);
+      entry.inputs = inputs;
       if (built) {
         if (built.hash !== entry.built?.hash) entry.retryAt = 0; // changed: a too big show may fit now
         entry.from = regions;
@@ -348,6 +370,8 @@ export class DeckMixService implements OnModuleDestroy {
       } else {
         // the one on the device is of the regions before: live until the new one can be built
         entry.ready = null;
+        entry.inputs = "";
+        return null;
       }
     }
     // a device that lost its link may have restarted and lost the show: upload again

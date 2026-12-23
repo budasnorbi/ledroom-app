@@ -109,13 +109,14 @@ export class LayerSegments {
       // WLED appends new segments in this order, so they get the next ids
       let next = catalog.segments.length;
       for (const s of missing) map.set(s.id, next++);
-      this.wled.setLayerSegments(
+      const sent = this.wled.setLayerSegments(
         device,
         [...map].map(([baseId, id]) => {
           const s = own.find((o) => o.id === baseId)!;
           return { id, start: s.start, stop: s.stop, name, blendMode: OVERLAY_BLEND_MODE };
         })
       );
+      if (sent === false) throw new Error("the strip left the stage");
       this.maps.set(key, map);
       this.setUpAt.set(key, performance.now());
     } catch (err) {

@@ -148,6 +148,21 @@ export function stripsBounds(
   return { minX, minY, maxX, maxY };
 }
 
+/**
+ * The spot nearest to `x`, `y` where a strip or object lies on the plan as a whole;
+ * one longer than the plan is centered on it.
+ */
+export function clampToPlan(
+  shape: { rotation: number; length: number; height?: number },
+  x: number,
+  y: number
+): { x: number; y: number } {
+  const { maxX, maxY } = stripsBounds([{ ...shape, x: 0, y: 0 }])!;
+  const fit = (v: number, half: number, size: number) =>
+    half * 2 > size ? size / 2 : Math.max(half, Math.min(size - half, v));
+  return { x: fit(x, maxX, WORLD_WIDTH), y: fit(y, maxY, WORLD_HEIGHT) };
+}
+
 /** Where LED `i` of a strip or line `count` LEDs long hangs along it: from the far end when wired backwards. */
 export const ledSlot = (line: { flip?: boolean }, count: number, i: number): number =>
   line.flip ? count - 1 - i : i;

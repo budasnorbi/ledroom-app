@@ -132,11 +132,13 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     // another region's edit is saved, this one's earlier one replaced
     if (waiting.current && waiting.current.id !== next.id) flush();
     if (waiting.current) clearTimeout(waiting.current.timer);
+    const player = useWavesurferStore.getState().ws;
     const save = () => {
-      // deleted meanwhile: saving would bring it back (no player: the song was closed)
-      const { ws: player, ledRegions: now } = useWavesurferStore.getState();
-      if (player && !now[next.id]) return;
-      upsert.mutate(next);
+      const { ws: playerNow, ledRegions: now } = useWavesurferStore.getState();
+      // the song was closed meanwhile: the region as edited
+      if (!player || playerNow !== player) return upsert.mutate(next);
+      // as it is now (other edits may have been saved since); not when deleted
+      if (now[next.id]) upsert.mutate(now[next.id]);
     };
     const timer = setTimeout(() => {
       waiting.current = null;

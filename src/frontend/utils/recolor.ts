@@ -44,10 +44,10 @@ function recolorCurves(
   return out;
 }
 
-/** Whether a region of the show has one of these colors. */
+/** Whether the show has every one of these colors. */
 export const usesColors = (regions: LedRegion[], colors: readonly Rgb[]): boolean => {
-  const wanted = new Set(colors.map(key));
-  return regions.some((r) => r.effect.col.some((c) => wanted.has(key(c))));
+  const shown = new Set(regions.flatMap((r) => r.effect.col.map(key)));
+  return colors.every((c) => shown.has(key(c)));
 };
 
 /**

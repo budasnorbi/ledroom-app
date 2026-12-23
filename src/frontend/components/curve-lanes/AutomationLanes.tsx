@@ -107,7 +107,11 @@ export const AutomationLanes: FC = () => {
       id,
       setTimeout(() => {
         timers.delete(id);
-        upsert.mutate(next);
+        const state = useWavesurferStore.getState();
+        const sameSong = state.ws === ws;
+        if (sameSong && !state.ledRegions[id]) return; // deleted meanwhile
+        // as it is now: other edits may have been saved since
+        upsert.mutate(sameSong ? state.ledRegions[id] : next);
         // live preview of the edit while paused (the backend owns the strip while playing)
         const { livePreview } = useWavesurferStore.getState();
         if (livePreview && !ws.isPlaying()) {

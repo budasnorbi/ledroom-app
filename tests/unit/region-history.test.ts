@@ -6,7 +6,8 @@ import {
   setHistoryApplier,
   stopHistory,
   undo,
-  undoOfLast
+  undoOfLast,
+  unrecorded
 } from "@render/utils/region-history";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -92,6 +93,22 @@ describe("region undo / redo", () => {
     expect(starts()).toEqual([200]);
     undo();
     expect(first()).toBe(true);
+    expect(starts()).toEqual([0]);
+  });
+
+  it("a toast's undo leaves an edit made after Ctrl+Z alone", () => {
+    store().setLedRegions({ a: region("a", 100) });
+    const old = undoOfLast();
+    undo();
+    store().setLedRegions({ a: region("a", 700) });
+    expect(old()).toBe(false);
+    expect(starts()).toEqual([700]);
+  });
+
+  it("regions read again from the database are no undo step", () => {
+    store().setLedRegions({ a: region("a", 100) });
+    unrecorded(() => store().setLedRegions({ a: region("a", 100) }));
+    undo();
     expect(starts()).toEqual([0]);
   });
 

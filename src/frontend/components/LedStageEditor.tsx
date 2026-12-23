@@ -7,6 +7,7 @@ import {
   nextStripY,
   objectLines,
   PlacedDevice,
+  clampToPlan,
   ledSlot,
   placeDevices,
   STRIP_THICKNESS,
@@ -128,9 +129,6 @@ function LedStripShape({
 }) {
   const ledCount = stripLedCount(catalog);
   const length = ledCount * LED_PITCH;
-  const clampX = (x: number) => Math.max(length / 2, Math.min(WORLD_WIDTH - length / 2, x));
-  const clampY = (y: number) =>
-    Math.max(STRIP_THICKNESS, Math.min(WORLD_HEIGHT - STRIP_THICKNESS, y));
   return (
     <Group
       x={device.x}
@@ -141,10 +139,15 @@ function LedStripShape({
       draggable
       onClick={onSelect}
       onTap={onSelect}
-      onDragMove={(e) => {
-        e.target.x(clampX(snapToGrid(e.target.x())));
-        e.target.y(clampY(snapToGrid(e.target.y())));
-      }}
+      onDragMove={(e) =>
+        e.target.position(
+          clampToPlan(
+            { rotation: device.rotation, length },
+            snapToGrid(e.target.x()),
+            snapToGrid(e.target.y())
+          )
+        )
+      }
       onDragEnd={(e) => onDragEnd(e.target.x(), e.target.y())}
     >
       <Rect
@@ -211,10 +214,6 @@ function StageObjectShape({
   onDragEnd: (x: number, y: number) => void;
 }) {
   const shape = useMemo(() => objectLines(object.lines), [object.lines]);
-  const halfW = shape.width / 2 + STRIP_THICKNESS / 2;
-  const halfH = shape.height / 2 + STRIP_THICKNESS / 2;
-  const clampX = (x: number) => Math.max(halfW, Math.min(WORLD_WIDTH - halfW, x));
-  const clampY = (y: number) => Math.max(halfH, Math.min(WORLD_HEIGHT - halfH, y));
   // gaps take up space in the shape but draw nothing
   const ends = shape.lines
     .filter((l) => l.line.deviceId)
@@ -227,10 +226,15 @@ function StageObjectShape({
       draggable
       onClick={onSelect}
       onTap={onSelect}
-      onDragMove={(e) => {
-        e.target.x(clampX(snapToGrid(e.target.x())));
-        e.target.y(clampY(snapToGrid(e.target.y())));
-      }}
+      onDragMove={(e) =>
+        e.target.position(
+          clampToPlan(
+            { rotation: object.rotation, length: shape.width, height: shape.height },
+            snapToGrid(e.target.x()),
+            snapToGrid(e.target.y())
+          )
+        )
+      }
       onDragEnd={(e) => onDragEnd(e.target.x(), e.target.y())}
     >
       {/* outlines first, then the dark bodies over them, so joins stay clean */}
@@ -323,7 +327,8 @@ export function LedStageEditor() {
       },
       onError: (error) => {
         toast.error(`Saving the strip failed: ${error.message}`);
-        refreshDevices(); // back to how it is saved
+        if (devices.data) setStrips(placeDevices(devices.data)); // back to how it is saved
+        refreshDevices();
       }
     })
   );
@@ -387,6 +392,9 @@ export function LedStageEditor() {
     saveObjects(objects.map((o) => (o.id === object.id ? object : o)));
   /** Strips drawn as part of an object, not on their own. */
   const inObjects = new Set(objects.flatMap((o) => o.lines.map((l) => l.deviceId)));
+  /** The objects as they are now, for an Undo clicked later. */
+  const objectsRef = useRef(objects);
+  objectsRef.current = objects;
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
   const selectedObject = objects.find((o) => o.id === selectedObjectId) ?? null;
   /** The object open in the builder (no id: a new one), or null. */
@@ -414,12 +422,14 @@ export function LedStageEditor() {
   };
   const removeSelectedObject = () => {
     if (!selectedObject) return;
-    const before = objects;
     saveObjects(objects.filter((o) => o.id !== selectedObject.id));
     setSelectedObjectId(null);
     toast(`Object "${selectedObject.name}" removed`, {
       duration: UNDO_TOAST_MS,
-      action: { label: "Undo", onClick: onThisStage(() => saveObjects(before)) }
+      action: {
+        label: "Undo",
+        onClick: onThisStage(() => saveObjects([...objectsRef.current, selectedObject]))
+      }
     });
   };
 
@@ -583,7 +593,16 @@ export function LedStageEditor() {
     around.forEach((s, i) => save({ ...s, variation: variations[i] }));
     toast("Strips vary the show: shifted around the booth, every other one mirrored", {
       duration: UNDO_TOAST_MS,
-      action: { label: "Undo", onClick: onThisStage(() => before.forEach(save)) }
+      action: {
+        label: "Undo",
+        onClick: onThisStage(() => {
+          // only the variation: the strips may have been moved or removed since
+          for (const { id, variation } of before) {
+            const now = stripsRef.current.find((s) => s.id === id);
+            if (now) save({ ...now, variation: variation ?? null });
+          }
+        })
+      }
     });
   };
 
@@ -866,7 +885,7 @@ export function LedStageEditor() {
         {selected && !adding && (
           <>
             <Input
-              key={`name ${selected.id}`}
+              key={`name ${selected.id} ${selected.name}`}
               className="h-7 w-28"
               defaultValue={selected.name}
               onBlur={(e) => {
@@ -881,7 +900,8 @@ export function LedStageEditor() {
             />
             {/* host is saved on blur / Enter: every change reconnects to the device */}
             <Input
-              key={selected.id}
+              // the host too: discovery may have followed the strip to a new address
+              key={`host ${selected.id} ${selected.host}`}
               className="h-7 w-32"
               defaultValue={selected.host}
               onBlur={(e) => {

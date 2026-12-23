@@ -116,6 +116,7 @@ describe("gig rehearsal (DJ mode soak)", () => {
       wled as never,
       {
         isEnabled: () => showOn,
+        holdScans: () => undefined,
         listDevices: () => [device],
         placeOf: () => ({ flip: false }),
         effectFor: (_device: unknown, effect: unknown) => effect

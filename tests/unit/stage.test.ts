@@ -10,11 +10,23 @@ import {
   objectLines,
   chainLines,
   segmentLines,
-  ledPositions
+  ledPositions,
+  clampToPlan
 } from "@renderer/utils/stage";
 
 const device = (id: string, x: number | null, y: number | null) =>
   ({ id, name: id, host: id, x, y, rotation: 0 }) as never;
+
+describe("clampToPlan", () => {
+  it("keeps a strip on the plan however it is turned, and centers one that is too long", () => {
+    const across = clampToPlan({ rotation: 0, length: 584 }, 0, 0);
+    expect(across.x).toBeCloseTo(292);
+    const upright = clampToPlan({ rotation: 90, length: 584 }, 0, 0);
+    expect(upright.x).toBeLessThan(20);
+    expect(upright.y).toBeCloseTo(292);
+    expect(clampToPlan({ rotation: 0, length: 3600 }, 1800, 100).x).toBe(WORLD_WIDTH / 2);
+  });
+});
 
 describe("stripLedCount", () => {
   it("defaults to 60 until the catalog is known", () => {
