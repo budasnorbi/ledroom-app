@@ -6,13 +6,30 @@ import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { TimelineRepository } from "./timeline.repository";
 
-/** appData: the analysed track IDs already handled (generated, failed, or there at the start). */
+/** appData: the analysed track IDs already handled (generated, given up, or there at the start). */
 const KNOWN_KEY = "autoShowKnown";
 /** appData: each automatic run's outcome by song id, for checking what happened. */
 const RUNS_KEY = "autoShowRuns";
 const TICK_MS = 60_000;
 /** rekordbox writes the phrase analysis after the beat grid: a new track waits this long. */
 const SETTLE_MS = 2 * 60_000;
+/** A failed song is tried this often: the strip's effect list or its phrases may come later. */
+export const MAX_TRIES = 3;
+const RETRY_MS = 30 * 60_000;
+
+/** An automatic run's outcome, as kept in appData. */
+interface Run {
+  at: string;
+  ok: boolean;
+  seconds: number;
+  error?: string;
+  /** Runs of this song so far. */
+  tries?: number;
+}
+
+/** Whether a song is done with after this run: it worked, or failed often enough. */
+export const isHandled = (run: Pick<Run, "ok" | "tries">) =>
+  run.ok || (run.tries ?? 1) >= MAX_TRIES;
 
 /**
  * The songs to generate a show for now: analysed, not handled before, without regions
@@ -115,17 +132,20 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         this.running = undefined;
         // stopped by the app quitting: tried again on the next start
         if (this.stopping) return resolve();
-        // handled either way: a failing song is not retried every minute
-        known.add(songId);
-        this.timeline.saveAppData(KNOWN_KEY, [...known]);
-        const runs = (this.timeline.getAppData(RUNS_KEY) ?? {}) as Record<string, unknown>;
-        runs[songId] = {
+        const runs = (this.timeline.getAppData(RUNS_KEY) ?? {}) as Record<string, Run>;
+        const run: Run = {
           at: new Date().toISOString(),
           ok,
           seconds: (Date.now() - started) / 1000,
-          error
+          error,
+          tries: (runs[songId]?.tries ?? 0) + 1
         };
+        runs[songId] = run;
         this.timeline.saveAppData(RUNS_KEY, runs);
+        if (isHandled(run)) {
+          known.add(songId);
+          this.timeline.saveAppData(KNOWN_KEY, [...known]);
+        } else this.firstSeen.set(songId, Date.now() + RETRY_MS); // other songs go first
         if (ok) this.logger.log(`Show generated for ${songId}`);
         else this.logger.warn(`Show generation failed for ${songId}: ${error}`);
         resolve();

@@ -46,13 +46,13 @@ export class WledDiscovery implements OnModuleInit, OnModuleDestroy {
     void this.scan();
     // The scan's 254 requests run in the process that times the show: not while playing.
     this.rescanTimer = setInterval(() => {
-      if (!this.transport.isPlaying() && !this.held) void this.scan();
+      if (!this.transport.isPlaying() && !this.held()) void this.scan();
     }, WLED_DISCOVERY_RESCAN_MS);
   }
 
   private scanStartedAt = 0;
-  /** No background scans (DJ mode, where the app's own transport stands still). */
-  held = false;
+  /** Whether background scans wait (DJ mode, where the app's own transport stands still). */
+  held: () => boolean = () => false;
 
   /** Called for every device found or seen again (e.g. to follow IP changes). */
   onFound(listener: (device: DiscoveredWled) => void): () => void {

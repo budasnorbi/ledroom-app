@@ -84,6 +84,18 @@ if (args.includes("--marks")) {
   process.exit(0);
 }
 
+// the strip first: a missing one must not be found out after the minutes of analysis
+const catalogOf = (d) =>
+  path.join(userData, "wled-catalogs", `${(d.mac ?? d.id).replace(/[^a-zA-Z0-9_-]/g, "")}.json`);
+const devices = JSON.parse(asNode(path.join(work, "db.cjs"), [timelineDb, "devices"])).filter(
+  (d) => !stripName || d.name === stripName
+);
+if (!devices.length) throw new Error(`No strip ${stripName ?? ""} in LEDroom`);
+const device = devices.find((d) => fs.existsSync(catalogOf(d)));
+if (!device)
+  throw new Error(`No effect list of ${devices[0].name} yet: open LEDroom with the strip on`);
+const catalog = catalogOf(device);
+
 const song = path.join(work, "song.json");
 const deep = path.join(work, "deep.json");
 const show = path.join(work, "show.json");
@@ -97,14 +109,6 @@ if (args.includes("--reuse") && fs.existsSync(song) && fs.existsSync(deep)) {
   run(python, [path.join(here, "deep_analyse.py"), song, deep, work]);
 }
 
-const devices = JSON.parse(asNode(path.join(work, "db.cjs"), [timelineDb, "devices"]));
-const device = stripName ? devices.find((d) => d.name === stripName) : devices[0];
-if (!device) throw new Error(`No strip ${stripName ?? ""} in LEDroom`);
-const catalog = path.join(
-  userData,
-  "wled-catalogs",
-  `${(device.mac ?? device.id).replace(/[^a-zA-Z0-9_-]/g, "")}.json`
-);
 // every song's show unique: the effects other songs already use are picked last
 const used = path.join(work, "used.json");
 fs.writeFileSync(used, asNode(path.join(work, "db.cjs"), [timelineDb, "used", songId]));
@@ -112,7 +116,9 @@ fs.writeFileSync(used, asNode(path.join(work, "db.cjs"), [timelineDb, "used", so
 const libraryFile = path.join(userData, "show-gen-library.json");
 const library = fs.existsSync(libraryFile) ? JSON.parse(fs.readFileSync(libraryFile, "utf8")) : {};
 library[songId] = JSON.parse(fs.readFileSync(deep, "utf8")).facts.energy;
-fs.writeFileSync(libraryFile, JSON.stringify(library));
+// renamed into place: a run stopped halfway must not leave a broken file for all songs
+fs.writeFileSync(`${libraryFile}.tmp`, JSON.stringify(library));
+fs.renameSync(`${libraryFile}.tmp`, libraryFile);
 // how much light each effect gives and whether it moves: what the looks are picked by
 const light = path.join(work, "light.cjs");
 const profiles = path.join(work, "profiles.json");

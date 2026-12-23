@@ -56,8 +56,8 @@ export function useTimelineView(): TimelineView | null {
     width: ws.getWidth(),
     pxPerMs,
     toX: (songMs) => songMs * pxPerMs - scroll,
-    // the scroll of the moment it is asked: a drag keeps the function it started with
-    toSongMs: (x) => (x + ws.getScroll()) / pxPerMs
+    // scroll and zoom of the moment it is asked: a drag keeps the function it started with
+    toSongMs: (x) => ((x + ws.getScroll()) / ws.getWrapper().scrollWidth) * duration * 1000
   };
 }
 

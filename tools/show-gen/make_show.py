@@ -1047,7 +1047,9 @@ def build(s, base):
                                    "col0": ramp(sx, y, rise, end, A, M)},
               why=base + f": build from bar {rise // 4 + 1}, where {grows}: opening to full by the drop")
         if what == "drums":
-            slots = [q for q in range(4 * sx, 4 * y) if max(hit("kick", q), hit("hat", q)) >= 0.5]
+            # no hits in the pull-back: `out` holds it dark from its first beat
+            stop = back[0] if back and y >= end and y - sx >= 4 else y
+            slots = [q for q in range(4 * sx, 4 * stop) if max(hit("kick", q), hit("hat", q)) >= 0.5]
             keys = spikes(sx, y, slots, lambda q: 60 + round(140 * (q - 4 * rise) / max(1, 4 * (end - rise))))
             if keys:
                 label, mk = make("hit", "hit", col=[W, K, K])

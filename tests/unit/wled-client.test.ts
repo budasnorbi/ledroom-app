@@ -459,6 +459,30 @@ describe("WledClient", () => {
     expect(Math.max(...sent.map((b) => b.length))).toBeLessThanOrEqual(1460);
   });
 
+  it("tries again when the socket opens during a first read that then fails", async () => {
+    let fail: (e: Error) => void = () => undefined;
+    fetchMock.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        url.endsWith("/json/si")
+          ? { state: { seg: [] }, info: { name: "Room", ver: "x", leds: { count: 60 } } }
+          : url.includes("palx")
+            ? { m: 0, p: {} }
+            : []
+    }));
+    const d = device("10.0.0.9");
+    client.connect(d);
+    const first = client.getCatalog(d);
+    first.catch(() => undefined);
+    socketsOf(d.host)[0].open();
+    fail(new Error("timeout"));
+    await expect(first).rejects.toThrow("timeout");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(client.cachedCatalog(d.host)?.ledCount).toBe(60);
+  });
+
   it("reads a strip's effect list once for all who ask at the same time", async () => {
     let answer: () => void = () => undefined;
     const slow = new Promise<void>((resolve) => (answer = resolve));

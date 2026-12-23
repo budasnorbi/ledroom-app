@@ -34,6 +34,8 @@ import { LaneGrid, ValueLabel } from "./LaneGrid";
 const KEY_RADIUS = 5;
 /** Grab area around a point (px): larger than it looks. */
 const HIT_RADIUS = 10;
+/** A press that moves no further than this (px) is a click. */
+const CLICK_SLOP_PX = 3;
 /** Vertical drag distance (px) for a full bend change. */
 const BEND_DRAG_PX = 60;
 /** Bend handles only on segments at least this wide (px). */
@@ -229,25 +231,31 @@ export const RegionCurve: FC<{
     );
   };
 
-  /** Drags with pointer capture until the button is released. */
+  /**
+   * Drags with pointer capture until the button is released. `onEnd` hears whether it
+   * was a click: released (not cancelled by the browser) without the pointer moving.
+   */
   const drag = (
     e: ReactPointerEvent,
     move: (pt: { x: number; y: number; dy: number; free: boolean }) => void,
-    onEnd?: () => void
+    onEnd?: (clicked: boolean) => void
   ) => {
     e.stopPropagation();
     const target = e.currentTarget as Element;
     target.setPointerCapture(e.pointerId);
-    const startY = e.clientY;
+    const { clientX: startX, clientY: startY } = e;
+    let still = true;
     curveDrag.set(true);
-    const onMove = (ev: PointerEvent) =>
+    const onMove = (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > CLICK_SLOP_PX) still = false;
       move({ ...localXY(ev), dy: ev.clientY - startY, free: ev.altKey });
-    const onUp = () => {
+    };
+    const onUp = (ev: PointerEvent) => {
       target.removeEventListener("pointermove", onMove as EventListener);
       window.removeEventListener("pointerup", onUp, true);
       window.removeEventListener("pointercancel", onUp, true);
       curveDrag.set(false);
-      onEnd?.();
+      onEnd?.(still && ev.type === "pointerup");
     };
     target.addEventListener("pointermove", onMove as EventListener);
     // on the window: the dragged element may be gone by the release (scrolled out of view)
@@ -546,8 +554,8 @@ export const RegionCurve: FC<{
                         setRepeatAt(t);
                         onChange(base.until(t));
                       },
-                      () => {
-                        if (!moved) onChange(base.filled);
+                      (clicked) => {
+                        if (clicked && !moved) onChange(base.filled);
                         setRepeating(null);
                         setRepeatAt(null);
                       }

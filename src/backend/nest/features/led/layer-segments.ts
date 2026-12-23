@@ -116,7 +116,7 @@ export class LayerSegments {
           return { id, start: s.start, stop: s.stop, name, blendMode: OVERLAY_BLEND_MODE };
         })
       );
-      if (sent === false) throw new Error("the strip left the stage");
+      if (sent === false) return; // the strip left the stage: again once it is back
       this.maps.set(key, map);
       this.setUpAt.set(key, performance.now());
     } catch (err) {

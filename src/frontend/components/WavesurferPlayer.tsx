@@ -24,7 +24,8 @@ import {
   stopHistory,
   undo,
   undoOfLast,
-  unrecorded
+  unrecorded,
+  isEditing
 } from "../utils/region-history";
 import { generatedColors } from "../utils/song-colors";
 import { useSongMainColor } from "../utils/use-song-main-color";
@@ -66,6 +67,13 @@ const DOUBLE_RIGHT_CLICK_MS = 400;
 const SYNC_INTERVAL_MS = 250;
 /** After undo/redo, its regions are saved once more after this delay (ms), past every edit debounce. */
 const HISTORY_RESAVE_MS = 400;
+/** JSON with sorted keys: the same region from the store and the database reads the same. */
+const canonical = (value: unknown) =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v
+  );
 
 /** Pointer travel (px) before a drag on the waveform becomes a selection box. */
 const BOX_SELECT_MIN_PX = 4;
@@ -1273,19 +1281,31 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
      * Take the regions as saved now and label them again: loading a device's catalog
      * moves regions to their effect's number in it (effect-names.ts).
      */
-    const takeSavedRegions = () =>
-      api.ledListRegions
+    const takeSavedRegions = (): Promise<void> => {
+      const asked = useWavesurferStore.getState().ledRegions;
+      return api.ledListRegions
         .query({ songId })
         .then((fresh) => {
           if (disposed) return;
+          // an edit that isn't in `fresh` yet must not be reverted: read again after it
+          if (isEditing() || useWavesurferStore.getState().ledRegions !== asked) {
+            setTimeout(() => !disposed && takeSavedRegions(), HISTORY_RESAVE_MS);
+            return;
+          }
           unrecorded(() => {
-            for (const data of fresh) useWavesurferStore.getState().setLedRegion(data);
+            for (const data of fresh) {
+              const now = useWavesurferStore.getState().ledRegions[data.id];
+              // unchanged ones stay the same object: a toast's Undo still knows its change
+              if (canonical(now) !== canonical(data))
+                useWavesurferStore.getState().setLedRegion(data);
+            }
           });
           const { ledRegions } = useWavesurferStore.getState();
           for (const region of regionsPlugin.getRegions())
             labelRegion(region, ledRegions[region.id]);
         })
         .catch(logError);
+    };
     // a strip came back with another effect list (new firmware): its regions may have moved
     const stopCatalogWatch = window.electron.onWledCatalog?.(() => takeSavedRegions());
 

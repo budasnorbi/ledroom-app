@@ -17,7 +17,7 @@ interface SqliteDatabase {
   prepare(sql: string): SqliteStatement;
   exec(sql: string): void;
   pragma(source: string, options?: { simple: boolean }): unknown;
-  transaction<T>(fn: () => T): () => T;
+  transaction<T>(fn: () => T): (() => T) & { immediate(): T };
 }
 type SqliteConstructor = new (path: string) => SqliteDatabase;
 
@@ -322,9 +322,12 @@ export class SqliteTimelineRepository extends TimelineRepository {
     });
   }
 
-  /** Nested calls become savepoints (better-sqlite3). */
+  /**
+   * Nested calls become savepoints (better-sqlite3). Immediate: one that reads before it
+   * writes waits for another program's write instead of failing.
+   */
   inTransaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
+    return this.db.transaction(fn).immediate();
   }
 
   countRegionsBySong(): Record<string, number> {

@@ -635,10 +635,11 @@ export class WledClient implements OnModuleDestroy {
   private async readCatalog(device: WledDevice, cached?: WledCatalog): Promise<WledCatalog> {
     // asked for before while the strip was off: whoever asked got the saved copy or nothing
     const missed = !cached && this.catalogDevices.has(device.host);
+    // before reading: the socket may open meanwhile, and tries again should this fail
+    this.catalogDevices.set(device.host, device);
     try {
       const catalog = await this.fetchCatalog(device);
       this.catalogs.set(device.host, catalog);
-      this.catalogDevices.set(device.host, device);
       this.saveCatalog(device, catalog);
       // checked on every fetch, whoever asks: a refresh that only replaced the cache
       // would leave regions on their old effect numbers (they follow names on this event)
@@ -652,7 +653,6 @@ export class WledClient implements OnModuleDestroy {
       }
       return catalog;
     } catch (error) {
-      this.catalogDevices.set(device.host, device);
       // the strip is off (prepping songs at home): the last effect list it gave
       const saved = this.savedCatalog(device);
       if (!saved) throw error;

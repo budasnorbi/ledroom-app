@@ -162,43 +162,42 @@ if (command === "devices") {
   const breaks = ruleBreaks(show.regions);
   if (breaks.length)
     throw new Error(`Not written, the show breaks the region rules:\n${breaks.join("\n")}`);
-  const before = repo.listRegions(show.songId);
-  const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
-  const last = generated[show.songId];
-  if (last && !process.argv.includes("--if-empty") && edited(last, before)) {
-    // the DJ's edits are what the generator learns from: kept before they are replaced
-    const corrections = (repo.getAppData("showCorrections") ?? []) as Correction[];
-    corrections.push({
-      songId: show.songId,
-      at: new Date().toISOString(),
-      generated: last.regions,
-      edited: before
-    });
-    repo.saveAppData("showCorrections", corrections);
-    console.log(`${show.songId}: the DJ's edited show kept in showCorrections`);
-  }
   const ifEmpty = process.argv.includes("--if-empty");
-  // counted and written in one transaction: the DJ may have started a show meanwhile
-  const saved = repo.inTransaction(() =>
-    ifEmpty && repo.listRegions(show.songId).length
-      ? null
-      : repo.replaceRegions(show.songId, show.regions)
-  );
+  // one transaction: the DJ may have started a show, or another run kept its own, meanwhile
+  const saved = repo.inTransaction(() => {
+    const before = repo.listRegions(show.songId);
+    if (ifEmpty && before.length) return null;
+    const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
+    const last = generated[show.songId];
+    if (last && !ifEmpty && edited(last, before)) {
+      // the DJ's edits are what the generator learns from: kept before they are replaced
+      const corrections = (repo.getAppData("showCorrections") ?? []) as Correction[];
+      corrections.push({
+        songId: show.songId,
+        at: new Date().toISOString(),
+        generated: last.regions,
+        edited: before
+      });
+      repo.saveAppData("showCorrections", corrections);
+      console.log(`${show.songId}: the DJ's edited show kept in showCorrections`);
+    }
+    // kept for the show log: the generator's version next to what the DJ makes of it
+    generated[show.songId] = {
+      at: new Date().toISOString(),
+      regions: show.regions,
+      reasons: show.reasons,
+      design: show.design
+    };
+    repo.saveAppData("generatedShows", generated);
+    const settings = repo.getSongSettings(show.songId);
+    repo.saveSongSettings({ ...settings, songId: show.songId, palette: show.palette });
+    return { before, after: repo.replaceRegions(show.songId, show.regions) };
+  });
   if (!saved) {
     console.log(`${show.songId}: not written, the song has a show already`);
     process.exit(0);
   }
-  // kept for the show log: the generator's version next to what the DJ makes of it
-  generated[show.songId] = {
-    at: new Date().toISOString(),
-    regions: show.regions,
-    reasons: show.reasons,
-    design: show.design
-  };
-  repo.saveAppData("generatedShows", generated);
-  const settings = repo.getSongSettings(show.songId);
-  repo.saveSongSettings({ ...settings, songId: show.songId, palette: show.palette });
-  console.log(`${show.songId}: ${before.length} regions replaced by ${saved.length}`);
+  console.log(`${show.songId}: ${saved.before.length} regions replaced by ${saved.after.length}`);
 } else {
   throw new Error(`Unknown command ${command}`);
 }

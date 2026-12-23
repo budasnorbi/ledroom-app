@@ -53,9 +53,9 @@ export const AutomationLanes: FC = () => {
   const catalog = useShowCatalog().data;
   const view = useTimelineView();
 
-  // one pending save per region, so editing several regions quickly loses nothing
+  // one pending save per region, so editing several regions quickly loses nothing; they
+  // still run after the lanes are closed (the last edit before another song)
   const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  useEffect(() => () => saveTimers.current.forEach((t) => clearTimeout(t)), []);
 
   // the clicked curve point (arrow keys move it); a press anywhere else lets it go
   const [point, setPoint] = useState<SelectedPoint | null>(null);
@@ -114,7 +114,7 @@ export const AutomationLanes: FC = () => {
         upsert.mutate(sameSong ? state.ledRegions[id] : next);
         // live preview of the edit while paused (the backend owns the strip while playing)
         const { livePreview } = useWavesurferStore.getState();
-        if (livePreview && !ws.isPlaying()) {
+        if (sameSong && livePreview && !ws.isPlaying()) {
           preview.mutate({
             effect: next.effect,
             anchor: previewAnchor(next),
@@ -213,7 +213,8 @@ export const AutomationLanes: FC = () => {
   };
 
   return (
-    <div className="relative flex flex-col gap-1 pt-2">
+    // no text selection: pressing on selected text starts the browser's own drag instead
+    <div className="relative flex flex-col gap-1 pt-2 select-none">
       <LanePlayhead ws={ws} width={width} />
       {lanes.map((p) => (
         <LaneRow

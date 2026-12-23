@@ -32,6 +32,8 @@ const CATALOG_RETRY_MS = 5000;
 const REGIONS_TTL_MS = 2000;
 /** Off packets a layer gets once it is no longer lit. */
 const OFF_PACKETS = 5;
+/** A show that couldn't be built yet is tried again after this long (ms). */
+const BUILD_RETRY_MS = 250;
 /** A show upload that failed is tried again after this long (ms). */
 const UPLOAD_RETRY_MS = 5000;
 
@@ -50,6 +52,8 @@ interface DeckShow {
   ready: BuiltShow | null;
   uploading: boolean;
   retryAt: number;
+  /** The next try to build it, while an overlay segment it needs is missing. */
+  waitUntil: number;
 }
 /**
  * Deck 2 plays on its own WLED segments over the same LEDs, named like this so
@@ -336,10 +340,12 @@ export class DeckMixService implements OnModuleDestroy {
         built: null,
         ready: null,
         uploading: false,
-        retryAt: 0
+        retryAt: 0,
+        waitUntil: 0
       };
       this.shows.set(key, entry);
     }
+    if (performance.now() < entry.waitUntil) return null;
     if (entry.from !== regions || !entry.built) {
       const ownSegIds = this.ownSegIds(device);
       const target: ShowTarget = {
@@ -371,6 +377,7 @@ export class DeckMixService implements OnModuleDestroy {
         // the one on the device is of the regions before: live until the new one can be built
         entry.ready = null;
         entry.inputs = "";
+        entry.waitUntil = performance.now() + BUILD_RETRY_MS;
         return null;
       }
     }

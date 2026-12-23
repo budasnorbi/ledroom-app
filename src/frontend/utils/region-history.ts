@@ -5,7 +5,8 @@ import { useWavesurferStore } from "../store/wavesurfer.store";
  * Undo / redo of the loaded song's regions (create, delete, move, resize, effect,
  * name, curves …). Every change of the regions in the store is recorded, so no
  * edit path has to report itself; changes in quick succession (a drag, a slider)
- * become one step once the regions have been still for SETTLE_MS.
+ * become one step once the regions have been still for SETTLE_MS and no mouse button
+ * is held (a drag that pauses is still one drag).
  */
 type Snapshot = Record<string, LedRegion>;
 
@@ -42,9 +43,32 @@ useWavesurferStore.subscribe((state, prev) => {
     });
   }
   pending ??= prev.ledRegions;
-  clearTimeout(settleTimer);
-  settleTimer = setTimeout(commit, SETTLE_MS);
+  settle();
 });
+
+/** Whether a mouse button (or finger) is down. */
+let held = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("pointerdown", () => (held = true), true);
+  const release = () => {
+    const during = held;
+    held = false;
+    if (during && pending) settle();
+  };
+  // blur: a release outside the window may never arrive
+  for (const type of ["pointerup", "pointercancel", "blur"])
+    window.addEventListener(type, release, true);
+}
+
+function settle(): void {
+  clearTimeout(settleTimer);
+  // only a change made during the press waits for its release: one from before is its own step
+  const during = held;
+  settleTimer = setTimeout(() => !(during && held) && commit(), SETTLE_MS);
+}
+
+/** Whether the user is editing right now: the last change may not be saved yet. */
+export const isEditing = () => pending !== null;
 
 function sameIds(a: Snapshot, b: Snapshot): boolean {
   const ids = Object.keys(a);

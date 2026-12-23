@@ -22,7 +22,8 @@ const USAGE = [
 /** The command a request asks for, or null (then the usage is the reply). */
 export function parseDevCommand(method: string | undefined, url: URL): DevCommand | null {
   if (method !== "POST") return null;
-  if (url.pathname === "/loop") return { name: "loop", regionId: url.searchParams.get("region") || null };
+  if (url.pathname === "/loop")
+    return { name: "loop", regionId: url.searchParams.get("region") || null };
   if (url.pathname === "/reload") return { name: "reload" };
   if (url.pathname === "/seek") {
     const raw = url.searchParams.get("ms");
@@ -42,13 +43,18 @@ export function parseDevCommand(method: string | undefined, url: URL): DevComman
  */
 export function startDevControl(send: (command: DevCommand) => Promise<string>): http.Server {
   const server = http.createServer((req, res) => {
-    const command = parseDevCommand(req.method, new URL(req.url ?? "/", "http://localhost"));
+    // null for an address that is none ("//"), which new URL would throw on
+    const url = URL.parse(req.url ?? "/", "http://localhost");
+    const command = url && parseDevCommand(req.method, url);
     if (!command) {
       res.writeHead(404, { "content-type": "text/plain" }).end(`${USAGE}\n`);
       return;
     }
     const timeout = new Promise<string>((resolve) =>
-      setTimeout(() => resolve("no answer from the window (open the editor, or reload it)"), ANSWER_TIMEOUT_MS)
+      setTimeout(
+        () => resolve("no answer from the window (open the editor, or reload it)"),
+        ANSWER_TIMEOUT_MS
+      )
     );
     void Promise.race([send(command), timeout]).then((answer) =>
       res.writeHead(200, { "content-type": "text/plain" }).end(`${answer}\n`)

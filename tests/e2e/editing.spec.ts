@@ -395,10 +395,12 @@ test.describe.serial("LEDroom editing", () => {
       h.y + h.height / 2
     );
     await expect
-      .poll(async () => (await byLabel(win, songId, "B")).automation?.sx.length)
-      .toBeGreaterThan(sx.length);
-    const dragged = (await byLabel(win, songId, "B")).automation!.sx;
-    expect(dragged.filter((k) => k.v === 50).length).toBe(3);
+      .poll(
+        // the end of the drag: under load a save from the middle of it comes first
+        async () =>
+          (await byLabel(win, songId, "B")).automation!.sx.filter((k) => k.v === 50).length
+      )
+      .toBe(3);
     // a second drag goes back left: the extra cycle goes, the rest stays
     await win.waitForTimeout(500);
     const h2 = (await handle.boundingBox())!;

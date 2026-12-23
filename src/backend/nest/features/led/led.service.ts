@@ -616,9 +616,13 @@ export class LedService implements OnModuleDestroy {
     this.refreshDevices();
   }
 
-  /** DJ mode: no network scans in the background while the decks play. */
+  /**
+   * DJ mode: no network scans in the background while the decks play, unless a strip
+   * is gone (it may be back under another address, which only a scan finds).
+   */
   holdScans(on: boolean): void {
-    this.discovery.held = on;
+    this.discovery.held = () =>
+      on && this.listDevices().every((d) => this.wled.status(d.host).connected);
   }
 
   /** WLED devices on the network, with the id of the saved device each one is (if any). */

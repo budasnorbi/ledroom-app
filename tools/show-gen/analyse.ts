@@ -17,6 +17,9 @@ async function main() {
   const [id, out] = process.argv.slice(2);
   const repo = new RekordboxRepository();
   const song = await new RekordboxDBService(repo).getSongDetails(id);
+  // every step after this cuts the song by them; said now, not after minutes of analysis
+  if (!song.phrases?.phrases.length)
+    throw new Error(`"${song.Title}" has no phrases: analyse it in rekordbox with Phrase on`);
   const [names] = await repo.withOwnConnection(
     (db) =>
       new Promise<{ Artist: string | null; KeyName: string | null }[]>((res, rej) =>
