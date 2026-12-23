@@ -55,9 +55,10 @@ if (typeof window !== "undefined") {
     held = false;
     if (during && pending) settle();
   };
-  // blur: a release outside the window may never arrive
-  for (const type of ["pointerup", "pointercancel", "blur"])
-    window.addEventListener(type, release, true);
+  for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, release, true);
+  // a release outside the window may never arrive (not capturing: a field losing focus as
+  // the drag starts is no release)
+  window.addEventListener("blur", release);
 }
 
 function settle(): void {

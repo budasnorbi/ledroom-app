@@ -460,6 +460,16 @@ describe("LedService: regions follow their effect by name", () => {
     expect(commits).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the effect of a region saved with its number from an earlier list (undo, paste)", () => {
+    const { led } = withStrip(["Solid", "Fest Bump", "Fest Strobe"]);
+    const old = region("a", 0);
+    led.upsertRegion({ ...old, effect: { ...old.effect, fx: 1, fxName: "Fest Strobe" } });
+    expect(led.listRegions("s")[0].effect).toMatchObject({ fx: 2, fxName: "Fest Strobe" });
+    // another effect picked in the editor comes without a name
+    led.upsertRegion({ ...old, effect: { ...old.effect, fx: 1, fxName: undefined } });
+    expect(led.listRegions("s")[0].effect).toMatchObject({ fx: 1, fxName: "Fest Bump" });
+  });
+
   it("names a region saved while the effect list was not loaded on the next sync", async () => {
     const { led, device, setLoaded } = withStrip(["Solid", "Fest Strobe"]);
     await led.getCatalog(device.id);

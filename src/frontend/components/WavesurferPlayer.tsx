@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { alignToBars, fitAutomation, fitPeriod } from "@backend/nest/features/led/automation";
+import { withEffectName } from "@backend/nest/features/led/effect-names";
 import { MAX_REGION_LAYER } from "@backend/nest/features/led/led.constants";
 import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
 import { FC, useEffect, useRef, useState } from "react";
@@ -30,7 +31,7 @@ import {
 import { generatedColors } from "../utils/song-colors";
 import { useSongMainColor } from "../utils/use-song-main-color";
 import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
-import { fetchShowCatalog } from "../utils/show-device";
+import { fetchShowCatalog, showCatalog } from "../utils/show-device";
 import { clashes, freeLayer, packLayers } from "../utils/region-clash";
 import { gapOnLayer, laneAtY, laneCount, layerForNewRegion } from "../utils/region-lanes";
 import { copyParent, promoteChildren } from "@backend/nest/features/led/region-links";
@@ -621,6 +622,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         if (r.groupId && together && !newGroup.has(r.groupId))
           newGroup.set(r.groupId, crypto.randomUUID());
       }
+      // copied before the strip's effect list changed: numbers follow the names
+      const names = showCatalog()?.effects;
       const copies: LedRegion[] = sources.map((r) => {
         const startMs = r.startMs + offset;
         return {
@@ -633,7 +636,17 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           parentId: r.songId === songId ? copyParent(r, store.ledRegions) : undefined,
           startMs,
           endMs: r.endMs + offset,
-          effect: alignToBars(r.effect, startMs, store.beatTimesMs, store.barTimesMs[0])
+          effect: alignToBars(
+            // fitted again: pasted into a song with another tempo
+            fitPeriod(
+              names ? withEffectName(r.effect, names) : r.effect,
+              r.endMs - r.startMs,
+              store.bpm
+            ),
+            startMs,
+            store.beatTimesMs,
+            store.barTimesMs[0]
+          )
         };
       });
       // each copy on a free layer, counting the copies placed before it: lower layers
@@ -1292,14 +1305,18 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
             setTimeout(() => !disposed && takeSavedRegions(), HISTORY_RESAVE_MS);
             return;
           }
+          let renumbered = false;
           unrecorded(() => {
             for (const data of fresh) {
               const now = useWavesurferStore.getState().ledRegions[data.id];
+              if (now && now.effect.fx !== data.effect.fx) renumbered = true;
               // unchanged ones stay the same object: a toast's Undo still knows its change
               if (canonical(now) !== canonical(data))
                 useWavesurferStore.getState().setLedRegion(data);
             }
           });
+          // the undo steps hold the numbers of the old effect list
+          if (renumbered) resetHistory();
           const { ledRegions } = useWavesurferStore.getState();
           for (const region of regionsPlugin.getRegions())
             labelRegion(region, ledRegions[region.id]);

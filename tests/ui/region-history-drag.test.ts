@@ -31,7 +31,10 @@ it("keeps an edit apart from the drag that starts right after it", () => {
 });
 
 it("keeps a drag that pauses one undo step, and the edit after it another", () => {
+  const field = document.body.appendChild(document.createElement("input"));
+  field.focus();
   window.dispatchEvent(new Event("pointerdown"));
+  field.blur(); // the press takes the focus from a name being typed
   at(100);
   vi.advanceTimersByTime(2000);
   at(200);

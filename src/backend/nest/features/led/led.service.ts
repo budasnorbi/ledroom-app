@@ -666,11 +666,9 @@ export class LedService implements OnModuleDestroy {
     const names = device && this.wled.cachedCatalog(device.host)?.effects;
     // saved without its name (effect list not loaded): the next sync names it
     if (!names) this.syncedNames = null;
-    // an edit picks the effect by number: its name is the one on the device now
-    const named = names
-      ? withEffectName({ ...region.effect, fxName: undefined }, names)
-      : region.effect;
-    const effect = normalizeEffect(named.fxName === region.effect.fxName ? region.effect : named);
+    // a name wins over the number: an undone or pasted region may have the number of an
+    // earlier effect list (picking another effect clears the name, effectWithDefaults())
+    const effect = normalizeEffect(names ? withEffectName(region.effect, names) : region.effect);
     return effect === region.effect ? region : { ...region, effect };
   }
 

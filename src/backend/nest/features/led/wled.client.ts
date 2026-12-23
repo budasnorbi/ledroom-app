@@ -100,6 +100,8 @@ const MAX_PACKET_SEGMENTS = 18;
 /** Probes in a row without a reply before the WebSocket is opened again, and before the strip counts as gone. */
 const REOPEN_AFTER_PINGS = 4;
 const GONE_AFTER_PINGS = 6;
+/** Unanswered probes before an answer that may mean the strip restarted in between. */
+const RESTART_PINGS = 3;
 
 /**
  * WLED answers a WebSocket command with {"error":3} and drops it while its one
@@ -459,6 +461,10 @@ export class WledClient implements OnModuleDestroy {
     if (!ping) return;
     this.pings.delete(msg.readUInt32LE(4));
     const conn = this.connections.get(ping.host);
+    // a restarted strip has lost its uploaded shows but the app's socket still looks open:
+    // anything sent over it makes the strip reset the connection, which is then opened again
+    if (conn && conn.unanswered >= RESTART_PINGS && conn.ws?.readyState === WebSocket.OPEN)
+      conn.ws.send(JSON.stringify({ lv: conn.live }));
     if (conn) conn.unanswered = 0;
     const d = this.delays.get(ping.host) ?? { rtts: [], fps: 0, delayMs: 0 };
     d.rtts.push(performance.now() - ping.sentAt);
@@ -549,6 +555,8 @@ export class WledClient implements OnModuleDestroy {
 
   /** Open the socket ahead of time so the first region doesn't pay the connect cost. */
   connect(device: WledDevice): void {
+    // its effect list is read once the socket opens, whether or not anyone asked for it
+    this.catalogDevices.set(device.host, device);
     this.getConnection(device.host);
   }
 
@@ -633,7 +641,7 @@ export class WledClient implements OnModuleDestroy {
   }
 
   private async readCatalog(device: WledDevice, cached?: WledCatalog): Promise<WledCatalog> {
-    // asked for before while the strip was off: whoever asked got the saved copy or nothing
+    // known, but not read so far: whoever asked got the saved copy or nothing
     const missed = !cached && this.catalogDevices.has(device.host);
     // before reading: the socket may open meanwhile, and tries again should this fail
     this.catalogDevices.set(device.host, device);

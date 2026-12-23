@@ -59,6 +59,9 @@ describe("WledClient", () => {
     vi.restoreAllMocks();
   });
 
+  /** Requests that set the strip's state over HTTP (opening the socket reads the effect list). */
+  const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+
   it("sends state over the open WebSocket, cutting on the beat (tt 0) with the mute flag", () => {
     const d = device("10.0.0.1");
     client.connect(d);
@@ -71,7 +74,7 @@ describe("WledClient", () => {
     // master power on too: a device switched off would show nothing
     expect(sent).toMatchObject({ on: true, tt: 0, v: false, fmute: false });
     expect(sent.seg[0]).toMatchObject({ id: 2, on: true, frz: false, fx: 7 });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(posts()).toEqual([]);
   });
 
   it("keeps app-only effect fields out of what the device gets", () => {
@@ -319,7 +322,7 @@ describe("WledClient", () => {
 
     // no second socket, no HTTP fallback to the deleted device
     expect(socketsOf("10.0.0.4")).toHaveLength(1);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(posts()).toEqual([]);
   });
 
   it("forgetting one host keeps another host's pending freeze", () => {
@@ -374,6 +377,29 @@ describe("WledClient", () => {
       effects: ["Solid"],
       segments: [{ id: 0 }, { id: 1, name: "over" }]
     });
+  });
+
+  it("reads the effect list of a strip that was dropped and is used again (stage switch)", async () => {
+    const d = device("10.0.0.31");
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        url.endsWith("/json/si")
+          ? { state: { seg: [] }, info: { name: "Room", ver: "x", leds: { count: 60 } } }
+          : url.endsWith("/json/eff")
+            ? ["Solid"]
+            : url.includes("palx")
+              ? { m: 0, p: {} }
+              : []
+    }));
+    for (const round of [0, 1]) {
+      client.connect(d);
+      socketsOf(d.host)[round].open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.cachedCatalog(d.host)?.effects).toEqual(["Solid"]);
+      client.forget(d.host);
+    }
   });
 
   it("tells the listeners about a strip that was off when its effect list was asked for", async () => {
@@ -434,6 +460,34 @@ describe("WledClient", () => {
       streaming: false,
       delayMs: null
     });
+  });
+
+  it("tries the socket when a strip answers again after a gap (it may have restarted)", () => {
+    const d = device("10.0.0.32");
+    client.connect(d);
+    const socket = socketsOf(d.host)[0];
+    socket.open();
+    socket.emit("message", { data: JSON.stringify({ state: { fudp: 21324, seg: [] } }) });
+    const priv = client as unknown as {
+      pingAll(): void;
+      pings: Map<number, unknown>;
+      getUdp(): unknown;
+      readPingReply(msg: Buffer): void;
+    };
+    priv.getUdp = () => ({ send: () => undefined });
+    const send = vi.spyOn(socket, "send");
+    const answer = () => {
+      const reply = Buffer.alloc(14);
+      reply.write("LRP1", 0);
+      reply.writeUInt32LE([...priv.pings.keys()].at(-1)!, 4);
+      priv.readPingReply(reply);
+    };
+    priv.pingAll();
+    answer();
+    expect(send).not.toHaveBeenCalled();
+    for (let i = 0; i < 3; i++) priv.pingAll();
+    answer();
+    expect(send).toHaveBeenCalledWith(JSON.stringify({ lv: false }));
   });
 
   it("splits the state of many segments into packets the ESP32 can read", () => {
