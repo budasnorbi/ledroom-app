@@ -20,6 +20,22 @@ const region = (id: string, col: [Rgb, Rgb, Rgb]): Region =>
     effect: { col }
   }) as Region;
 
+describe("recolorRegions", () => {
+  it("recolors color curves too", () => {
+    const r = {
+      ...region("a", [RED, BLACK, BLUE]),
+      automation: {
+        col0: [
+          { t: 0, v: RED, bend: 0 },
+          { t: 9, v: WHITE, bend: 0 }
+        ]
+      }
+    } as Region;
+    const { a } = recolorRegions({ a: r }, [RED, BLUE], [PINK, CYAN]);
+    expect(a.automation!.col0!.map((k) => k.v)).toEqual([PINK, WHITE]);
+  });
+});
+
 describe("showColors", () => {
   it("finds the show's main and accent, leaving out black and white", () => {
     const regions = [

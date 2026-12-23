@@ -15,8 +15,15 @@ import { formatSongTime } from "../utils/region-span";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { useDjStore } from "../store/dj.store";
 import { lastPointerArea } from "../utils/pointer-area";
-import { isTypingTarget } from "../utils/shortcut-target";
-import { redo, resetHistory, setHistoryApplier, stopHistory, undo } from "../utils/region-history";
+import { isTextField, isTypingTarget } from "../utils/shortcut-target";
+import {
+  redo,
+  resetHistory,
+  setHistoryApplier,
+  stopHistory,
+  undo,
+  undoOfLast
+} from "../utils/region-history";
 import { generatedColors } from "../utils/song-colors";
 import { useSongMainColor } from "../utils/use-song-main-color";
 import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
@@ -330,6 +337,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     /** The region last clicked (picked by hand), until the playhead selects another one. */
     let handPicked: string | null = null;
     ws.on("timeupdate", (timeS) => {
+      // a name or number being typed belongs to the region it was started in
+      if (isTextField(document.activeElement)) return;
       const t = timeS * 1000;
       let hit: LedRegion | null = null;
       for (const r of Object.values(useWavesurferStore.getState().ledRegions)) {
@@ -507,6 +516,14 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       return before;
     };
 
+    /** A toast's Undo of the change just made (call it after the change). */
+    const undoAction = () => {
+      const undoIt = undoOfLast();
+      return () => {
+        if (!disposed && !undoIt()) toast("Other edits came after it: go back with Ctrl+Z");
+      };
+    };
+
     const deleteRegion = (region: Region) => {
       const store = useWavesurferStore.getState();
       const data: LedRegion | undefined = store.ledRegions[region.id];
@@ -521,7 +538,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         api.ledDeleteRegion.mutate({ id }).catch(logError);
         toast("Original deleted: its first linked copy is the original now", {
           duration: UNDO_TOAST_MS,
-          action: { label: "Undo", onClick: () => !disposed && undo() }
+          action: { label: "Undo", onClick: undoAction() }
         });
         return;
       }
@@ -533,6 +550,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           label: "Undo",
           onClick: () => {
             if (disposed) return; // another song is loaded by now
+            if (useWavesurferStore.getState().ledRegions[id]) return; // back already (Ctrl+Z)
             // regions that moved down when it went go back up (unless edited since), so
             // the restored region is under them again, not blended over them
             for (const was of lowered) {
@@ -644,7 +662,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       repack();
       toast(`${ids.length} regions deleted`, {
         duration: UNDO_TOAST_MS,
-        action: { label: "Undo", onClick: () => !disposed && undo() }
+        action: { label: "Undo", onClick: undoAction() }
       });
     };
 
@@ -669,6 +687,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const hi = ws.getDuration() - Math.max(...moved.map((r) => r.end));
       const delta = Math.max(lo, Math.min(hi, times[index] - region.start));
       if (!delta) return;
+      // from the front of the move: none meets a selected one that is still to be moved
+      moved.sort((a, b) => (b.start - a.start) * Math.sign(delta));
       const before = moved.map((r) => ({ r, start: r.start, end: r.end }));
       for (const r of moved) r.setOptions({ start: r.start + delta, end: r.end + delta });
       if (!moved.every((r) => persistRegion(r))) {
@@ -1244,7 +1264,12 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         .query({ songId })
         .then((fresh) => {
           if (disposed) return;
-          for (const data of fresh) useWavesurferStore.getState().setLedRegion(data);
+          for (const data of fresh) {
+            // unchanged ones stay the same object: a new one would count as an edit (undo)
+            const now = useWavesurferStore.getState().ledRegions[data.id];
+            if (JSON.stringify(now) !== JSON.stringify(data))
+              useWavesurferStore.getState().setLedRegion(data);
+          }
           const { ledRegions } = useWavesurferStore.getState();
           for (const region of regionsPlugin.getRegions())
             labelRegion(region, ledRegions[region.id]);
@@ -1344,6 +1369,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           settle(region);
         }
       }
+      // paused: the strips and the stage show the undone state
+      if (!ws.isPlaying() && !useDjStore.getState().enabled) previewAt(ws.getCurrentTime() * 1000);
     });
 
     /**

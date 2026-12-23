@@ -36,6 +36,14 @@ describe("stripPlace", () => {
     });
   });
 
+  it("a segment over several lines steps through all of them", () => {
+    const scene: SceneLayout = {
+      objects: [object(line("room", 0, 50), line("room", 50, 50), line("desk", 0, 50))],
+      strips: []
+    };
+    expect(stripPlace(scene, "room", whole(100))!.step).toEqual({ from: 0, to: 2, total: 3 });
+  });
+
   it("counts gaps when flowing, skips them when stepping, and turns a flipped line", () => {
     const scene: SceneLayout = {
       objects: [object(line("a", 0, 60), line("", 0, 30), line("b", 0, 60, true))],

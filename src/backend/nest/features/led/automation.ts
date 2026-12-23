@@ -185,7 +185,8 @@ export function fitAutomation(
   beatMs?: number
 ): Automation {
   const lenMs = to.endMs - to.startMs;
-  if (from.endMs - from.startMs === lenMs) return automation;
+  // a move in float seconds changes the length by tiny fractions of a ms
+  if (Math.abs(from.endMs - from.startMs - lenMs) < 0.5) return automation;
   const shift = from.startMs - to.startMs;
   const out: Automation = {};
   for (const [param, keys] of Object.entries(automation) as [AutomationParam, Keyframe[]][]) {

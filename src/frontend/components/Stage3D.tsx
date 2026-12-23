@@ -139,6 +139,7 @@ export function Stage3D({
     x: s.x,
     y: s.y,
     rotation: s.rotation,
+    flip: s.flip,
     ledCount: stripLedCount(catalogs.get(s.id))
   }));
   const layoutKey = JSON.stringify([layout, objects]);

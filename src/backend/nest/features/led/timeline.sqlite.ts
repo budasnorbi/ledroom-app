@@ -198,9 +198,16 @@ export class SqliteTimelineRepository extends TimelineRepository {
    * next to it first.
    */
   private dropRegionTargets(dbPath: string): void {
-    const backup = `${dbPath}.before-scene`;
-    if (dbPath !== ":memory:" && !fs.existsSync(backup))
-      this.db.prepare("VACUUM INTO ?").run(backup);
+    if (dbPath !== ":memory:") {
+      const name = `${dbPath}.before-scene`;
+      // a copy from an earlier migration stays: this database may be another one (restored)
+      const backup = fs.existsSync(name) ? `${name}-${Date.now()}` : name;
+      // under its name only once complete: an interrupted copy must not count as one
+      const partial = `${name}.tmp`;
+      fs.rmSync(partial, { force: true });
+      this.db.prepare("VACUUM INTO ?").run(partial);
+      fs.renameSync(partial, backup);
+    }
     const columns = this.db.prepare("PRAGMA table_info(regions)").all() as { name: string }[];
     const old = ["deviceId", "segId", "allStrips", "allSegments"];
     this.db.transaction(() => {

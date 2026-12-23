@@ -78,13 +78,19 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
   const preview = useMutation(trpc.wledPreview.mutationOptions());
   const recordEdits = useMutation(trpc.recordEdits.mutationOptions());
 
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    []
+  /** The edit waiting to be saved. */
+  const waiting = useRef<{ id: string; timer: ReturnType<typeof setTimeout>; save: () => void }>(
+    null
   );
+  const flush = () => {
+    if (!waiting.current) return;
+    clearTimeout(waiting.current.timer);
+    const { save } = waiting.current;
+    waiting.current = null;
+    save();
+  };
+  // the editor closes (nothing selected, another song): the last edit is still saved
+  useEffect(() => flush, []);
 
   const effects = useMemo(
     () =>
@@ -123,9 +129,18 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
       next.effect = alignToBars(next.effect, next.startMs, beatTimesMs, barTimesMs[0]);
     }
     setLedRegion(next);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
+    // another region's edit is saved, this one's earlier one replaced
+    if (waiting.current && waiting.current.id !== next.id) flush();
+    if (waiting.current) clearTimeout(waiting.current.timer);
+    const save = () => {
+      // deleted meanwhile: saving would bring it back (no player: the song was closed)
+      const { ws: player, ledRegions: now } = useWavesurferStore.getState();
+      if (player && !now[next.id]) return;
       upsert.mutate(next);
+    };
+    const timer = setTimeout(() => {
+      waiting.current = null;
+      save();
       // Only send to the device when live preview is on. While playing, the
       // backend scheduler owns the strip, so never preview then.
       const { ws, livePreview } = useWavesurferStore.getState();
@@ -140,6 +155,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
         });
       }
     }, SEND_DEBOUNCE_MS);
+    waiting.current = { id: next.id, timer, save };
   };
 
   /**
@@ -571,7 +587,9 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
             onClick={() => {
               const id = crypto.randomUUID();
               apply(
-                [region.id, ...others].map((r) => ({ ...ledRegions[r], groupId: id })),
+                [region.id, ...others]
+                  .filter((r) => ledRegions[r])
+                  .map((r) => ({ ...ledRegions[r], groupId: id })),
                 `${others.length + 1} regions grouped`
               );
             }}
@@ -657,6 +675,12 @@ const RegionName: FC<{ label: string; onChange: (label: string) => void }> = ({
   onChange
 }) => {
   const [draft, setDraft] = useState(label);
+  // changed from elsewhere (undo)
+  const [shown, setShown] = useState(label);
+  if (shown !== label) {
+    setShown(label);
+    if (draft.trim() !== label) setDraft(label);
+  }
   const empty = draft.trim() === "";
   return (
     <Field label={empty ? "Name (required)" : "Name"}>

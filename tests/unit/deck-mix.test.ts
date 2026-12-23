@@ -72,6 +72,8 @@ describe("DeckMixService", () => {
     showCapacity: () => 0,
     ownSegmentIds: () => catalog.segments.filter((x) => !x.name).map((x) => x.id),
     measuredDelayMs: () => 0,
+    segmentOff: vi.fn(),
+    segmentsOffNow: vi.fn(async () => {}),
     streamSegments: vi.fn((_host: string, segs: StreamSegment[]) => sent.push(segs)),
     getCatalog: vi.fn(async () => catalog),
     setLayerSegments: vi.fn(),
@@ -179,11 +181,13 @@ describe("DeckMixService", () => {
     expect(tick()[0].effect!.bri).toBe(200);
   });
 
-  it("switches a layer off once when its deck stops", () => {
+  it("switches a layer off when its deck stops, a few times as packets may be lost", () => {
     tick();
     decks[0] = deck("songA", 1000, { playing: false });
     expect(tick()).toEqual([{ segId: 0 }, { segId: 1 }]);
+    for (let i = 0; i < 10; i++) tick();
     const before = sent.length;
+    expect(before).toBe(6); // once lit, five times off
     tick();
     expect(sent.length).toBe(before); // nothing left to send
   });
@@ -223,6 +227,18 @@ describe("DeckMixService", () => {
     showEnabled = false;
     priv().tick();
     expect(sent.at(-1)).toEqual([{ segId: 0 }, { segId: 1 }]);
+    expect(wled.segmentOff.mock.calls.map((c) => c[1])).toEqual([0, 1]);
+  });
+
+  it("multiplies a darkening layer, as the app's own playback does", () => {
+    const dark = region("dark", 0, 10_000);
+    regions.dark = [{ ...dark, layer: 1, effect: { ...dark.effect, blend: "darken" } }];
+    overlays.get = (_host, _name, segId) => segId + 2;
+    decks[0] = deck("dark", 1000);
+    expect(tick().map((s) => [s.segId, s.multiply])).toEqual([
+      [2, true],
+      [3, true]
+    ]);
   });
 
   describe("songs without a show", () => {

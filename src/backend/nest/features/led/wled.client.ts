@@ -87,7 +87,13 @@ interface Connection {
   /** Resends in a row without a command going through. */
   resends: number;
   resendTimer: NodeJS.Timeout | null;
+  /** Latency probes in a row without a reply. */
+  unanswered: number;
 }
+
+/** Probes in a row without a reply before the WebSocket is opened again, and before the strip counts as gone. */
+const REOPEN_AFTER_PINGS = 4;
+const GONE_AFTER_PINGS = 6;
 
 /**
  * WLED answers a WebSocket command with {"error":3} and drops it while its one
@@ -235,14 +241,17 @@ export class WledClient implements OnModuleDestroy {
     const { beats: _legacy, ...seg } = rest as typeof rest & { beats?: number };
     // a clock effect's mirror (direction below 0) flips the strip's own
     const rev = clock ? (reverse ?? false) !== !!clock.mirrored : reverse;
+    // WLED keeps the segment's old brightness when none is given, and ignores a 0 with "on"
+    const bri = Math.max(0, Math.min(255, Math.round(effect.bri ?? 255)));
     const payload: Record<string, unknown> = {
       // frz: false releases a freeze left by an earlier hold
       seg: [
         {
           id: segId,
-          on: true,
+          on: bri > 0,
           frz: false,
           ...wholeBytes(seg),
+          bri,
           ...(rev !== undefined && { rev }),
           ...(blendMode !== undefined && { bm: blendMode })
         }
@@ -386,10 +395,12 @@ export class WledClient implements OnModuleDestroy {
     fps: number | null;
   } {
     const conn = this.connections.get(host);
-    const delay = this.delays.get(host);
+    const measured = this.delays.get(host);
+    const gone = !!measured && (conn?.unanswered ?? 0) >= GONE_AFTER_PINGS;
+    const delay = gone ? undefined : measured;
     return {
       connected: conn?.ws?.readyState === WebSocket.OPEN,
-      streaming: conn?.streamPort != null,
+      streaming: conn?.streamPort != null && !gone,
       windows: !!conn?.windows,
       delayMs: delay?.delayMs ?? null,
       fps: delay?.fps || null
@@ -415,6 +426,14 @@ export class WledClient implements OnModuleDestroy {
       packet.writeUInt32LE(token, 4);
       this.pings.set(token, { host: conn.host, sentAt: performance.now() });
       this.getUdp().send(packet, conn.streamPort, conn.host);
+      // a strip that lost its power never closes its WebSocket: without this the app
+      // would write into the dead one for minutes after the strip is back
+      if (++conn.unanswered === REOPEN_AFTER_PINGS && this.delays.has(conn.host) && conn.ws) {
+        const dead = conn.ws;
+        conn.ws = null;
+        dead.close();
+        this.open(conn);
+      }
     }
     // forget probes that never came back
     const stale = performance.now() - WLED_PING_INTERVAL_MS * 5;
@@ -426,6 +445,8 @@ export class WledClient implements OnModuleDestroy {
     const ping = this.pings.get(msg.readUInt32LE(4));
     if (!ping) return;
     this.pings.delete(msg.readUInt32LE(4));
+    const conn = this.connections.get(ping.host);
+    if (conn) conn.unanswered = 0;
     const d = this.delays.get(ping.host) ?? { rtts: [], fps: 0, delayMs: 0 };
     d.rtts.push(performance.now() - ping.sentAt);
     if (d.rtts.length > WLED_PING_SAMPLES) d.rtts.shift();
@@ -484,7 +505,8 @@ export class WledClient implements OnModuleDestroy {
     device: WledDevice,
     segments: { id: number; start: number; stop: number; name: string; blendMode: number }[]
   ): void {
-    if (segments.length === 0) return;
+    // forgotten meanwhile (strip removed): sending would open its connection again
+    if (segments.length === 0 || !this.connections.has(device.host)) return;
     this.send(device.host, {
       seg: segments.map((s) => ({
         id: s.id,
@@ -497,8 +519,17 @@ export class WledClient implements OnModuleDestroy {
       })),
       v: false
     });
-    // the device's segment list changed
-    this.catalogs.delete(device.host);
+    // the rest of the catalog (effect names, LED count) stays known: only the segments changed
+    const catalog = this.catalogs.get(device.host);
+    if (!catalog) return;
+    const ids = new Set(segments.map((s) => s.id));
+    this.catalogs.set(device.host, {
+      ...catalog,
+      segments: [
+        ...catalog.segments.filter((s) => !ids.has(s.id)),
+        ...segments.map(({ id, start, stop, name }) => ({ id, start, stop, name }))
+      ]
+    });
   }
 
   /** Open the socket ahead of time so the first region doesn't pay the connect cost. */
@@ -575,10 +606,12 @@ export class WledClient implements OnModuleDestroy {
   async getCatalog(device: WledDevice, refresh = false): Promise<WledCatalog> {
     const cached = this.catalogs.get(device.host);
     if (cached && !refresh) return cached;
+    // asked for before while the strip was off: whoever asked got the saved copy or nothing
+    const missed = !cached && this.catalogDevices.has(device.host);
+    this.catalogDevices.set(device.host, device);
     try {
       const catalog = await this.fetchCatalog(device);
       this.catalogs.set(device.host, catalog);
-      this.catalogDevices.set(device.host, device);
       this.saveCatalog(device, catalog);
       // checked on every fetch, whoever asks: a refresh that only replaced the cache
       // would leave regions on their old effect numbers (they follow names on this event)
@@ -586,6 +619,8 @@ export class WledClient implements OnModuleDestroy {
         this.logger.log(
           `WLED ${device.host}: catalog changed (effects ${cached.effects.length} -> ${catalog.effects.length}, LEDs ${cached.ledCount} -> ${catalog.ledCount})`
         );
+        for (const listener of this.catalogListeners) listener(device.host, catalog);
+      } else if (missed) {
         for (const listener of this.catalogListeners) listener(device.host, catalog);
       }
       return catalog;
@@ -601,12 +636,13 @@ export class WledClient implements OnModuleDestroy {
   }
 
   /**
-   * Fetch a cached catalog again (the device reconnected: it may have rebooted
-   * into new firmware); getCatalog() tells the listeners when it changed.
+   * Fetch a catalog asked for before again (the device reconnected: it may have
+   * rebooted into new firmware, or was off then); getCatalog() tells the listeners
+   * when it changed.
    */
   private async recheckCatalog(host: string, attempt = 1): Promise<void> {
     const device = this.catalogDevices.get(host);
-    if (!this.catalogs.has(host) || !device) return;
+    if (!device) return;
     // right after a reboot the WebSocket is often back before the HTTP API answers:
     // try again a few times instead of keeping the old list
     const retry = (why: string) => {
@@ -761,7 +797,8 @@ export class WledClient implements OnModuleDestroy {
         showBytes: 0,
         recent: [],
         resends: 0,
-        resendTimer: null
+        resendTimer: null,
+        unanswered: 0
       };
       this.connections.set(host, conn);
       this.open(conn);
@@ -798,7 +835,8 @@ export class WledClient implements OnModuleDestroy {
       if (leds) for (const listener of this.liveListeners) listener(conn.host, leds);
     });
     ws.addEventListener("close", () => {
-      if (conn.ws === ws) conn.ws = null;
+      if (conn.ws !== ws) return; // replaced already (see pingAll)
+      conn.ws = null;
       // The UDP stream keeps going: it doesn't need the WebSocket, and stopping it
       // would put the strip in its failsafe look after 2 s of a Wi-Fi hiccup. The
       // state on reconnecting tells whether the device (new firmware?) still has it.

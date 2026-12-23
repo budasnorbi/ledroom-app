@@ -115,7 +115,10 @@ describe.skipIf(!sqliteAvailable)("SqliteTimelineRepository", () => {
     add.run("b", 1000, 2000, "null", "", "a");
     old.close();
 
+    // a copy cut off by a crash on an earlier start isn't taken for a good one
+    fs.writeFileSync(`${file}.before-scene.tmp`, "cut off");
     const repo = SqliteTimelineRepository.tryOpen(file)!;
+    expect(fs.existsSync(`${file}.before-scene.tmp`)).toBe(false);
     expect(repo.listRegions("song")).toMatchObject([
       { id: "a", label: "Drop", effect: DEFAULT_WLED_EFFECT },
       { id: "b", parentId: "a" }

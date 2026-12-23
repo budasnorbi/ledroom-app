@@ -1,3 +1,8 @@
+/** Whether `target` is a field being typed in. */
+export const isTextField = (target: Element | null): boolean =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ["INPUT", "TEXTAREA"].includes(target.tagName));
+
 /**
  * Whether a key press belongs to the control it happened in, so the app's
  * window-wide shortcuts (Space = play, Delete = remove the selected region or

@@ -100,7 +100,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     let output = "";
     return new Promise((resolve) => {
       // Electron as Node: run.mjs runs the analysis and writes the show into LEDroom's DB
-      const child = spawn(process.execPath, [this.runScript!, songId, "--write"], {
+      const child = spawn(process.execPath, [this.runScript!, songId, "--write", "--if-empty"], {
         cwd: app.getAppPath(),
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         stdio: ["ignore", "pipe", "pipe"],

@@ -235,7 +235,8 @@ export async function saveShowExample(songId: string): Promise<void> {
   // the store may hold another song's regions while songs switch
   if (!music || !song || regions.some((r) => r.songId !== songId)) return;
   music.phrases = song.phrases?.phrases;
-  const catalog = (await fetchShowCatalog()) ?? { effects: [], fxdata: [] };
+  const catalog = await fetchShowCatalog();
+  if (!catalog) return; // no strip on the stage: nothing would have a look, which would drop the song's example
   const controls = clockControls(catalog.effects, catalog.fxdata);
   const describe = (rs: LedRegion[]) =>
     examplesOf(describeShow(rs, music, catalog.effects, controls));

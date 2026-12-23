@@ -5,7 +5,8 @@ import {
   resetHistory,
   setHistoryApplier,
   stopHistory,
-  undo
+  undo,
+  undoOfLast
 } from "@render/utils/region-history";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -81,6 +82,35 @@ describe("region undo / redo", () => {
     await Promise.resolve();
     undo();
     expect(starts()).toEqual([0, 2000, 4000]);
+  });
+
+  it("a toast's undo takes back its own change only", () => {
+    store().setLedRegions({ a: region("a", 100) });
+    const first = undoOfLast();
+    store().setLedRegions({ a: region("a", 200) });
+    expect(first()).toBe(false);
+    expect(starts()).toEqual([200]);
+    undo();
+    expect(first()).toBe(true);
+    expect(starts()).toEqual([0]);
+  });
+
+  it("doesn't bring a closed song's regions into the next one", () => {
+    store().setLedRegions({ a: region("a", 100) });
+    vi.advanceTimersByTime(SETTLE_MS);
+    stopHistory();
+    store().setLedRegions({});
+    undo();
+    expect(starts()).toEqual([]);
+  });
+
+  it("a removed region leaves the selection", () => {
+    store().setLedRegions({ a: region("a", 0), b: region("b", 2000) });
+    store().setSelection(null, ["a", "b"]);
+    store().removeLedRegion("a");
+    expect(store().selectedIds).toEqual(["b"]);
+    store().setLedRegions({});
+    expect(store().selectedIds).toEqual([]);
   });
 
   it("undoes a change still settling", () => {

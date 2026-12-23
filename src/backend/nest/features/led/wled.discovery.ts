@@ -50,6 +50,8 @@ export class WledDiscovery implements OnModuleInit, OnModuleDestroy {
     }, WLED_DISCOVERY_RESCAN_MS);
   }
 
+  private scanStartedAt = 0;
+
   /** Called for every device found or seen again (e.g. to follow IP changes). */
   onFound(listener: (device: DiscoveredWled) => void): () => void {
     this.listeners.add(listener);
@@ -58,8 +60,9 @@ export class WledDiscovery implements OnModuleInit, OnModuleDestroy {
 
   /** Scan now and return the devices that answered (devices gone offline are left out). */
   async discover(): Promise<DiscoveredWled[]> {
-    const since = Date.now();
-    await this.scan();
+    const scan = this.scan();
+    const since = this.scanStartedAt; // it may have been running already
+    await scan;
     return [...this.found.values()]
       .filter((d) => d.seenAt >= since)
       .map(({ seenAt: _seenAt, ...d }) => d)
@@ -68,6 +71,7 @@ export class WledDiscovery implements OnModuleInit, OnModuleDestroy {
 
   /** One scan at a time; callers during a scan share its result. */
   private scan(): Promise<void> {
+    if (!this.scanning) this.scanStartedAt = Date.now();
     this.scanning ??= Promise.all(this.scanAddresses().map((ip) => this.probe(ip)))
       .then(() => undefined)
       .finally(() => (this.scanning = null));

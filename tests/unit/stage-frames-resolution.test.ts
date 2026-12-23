@@ -78,6 +78,25 @@ describe("LocalFest on a downsampled live frame", () => {
     expect([lit(0), lit(20)]).toEqual([false, true]);
   });
 
+  it("draws a layer once: not over the live frame that has it already", () => {
+    const layer = { ...region, id: "l", layer: 1 };
+    const compose = (rgb: number, others: Record<string, Region>) => {
+      useWavesurferStore.setState({
+        bpm: 120,
+        livePreview: true,
+        previewClock: { regionId: "l", atMs: 100 },
+        ledRegions: { ...others, l: layer }
+      });
+      const live = { width: LEDS, height: 1, rgb: new Uint8Array(LEDS * 3).fill(rgb) } as Frame;
+      return new LocalFest().compose("d", catalog, live)!.rgb;
+    };
+    // nothing under it: the layer as it is, whatever the frame shows
+    expect(compose(90, {})).toEqual(compose(0, {}));
+    // over an effect that runs on the device: the frame has both
+    const device = { ...region, id: "b", effect: { ...region.effect, fx: 5, clock: undefined } };
+    expect([...new Set(compose(90, { b: device as Region }))]).toEqual([90]);
+  });
+
   it("draws the effect LED by LED over the whole strip", () => {
     useWavesurferStore.setState({
       bpm: 120,

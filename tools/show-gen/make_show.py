@@ -215,7 +215,8 @@ W, K = [255, 255, 255], [0, 0, 0]
 
 
 def beat_ms(i):  # i: 0-based beat; the song's end past the last beat
-    return BEAT[i] if i < N else END_MS
+    # a first beat just before the audio starts (encoder delay) counts from its start
+    return max(0, BEAT[i]) if i < N else END_MS
 
 
 def kf(t, v, bend=0):

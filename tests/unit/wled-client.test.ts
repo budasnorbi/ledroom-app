@@ -86,15 +86,7 @@ describe("WledClient", () => {
       dir: -1
     });
     const [seg] = JSON.parse(socketsOf("10.0.0.1")[0].sent.pop()!).seg;
-    for (const field of [
-      "period",
-      "periodFit",
-      "phase",
-      "clock",
-      "audio",
-      "fxName",
-      "dir"
-    ])
+    for (const field of ["period", "periodFit", "phase", "clock", "audio", "fxName", "dir"])
       expect(seg).not.toHaveProperty(field);
   });
 
@@ -257,7 +249,9 @@ describe("WledClient", () => {
     const catalog = client.getCatalog(device("10.0.0.9"), true);
     await vi.advanceTimersByTimeAsync(1000);
     await expect(catalog).resolves.toMatchObject({ fxdata: ["x"] });
-    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/json/fxdata"))).toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/json/fxdata"))).toHaveLength(
+      2
+    );
   });
 
   it("any refresh that finds a new effect list tells the listeners (regions follow names)", async () => {
@@ -354,6 +348,106 @@ describe("WledClient", () => {
     socketsOf("10.0.0.7")[1].emit("close");
     vi.advanceTimersByTime(60_000);
     expect(socketsOf("10.0.0.7")).toHaveLength(2);
+  });
+
+  it("keeps the effect list when overlay segments are made, with the new segments in it", async () => {
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        url.endsWith("/json/si")
+          ? {
+              state: { seg: [{ id: 0, start: 0, stop: 60 }] },
+              info: { name: "Room", ver: "x", leds: { count: 60 } }
+            }
+          : url.endsWith("/json/eff")
+            ? ["Solid"]
+            : url.includes("palx")
+              ? { m: 0, p: {} }
+              : []
+    }));
+    const d = device("10.0.0.9");
+    client.connect(d);
+    await client.getCatalog(d);
+    client.setLayerSegments(d, [{ id: 1, start: 0, stop: 60, name: "over", blendMode: 10 }]);
+    expect(client.cachedCatalog(d.host)).toMatchObject({
+      effects: ["Solid"],
+      segments: [{ id: 0 }, { id: 1, name: "over" }]
+    });
+  });
+
+  it("tells the listeners about a strip that was off when its effect list was asked for", async () => {
+    const d = device("10.0.0.9");
+    client.connect(d);
+    fetchMock.mockRejectedValue(new Error("off"));
+    await expect(client.getCatalog(d)).rejects.toThrow("off");
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        url.endsWith("/json/si")
+          ? { state: { seg: [] }, info: { name: "Room", ver: "x", leds: { count: 60 } } }
+          : url.endsWith("/json/eff")
+            ? ["Solid"]
+            : url.includes("palx")
+              ? { m: 0, p: {} }
+              : []
+    }));
+    const told = vi.fn();
+    client.onCatalogChanged(told);
+    socketsOf(d.host)[0].open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(client.cachedCatalog(d.host)?.effects).toEqual(["Solid"]);
+  });
+
+  it("opens the socket again and shows the strip as gone once its probes stay unanswered", () => {
+    const d = device("10.0.0.8");
+    client.connect(d);
+    socketsOf(d.host)[0].open();
+    socketsOf(d.host)[0].emit("message", {
+      data: JSON.stringify({ state: { fudp: 21324, seg: [] } })
+    });
+    const priv = client as unknown as {
+      pingAll(): void;
+      pings: Map<number, unknown>;
+      getUdp(): unknown;
+      readPingReply(msg: Buffer): void;
+    };
+    priv.getUdp = () => ({ send: () => undefined });
+    priv.pingAll();
+    const reply = Buffer.alloc(14);
+    reply.write("LRP1", 0);
+    reply.writeUInt32LE([...priv.pings.keys()][0], 4);
+    priv.readPingReply(reply);
+    for (let i = 0; i < 3; i++) priv.pingAll();
+    expect(socketsOf(d.host)).toHaveLength(1);
+    expect(client.status(d.host).streaming).toBe(true);
+    for (let i = 0; i < 4; i++) priv.pingAll();
+    expect(socketsOf(d.host)).toHaveLength(2);
+    // the dead socket's late close doesn't open a third one
+    socketsOf(d.host)[0].emit("close");
+    vi.advanceTimersByTime(900);
+    expect(socketsOf(d.host)).toHaveLength(2);
+    expect(client.status(d.host)).toMatchObject({
+      connected: false,
+      streaming: false,
+      delayMs: null
+    });
+  });
+
+  it("always gives the brightness, and leaves a segment at 0 off (WLED ignores a 0 with on)", () => {
+    const d = device("10.0.0.1");
+    client.connect(d);
+    const [ws] = socketsOf(d.host);
+    ws.open();
+    client.applySegment(d, 0, DEFAULT_WLED_EFFECT);
+    client.applySegment(d, 0, { ...DEFAULT_WLED_EFFECT, bri: 0 });
+    const segs = ws.sent.map((s) => JSON.parse(s).seg[0]);
+    expect(segs).toMatchObject([
+      { on: true, bri: 255 },
+      { on: false, bri: 0 }
+    ]);
   });
 
   it("learns the UDP stream port from the device's state", () => {

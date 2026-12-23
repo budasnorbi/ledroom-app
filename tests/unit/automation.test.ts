@@ -206,6 +206,17 @@ describe("fitPeriod", () => {
 });
 
 describe("fitAutomation", () => {
+  it("leaves the curves alone when a move changes the length by a rounding error", () => {
+    const curves = {
+      sx: [
+        { t: 0, v: 1, bend: 0 },
+        { t: 900, v: 5, bend: 0 }
+      ]
+    };
+    const moved = { startMs: 0.1 + 0.2, endMs: 1000.3 };
+    expect(fitAutomation(curves, { startMs: 0, endMs: 1000 }, moved)).toBe(curves);
+  });
+
   const span = (startMs: number, endMs: number) => ({ startMs, endMs });
   const ramp = [key(0, 0), key(400, 100), key(1000, 50)];
 

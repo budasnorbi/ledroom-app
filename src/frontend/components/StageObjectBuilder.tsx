@@ -57,6 +57,11 @@ export const StageObjectBuilder: FC<{
   const [lines, setLines] = useState<Line[]>(object.lines);
   const firstDevice = devices[0]?.id ?? "";
   const [segmentsOf, setSegmentsOf] = useState(firstDevice);
+  /** How a strip on its own was set up, for its line in the object. */
+  const setupOf = (deviceId: string): Pick<Line, "flip" | "groups"> => {
+    const device = devices.find((d) => d.id === deviceId);
+    return { flip: device?.flip || undefined, groups: device?.groups };
+  };
   /** Replaces the lines with one per WLED segment of the strip, read fresh from the device. */
   const fromSegments = async () => {
     try {
@@ -66,7 +71,8 @@ export const StageObjectBuilder: FC<{
       // the stage plan reads the plain query: give it the fresh one too
       queryClient.setQueryData(trpc.wledGetCatalog.queryKey({ deviceId: segmentsOf }), catalog);
       const made = segmentLines(segmentsOf, catalog.segments);
-      if (made.length) setLines(made);
+      const groups = (lines.find((l) => l.deviceId === segmentsOf) ?? setupOf(segmentsOf)).groups;
+      if (made.length) setLines(made.map((l) => ({ ...l, groups })));
       else toast.error("That strip has no segments of its own");
     } catch (error) {
       toast.error(`Reading the segments failed: ${(error as Error).message}`);
@@ -83,8 +89,14 @@ export const StageObjectBuilder: FC<{
       return chainLines([
         ...ls,
         last
-          ? { deviceId: last.deviceId, start: 0, count: last.count, turn: 90 }
-          : { deviceId: firstDevice, start: 0, count: ledCountOf(firstDevice), turn: 0 }
+          ? { ...last, start: 0, turn: 90 }
+          : {
+              deviceId: firstDevice,
+              start: 0,
+              count: ledCountOf(firstDevice),
+              turn: 0,
+              ...setupOf(firstDevice)
+            }
       ]);
     });
   const valid =
@@ -162,7 +174,9 @@ export const StageObjectBuilder: FC<{
                     <NativeSelect
                       aria-label={`Line ${i + 1} strip`}
                       value={line.deviceId}
-                      onChange={(e) => set(i, { deviceId: e.target.value })}
+                      onChange={(e) =>
+                        set(i, { deviceId: e.target.value, ...setupOf(e.target.value) })
+                      }
                     >
                       {devices.map((d) => (
                         <option key={d.id} value={d.id}>
@@ -236,7 +250,7 @@ export const StageObjectBuilder: FC<{
                       variant="ghost"
                       size="icon"
                       aria-label={`Remove line ${i + 1}`}
-                      onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}
+                      onClick={() => setLines((ls) => chainLines(ls.filter((_, j) => j !== i)))}
                     >
                       <LucideTrash2 className="size-4" />
                     </Button>

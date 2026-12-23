@@ -39,5 +39,13 @@ export function previewFrame(
     return out;
   }
   const cycle = Math.floor(pos);
-  return renderFest({ name, effect, len, cycle, frac: pos - cycle, palette: RAINBOW, newCycle });
+  return renderFest({
+    name,
+    effect,
+    len,
+    cycle,
+    frac: pos - cycle,
+    palette: effect.pal ? RAINBOW : null,
+    newCycle
+  });
 }

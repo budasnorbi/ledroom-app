@@ -38,6 +38,8 @@ export function effectWithDefaults(
   return {
     ...current,
     fx: fxId,
+    // the old effect's name would bring it back: regions follow names to their numbers
+    fxName: fxId === current.fx ? current.fxName : undefined,
     sx: num("sx", DEFAULT_WLED_EFFECT.sx),
     ix: num("ix", DEFAULT_WLED_EFFECT.ix),
     c1: num("c1", DEFAULT_WLED_EFFECT.c1),

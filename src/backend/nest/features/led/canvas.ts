@@ -79,14 +79,22 @@ export function stripPlace(
     const slots = lines.filter((l) => l.deviceId).length;
     let total = 0;
     let slot = 0;
-    let found: { from: number; to: number; slot: number; flip: boolean } | null = null;
+    let found: { from: number; to: number; slot: number; lastSlot: number; flip: boolean } | null =
+      null;
     for (const line of lines) {
       const end = line.start + line.count;
       if (line.deviceId === deviceId && line.start < stop && start < end) {
         const at = total;
         const position = (led: number) =>
           at + (line.flip ? line.count - (led - line.start) : led - line.start);
-        found ??= { from: position(Math.max(start, line.start)), to: 0, slot, flip: !!line.flip };
+        found ??= {
+          from: position(Math.max(start, line.start)),
+          to: 0,
+          slot,
+          lastSlot: slot,
+          flip: !!line.flip
+        };
+        found.lastSlot = slot;
         found.to = position(Math.min(stop, end));
       }
       if (line.deviceId) slot++;
@@ -96,7 +104,7 @@ export function stripPlace(
     return {
       flow: total <= MAX_CANVAS ? { from: found.from, to: found.to, total } : undefined,
       // a single strip has nowhere to step to: it plays the effect itself
-      step: slots > 1 ? { from: found.slot, to: found.slot + 1, total: slots } : undefined,
+      step: slots > 1 ? { from: found.slot, to: found.lastSlot + 1, total: slots } : undefined,
       flip: found.flip
     };
   }

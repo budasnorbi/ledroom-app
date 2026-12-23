@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { effectAt, regionClockAt } from "./automation";
+import { layerBlendMode, MULTIPLY_BLEND_MODE } from "./led.constants";
 import type { Region } from "./led.types";
 import type { StripPlace } from "./canvas";
 import { withEffectName } from "./effect-names";
@@ -69,8 +70,9 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
     const tRel = Math.max(0, t - region.startMs);
     const own = target.effects ? withEffectName(region.effect, target.effects) : region.effect;
     const effect = effectAt(own, region.automation, tRel);
+    const multiply = layerBlendMode(region) === MULTIPLY_BLEND_MODE || undefined;
     if (!effect.clock || !effect.period)
-      return onStrip({ segId, effect }, region.spread, place, target.variation);
+      return onStrip({ segId, effect, multiply }, region.spread, place, target.variation);
     const clock = regionClockAt(region, beatMs, tRel);
     return onStrip(
       {
@@ -78,7 +80,8 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
         effect,
         clock: { periodMs: clock.periodMs, position: clock.position },
         hold: clock.hold || undefined,
-        reverse: clock.mirrored || undefined
+        reverse: clock.mirrored || undefined,
+        multiply
       },
       region.spread,
       place,

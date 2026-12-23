@@ -12,12 +12,14 @@
  *   db.cjs <timeline.db> write <show.json> replaces the song's regions, sets its colors,
  *                                          keeps the show as generated (appData generatedShows)
  *                                          and the DJ's edited one it replaces (showCorrections);
- *                                          refuses a show that breaks the editor's region rules
+ *                                          refuses a show that breaks the editor's region rules;
+ *                                          with --if-empty a song that has regions is left alone
  *   db.cjs <timeline.db> marks [songId]    prints the moments the DJ marked as off (M key), with
  *                                          what was on air and the generator's reasons, as JSON
  */
 import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
 import type { GeneratedShow } from "../../src/backend/nest/features/led/show-example";
+import { StoredRegionSchema } from "../../src/backend/nest/features/led/led.schemas";
 import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.constants";
 import type { Region } from "../../src/backend/nest/features/led/led.types";
 import { clashes } from "../../src/frontend/utils/region-clash";
@@ -63,9 +65,14 @@ const canonical = (regions: unknown[]) =>
     )
     .sort()
     .join("\n");
+/** A generated region as the database gives it back: without fields the app no longer has. */
+const asStored = (region: unknown) => {
+  const parsed = StoredRegionSchema.safeParse(region);
+  return parsed.success ? parsed.data : region;
+};
 /** The DJ changed the generated show. */
 const edited = (generated: GeneratedShow, now: unknown[]) =>
-  now.length > 0 && canonical(generated.regions) !== canonical(now);
+  now.length > 0 && canonical(generated.regions.map(asStored)) !== canonical(now);
 
 /** The effects of a show, each once (linked copies carry none of their own). */
 const effectsOf = (regions: unknown[]) =>
@@ -158,7 +165,7 @@ if (command === "devices") {
   const before = repo.listRegions(show.songId);
   const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
   const last = generated[show.songId];
-  if (last && edited(last, before)) {
+  if (last && !process.argv.includes("--if-empty") && edited(last, before)) {
     // the DJ's edits are what the generator learns from: kept before they are replaced
     const corrections = (repo.getAppData("showCorrections") ?? []) as Correction[];
     corrections.push({
@@ -170,7 +177,17 @@ if (command === "devices") {
     repo.saveAppData("showCorrections", corrections);
     console.log(`${show.songId}: the DJ's edited show kept in showCorrections`);
   }
-  const saved = repo.replaceRegions(show.songId, show.regions);
+  const ifEmpty = process.argv.includes("--if-empty");
+  // counted and written in one transaction: the DJ may have started a show meanwhile
+  const saved = repo.inTransaction(() =>
+    ifEmpty && repo.listRegions(show.songId).length
+      ? null
+      : repo.replaceRegions(show.songId, show.regions)
+  );
+  if (!saved) {
+    console.log(`${show.songId}: not written, the song has a show already`);
+    process.exit(0);
+  }
   // kept for the show log: the generator's version next to what the DJ makes of it
   generated[show.songId] = {
     at: new Date().toISOString(),

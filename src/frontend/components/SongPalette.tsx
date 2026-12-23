@@ -5,7 +5,7 @@ import { hexToRgb, rgbToHex } from "@render/utils/wled-fxdata";
 import { FC, useEffect, useRef, useState } from "react";
 import { HexColorInput } from "react-colorful";
 import { useWavesurferStore } from "../store/wavesurfer.store";
-import { recolorRegions, showColors } from "../utils/recolor";
+import { recolorRegions, showColors, usesColors } from "../utils/recolor";
 import { replaceRegions } from "../utils/region-history";
 import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
@@ -64,7 +64,10 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
     }));
     update.mutate(change);
     const show = useWavesurferStore.getState().ledRegions;
-    const from = showColors(Object.values(show));
+    // the colors picked last, while the show has them: counted, the main and the
+    // accent can come out the other way round
+    const from =
+      picked && usesColors(Object.values(show), picked) ? picked : showColors(Object.values(show));
     if (recolor && palette && from) replaceRegions(recolorRegions(show, from, palette));
   };
 

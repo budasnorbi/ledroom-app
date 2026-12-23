@@ -95,6 +95,21 @@ export function undo(): void {
   apply(to);
 }
 
+/**
+ * Undo of the change just made, for its toast: false, and nothing undone, once
+ * other edits came after it (undo() would take back the last of those instead).
+ */
+export function undoOfLast(): () => boolean {
+  commit();
+  const step = past.at(-1);
+  return () => {
+    commit();
+    if (!step || past.at(-1) !== step) return false;
+    undo();
+    return true;
+  };
+}
+
 export function redo(): void {
   commit();
   const to = future.pop();
@@ -127,6 +142,9 @@ export function stopHistory(): void {
   clearTimeout(settleTimer);
   recording = false;
   pending = null;
+  // the next song's regions aren't there yet: undoing now would bring this song's into it
+  past = [];
+  future = [];
 }
 
 export function setHistoryApplier(fn: typeof applier): void {

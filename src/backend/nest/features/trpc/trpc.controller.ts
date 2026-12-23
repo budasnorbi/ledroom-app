@@ -272,6 +272,7 @@ export class TrpcControllerService {
     ledPreviewAt: this.trpc.procedure
       .input(z.object({ timeMs: z.number() }))
       .mutation(({ input }) => {
+        if (this.deckMix.isEnabled()) return; // the strips follow rekordbox
         this.ledService.previewAt(input.timeMs);
       }),
     ledSetEnabled: this.trpc.procedure

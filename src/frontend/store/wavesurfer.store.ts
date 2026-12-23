@@ -88,6 +88,10 @@ export const SHOW_LIGHTS_KEY = "ledroom.showLights";
 // globalThis: unit tests import the store under node, which has no localStorage.
 const storedShowLights = globalThis.localStorage?.getItem(SHOW_LIGHTS_KEY);
 
+/** The selection without regions that are gone. */
+const stillThere = (ids: string[], regions: Record<string, LedRegion>): string[] =>
+  ids.every((id) => regions[id]) ? ids : ids.filter((id) => regions[id]);
+
 export const useWavesurferStore = create<WavesurferState>((set, get) => {
   const grid = (): SongGrid => {
     const { bpm, beatTimesMs, barTimesMs } = get();
@@ -116,7 +120,11 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     setSelection: (selectedRegion, selectedIds) => set({ selectedRegion, selectedIds }),
     setLedRegion: (region) =>
       set({ ledRegions: withLinks({ ...get().ledRegions, [region.id]: region }, grid()) }),
-    setLedRegions: (ledRegions) => set({ ledRegions: withLinks(ledRegions, grid()) }),
+    setLedRegions: (ledRegions) =>
+      set({
+        ledRegions: withLinks(ledRegions, grid()),
+        selectedIds: stillThere(get().selectedIds, ledRegions)
+      }),
     setLivePreview: (livePreview) => set({ livePreview }),
     setStripsOn: (stripsOn) => set({ stripsOn }),
     setLoopRegionId: (loopRegionId) => set({ loopRegionId }),
@@ -133,7 +141,7 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     setPreviewClock: (previewClock) => set({ previewClock }),
     removeLedRegion: (id) => {
       const { [id]: _removed, ...rest } = get().ledRegions;
-      set({ ledRegions: rest });
+      set({ ledRegions: rest, selectedIds: stillThere(get().selectedIds, rest) });
     },
 
     destroy: () => {

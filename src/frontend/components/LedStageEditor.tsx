@@ -320,6 +320,10 @@ export function LedStageEditor() {
         // The host may have changed, so the cached effect list / LED count may be stale.
         queryClient.invalidateQueries(trpc.wledGetCatalog.queryFilter({ deviceId: device.id }));
         refreshDevices();
+      },
+      onError: (error) => {
+        toast.error(`Saving the strip failed: ${error.message}`);
+        refreshDevices(); // back to how it is saved
       }
     })
   );
@@ -350,6 +354,14 @@ export function LedStageEditor() {
   useEffect(() => {
     if (devices.data) setStrips(placeDevices(devices.data));
   }, [devices.data]);
+
+  /** An Undo for a toast that outlives a switch to another stage: it must not change that one. */
+  const onThisStage = (undoIt: () => void) => {
+    const active = () => queryClient.getQueryData(trpc.stageList.queryKey())?.activeId;
+    const stage = active();
+    return () =>
+      active() === stage ? undoIt() : toast.error("That was on another stage: undo it there");
+  };
 
   // --- objects built from lines (StageObjectBuilder); saved as one list ---
   const savedObjects = useQuery(trpc.stageObjects.queryOptions());
@@ -407,7 +419,7 @@ export function LedStageEditor() {
     setSelectedObjectId(null);
     toast(`Object "${selectedObject.name}" removed`, {
       duration: UNDO_TOAST_MS,
-      action: { label: "Undo", onClick: () => saveObjects(before) }
+      action: { label: "Undo", onClick: onThisStage(() => saveObjects(before)) }
     });
   };
 
@@ -571,7 +583,7 @@ export function LedStageEditor() {
     around.forEach((s, i) => save({ ...s, variation: variations[i] }));
     toast("Strips vary the show: shifted around the booth, every other one mirrored", {
       duration: UNDO_TOAST_MS,
-      action: { label: "Undo", onClick: () => before.forEach(save) }
+      action: { label: "Undo", onClick: onThisStage(() => before.forEach(save)) }
     });
   };
 
@@ -636,12 +648,23 @@ export function LedStageEditor() {
   const removeSelected = () => {
     if (!selected) return;
     const removed: WledDevice = selected;
+    const ids = strips.map((s) => s.id);
     setStrips((prev) => prev.filter((s) => s.id !== removed.id));
     remove.mutate({ id: removed.id });
     setSelectedId(null);
     toast(`Strip "${removed.name}" removed`, {
       duration: UNDO_TOAST_MS,
-      action: { label: "Undo", onClick: () => upsert.mutate(removed) }
+      action: {
+        label: "Undo",
+        onClick: onThisStage(() =>
+          upsert.mutate(removed, {
+            onSuccess: () => {
+              order.mutate({ ids });
+              queryClient.invalidateQueries(trpc.stripGroups.queryFilter());
+            }
+          })
+        )
+      }
     });
   };
 
@@ -843,9 +866,17 @@ export function LedStageEditor() {
         {selected && !adding && (
           <>
             <Input
+              key={`name ${selected.id}`}
               className="h-7 w-28"
-              value={selected.name}
-              onChange={(e) => save({ ...selected, name: e.target.value })}
+              defaultValue={selected.name}
+              onBlur={(e) => {
+                const name = e.target.value.trim();
+                if (!name) e.target.value = selected.name;
+                else if (name !== selected.name) save({ ...selected, name });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
               aria-label="Strip name"
             />
             {/* host is saved on blur / Enter: every change reconnects to the device */}
@@ -855,7 +886,7 @@ export function LedStageEditor() {
               defaultValue={selected.host}
               onBlur={(e) => {
                 const host = e.target.value.trim();
-                if (host && host !== selected.host) save({ ...selected, host });
+                if (host && host !== selected.host) save({ ...selected, host, mac: null });
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
@@ -885,7 +916,10 @@ export function LedStageEditor() {
                 max={1000}
                 className="w-16 h-7"
                 value={selected.latencyMs}
-                onChange={(e) => save({ ...selected, latencyMs: Number(e.target.value) })}
+                onChange={(e) => {
+                  const ms = Math.round(Number(e.target.value));
+                  save({ ...selected, latencyMs: Math.max(0, Math.min(1000, ms)) });
+                }}
               />
               ms
             </label>

@@ -1,4 +1,5 @@
 import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
+import { COLOR_PARAMS } from "@backend/nest/features/led/automation";
 import { hueOf } from "./song-palette";
 
 /** Colors less saturated than this are black, white or grey: not one of the song's two colors. */
@@ -26,6 +27,29 @@ export function showColors(regions: LedRegion[]): [Rgb, Rgb] | null {
   return [top[0].color, (top[1] ?? top[0]).color];
 }
 
+/** Color curves with the colors swapped (same object when nothing changed). */
+function recolorCurves(
+  automation: LedRegion["automation"],
+  swap: Map<string, Rgb>
+): LedRegion["automation"] {
+  let out = automation;
+  for (const param of COLOR_PARAMS) {
+    const keys = automation?.[param];
+    if (!keys?.some((k) => Array.isArray(k.v) && swap.has(key(k.v)))) continue;
+    out = {
+      ...out,
+      [param]: keys.map((k) => (Array.isArray(k.v) ? { ...k, v: swap.get(key(k.v)) ?? k.v } : k))
+    };
+  }
+  return out;
+}
+
+/** Whether a region of the show has one of these colors. */
+export const usesColors = (regions: LedRegion[], colors: readonly Rgb[]): boolean => {
+  const wanted = new Set(colors.map(key));
+  return regions.some((r) => r.effect.col.some((c) => wanted.has(key(c))));
+};
+
 /**
  * The regions with the show's colors swapped: every color slot holding `from`'s
  * main gets `to`'s main, the accent likewise; other colors (black, white, a
@@ -44,7 +68,9 @@ export function recolorRegions(
     Object.entries(regions).map(([id, r]) => {
       const col = r.effect.col.map((c) => swap.get(key(c)) ?? c) as LedRegion["effect"]["col"];
       const changed = col.some((c, i) => c !== r.effect.col[i]);
-      return [id, changed ? { ...r, effect: { ...r.effect, col } } : r];
+      const automation = recolorCurves(r.automation, swap);
+      if (!changed && automation === r.automation) return [id, r];
+      return [id, { ...r, effect: changed ? { ...r.effect, col } : r.effect, automation }];
     })
   );
 }

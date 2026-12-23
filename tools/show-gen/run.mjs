@@ -1,5 +1,6 @@
 // LED show generator: analyses a song and writes a show for it into LEDroom.
 //   node tools/show-gen/run.mjs <songId> [--write] [--strip "WLED-Room"]
+//   node tools/show-gen/run.mjs <songId> --write --if-empty   not over a show the song has
 //   node tools/show-gen/run.mjs <songId> --reuse   skips the analysis when an earlier run's is there
 //   node tools/show-gen/run.mjs <songId> --marks   prints the moments the DJ marked as off (M key)
 // Without --write it only prints the plan. Needs ffmpeg, and the Python venv from
@@ -15,6 +16,7 @@ const repo = path.resolve(here, "../..");
 const args = process.argv.slice(2);
 const songId = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--strip");
 const write = args.includes("--write");
+const ifEmpty = args.includes("--if-empty");
 const stripName = args.includes("--strip") ? args[args.indexOf("--strip") + 1] : undefined;
 if (!songId)
   throw new Error("Usage: node tools/show-gen/run.mjs <songId> [--write] [--strip name]");
@@ -125,7 +127,17 @@ let check;
 for (let attempt = 1; ; attempt++) {
   plan = run(
     python,
-    [path.join(here, "make_show.py"), song, deep, catalog, device.id, show, used, profiles, libraryFile],
+    [
+      path.join(here, "make_show.py"),
+      song,
+      deep,
+      catalog,
+      device.id,
+      show,
+      used,
+      profiles,
+      libraryFile
+    ],
     { SHOW_GEN_AVOID: [...avoid].join("|") }
   );
   check = JSON.parse(asNode(light, ["check", catalog, song, show, deep]));
@@ -141,10 +153,14 @@ for (let attempt = 1; ; attempt++) {
 console.log(plan);
 console.log(`Light per phrase:\n${asNode(light, ["show", catalog, song, show])}`);
 fs.writeFileSync(path.join(work, "check.json"), JSON.stringify(check));
-console.log(`Timing check: ${JSON.stringify(check.summary)}\n${check.findings.map((f) => `  ${f}`).join("\n")}`);
+console.log(
+  `Timing check: ${JSON.stringify(check.summary)}\n${check.findings.map((f) => `  ${f}`).join("\n")}`
+);
 
 if (write) {
-  console.log(`4/4 ${asNode(path.join(work, "db.cjs"), [timelineDb, "write", show]).trim()}`);
+  console.log(
+    `4/4 ${asNode(path.join(work, "db.cjs"), [timelineDb, "write", show, ...(ifEmpty ? ["--if-empty"] : [])]).trim()}`
+  );
 } else {
   console.log(`4/4 not written (add --write). Plan and reasons: ${show}`);
 }

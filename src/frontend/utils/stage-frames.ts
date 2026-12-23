@@ -28,15 +28,18 @@ export type Frame = Parameters<Parameters<Window["electron"]["onWledLive"]>[0]>[
  * layers blend over it). Other effects run on the device and come with its frame.
  */
 export function festOwners(timeMs: number, regions: Record<string, LedRegion>): LedRegion[] {
+  return ownersAt(timeMs, regions).filter((r) => r.effect.clock || r.effect.fx === SOLID_FX);
+}
+
+/** The region on air on each layer at song time `timeMs`, base layer first. */
+function ownersAt(timeMs: number, regions: Record<string, LedRegion>): LedRegion[] {
   const owners = new Map<number, LedRegion>();
   for (const r of sortedByStart(regions)) {
     // sorted by start: the rest start later
     if (r.startMs > timeMs) break;
     if (!r.hidden && timeMs < r.endMs) owners.set(r.layer ?? 0, r);
   }
-  return [...owners.values()]
-    .filter((r) => r.effect.clock || r.effect.fx === SOLID_FX)
-    .sort((a, b) => (a.layer ?? 0) - (b.layer ?? 0));
+  return [...owners.values()].sort((a, b) => (a.layer ?? 0) - (b.layer ?? 0));
 }
 
 /**
@@ -149,6 +152,9 @@ export class LocalFest {
 
     // every region plays on each of the strip's own segments (in its strip group), as on the device
     const own = catalog.segments.filter((sg) => !isAppSegment(sg.name));
+    const base = ownersAt(timeMs, store.ledRegions).find((r) => !r.layer);
+    /** Segments whose picture below the layers is drawn here, not the live frame's. */
+    const drawn = new Set<number>();
     const onSegments = regions.flatMap((r) => own.map((seg) => ({ r, seg })));
     for (const { r, seg } of onSegments) {
       const place = placeOf?.(seg, r.stripGroup);
@@ -186,6 +192,14 @@ export class LocalFest {
           );
       if (out) {
         const bri = effect.bri ?? 255;
+        if (!r.layer) drawn.add(seg.id);
+        else if (!drawn.has(seg.id)) {
+          // the live frame has the layers blended in already: over an effect that runs on
+          // the device it stays as it is, over nothing the layers are drawn on black
+          if (frame && base && placeOf?.(seg, base.stripGroup) !== null) continue;
+          rgb.fill(0, start * 3, stop * 3);
+          drawn.add(seg.id);
+        }
         // a canvas window has the direction already; else mirrored, or wired backwards
         if (!window && !!variation?.mirror !== !!place?.flip) reversePixels(out);
         // a darkening layer: its brightness is how strongly it multiplies what is under it

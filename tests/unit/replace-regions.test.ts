@@ -79,6 +79,7 @@ function fakeWled() {
     cachedCatalog: () => undefined,
     takesWindows: () => false,
     segmentOff: vi.fn(),
+    segmentsOffNow: vi.fn(async () => {}),
     applySegment: vi.fn(),
     ownSegmentIds: () => [0],
     measuredDelayMs: () => 0,
@@ -247,10 +248,84 @@ describe("LedService: the scene's strips", () => {
     expect(windowsSent(wled)).toEqual({ [a.host]: undefined, [b.host]: undefined });
   });
 
-  it("an unknown strip in a new order is left out, a missing one keeps its place at the end", () => {
+  it("an unknown strip in a new order is left out, a missing one keeps its place", () => {
     const { led, a, b } = scene();
     led.orderDevices([b.id, "gone", b.id]);
-    expect(led.listDevices().map((d) => d.id)).toEqual([b.id, a.id]);
+    expect(led.listDevices().map((d) => d.id)).toEqual([a.id, b.id]);
+  });
+});
+
+describe("LedService: strips removed, moved and added again", () => {
+  const grid = { startOffsetMs: 0, bpm: 120, totalBeats: 0, beats: [], encoderDelayMs: 0 };
+
+  it("switches a strip off that leaves the stage while it shows something", () => {
+    const { led, wled } = service();
+    led.upsertDevice({ ...strip, ...placed });
+    led.upsertRegion(region("a", 0));
+    led.loadSong("s", grid);
+    led.previewAt(500);
+    led.createStage("Club");
+    expect(wled.segmentsOffNow).toHaveBeenCalledWith("10.0.0.9", [0]);
+  });
+
+  it("a deleted region goes off the paused strips", () => {
+    const { led, wled } = service();
+    led.upsertDevice({ ...strip, ...placed });
+    led.upsertRegion(region("a", 0));
+    led.loadSong("s", grid);
+    led.previewAt(500);
+    wled.segmentOff.mockClear();
+    led.deleteRegion("a");
+    expect(wled.segmentOff).toHaveBeenCalledTimes(1);
+  });
+
+  it("another strip at a known strip's old address is a new one", () => {
+    const { led } = service();
+    const a = led.upsertDevice({ ...strip, ...placed, mac: "aa" });
+    const b = led.upsertDevice({ ...strip, ...placed, mac: "bb" });
+    expect(b.id).not.toBe(a.id);
+  });
+
+  it("an address typed in by hand drops the MAC, so discovery doesn't undo it", () => {
+    const { led } = service();
+    const a = led.upsertDevice({ ...strip, ...placed, mac: "aa" });
+    expect(led.upsertDevice({ ...a, host: "10.0.0.77", mac: null }).mac).toBeNull();
+  });
+
+  it("added to a second stage, a strip keeps its offset and variation", () => {
+    const { led } = service();
+    const variation = { mirror: true };
+    led.upsertDevice({ ...strip, ...placed, latencyMs: 40, idle: "keep", variation });
+    led.createStage("Club");
+    const again = led.upsertDevice({ ...strip, ...placed });
+    expect(again).toMatchObject({ latencyMs: 40, idle: "keep", variation });
+  });
+
+  it("a removed strip put back is in its groups again, without those deleted since", () => {
+    const { led } = service();
+    const a = led.upsertDevice({ ...strip, ...placed });
+    led.saveStripGroups([{ id: "g", name: "G" }], [], { [a.id]: ["g"] });
+    const [removed] = led.listDevices();
+    led.deleteDevice(a.id);
+    led.upsertDevice({ ...removed, groups: ["g", "gone"] });
+    expect(led.listDevices()[0].groups).toEqual(["g"]);
+  });
+
+  it("a strip without the state stream plays flipped and varied too", () => {
+    const { led, wled } = service();
+    led.upsertDevice({ ...strip, ...placed, flip: true, variation: { swapColors: true } });
+    const col = [
+      [1, 0, 0],
+      [0, 0, 0],
+      [0, 0, 3]
+    ] as never;
+    led.upsertRegion(region("a", 0, { effect: { ...DEFAULT_WLED_EFFECT, col } }));
+    led.loadSong("s", grid);
+    led.play(100);
+    led.stop();
+    const [, , effect, opts] = wled.applySegment.mock.calls[0];
+    expect(effect.col[0]).toEqual([0, 0, 3]);
+    expect(opts.reverse).toBe(true);
   });
 });
 
