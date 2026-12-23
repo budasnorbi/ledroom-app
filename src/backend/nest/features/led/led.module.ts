@@ -6,6 +6,7 @@ import { DeckMixService } from "./deck-mix.service";
 import { DeckReaderService } from "./deck-reader.service";
 import { LayerSegments } from "./layer-segments";
 import { LedService } from "./led.service";
+import { ShowAutoGenService } from "./show-auto-gen.service";
 import { InMemoryTimelineRepository, TimelineRepository } from "./timeline.repository";
 import { SqliteTimelineRepository } from "./timeline.sqlite";
 import { TransportService } from "./transport.service";
@@ -49,6 +50,7 @@ const timelineProvider = {
     LedService,
     DeckReaderService,
     DeckMixService,
+    ShowAutoGenService,
     timelineProvider
   ],
   exports: [

@@ -197,6 +197,10 @@ export class RekordboxDBService {
     }));
   }
 
+  getAnalysedIds() {
+    return this.rekordboxRepository.getAnalysedIds();
+  }
+
   /** The database file, for backups. */
   get databasePath() {
     return masterDbPath();

@@ -244,6 +244,15 @@ export class RekordboxRepository implements OnModuleDestroy {
     return this.all<LibraryRow>(LIBRARY_SQL);
   }
 
+  /** IDs of the collection tracks rekordbox has analysed (beat grid and phrases written). */
+  async getAnalysedIds(): Promise<string[]> {
+    const rows = await this.all<{ ID: string }>(
+      `SELECT c.ID FROM djmdContent c
+       WHERE c.rb_local_deleted = 0 AND ${LOCAL_FILE} AND COALESCE(c.AnalysisDataPath, '') <> ''`
+    );
+    return rows.map((r) => String(r.ID));
+  }
+
   /** Tracks of the playlists with these names (ignoring case), wherever they are in the tree. */
   getPlaylistMembers(names: string[]) {
     if (!names.length) return Promise.resolve([]);
