@@ -63,11 +63,17 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private running?: ChildProcess;
   private readonly firstSeen = new Map<string, number>();
   private stopping = false;
+  private readonly listeners = new Set<(songId: string) => void>();
 
   constructor(
     private readonly rekordbox: RekordboxDBService,
     private readonly timeline: TimelineRepository
   ) {}
+
+  /** Told when a song got its show (written by the generator's own process). */
+  onGenerated(listener: (songId: string) => void): void {
+    this.listeners.add(listener);
+  }
 
   private get runScript(): string | null {
     if (app.isPackaged) return null;
@@ -146,8 +152,10 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
           known.add(songId);
           this.timeline.saveAppData(KNOWN_KEY, [...known]);
         } else this.firstSeen.set(songId, Date.now() + RETRY_MS); // other songs go first
-        if (ok) this.logger.log(`Show generated for ${songId}`);
-        else this.logger.warn(`Show generation failed for ${songId}: ${error}`);
+        if (ok) {
+          this.logger.log(`Show generated for ${songId}`);
+          for (const listener of this.listeners) listener(songId);
+        } else this.logger.warn(`Show generation failed for ${songId}: ${error}`);
         resolve();
       };
       child.on("error", (e) => done(false, e.message));

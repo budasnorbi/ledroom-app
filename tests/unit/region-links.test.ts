@@ -90,10 +90,16 @@ describe("linked regions", () => {
 
   it("lets the earliest copy take over when the original goes", () => {
     const a = resolveChild(child, parent, grid);
-    const b = resolveChild({ ...child, id: "b", startMs: 5000, endMs: 6000 }, parent, grid);
+    const b = resolveChild({ ...child, id: "b", startMs: 5000, endMs: 7000 }, parent, grid);
     const [heir, rest] = promoteChildren([a, b], "p");
     expect(heir).toMatchObject({ id: "b", parentId: undefined, label: "Big drop" });
     expect(rest).toMatchObject({ id: "c", parentId: "b" });
+  });
+
+  it("lets the longest copy take over: a shorter one has only part of the curves", () => {
+    const short = resolveChild({ ...child, id: "s", startMs: 0, endMs: 500 }, parent, grid);
+    const long = resolveChild({ ...child, id: "l", startMs: 5000, endMs: 6000 }, parent, grid);
+    expect(promoteChildren([short, long], "p")[0].id).toBe("l");
   });
 
   it("stores a child without a look", () => {

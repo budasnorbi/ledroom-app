@@ -259,6 +259,17 @@ describe("DeckMixService", () => {
       expect(segs[0].clock).toEqual({ periodMs: 1000, position: 1 });
     });
 
+    it("counts the pitch once without a beat grid, and keeps the song's tempo", async () => {
+      decks = [deck("songX", 1000, { bpm: 126, rate: 1.05 }), null];
+      await settle();
+      expect(tick()[0].clock!.position).toBeCloseTo(1); // 1000 ms at its own 120 BPM
+      expect(tick()[0].clock!.periodMs).toBeCloseTo(120000 / 126); // as heard
+      vi.mocked(performance.now).mockImplementation(() => 3000);
+      tick();
+      decks = [deck("songX", 1000, { bpm: 132, rate: 1.06 }), null];
+      expect(tick()[0].clock!.position).toBeCloseTo(1); // the slider moves no beat
+    });
+
     it("guesses a drop when the bass comes back after a build-up, not after a quick swipe", async () => {
       decks = [deck("songX", 1000), null];
       await settle();

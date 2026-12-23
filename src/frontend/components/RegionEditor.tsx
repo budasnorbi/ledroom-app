@@ -270,10 +270,11 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
               value={fx}
               onChange={(id) => {
                 learnFromSwap(catalog.data.effects[fx], catalog.data.effects[id]);
-                const effect = withPeriod(
-                  effectWithDefaults(catalog.data.fxdata[id], id, region.effect),
-                  id
-                );
+                const effect = {
+                  ...withPeriod(effectWithDefaults(catalog.data.fxdata[id], id, region.effect), id),
+                  // the one picked, also with the strip off or a name it doesn't have before
+                  fxName: catalog.data.effects[id]
+                };
                 // curves of settings the new effect doesn't have would do nothing: dropped
                 const { params } = effectParams({ ...region, effect }, catalog.data);
                 const kept = Object.fromEntries(

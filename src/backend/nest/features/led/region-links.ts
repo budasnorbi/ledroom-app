@@ -121,12 +121,16 @@ export const childrenOf = (regions: Iterable<Region>, parentId: string): Region[
   [...regions].filter((r) => r.parentId === parentId);
 
 /**
- * Regions to save after parent `parentId` is deleted: its earliest remaining
- * child takes over as the parent (with the look it shows), the others link to
+ * Regions to save after parent `parentId` is deleted: its longest remaining child
+ * (a shorter one has only the start of the curves), the earliest of those, takes over as the parent (with the look it shows), the others link to
  * it. `regions` = resolved regions without the deleted ones.
  */
 export function promoteChildren(regions: Iterable<Region>, parentId: string): Region[] {
-  const children = childrenOf(regions, parentId).sort((a, b) => a.startMs - b.startMs);
+  // whole ms: copies of the same length on the beat grid differ by fractions
+  const length = (r: Region) => Math.round(r.endMs - r.startMs);
+  const children = childrenOf(regions, parentId).sort(
+    (a, b) => length(b) - length(a) || a.startMs - b.startMs
+  );
   if (!children.length) return [];
   const [heir, ...rest] = children;
   return [{ ...heir, parentId: undefined }, ...rest.map((r) => ({ ...r, parentId: heir.id }))];

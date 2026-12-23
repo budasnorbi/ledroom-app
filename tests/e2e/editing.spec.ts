@@ -645,6 +645,40 @@ test.describe.serial("LEDroom editing", () => {
     await zoom(win, 30);
   });
 
+  test("a show generated for the open, empty song appears; undo takes it away", async () => {
+    await call(win, "ledReplaceSongRegions", { songId, regions: [] });
+    await win.reload();
+    await expect(win.locator("#waveform-player canvas").first()).toBeAttached({ timeout: 60_000 });
+    await expect(win.getByText(/Loading audio|Drawing waveform/)).toHaveCount(0);
+    await win.waitForTimeout(1500); // its (no) regions are read once the waveform is there
+    // as the generator does: written behind the editor's back, then announced
+    const regions = [0, 1].map((i) => ({
+      songId,
+      label: `Gen ${i}`,
+      startMs: beatMs[i * 16 + 8],
+      endMs: beatMs[i * 16 + 16],
+      effect: look(1)
+    }));
+    await call(win, "ledReplaceSongRegions", { songId, regions });
+    await expect
+      .poll(
+        async () => {
+          await app.evaluate(
+            ({ BrowserWindow }, id) =>
+              BrowserWindow.getAllWindows()[0].webContents.send("show:generated", id),
+            songId
+          );
+          return regionEls(win).count();
+        },
+        { timeout: 60_000 }
+      )
+      .toBe(2);
+    expect(await stored(win, songId)).toHaveLength(2);
+    await win.getByRole("button", { name: "Undo", exact: true }).last().click();
+    await expect.poll(async () => (await stored(win, songId)).length).toBe(0);
+    await expect(regionEls(win)).toHaveCount(0);
+  });
+
   test("every JSON command to the strip switches its master power on", async () => {
     const json = strip.commands.filter((c) => !("raw" in c));
     test.skip(json.length === 0, "nothing reached the strip over HTTP (WebSocket only)");

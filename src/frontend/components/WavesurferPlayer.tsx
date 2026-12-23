@@ -20,6 +20,7 @@ import { lastPointerArea } from "../utils/pointer-area";
 import { isTextField, isTypingTarget } from "../utils/shortcut-target";
 import {
   redo,
+  replaceRegions,
   resetHistory,
   setHistoryApplier,
   stopHistory,
@@ -1325,6 +1326,24 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     };
     // a strip came back with another effect list (new firmware): its regions may have moved
     const stopCatalogWatch = window.electron.onWledCatalog?.(() => takeSavedRegions());
+    // the open song got its show in the background (only ever written to a song without
+    // one): shown as one undo step, else the next edit would play along with a hidden show
+    let regionsLoaded = false;
+    const isEmpty = () => !Object.keys(useWavesurferStore.getState().ledRegions).length;
+    const stopShowWatch = window.electron.onShowGenerated?.((id) => {
+      if (id !== songId || !regionsLoaded || !isEmpty()) return;
+      api.ledListRegions
+        .query({ songId })
+        .then((show) => {
+          if (disposed || !show.length || !isEmpty()) return;
+          replaceRegions(Object.fromEntries(show.map((r) => [r.id, r])));
+          void queryClient.invalidateQueries(trpc.songSettings.queryFilter({ songId }));
+          toast("This song got a generated show", {
+            action: { label: "Undo", onClick: undoAction() }
+          });
+        })
+        .catch(logError);
+    });
 
     const addRegion = (id: string, start: number, end: number) => {
       const region = regionsPlugin.addRegion({
@@ -1382,6 +1401,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           // regions saved on an upper lane without overlapping anything move down
           repack();
           resetHistory();
+          regionsLoaded = true;
         })
         .catch(logError);
     });
@@ -1461,6 +1481,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     return () => {
       disposed = true;
       stopCatalogWatch?.();
+      stopShowWatch?.();
       stopDevControl?.();
       stopFocusLoop();
       window.removeEventListener("pointerdown", boxDown, true);

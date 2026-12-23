@@ -169,7 +169,7 @@ async function init() {
     if (quitting) return; // quit before the app was ready: don't start the backend at all
     // assigned before it runs: a quit can come in while its first step still runs
     backend = Promise.resolve().then(bootstrapNest);
-    const { trpc, led, decks } = await backend;
+    const { trpc, led, decks, autoGen } = await backend;
     if (quitting) return; // quitting while it started: no window
     startAutoUpdate();
 
@@ -242,6 +242,11 @@ async function init() {
     // A strip's effect list changed (new firmware): the renderer reloads it.
     led.onCatalogChanged((deviceId) => {
       if (!mainWindow.isDestroyed()) mainWindow.webContents.send("wled:catalog", deviceId);
+    });
+
+    // A song got its show in the background: the editor shows it if that song is open.
+    autoGen.onGenerated((songId) => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send("show:generated", songId);
     });
 
     // rekordbox deck updates for the DJ mode readout, pushed as they happen (at most

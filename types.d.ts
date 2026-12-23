@@ -39,9 +39,13 @@ interface Window {
     onWledDevices: (cb: () => void) => () => void;
     /** Subscribe to a device's effect list changing (new firmware). Returns an unsubscribe fn. */
     onWledCatalog: (cb: (deviceId: string) => void) => () => void;
+    /** Subscribe to songs getting a show in the background. Returns an unsubscribe fn. */
+    onShowGenerated: (cb: (songId: string) => void) => () => void;
     /** Subscribe to rekordbox deck updates (DJ mode readout). Returns an unsubscribe fn. */
     onDjDecks: (cb: (state: DjDecksPush) => void) => () => void;
     /** Development: a command from the local control (src/backend/dev-control.ts); `cb` says what it did. Returns an unsubscribe fn. */
-    onDevCommand: (cb: (command: import("./src/backend/dev-control").DevCommand) => string) => () => void;
+    onDevCommand: (
+      cb: (command: import("./src/backend/dev-control").DevCommand) => string
+    ) => () => void;
   };
 }

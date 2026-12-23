@@ -28,6 +28,10 @@ import { BuiltShow, buildShow, showInputs, ShowTarget } from "./show-upload";
 const MIX_TICK_MS = 10;
 /** A device whose effect list couldn't be read is asked again after this long (ms). */
 const CATALOG_RETRY_MS = 5000;
+/** A measured deck speed this close to 1 is no pitch, only noise. */
+const RATE_NOISE = 0.005;
+/** How long the measured speed of a deck needs to settle after a song starts (ms). */
+const RATE_SETTLE_MS = 2000;
 /** Regions of a song are re-read from the store at most this often (edits show up). */
 const REGIONS_TTL_MS = 2000;
 /** Off packets a layer gets once it is no longer lit. */
@@ -101,6 +105,8 @@ export class DeckMixService implements OnModuleDestroy {
   private readonly grids = new Map<string, DeckGrid | null | number>();
   /** Effect lists of the devices, for the generic look (null while asked, or the time to ask again). */
   private readonly catalogs = new Map<string, WledCatalog | null | number>();
+  /** Songs without a readable grid: when each first played, and its tempo (songBpmOf). */
+  private readonly tempos = new Map<string, { since: number; bpm?: number }>();
   /** Drop guesses per deck for songs without a show. */
   private readonly drops: { songId: string; guess: DropGuess }[] = [];
   /** Uploaded shows per "host#deck". */
@@ -173,6 +179,24 @@ export class DeckMixService implements OnModuleDestroy {
       return undefined;
     }
     return typeof known === "number" ? undefined : known;
+  }
+
+  /**
+   * A song's own (unpitched) tempo: its grid's, else worked out from the deck's pitched
+   * tempo and speed, once that has settled, and then kept: the measured speed is noisy,
+   * and any change moves the position in the song's beats.
+   */
+  private songBpmOf(deck: DeckState): number {
+    const grid = deck.songId ? this.gridOf(deck.songId) : null;
+    if (grid || !deck.songId) return grid?.bpm ?? deck.bpm;
+    const now = performance.now();
+    const known = this.tempos.get(deck.songId) ?? { since: now };
+    this.tempos.set(deck.songId, known);
+    if (known.bpm) return known.bpm;
+    const pitched = Math.abs(deck.rate - 1) > RATE_NOISE;
+    const bpm = pitched ? deck.bpm / deck.rate : deck.bpm;
+    if (now - known.since >= RATE_SETTLE_MS) known.bpm = bpm;
+    return bpm;
   }
 
   /** A device's effect list, fetched in the background on first use (null until then). */
@@ -433,7 +457,7 @@ export class DeckMixService implements OnModuleDestroy {
     const effect = genericEffect(catalog, drop);
     if (!effect?.period) return;
     const grid = this.gridOf(deck.songId);
-    const songBeatMs = 60000 / (grid?.bpm ?? deck.bpm);
+    const songBeatMs = 60000 / this.songBpmOf(deck);
     const position = (t - (grid?.firstBeatMs ?? 0)) / songBeatMs / effect.period;
     if (index > 0) this.overlays.ensure(device, LAYER_NAME);
     for (const seg of catalog.segments) {
@@ -504,8 +528,7 @@ export class DeckMixService implements OnModuleDestroy {
   ): StreamSegment {
     const effect = withCfx({ ...e, bri: Math.round((e.bri ?? 255) * deckLevel(deck)) }, cfx);
     if (!effect.clock || !effect.period) return { segId: layerId, effect };
-    const grid = deck.songId ? this.gridOf(deck.songId) : null;
-    const songBpm = grid?.bpm ?? deck.bpm;
+    const songBpm = this.songBpmOf(deck);
     const clock = clockAt(60000 / songBpm);
     return {
       segId: layerId,
