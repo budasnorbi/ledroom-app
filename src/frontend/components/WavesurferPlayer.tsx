@@ -793,6 +793,20 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           e.preventDefault();
           toggleLoop(selected);
           break;
+        case "KeyM": {
+          // "feels off": mark this moment with what is on air, for fixing the generator
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          e.preventDefault();
+          const ms = ws.isPlaying() ? heardTimeMs() : ws.getCurrentTime() * 1000;
+          api.ledAddOffMark
+            .mutate({ songId, ms })
+            .then(() => {
+              queryClient.invalidateQueries({ queryKey: trpc.ledOffMarks.queryKey({ songId }) });
+              toast(`Marked ${formatSongTime(ms)} as off`);
+            })
+            .catch(logError);
+          break;
+        }
         case "ArrowLeft":
         case "ArrowRight":
           if (!selected) return;

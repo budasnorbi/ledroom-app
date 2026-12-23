@@ -22,6 +22,7 @@ import { useDjStore } from "./store/dj.store";
 import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
 import { SongPalette } from "./components/SongPalette";
 import { ApproveButton } from "./components/ApproveButton";
+import { OffMarks } from "./components/OffMarks";
 import { PlayerTransport } from "./components/PlayerTransport";
 import { StripHealth } from "./components/StripHealth";
 import { LoopBand } from "./components/LoopBand";
@@ -403,6 +404,7 @@ function App() {
                   <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
                     <SongStructure songId={selectedSong.ID} />
                     <ApproveButton songId={selectedSong.ID} />
+                    <OffMarks songId={selectedSong.ID} title={selectedSong.Title ?? ""} />
                     <SongPalette songId={selectedSong.ID} />
                     <EffectBank songId={selectedSong.ID} />
                     <CurveHelp />

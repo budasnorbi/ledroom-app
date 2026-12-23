@@ -54,6 +54,7 @@ const SHORTCUTS: { keys: ReactNode; action: string }[] = [
   },
   { keys: <Key>Scroll</Key>, action: "Zoom waveform and lanes" },
   { keys: <Key>Space</Key>, action: "Play / pause" },
+  { keys: <Key>M</Key>, action: "Mark this moment as feeling off (for fixing the show generator)" },
   {
     keys: (
       <>

@@ -35,6 +35,7 @@ import {
   WledEffect
 } from "./led.types";
 import type { GeneratedShow, ShowExample } from "./show-example";
+import { OFF_MARKS_KEY, offMarkOf, type OffMark } from "./off-marks";
 import { LayerSegments } from "./layer-segments";
 import { SavedLooksSchema, type SavedLook } from "./look-library";
 import { StageObjectSchema, StagesSchema, StoredRegionSchema } from "./led.schemas";
@@ -386,6 +387,27 @@ export class LedService implements OnModuleDestroy {
         `Generated show: ${show.regions.length - regions.length} regions did not parse`
       );
     return { at: String(show.at ?? ""), regions: resolveRegions(regions, grid).regions, why };
+  }
+
+  /** The moments the DJ marked as feeling off in a song, oldest first. */
+  getOffMarks(songId: string): OffMark[] {
+    const all = this.timeline.getAppData(OFF_MARKS_KEY) as Record<string, OffMark[]> | null;
+    return all?.[songId] ?? [];
+  }
+
+  /** Marks song time `ms` as feeling off, with what is on air then and why. */
+  addOffMark(songId: string, ms: number): OffMark {
+    const mark = offMarkOf(this.listRegions(songId), ms, this.getGeneratedShow(songId)?.why ?? {});
+    const all = (this.timeline.getAppData(OFF_MARKS_KEY) as Record<string, OffMark[]> | null) ?? {};
+    this.timeline.saveAppData(OFF_MARKS_KEY, { ...all, [songId]: [...(all[songId] ?? []), mark] });
+    return mark;
+  }
+
+  /** Forgets a song's marks (once they are dealt with). */
+  clearOffMarks(songId: string): void {
+    const all = (this.timeline.getAppData(OFF_MARKS_KEY) as Record<string, OffMark[]> | null) ?? {};
+    delete all[songId];
+    this.timeline.saveAppData(OFF_MARKS_KEY, all);
   }
 
   listRegions(songId: string): Region[] {

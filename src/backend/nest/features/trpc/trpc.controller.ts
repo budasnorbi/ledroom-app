@@ -102,6 +102,16 @@ export class TrpcControllerService {
     generatedShow: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .query(({ input }) => this.ledService.getGeneratedShow(input.songId)),
+    /** Moments the DJ marked as feeling off (M while a show plays), for fixing the generator. */
+    ledOffMarks: this.trpc.procedure
+      .input(z.object({ songId: z.string() }))
+      .query(({ input }) => this.ledService.getOffMarks(input.songId)),
+    ledAddOffMark: this.trpc.procedure
+      .input(z.object({ songId: z.string(), ms: z.number().min(0) }))
+      .mutation(({ input }) => this.ledService.addOffMark(input.songId, input.ms)),
+    ledClearOffMarks: this.trpc.procedure
+      .input(z.object({ songId: z.string() }))
+      .mutation(({ input }) => this.ledService.clearOffMarks(input.songId)),
 
     // --- LED transport control (renderer audio is the source of truth) ---
     ledLoadSong: this.trpc.procedure
