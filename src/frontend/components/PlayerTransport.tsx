@@ -2,6 +2,7 @@ import { LucidePause, LucidePlay } from "lucide-react";
 import { FC, useEffect, useState } from "react";
 import { useDjStore } from "../store/dj.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
+import { cn } from "../utils/cn";
 import { formatSongTime } from "../utils/region-span";
 import { Button } from "./ui/button";
 
@@ -15,10 +16,10 @@ export const PlayerTransport: FC = () => {
   const [lengthS, setLengthS] = useState(0);
 
   useEffect(() => {
+    setLengthS(ws?.getDuration() ?? 0);
     if (!ws) return;
     setPlaying(ws.isPlaying());
     setTimeS(ws.getCurrentTime());
-    setLengthS(ws.getDuration());
     const subs = [
       ws.on("play", () => setPlaying(true)),
       ws.on("pause", () => setPlaying(false)),
@@ -34,7 +35,8 @@ export const PlayerTransport: FC = () => {
   while (bar < bars.length && bars[bar] <= timeS * 1000) bar++;
 
   return (
-    <div className="flex items-center gap-2 tabular-nums text-sm">
+    // hidden until the song is loaded; keeps its space, so the waveform doesn't jump
+    <div className={cn("flex items-center gap-2 tabular-nums text-sm", !lengthS && "invisible")}>
       <Button
         variant="outline"
         size="icon"
