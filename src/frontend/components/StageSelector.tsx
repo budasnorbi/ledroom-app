@@ -46,6 +46,7 @@ async function showActiveStage(): Promise<void> {
   queryClient.setQueryData(trpc.stageList.queryKey(), list);
   queryClient.setQueryData(trpc.wledListDevices.queryKey(), devices);
   queryClient.setQueryData(trpc.stageObjects.queryKey(), objects);
+  void queryClient.invalidateQueries(trpc.stripGroups.queryFilter());
   void queryClient.invalidateQueries(trpc.wledHealth.queryFilter());
 }
 

@@ -78,7 +78,8 @@ export const PreviewModeSwitch: FC = () => {
           anchor: previewAnchor(region),
           automation: region.automation,
           layer: region.layer,
-          spread: region.spread
+          spread: region.spread,
+          stripGroup: region.stripGroup
         });
       }
     }

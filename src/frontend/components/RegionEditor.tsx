@@ -66,6 +66,8 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
   const oldStrips = (useQuery(trpc.wledHealth.queryOptions()).data ?? [])
     .filter((d) => d.connected && !d.windows)
     .map((d) => d.name);
+  const groups = useQuery(trpc.stripGroups.queryOptions()).data ?? [];
+  const group = groups.find((g) => g.id === region.stripGroup);
   // the picker's previews in the song's main color (its second color as the second one)
   const songColors = useSongColors(region.songId);
   const previewColors = useMemo<[Rgb, Rgb, Rgb] | undefined>(
@@ -133,7 +135,8 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
           anchor: previewAnchor(next),
           automation: next.automation,
           layer: next.layer,
-          spread: next.spread
+          spread: next.spread,
+          stripGroup: next.stripGroup
         });
       }
     }, SEND_DEBOUNCE_MS);
@@ -342,6 +345,37 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
       )}
 
       <Field
+        label="Strips"
+        note={
+          region.stripGroup &&
+          !group?.onStage && (
+            <FieldWarning
+              text="plays on all"
+              title={
+                group
+                  ? `No strip of this stage is in "${group.name}": the region plays on every strip here`
+                  : "Its strip group was deleted: the region plays on every strip"
+              }
+            />
+          )
+        }
+      >
+        <NativeSelect
+          aria-label="Strips"
+          title="Which strips play this region. Make groups with Groups in Edit stage."
+          value={region.stripGroup ?? ""}
+          onChange={(e) => update({ stripGroup: e.target.value || undefined })}
+        >
+          <option value="">All strips</option>
+          {groups.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+          {region.stripGroup && !group && <option value={region.stripGroup}>Deleted group</option>}
+        </NativeSelect>
+      </Field>
+      <Field
         label="Spread"
         note={
           // regular WLED effects keep their own state on each strip: they can't be spread
@@ -412,7 +446,8 @@ export const SelectedRegionEditor: FC = () => {
       anchor: previewAnchor(region),
       automation: region.automation,
       layer: region.layer,
-      spread: region.spread
+      spread: region.spread,
+      stripGroup: region.stripGroup
     });
     // Only on selection change; edits preview through RegionEditor.
   }, [region?.id]);

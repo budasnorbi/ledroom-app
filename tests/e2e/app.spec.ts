@@ -25,6 +25,7 @@ interface StoredRegion {
   startMs: number;
   endMs: number;
   spread?: string;
+  stripGroup?: string;
   layer?: number;
   effect: { fx: number; period?: number; col: number[][] };
   automation?: Record<string, { t: number; v: unknown }[]>;
@@ -203,6 +204,27 @@ test.describe.serial("LEDroom", () => {
     await expect.poll(saved).toBe("flow");
     await spread.selectOption("each");
     await expect.poll(saved).toBe("each");
+  });
+
+  test("a strip group made on the stage is offered in the region editor", async () => {
+    await win.getByRole("button", { name: "Edit stage" }).click();
+    await win.getByRole("button", { name: "Groups", exact: true }).click();
+    const dialog = win.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Group", exact: true }).click();
+    await dialog.getByRole("textbox", { name: "Group name" }).fill("Left wall");
+    await dialog.locator('[data-slot="toggle"]').first().click();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    await win.getByRole("button", { name: "Done", exact: true }).click();
+
+    const strips = win.getByRole("combobox", { name: "Strips", exact: true });
+    const saved = async () =>
+      (await stored(win, songId)).find((x) => x.label === "Drop 1")?.stripGroup ?? "";
+    await strips.selectOption({ label: "Left wall" });
+    await expect.poll(saved).not.toBe("");
+    await expect(win.getByText("plays on all")).toBeHidden();
+    await strips.selectOption({ label: "All strips" });
+    await expect.poll(saved).toBe("");
   });
 
   test("copy, paste, duplicate and delete regions", async () => {

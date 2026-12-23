@@ -19,10 +19,10 @@ export interface BuiltShow {
 
 export interface ShowTarget {
   deck: number;
-  /** The strip's own segments: a region plays on every one. */
+  /** The strip's own segments: a region plays on every one, or those in its strip group. */
   ownSegIds: number[];
-  /** Where an own segment is in the scene (canvas.ts). */
-  placeOf: (segId: number) => StripPlace;
+  /** Where an own segment is in the scene (canvas.ts); null: not in the strip group. */
+  placeOf: (segId: number, group?: string) => StripPlace | null;
   /** The device's effect list, when known: effects are found in it by name. */
   effects?: readonly string[];
   /** The firmware takes canvas windows (LRF4 segment blocks). */
@@ -49,6 +49,7 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
     if (target.deck > 0 && layer > 0) continue; // deck 2 plays its base layer only
     if (r.hidden) continue;
     for (const segId of target.ownSegIds) {
+      if (r.stripGroup && !target.placeOf(segId, r.stripGroup)) continue;
       const id = target.layerId(segId, layer);
       if (id === undefined) return null;
       const known = lanes.get(id);
@@ -59,11 +60,12 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
   const beatMs = 60000 / target.songBpm;
   const state = (
     segId: number,
-    place: StripPlace,
+    base: number,
     region: Region | undefined,
     t: number
   ): StreamSegment => {
     if (!region) return { segId };
+    const place = target.placeOf(base, region.stripGroup) ?? { flip: false };
     const tRel = Math.max(0, t - region.startMs);
     const own = target.effects ? withEffectName(region.effect, target.effects) : region.effect;
     const effect = effectAt(own, region.automation, tRel);
@@ -86,7 +88,6 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
 
   const frames: { ms: number; block: Buffer }[] = [];
   for (const [segId, { base, lane }] of lanes) {
-    const place = target.placeOf(base);
     const times = [...new Set(lane.flatMap((r) => [r.startMs, r.endMs]))].sort((a, b) => a - b);
     let last: Buffer | null = null;
     // a curve sample only when the state changed; region boundaries always (they set the phase)
@@ -99,11 +100,11 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
     times.forEach((t, i) => {
       // on overlap the region that started last wins (regions come in start order)
       const owner = lane.filter((r) => r.startMs <= t && t < r.endMs).at(-1);
-      emit(t, state(segId, place, owner, t));
+      emit(t, state(segId, base, owner, t));
       if (!owner?.automation) return;
       const until = times[i + 1] ?? owner.endMs;
       for (let s = t + SHOW_SAMPLE_MS; s < until; s += SHOW_SAMPLE_MS)
-        emit(s, state(segId, place, owner, s), true);
+        emit(s, state(segId, base, owner, s), true);
     });
   }
   frames.sort((a, b) => a.ms - b.ms); // stable: a segment's frames keep their order

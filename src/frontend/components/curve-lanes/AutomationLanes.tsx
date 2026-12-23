@@ -116,7 +116,8 @@ export const AutomationLanes: FC = () => {
             anchor: previewAnchor(next),
             automation: next.automation,
             layer: next.layer,
-            spread: next.spread
+            spread: next.spread,
+            stripGroup: next.stripGroup
           });
         }
       }, SAVE_DEBOUNCE_MS)

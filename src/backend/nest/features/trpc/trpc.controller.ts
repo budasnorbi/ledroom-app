@@ -19,6 +19,7 @@ import {
   SpreadSchema,
   StageObjectSchema,
   StageSchema,
+  StripGroupSchema,
   WledEffectSchema
 } from "../led/led.schemas";
 import { SavedLooksSchema } from "../led/look-library";
@@ -233,6 +234,18 @@ export class TrpcControllerService {
     stageSaveObjects: this.trpc.procedure
       .input(z.object({ objects: z.array(StageObjectSchema) }))
       .mutation(({ input }) => this.ledService.saveStageObjects(input.objects)),
+    stripGroups: this.trpc.procedure.query(() => this.ledService.getStripGroups()),
+    stageSaveGroups: this.trpc.procedure
+      .input(
+        z.object({
+          groups: z.array(StripGroupSchema),
+          objects: z.array(StageObjectSchema),
+          strips: z.record(z.string(), z.array(z.string()))
+        })
+      )
+      .mutation(({ input }) =>
+        this.ledService.saveStripGroups(input.groups, input.objects, input.strips)
+      ),
     wledGetCatalog: this.trpc.procedure
       .input(z.object({ deviceId: z.string(), refresh: z.boolean().optional() }))
       .query(({ input }) => this.ledService.getCatalog(input.deviceId, input.refresh)),
@@ -243,19 +256,14 @@ export class TrpcControllerService {
           anchor: z.object({ regionStartMs: z.number(), atMs: z.number() }).optional(),
           automation: AutomationSchema.optional(),
           layer: z.number().int().min(0).optional(),
-          spread: SpreadSchema.optional()
+          spread: SpreadSchema.optional(),
+          stripGroup: z.string().optional()
         })
       )
-      .mutation(({ input }) => {
+      .mutation(({ input: { anchor, ...region } }) => {
         // in DJ mode the strips follow rekordbox; editing must not show previews on them
         if (this.deckMix.isEnabled()) return;
-        this.ledService.preview(
-          input.effect,
-          input.anchor,
-          input.automation,
-          input.layer,
-          input.spread
-        );
+        this.ledService.preview(region, anchor);
       }),
     wledEndPreview: this.trpc.procedure.mutation(() => {
       this.ledService.endPreview();

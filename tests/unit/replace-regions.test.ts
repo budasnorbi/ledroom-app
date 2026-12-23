@@ -212,7 +212,7 @@ describe("LedService: the scene's strips", () => {
 
   it("sends every strip its window of the canvas, in the stage's order", () => {
     const { led, wled, a, b } = scene();
-    led.preview(effect, undefined, undefined, 0, "flow");
+    led.preview({ effect, spread: "flow" });
     expect(windowsSent(wled)).toEqual({
       [a.host]: { from: 0, to: 60, total: 120 },
       [b.host]: { from: 60, to: 120, total: 120 }
@@ -221,7 +221,7 @@ describe("LedService: the scene's strips", () => {
     led.orderDevices([b.id, a.id]);
     expect(led.listDevices().map((d) => d.id)).toEqual([b.id, a.id]);
     wled.applySegment.mockClear();
-    led.preview(effect, undefined, undefined, 0, "step");
+    led.preview({ effect, spread: "step" });
     expect(windowsSent(wled)).toEqual({
       [b.host]: { from: 0, to: 1, total: 2 },
       [a.host]: { from: 1, to: 2, total: 2 }
@@ -231,10 +231,10 @@ describe("LedService: the scene's strips", () => {
   it("a flipped strip shows its window backwards, or plays its own effect backwards", () => {
     const { led, wled, b } = scene();
     led.upsertDevice({ ...b, flip: true });
-    led.preview(effect, undefined, undefined, 0, "flow");
+    led.preview({ effect, spread: "flow" });
     expect(windowsSent(wled)[b.host]).toEqual({ from: 120, to: 60, total: 120 });
     wled.applySegment.mockClear();
-    led.preview(effect);
+    led.preview({ effect });
     expect(wled.applySegment.mock.calls.map((c) => [c[3].window, c[3].reverse])).toEqual([
       [undefined, false],
       [undefined, true]
@@ -243,7 +243,7 @@ describe("LedService: the scene's strips", () => {
 
   it("an old firmware plays the whole effect", () => {
     const { led, wled, a, b } = scene(false);
-    led.preview(effect, undefined, undefined, 0, "flow");
+    led.preview({ effect, spread: "flow" });
     expect(windowsSent(wled)).toEqual({ [a.host]: undefined, [b.host]: undefined });
   });
 
@@ -251,6 +251,91 @@ describe("LedService: the scene's strips", () => {
     const { led, a, b } = scene();
     led.orderDevices([b.id, "gone", b.id]);
     expect(led.listDevices().map((d) => d.id)).toEqual([b.id, a.id]);
+  });
+});
+
+describe("LedService: strip groups", () => {
+  const LEFT = { id: "left", name: "Left wall" };
+  /** A controller with two walls (WLED segments) in an object, and a strip on its own. */
+  function room() {
+    const { led, wled } = service();
+    const catalog = (host: string) => ({
+      effects: ["Solid", "Fest Comet"],
+      ledCount: 60,
+      segments:
+        host === strip.host
+          ? [
+              { id: 0, start: 0, stop: 20, name: "" },
+              { id: 1, start: 20, stop: 60, name: "" }
+            ]
+          : [{ id: 0, start: 0, stop: 60, name: "" }]
+    });
+    Object.assign(wled, {
+      cachedCatalog: catalog,
+      ownSegmentIds: (host: string) => catalog(host).segments.map((s) => s.id),
+      takesWindows: () => true
+    });
+    const walls = led.upsertDevice({ ...strip, ...placed });
+    const desk = led.upsertDevice({ ...strip, ...placed, name: "desk", host: "10.0.0.10" });
+    const line = (start: number, count: number, groups?: string[]) => ({
+      deviceId: walls.id,
+      start,
+      count,
+      turn: 0,
+      groups
+    });
+    const object = { id: "o", name: "Room", x: 0, y: 0, rotation: 0 };
+    led.saveStripGroups([LEFT], [{ ...object, lines: [line(0, 20), line(20, 40, [LEFT.id])] }], {
+      [desk.id]: [LEFT.id]
+    });
+    const lit = () => wled.applySegment.mock.calls.map((c) => [c[0].host, c[1], c[3].window]);
+    return { led, wled, walls, desk, lit };
+  }
+  const effect = { ...DEFAULT_WLED_EFFECT, fx: 1, clock: true, period: 4 };
+
+  it("a region for a group lights its strips only, over a canvas of their own", () => {
+    const { led, walls, desk, lit } = room();
+    led.preview({ effect, spread: "flow", stripGroup: LEFT.id });
+    expect(lit()).toEqual([
+      [walls.host, 1, { from: 0, to: 40, total: 100 }],
+      [desk.host, 0, { from: 40, to: 100, total: 100 }]
+    ]);
+  });
+
+  it("a paused layer whose overlay segments can't be set up is tried once, not forever", async () => {
+    const { led, wled } = room();
+    led.upsertRegion(region("all", 0));
+    led.upsertRegion(region("left", 0, { layer: 1, stripGroup: LEFT.id }));
+    const setUp = vi.fn();
+    Object.assign(wled, { getCatalog: setUp.mockRejectedValue(new Error("off")) });
+    led.loadSong("s", { startOffsetMs: 0, bpm: 120, totalBeats: 0, beats: [], encoderDelayMs: 0 });
+    led.previewAt(500);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // the base on all three segments, without the layer
+    expect(wled.applySegment).toHaveBeenCalledTimes(3);
+    expect(setUp).toHaveBeenCalledTimes(2); // once per strip
+  });
+
+  it("an edit of the strip keeps its groups; a group without strips here plays on all", () => {
+    const { led, wled, desk } = room();
+    led.upsertDevice({ ...desk, groups: undefined, name: "booth" });
+    expect(led.listDevices()[1]).toMatchObject({ name: "booth", groups: [LEFT.id] });
+    expect(led.getStripGroups()).toEqual([{ ...LEFT, onStage: true }]);
+
+    // the group's name is known on every stage, its strips are not
+    led.createStage("Club");
+    led.upsertDevice({ ...strip, ...placed });
+    expect(led.getStripGroups()).toEqual([{ ...LEFT, onStage: false }]);
+    led.preview({ effect, stripGroup: LEFT.id });
+    expect(wled.applySegment).toHaveBeenCalledTimes(2);
+
+    // deleted here: gone from the first stage's strips too
+    led.saveStripGroups([], [], {});
+    led.selectStage("default");
+    expect(led.listDevices()[1].groups).toEqual([]);
+    wled.applySegment.mockClear();
+    led.preview({ effect, stripGroup: LEFT.id });
+    expect(wled.applySegment).toHaveBeenCalledTimes(3);
   });
 });
 

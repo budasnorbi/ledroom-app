@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { BeatGrid } from "../rekordbox-analysis-parser/rekordbox-analysis.type";
 import { effectAt, regionClockAt } from "./automation";
-import { type Spread, type StripPlace, stripPlace } from "./canvas";
+import { type StripPlace, stripPlace } from "./canvas";
 import { effectDef, normalizeEffect } from "./effect-catalog";
 import { withEffectName } from "./effect-names";
 import {
@@ -17,7 +17,6 @@ import {
   WLED_STREAM_INTERVAL_MS
 } from "./led.constants";
 import {
-  Automation,
   DiscoveredWled,
   LiveFrameListener,
   Region,
@@ -29,6 +28,7 @@ import {
   StoredRegion,
   StageObject,
   Stages,
+  StripGroup,
   TransportState,
   DeviceHealth,
   WledCatalog,
@@ -71,6 +71,9 @@ const STALE = "";
 
 /** Unknown device effects named in the health report (the rest only counted). */
 const MAX_LISTED_UNKNOWN_EFFECTS = 5;
+
+/** What a preview needs of a region: its look and which strips show it. */
+type RegionLook = Pick<Region, "effect" | "automation" | "layer" | "spread" | "stripGroup">;
 
 /**
  * Region scheduler: maps the transport clock → regions active at that time →
@@ -245,7 +248,7 @@ export class LedService implements OnModuleDestroy {
       placements: {},
       objects: legacy.success ? legacy.data : []
     };
-    return { activeId: stage.id, stages: [stage] };
+    return { activeId: stage.id, groups: [], stages: [stage] };
   }
 
   private activeStage(stages = this.readStages()): Stage {
@@ -337,6 +340,45 @@ export class LedService implements OnModuleDestroy {
       this.activeStage(stages).objects = objects;
     });
     return objects;
+  }
+
+  /** The strip groups; `onStage`: the active stage has strips in it (else its regions play on all). */
+  getStripGroups(): (StripGroup & { onStage: boolean })[] {
+    const stages = this.readStages();
+    const { objects, placements, deviceIds } = this.activeStage(stages);
+    const inObjects = new Set(objects.flatMap((o) => o.lines.map((l) => l.deviceId)));
+    const used = new Set([
+      ...objects.flatMap((o) => o.lines.flatMap((l) => l.groups ?? [])),
+      ...deviceIds.flatMap((id) => (inObjects.has(id) ? [] : (placements[id]?.groups ?? [])))
+    ]);
+    return stages.groups.map((g) => ({ ...g, onStage: used.has(g.id) }));
+  }
+
+  /**
+   * Saves the strip groups and which strips of the active stage are in them: the
+   * lines of its `objects`, and per device id the strips in no object.
+   */
+  saveStripGroups(
+    groups: StripGroup[],
+    objects: StageObject[],
+    strips: Record<string, string[]>
+  ): void {
+    this.changeStages((stages) => {
+      const stage = this.activeStage(stages);
+      stages.groups = groups;
+      stage.objects = objects;
+      for (const [id, inGroups] of Object.entries(strips)) {
+        const device = this.devices.get(id);
+        if (!device) continue;
+        const { x, y, rotation, flip } = device;
+        stage.placements[id] = { x, y, rotation, flip, groups: inGroups };
+      }
+      // a removed group is gone from every stage
+      const known = new Set(groups.map((g) => g.id));
+      for (const { objects, placements } of stages.stages)
+        for (const item of [...objects.flatMap((o) => o.lines), ...Object.values(placements)])
+          item.groups = item.groups?.filter((id) => known.has(id));
+    });
   }
 
   /** What the app learned from the user's edits (see EditStats). */
@@ -511,6 +553,7 @@ export class LedService implements OnModuleDestroy {
       : saved.find((d) => (input.mac && d.mac === input.mac) || d.host === input.host);
     // the MAC is learnt by discovery; an edit from a copy without it must not erase it
     const { x, y, rotation, flip } = input;
+    let groups: string[] | undefined;
     const stored = this.timeline.upsertDevice({
       ...input,
       id: input.id ?? previous?.id,
@@ -523,11 +566,12 @@ export class LedService implements OnModuleDestroy {
     this.changeStages((stages) => {
       const stage = this.activeStage(stages);
       if (!stage.deviceIds.includes(stored.id)) stage.deviceIds.push(stored.id);
-      stage.placements[stored.id] = { x, y, rotation, flip };
+      groups = stage.placements[stored.id]?.groups;
+      stage.placements[stored.id] = { x, y, rotation, flip, groups };
     });
     // the live view was requested on the old host's connection
     if (moved && this.liveDeviceIds.has(stored.id)) this.wled.setLive(stored.host, true);
-    return { ...stored, x, y, rotation, flip };
+    return { ...stored, x, y, rotation, flip, groups };
   }
 
   /** Listen for device changes made by the backend itself. */
@@ -637,28 +681,21 @@ export class LedService implements OnModuleDestroy {
   }
 
   /**
-   * Send an effect immediately (live preview while editing) to every strip, spread
-   * over the scene as given; a region on a higher `layer` on the overlay segments,
-   * as in playback. Only one region is previewed at a time, so other previewed
+   * Send a region's effect immediately (live preview while editing) to the strips it
+   * plays on, spread over them; on a higher layer on the overlay segments, as in
+   * playback. Only one region is previewed at a time, so other previewed
    * segments switch off.
    */
-  preview(
-    effect: WledEffect,
-    anchor?: PreviewAnchor,
-    automation?: Automation,
-    layer = 0,
-    spread?: Spread
-  ): void {
+  preview(region: RegionLook, anchor?: PreviewAnchor): void {
     if (!this.enabled) return;
     // the segments per device (an overlay that is still being set up: not this time)
     const targets = [...this.devices.values()].flatMap((device) =>
-      this.segmentsOf({ layer }, device).map((seg) => ({ device, seg }))
+      this.segmentsOf(region, device).map((seg) => ({ device, seg }))
     );
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
     this.stillAt = null; // one region previewed (editing): no longer the song's still frame
     this.switchOff([...this.previewed].filter((k) => !keys.has(k)));
-    for (const { device, seg } of targets)
-      this.applyStill(device, seg, { effect, automation, layer, spread }, anchor);
+    for (const { device, seg } of targets) this.applyStill(device, seg, region, anchor);
     this.previewed = keys;
   }
 
@@ -674,20 +711,22 @@ export class LedService implements OnModuleDestroy {
     this.stillAt = atMs;
     const owners = new Map<string, { device: WledDevice; seg: number; region: Region }>();
     /** Strips whose overlay segments for a layer on air are still being set up. */
-    const pending = new Set<WledDevice>();
+    const pending = new Map<WledDevice, Region>();
     // sorted by start: on overlap within a layer the later region wins, as in playback
     for (const region of this.regions) {
       if (region.startMs > atMs) break;
       if (region.hidden || atMs >= region.endMs) continue;
       for (const device of this.devices.values()) {
         const segs = this.segmentsOf(region, device);
-        if (region.layer && !segs.length) pending.add(device);
+        if (!segs.length && this.ownSegmentsOf(region, device).length) pending.set(device, region);
         for (const seg of segs) owners.set(segKey(device.id, seg), { device, seg, region });
       }
     }
     // a one-off still frame: once the overlays exist, send it again with its layers
-    for (const device of pending)
+    for (const [device, region] of pending)
       void this.overlays.idle(device.host).then(() => {
+        // set-up failed (strip offline, no free segments): trying again here would never end
+        if (!this.segmentsOf(region, device).length) return;
         if (this.stillAt === atMs && !this.transport.isPlaying()) this.previewAt(atMs);
       });
     this.switchOff([...this.previewed].filter((k) => !owners.has(k)));
@@ -706,14 +745,11 @@ export class LedService implements OnModuleDestroy {
   private applyStill(
     device: WledDevice,
     seg: number,
-    {
-      effect: own,
-      automation,
-      layer,
-      spread
-    }: Pick<Region, "effect" | "automation" | "layer" | "spread">,
+    { effect: own, automation, layer, spread, stripGroup }: RegionLook,
     anchor: PreviewAnchor | undefined
   ): void {
+    const place = this.placeOf(device, seg, stripGroup);
+    if (!place) return;
     const effect = this.effectFor(device, own);
     const shown = anchor
       ? effectAt(effect, automation, anchor.atMs - anchor.regionStartMs)
@@ -731,7 +767,7 @@ export class LedService implements OnModuleDestroy {
         reverse: clock?.mirrored
       },
       spread,
-      this.placeOf(device, seg),
+      place,
       device.variation ?? undefined
     );
     const shift = placed.clock?.position ?? 0;
@@ -1005,17 +1041,22 @@ export class LedService implements OnModuleDestroy {
     this.loopId = null;
   }
 
-  /**
-   * The WLED segments a region plays on: every one of the strip's own, or for a
-   * higher layer the overlay segments over them (set up on first use; left out
-   * until then).
-   */
-  private segmentsOf(region: Pick<Region, "layer">, device: WledDevice): number[] {
+  /** The strip's own segments a region plays on: all of them, or those in its strip group. */
+  private ownSegmentsOf({ stripGroup }: Pick<Region, "stripGroup">, device: WledDevice): number[] {
     const known = this.wled.ownSegmentIds(device.host);
     // not reported yet: every strip has segment 0
     const segIds = known.length ? known : [0];
+    return stripGroup ? segIds.filter((id) => this.placeOf(device, id, stripGroup)) : segIds;
+  }
+
+  /**
+   * The WLED segments a region plays on: the strip's own, or for a higher layer the
+   * overlay segments over them (set up on first use; left out until then).
+   */
+  private segmentsOf(region: Pick<Region, "layer" | "stripGroup">, device: WledDevice): number[] {
+    const segIds = this.ownSegmentsOf(region, device);
     const layer = region.layer ?? 0;
-    if (!layer) return segIds;
+    if (!layer || !segIds.length) return segIds;
     const name = regionLayerSegmentName(layer);
     this.overlays.ensure(device, name);
     return segIds.flatMap((segId) => this.overlays.get(device.host, name, segId) ?? []);
@@ -1024,24 +1065,27 @@ export class LedService implements OnModuleDestroy {
   /**
    * Where a segment (an overlay: the own segment under it) is in the scene. A
    * strip whose firmware can't show a window of the canvas gets none, so it plays
-   * the whole effect.
+   * the whole effect. Null: not in strip group `group`.
    */
-  placeOf(device: WledDevice, segId: number): StripPlace {
+  placeOf(device: WledDevice, segId: number, group?: string): StripPlace | null {
     const base = this.overlays.baseOf(device.host, segId);
     const segment = this.wled.cachedCatalog(device.host)?.segments.find((s) => s.id === base);
-    if (!segment) return { flip: !!device.flip };
     const place = stripPlace(
       {
         objects: this.stage?.objects ?? [],
         strips: [...this.devices.values()].map((d) => ({
           id: d.id,
           flip: d.flip,
+          groups: d.groups,
           ledCount: this.wled.cachedCatalog(d.host)?.ledCount ?? DEFAULT_LED_COUNT
         }))
       },
       device.id,
-      segment
+      segment ?? { start: 0, stop: Infinity },
+      group
     );
+    if (!place) return null;
+    if (!segment) return { flip: !!device.flip }; // segments not read yet: which part it is isn't known
     return this.wled.takesWindows(device.host) ? place : { flip: place.flip };
   }
 
@@ -1264,7 +1308,12 @@ export class LedService implements OnModuleDestroy {
     const tRel = Math.max(0, at - region.startMs);
     const effect = this.effectFor(device, this.effectNow(region, tRel));
     const place = (segment: StreamSegment) =>
-      onStrip(segment, region.spread, this.placeOf(device, segId), device.variation ?? undefined);
+      onStrip(
+        segment,
+        region.spread,
+        this.placeOf(device, segId, region.stripGroup) ?? { flip: false },
+        device.variation ?? undefined
+      );
     const multiply = layerBlendMode(region) === MULTIPLY_BLEND_MODE || undefined;
     if (!effect.clock || !effect.period) return place({ segId, effect, multiply });
     const { position, periodMs, hold, mirrored } = regionClockAt(

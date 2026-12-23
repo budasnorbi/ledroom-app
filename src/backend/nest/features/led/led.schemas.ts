@@ -93,7 +93,8 @@ export const SpreadSchema = z.enum(["flow", "step"]);
 
 /**
  * When a region plays and on which layer: what every region has, a linked child too.
- * A region names no strip: it plays on whatever scene (stage) is on.
+ * A region names no strip: it plays on whatever scene (stage) is on, or on the
+ * strips a group has there.
  */
 export const RegionPlacementSchema = z.object({
   id: z.string(),
@@ -108,6 +109,8 @@ export const RegionPlacementSchema = z.object({
   layer: z.number().int().min(0).max(MAX_REGION_LAYER).optional(),
   /** Regions grouped together share this id: selected, moved and copied as one. */
   groupId: z.string().optional(),
+  /** The strip group (StripGroupSchema) it plays on; none = every strip. */
+  stripGroup: z.string().optional(),
   /** Eye off on the waveform: plays nothing (strip and preview), stays in the show. */
   hidden: z.boolean().optional()
 });
@@ -205,6 +208,8 @@ export const WledDeviceSchema = z.object({
   rotation: z.number(),
   /** Wired backwards: its first LED is at the far end (a strip in an object: see its line). */
   flip: z.boolean().optional(),
+  /** The strip groups it is in on this stage (set by saveStripGroups, not by an edit of the strip). */
+  groups: z.array(z.string()).optional(),
   /** The strip's variation of the show (none = the show as it is). */
   variation: StripVariationSchema.nullable().optional()
 });
@@ -222,7 +227,9 @@ export const StageLineSchema = z.object({
   /** Degrees this line turns from the one before (clockwise; the first: from the object's rotation). */
   turn: z.number(),
   /** Wired backwards: the line's first LED is at its end. */
-  flip: z.boolean().optional()
+  flip: z.boolean().optional(),
+  /** The strip groups the line is in. */
+  groups: z.array(z.string()).optional()
 });
 
 /**
@@ -254,16 +261,28 @@ export const StageSchema = z.object({
         x: z.number().nullable(),
         y: z.number().nullable(),
         rotation: z.number(),
-        flip: z.boolean().optional()
+        flip: z.boolean().optional(),
+        groups: z.array(z.string()).optional()
       })
     )
     .default({}),
   objects: z.array(StageObjectSchema)
 });
 
+/**
+ * A named group of strips regions can play on ("Left wall"). One list for all
+ * stages, so a show keeps its groups when it moves; which strips are in a group is
+ * each stage's own (`groups` on its lines and placements).
+ */
+export const StripGroupSchema = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(60)
+});
+
 /** The saved stages and the one the app plays on. */
 export const StagesSchema = z.object({
   activeId: z.string(),
+  groups: z.array(StripGroupSchema).default([]),
   stages: z.array(StageSchema).min(1)
 });
 

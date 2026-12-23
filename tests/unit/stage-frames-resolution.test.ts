@@ -64,6 +64,20 @@ const halfFrame: Frame = {
 afterEach(() => useWavesurferStore.setState({ livePreview: false, previewClock: null }));
 
 describe("LocalFest on a downsampled live frame", () => {
+  it("leaves the segments outside the region's strip group dark", () => {
+    useWavesurferStore.setState({
+      bpm: 120,
+      livePreview: true,
+      previewClock: { regionId: "r", atMs: 100 },
+      ledRegions: { r: { ...region, stripGroup: "g" } }
+    });
+    const out = new LocalFest().compose("d", catalog, halfFrame, undefined, (segment, group) =>
+      group === "g" && segment.start === 0 ? null : { flip: false }
+    )!;
+    const lit = (from: number) => out.rgb.slice(from * 3, (from + 20) * 3).some((v) => v > 0);
+    expect([lit(0), lit(20)]).toEqual([false, true]);
+  });
+
   it("draws the effect LED by LED over the whole strip", () => {
     useWavesurferStore.setState({
       bpm: 120,

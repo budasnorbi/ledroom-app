@@ -32,6 +32,7 @@ import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Switch } from "./ui/switch";
 import { StageObjectBuilder } from "./StageObjectBuilder";
+import { StripGroupsDialog } from "./StripGroupsDialog";
 import { StageSelector } from "./StageSelector";
 import { Stage3D } from "./Stage3D";
 import { Segmented } from "./ui/segmented";
@@ -358,7 +359,11 @@ export function LedStageEditor() {
   }, [savedObjects.data]);
   const storeObjects = useMutation(
     trpc.stageSaveObjects.mutationOptions({
-      onSuccess: (saved) => queryClient.setQueryData(trpc.stageObjects.queryKey(), saved),
+      onSuccess: (saved) => {
+        queryClient.setQueryData(trpc.stageObjects.queryKey(), saved);
+        // a removed line may have been the last one of a group
+        queryClient.invalidateQueries(trpc.stripGroups.queryFilter());
+      },
       onError: (error) => toast.error(`Saving the objects failed: ${error.message}`)
     })
   );
@@ -376,6 +381,7 @@ export function LedStageEditor() {
   const [building, setBuilding] = useState<
     (Pick<StageObject, "name" | "lines"> & { id?: string }) | null
   >(null);
+  const [grouping, setGrouping] = useState(false);
   const saveBuilt = ({ name, lines }: Pick<StageObject, "name" | "lines">) => {
     const id = building?.id;
     if (id) saveObject({ ...objects.find((o) => o.id === id)!, name, lines });
@@ -420,6 +426,7 @@ export function LedStageEditor() {
     strips: strips.map((s) => ({
       id: s.id,
       flip: s.flip,
+      groups: s.groups,
       ledCount: stripLedCount(catalogs.get(s.id))
     }))
   };
@@ -451,8 +458,8 @@ export function LedStageEditor() {
       for (const { id, variation } of stripsRef.current) {
         const frame = useFrames ? (received.get(id) ?? null) : null;
         const composed =
-          local.compose(id, catalogsRef.current.get(id), frame, variation, (segment) =>
-            stripPlace(sceneRef.current, id, segment)
+          local.compose(id, catalogsRef.current.get(id), frame, variation, (segment, group) =>
+            stripPlace(sceneRef.current, id, segment, group)
           ) ?? frame;
         if (composed) next.set(id, composed);
       }
@@ -778,6 +785,15 @@ export function LedStageEditor() {
             <Button
               size="sm"
               variant="outline"
+              disabled={strips.length === 0}
+              onClick={() => setGrouping(true)}
+              title="Name groups of strips (left wall, DJ desk) that regions can play on"
+            >
+              Groups
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
               disabled={strips.length < 2}
               onClick={varyStrips}
               title="Every strip plays the same show, a little different: cycles shifted around the booth, every other strip mirrored with its colors swapped"
@@ -922,6 +938,13 @@ export function LedStageEditor() {
               Remove object
             </Button>
           </>
+        )}
+        {grouping && (
+          <StripGroupsDialog
+            objects={objects}
+            strips={strips.filter((s) => !inObjects.has(s.id))}
+            onClose={() => setGrouping(false)}
+          />
         )}
         {building && (
           <StageObjectBuilder

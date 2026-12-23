@@ -18,6 +18,7 @@ const backend = vi.hoisted(() => ({
   recordEdits: vi.fn(),
   structure: null as unknown,
   health: [] as unknown[],
+  groups: [{ id: "left", name: "Left wall", onStage: true }],
   toast: vi.fn(),
   devices: [
     { id: "d1", name: "Left strip" },
@@ -28,6 +29,7 @@ vi.mock("sonner", () => ({ toast: Object.assign(backend.toast, { error: vi.fn() 
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
     wledListDevices: { useQuery: () => ({ data: backend.devices }) },
+    stripGroups: { useQuery: () => ({ data: backend.groups }) },
     wledHealth: { useQuery: () => ({ data: backend.health }) },
     wledGetCatalog: {
       useQuery: () => ({
@@ -119,10 +121,10 @@ describe("RegionEditor", () => {
     backend.toast.mockReset();
   });
 
-  it("shows the fields in order: name, effect, spread, layer", () => {
+  it("shows the fields in order: name, effect, strips, spread, layer", () => {
     show(region());
     const labels = [...document.querySelectorAll("label")].map((l) => l.textContent ?? "");
-    const order = ["Name", "Effect", "Spread", "Layer"].map((name) =>
+    const order = ["Name", "Effect", "Strips", "Spread", "Layer"].map((name) =>
       labels.findIndex((t) => t.startsWith(name))
     );
     expect(order.every((i) => i >= 0)).toBe(true);
@@ -146,6 +148,19 @@ describe("RegionEditor", () => {
     await userEvent.selectOptions(spread, "each");
     expect(current().spread).toBeUndefined();
     vi.useRealTimers();
+  });
+
+  it("puts a region on a strip group, and a linked copy keeps its link", async () => {
+    const original = region({ id: "r0", startMs: 20000, endMs: 28000 });
+    show(region({ parentId: "r0" }), original);
+    const strips = screen.getByRole("combobox", { name: "Strips" });
+    await userEvent.selectOptions(strips, "Left wall");
+    expect(current()).toMatchObject({ stripGroup: "left", parentId: "r0" });
+    expect(current("r0").stripGroup).toBeUndefined();
+    expect(screen.queryByText("plays on all")).not.toBeInTheDocument();
+    cleanup();
+    show(region({ stripGroup: "gone" }));
+    expect(screen.getByText("plays on all")).toBeInTheDocument();
   });
 
   it("says when an effect or a strip's firmware can't be spread", () => {

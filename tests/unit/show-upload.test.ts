@@ -110,4 +110,28 @@ describe("buildShow (uploaded DJ mode shows)", () => {
     const block = SHOW_HEADER_BYTES + 4;
     expect([32, 34, 36].map((o) => show.body.readUInt16LE(block + o))).toEqual([144, 288, 576]);
   });
+
+  it("leaves out the segments that are not in a region's strip group", () => {
+    const regions = [
+      region("all", 0, 1000, 1),
+      region("wall", 1000, 2000, 2, { stripGroup: "g" }),
+      region("up", 0, 1000, 3, { layer: 1, stripGroup: "g" })
+    ];
+    const show = buildShow(regions, {
+      ...target,
+      ownSegIds: [0, 1],
+      placeOf: (segId: number, group?: string) => (group && segId === 0 ? null : { flip: false })
+    })!;
+    expect([...show.segIds].sort((a, b) => a - b)).toEqual([0, 1, 11]);
+    const of = (id: number) => frames(show.body).filter(([, segId]) => segId === id);
+    expect(of(0)).toEqual([
+      [0, 0, 1],
+      [1000, 0, "off"]
+    ]);
+    expect(of(1).map(([ms, , fx]) => [ms, fx])).toEqual([
+      [0, 1],
+      [1000, 2],
+      [2000, "off"]
+    ]);
+  });
 });

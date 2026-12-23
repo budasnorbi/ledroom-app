@@ -30,6 +30,7 @@ interface RegionRow {
   layer: number;
   effect: string;
   spread: string | null;
+  stripGroup: string | null;
   automation: string | null;
   parentId: string | null;
   groupId: string | null;
@@ -125,6 +126,10 @@ export class SqliteTimelineRepository extends TimelineRepository {
     if (!regionColumns.some((c) => c.name === "spread")) {
       this.db.exec("ALTER TABLE regions ADD COLUMN spread TEXT;");
     }
+    // the strip group a region plays on (none: every strip)
+    if (!regionColumns.some((c) => c.name === "stripGroup")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN stripGroup TEXT;");
+    }
     // Regions named the strip and segment they play on before they played on the whole scene.
     if (regionColumns.some((c) => c.name === "deviceId")) this.dropRegionTargets(dbPath);
     // Devices saved before they had a stage position: add the columns (unplaced).
@@ -213,6 +218,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
       endMs: row.endMs,
       layer: row.layer || undefined,
       groupId: row.groupId ?? undefined,
+      stripGroup: row.stripGroup ?? undefined,
       hidden: row.hidden === 1 || undefined
     };
     let raw: unknown;
@@ -272,12 +278,12 @@ export class SqliteTimelineRepository extends TimelineRepository {
           };
     this.db
       .prepare(
-        `INSERT INTO regions (id, songId, label, startMs, endMs, layer, effect, spread, automation, parentId, groupId, hidden)
-         VALUES (@id, @songId, @label, @startMs, @endMs, @layer, @effect, @spread, @automation, @parentId, @groupId, @hidden)
+        `INSERT INTO regions (id, songId, label, startMs, endMs, layer, effect, spread, automation, parentId, groupId, stripGroup, hidden)
+         VALUES (@id, @songId, @label, @startMs, @endMs, @layer, @effect, @spread, @automation, @parentId, @groupId, @stripGroup, @hidden)
          ON CONFLICT(id) DO UPDATE SET
            songId=@songId, label=@label, startMs=@startMs, endMs=@endMs,
            layer=@layer, effect=@effect, spread=@spread, automation=@automation,
-           parentId=@parentId, groupId=@groupId, hidden=@hidden`
+           parentId=@parentId, groupId=@groupId, stripGroup=@stripGroup, hidden=@hidden`
       )
       .run({
         id: stored.id,
@@ -286,6 +292,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
         endMs: stored.endMs,
         layer: stored.layer ?? 0,
         groupId: stored.groupId ?? null,
+        stripGroup: stored.stripGroup ?? null,
         hidden: stored.hidden ? 1 : 0,
         ...look
       });

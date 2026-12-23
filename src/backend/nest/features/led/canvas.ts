@@ -6,7 +6,8 @@ import type { StageObject } from "./led.types";
  * (its lines in order, gaps included); the strips in no object share one, in the
  * stage's strip order. Each WLED segment shows its window of the canvas:
  * calculated over all of it, drawn only where the segment is, so several
- * controllers show pieces of one picture. Shared by the backend (what the strips
+ * controllers show pieces of one picture. A region for a strip group has a canvas
+ * of the group's strips alone. Shared by the backend (what the strips
  * are sent) and the renderer (the stage view).
  */
 
@@ -36,27 +37,45 @@ export interface StripPlace {
 export interface SceneLayout {
   objects: readonly Pick<StageObject, "lines">[];
   /** The stage's strips in order. */
-  strips: readonly { id: string; ledCount: number; flip?: boolean }[];
+  strips: readonly { id: string; ledCount: number; flip?: boolean; groups?: string[] }[];
+}
+
+type Line = Pick<StageObject["lines"][number], "deviceId" | "start" | "count" | "flip" | "groups">;
+
+/** The lines in strip group `group`, with the gaps between two of them. */
+function groupLines(lines: readonly Line[], group: string): Line[] {
+  const strip = (i: number, step: number) => {
+    while (lines[i] && !lines[i].deviceId) i += step;
+    return lines[i];
+  };
+  return lines.filter((_, i) =>
+    [strip(i, -1), strip(i, 1)].every((l) => l?.groups?.includes(group))
+  );
 }
 
 /** Longest canvas a window can address (u16 on the wire). */
 const MAX_CANVAS = 0xffff;
 
 /**
- * The place of LEDs `start`..`stop` of a strip in the scene.
+ * The place of LEDs `start`..`stop` of a strip in the scene, or, with a strip
+ * `group`, on the group's own canvas: null when they are not in it. A group with
+ * no strips on this stage counts as none: a show made for another stage plays.
  * shortcut: a segment over several lines is placed from its first line to its last
  * one, evenly; give each line its own WLED segment where gaps or flips lie between.
  */
 export function stripPlace(
   scene: SceneLayout,
   deviceId: string,
-  { start, stop }: { start: number; stop: number }
-): StripPlace {
+  { start, stop }: { start: number; stop: number },
+  group?: string
+): StripPlace | null {
   const inObjects = new Set(scene.objects.flatMap((o) => o.lines.map((l) => l.deviceId)));
-  const loose = scene.strips
+  const loose: Line[] = scene.strips
     .filter((s) => !inObjects.has(s.id))
-    .map((s) => ({ deviceId: s.id, start: 0, count: s.ledCount, flip: s.flip }));
-  for (const lines of [...scene.objects.map((o) => o.lines), loose]) {
+    .map((s) => ({ deviceId: s.id, start: 0, count: s.ledCount, flip: s.flip, groups: s.groups }));
+  const canvases: Line[][] = [...scene.objects.map((o) => o.lines), loose];
+  const grouped = group ? canvases.flatMap((lines) => groupLines(lines, group)) : [];
+  for (const lines of grouped.length ? [grouped] : canvases) {
     const slots = lines.filter((l) => l.deviceId).length;
     let total = 0;
     let slot = 0;
@@ -81,7 +100,7 @@ export function stripPlace(
       flip: found.flip
     };
   }
-  return { flip: false };
+  return grouped.length ? null : { flip: false };
 }
 
 /** The window on the canvas played backwards. */

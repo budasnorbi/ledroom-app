@@ -250,7 +250,9 @@ export class DeckMixService implements OnModuleDestroy {
         const layer = r.layer ?? 0;
         if (index > 0 && layer > 0) continue;
         if (r.hidden || t < r.startMs || t >= r.endMs) continue;
-        for (const segId of ownSegIds) owners.set(`${segId}:${layer}`, { region: r, segId });
+        for (const segId of ownSegIds)
+          if (!r.stripGroup || this.show.placeOf(device, segId, r.stripGroup))
+            owners.set(`${segId}:${layer}`, { region: r, segId });
       }
       for (const { region, segId } of owners.values()) {
         const layer = region.layer ?? 0;
@@ -265,7 +267,7 @@ export class DeckMixService implements OnModuleDestroy {
           onStrip(
             this.layerState(layerId, own, t, deck, this.cfxOf(index, deck)),
             region.spread,
-            this.show.placeOf(device, segId),
+            this.show.placeOf(device, segId, region.stripGroup) ?? { flip: false },
             device.variation ?? undefined
           )
         );
@@ -310,7 +312,7 @@ export class DeckMixService implements OnModuleDestroy {
       const built = buildShow(regions, {
         deck: index,
         ownSegIds,
-        placeOf: (segId) => this.show.placeOf(device, segId),
+        placeOf: (segId, group) => this.show.placeOf(device, segId, group),
         effects: this.wled.cachedCatalog(device.host)?.effects,
         windows: this.wled.takesWindows(device.host),
         songBpm: grid.bpm,
@@ -389,7 +391,7 @@ export class DeckMixService implements OnModuleDestroy {
               hold: false
             })),
             undefined,
-            this.show.placeOf(device, seg.id),
+            this.show.placeOf(device, seg.id) ?? { flip: false },
             device.variation ?? undefined
           )
         );

@@ -2,6 +2,7 @@ import { LayerSegments } from "@backend/nest/features/led/layer-segments";
 import { DeckMixService } from "@backend/nest/features/led/deck-mix.service";
 import type { DeckState } from "@backend/nest/features/led/deck-reader.service";
 import { DJ_LAYER_SEGMENT_NAME } from "@backend/nest/features/led/led.constants";
+import type { LedService } from "@backend/nest/features/led/led.service";
 import type { Region, WledDevice } from "@backend/nest/features/led/led.types";
 import type { StreamSegment } from "@backend/nest/features/led/wled.stream";
 import { performance } from "perf_hooks";
@@ -65,6 +66,7 @@ describe("DeckMixService", () => {
   let grids: Record<string, { bpm: number; startOffsetMs: number; encoderDelayMs?: number }>;
   let sent: StreamSegment[][];
   let showEnabled: boolean;
+  let placeOf: LedService["placeOf"];
   const wled = {
     canStream: () => true,
     showCapacity: () => 0,
@@ -109,6 +111,7 @@ describe("DeckMixService", () => {
     grids = {};
     sent = [];
     showEnabled = true;
+    placeOf = () => ({ flip: false });
     wled.streamSegments.mockClear();
     wled.setLayerSegments.mockClear();
     const reader = { getDecks: () => decks, deckTimeMs: (i: number) => decks[i]?.timeMs ?? null };
@@ -116,7 +119,7 @@ describe("DeckMixService", () => {
     const show = {
       isEnabled: () => showEnabled,
       listDevices: () => [device],
-      placeOf: () => ({ flip: false }),
+      placeOf: (...args: Parameters<LedService["placeOf"]>) => placeOf(...args),
       effectFor: (_device: unknown, effect: unknown) => effect
     };
     mix = new DeckMixService(
@@ -140,6 +143,13 @@ describe("DeckMixService", () => {
     const segs = tick();
     expect(segs.map((s) => s.segId).sort()).toEqual([0, 1]);
     expect(segs[0].effect).toMatchObject({ fx: 7, bri: 200 });
+  });
+
+  it("plays a region for a strip group on the group's segments only", () => {
+    placeOf = (_device, segId, group) => (group && segId === 0 ? null : { flip: false });
+    regions.grouped = [{ ...region("grouped", 0, 10_000), stripGroup: "g" }];
+    decks[0] = deck("grouped", 1000);
+    expect(tick().map((s) => s.segId)).toEqual([1]);
   });
 
   it("dims a layer by its channel fader", () => {

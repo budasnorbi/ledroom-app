@@ -116,7 +116,7 @@ export class LocalFest {
     catalog: WledCatalog | undefined,
     frame: Frame | null,
     variation?: StripVariation | null,
-    placeOf?: (segment: { start: number; stop: number }) => StripPlace
+    placeOf?: (segment: { start: number; stop: number }, group?: string) => StripPlace | null
   ): Frame | null {
     const store = useWavesurferStore.getState();
     if (!catalog || !store.bpm) return null;
@@ -147,10 +147,12 @@ export class LocalFest {
     const ledCount = rgb.length / 3;
     const beatMs = 60000 / store.bpm;
 
-    // every region plays on each of the strip's own segments, as on the device
+    // every region plays on each of the strip's own segments (in its strip group), as on the device
     const own = catalog.segments.filter((sg) => !isAppSegment(sg.name));
     const onSegments = regions.flatMap((r) => own.map((seg) => ({ r, seg })));
     for (const { r, seg } of onSegments) {
+      const place = placeOf?.(seg, r.stripGroup);
+      if (place === null) continue; // not in the region's strip group
       // the effect as this strip numbers it
       const named = withEffectName(r.effect, catalog.effects);
       const name = catalog.effects[named.fx];
@@ -159,7 +161,6 @@ export class LocalFest {
       // curves: parameter values and the (integrated) cycle position at this moment
       const tRel = Math.max(0, timeMs - r.startMs);
       const curved = effectAt(named, r.automation, tRel);
-      const place = placeOf?.(seg);
       const window = r.spread && !solid ? place?.[r.spread] : undefined;
       const [c0, c1, c2] = curved.col;
       const effect =

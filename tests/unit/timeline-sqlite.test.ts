@@ -123,6 +123,9 @@ describe.skipIf(!sqliteAvailable)("SqliteTimelineRepository", () => {
     // saving works on the new layout, a region's spread too
     repo.upsertRegion({ ...repo.getRegion("a")!, spread: "flow" } as never);
     expect(repo.getRegion("a")).toMatchObject({ spread: "flow" });
+    // a linked copy keeps a strip group of its own
+    repo.upsertRegion({ ...repo.getRegion("b")!, stripGroup: "left" });
+    expect(repo.getRegion("b")).toMatchObject({ parentId: "a", stripGroup: "left" });
     // the copy still names the strips
     const copy = new Database(`${file}.before-scene`, { readonly: true });
     expect(copy.prepare("SELECT deviceId, segId FROM regions WHERE id = 'a'").get()).toEqual({

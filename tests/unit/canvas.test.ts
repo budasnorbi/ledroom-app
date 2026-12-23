@@ -63,8 +63,42 @@ describe("stripPlace", () => {
       step: undefined,
       flip: false
     });
-    expect(stripPlace(scene, "y", whole(50)).flow).toEqual({ from: 60, to: 110, total: 110 });
+    expect(stripPlace(scene, "y", whole(50))!.flow).toEqual({ from: 60, to: 110, total: 110 });
     expect(stripPlace(scene, "unknown", whole(50))).toEqual({ flip: false });
+  });
+});
+
+describe("stripPlace in a strip group", () => {
+  const inGroup = (l: ReturnType<typeof line>) => ({ ...l, groups: ["g"] });
+  const scene: SceneLayout = {
+    objects: [
+      object(
+        inGroup(line("a", 0, 60)),
+        line("", 0, 10),
+        inGroup(line("b", 0, 60)),
+        line("", 0, 30),
+        line("c", 0, 60)
+      )
+    ],
+    strips: [{ id: "desk", ledCount: 40, groups: ["g"] }]
+  };
+
+  it("is one canvas of the group's strips and the gaps between them", () => {
+    expect(stripPlace(scene, "b", whole(60), "g")).toEqual({
+      flow: { from: 70, to: 130, total: 170 },
+      step: { from: 1, to: 2, total: 3 },
+      flip: false
+    });
+    expect(stripPlace(scene, "desk", whole(40), "g")!.flow).toEqual({
+      from: 130,
+      to: 170,
+      total: 170
+    });
+    expect(stripPlace(scene, "c", whole(60), "g")).toBeNull();
+  });
+
+  it("counts as none when no strip is in it", () => {
+    expect(stripPlace(scene, "c", whole(60), "other")).toEqual(stripPlace(scene, "c", whole(60)));
   });
 });
 

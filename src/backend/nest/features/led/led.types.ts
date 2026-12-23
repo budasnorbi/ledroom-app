@@ -16,6 +16,7 @@ import {
   StageObjectSchema,
   StageSchema,
   StagesSchema,
+  StripGroupSchema,
   WledDeviceSchema,
   WledEffectSchema
 } from "./led.schemas";
@@ -48,6 +49,7 @@ export type WledDevice = z.infer<typeof WledDeviceSchema>;
 export type StageObject = z.infer<typeof StageObjectSchema>;
 export type Stage = z.infer<typeof StageSchema>;
 export type Stages = z.infer<typeof StagesSchema>;
+export type StripGroup = z.infer<typeof StripGroupSchema>;
 export type WledDeviceInput = Omit<WledDevice, "id"> & { id?: string };
 
 /** Effect/palette/segment metadata read from a WLED device's JSON API. */
