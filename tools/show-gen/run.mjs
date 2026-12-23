@@ -1,5 +1,7 @@
 // LED show generator: analyses a song and writes a show for it into LEDroom.
 //   node tools/show-gen/run.mjs <songId> [--write] [--strip "WLED-Room"]
+//   node tools/show-gen/run.mjs <songId> --reuse   skips the analysis when an earlier run's is there
+//   node tools/show-gen/run.mjs <songId> --marks   prints the moments the DJ marked as off (M key)
 // Without --write it only prints the plan. Needs ffmpeg, and the Python venv from
 // tools/show-gen/README.md (.venv-showgen, or SHOW_GEN_PYTHON for another one).
 import { execFileSync } from "child_process";
@@ -75,13 +77,23 @@ for (const name of ["analyse", "db", "light"]) {
   ]);
 }
 
+if (args.includes("--marks")) {
+  process.stdout.write(asNode(path.join(work, "db.cjs"), [timelineDb, "marks", songId]));
+  process.exit(0);
+}
+
 const song = path.join(work, "song.json");
 const deep = path.join(work, "deep.json");
 const show = path.join(work, "show.json");
-console.log(`1/4 reading the song from rekordbox`);
-asNode(path.join(work, "analyse.cjs"), [songId, song]);
-console.log(`2/4 allin1, stems, bands and hits (a minute or two)`);
-run(python, [path.join(here, "deep_analyse.py"), song, deep, work]);
+// --reuse: the last run's analysis, for trying generator changes in seconds
+if (args.includes("--reuse") && fs.existsSync(song) && fs.existsSync(deep)) {
+  console.log(`1-2/4 the last analysis reused`);
+} else {
+  console.log(`1/4 reading the song from rekordbox`);
+  asNode(path.join(work, "analyse.cjs"), [songId, song]);
+  console.log(`2/4 allin1, stems, bands and hits (a minute or two)`);
+  run(python, [path.join(here, "deep_analyse.py"), song, deep, work]);
+}
 
 const devices = JSON.parse(asNode(path.join(work, "db.cjs"), [timelineDb, "devices"]));
 const device = stripName ? devices.find((d) => d.name === stripName) : devices[0];
@@ -104,21 +116,30 @@ const light = path.join(work, "light.cjs");
 const profiles = path.join(work, "profiles.json");
 asNode(light, ["profiles", catalog, profiles]);
 console.log(`3/4 the show for ${device.name}`);
-console.log(
-  run(python, [
-    path.join(here, "make_show.py"),
-    song,
-    deep,
-    catalog,
-    device.id,
-    show,
-    used,
-    profiles,
-    libraryFile
-  ])
-);
+const fxNames = JSON.parse(fs.readFileSync(catalog, "utf8")).effects;
+// looks the timing check finds peaking between the beats (in the song's real colors, which the
+// profiles cannot foresee) are left out and the show made again, up to 3 times
+const avoid = new Set();
+let plan;
+let check;
+for (let attempt = 1; ; attempt++) {
+  plan = run(
+    python,
+    [path.join(here, "make_show.py"), song, deep, catalog, device.id, show, used, profiles, libraryFile],
+    { SHOW_GEN_AVOID: [...avoid].join("|") }
+  );
+  check = JSON.parse(asNode(light, ["check", catalog, song, show, deep]));
+  const late = check.findings
+    .map((f) => f.match(/"[^"]*?: ([^"]+)" peaks off the kick/)?.[1])
+    .filter(Boolean)
+    .map((label) => (fxNames.includes(label) ? label : `Fest ${label}`))
+    .filter((name) => fxNames.includes(name) && !avoid.has(name));
+  if (!late.length || attempt === 3) break;
+  late.forEach((name) => avoid.add(name));
+  console.log(`  between the beats: ${[...new Set(late)].join(", ")}; made again without them`);
+}
+console.log(plan);
 console.log(`Light per phrase:\n${asNode(light, ["show", catalog, song, show])}`);
-const check = JSON.parse(asNode(light, ["check", catalog, song, show, deep]));
 fs.writeFileSync(path.join(work, "check.json"), JSON.stringify(check));
 console.log(`Timing check: ${JSON.stringify(check.summary)}\n${check.findings.map((f) => `  ${f}`).join("\n")}`);
 

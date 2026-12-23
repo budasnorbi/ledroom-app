@@ -10,7 +10,7 @@ SR = 22050
 HOP = 44  # 2 ms
 # (low, high) Hz of the drums stem each sound is told by
 # (no snare: the kick's click fills its band, it read as a snare on every beat)
-DRUMS = {"kick": (35, 150), "hat": (7000, 10500)}
+DRUMS = {"kick": (35, 150), "snare": (1500, 5000), "hat": (7000, 10500)}  # snare: its crack, under the hats
 SEARCH = 0.09  # the drums may sit this far (s) off rekordbox's grid
 VOICE_MS = 10  # step of the voice curve
 
@@ -35,11 +35,12 @@ def grid_offset(env, beats):
     return float(shifts[np.argmax([at(env, beats + s).mean() for s in shifts])])
 
 
-def drum_hits(y, beats):
-    """({kick, hat: strength 0..1 per 16th note of the beats}, grid offset in ms)."""
+def drum_hits(sources, beats):
+    """({name: strength 0..1 per 16th note of the beats}, grid offset in ms of the kicks).
+    sources: {name: (signal, low Hz, high Hz)}, "kick" among them."""
     ends = np.append(beats[1:], beats[-1] + np.median(np.diff(beats)))
     slots = np.concatenate([np.linspace(a, b, 5)[:-1] for a, b in zip(beats, ends)])
-    envs = {k: rises(y, *band) for k, band in DRUMS.items()}
+    envs = {k: rises(y, lo, hi) for k, (y, lo, hi) in sources.items()}
     offset = grid_offset(envs["kick"], beats)
     near = np.arange(-0.03, 0.031, 0.002)
     hits = {}
@@ -49,6 +50,28 @@ def drum_hits(y, beats):
         loud = np.percentile(peak.reshape(-1, 4).max(1), 90) + 1e-9
         hits[name] = np.clip(peak / loud, 0, 1).round(2).tolist()
     return hits, round(offset * 1000)
+
+
+def melody(y, beats):
+    """How high the lead (the other stem) plays per beat, 0 (its lowest) to 1, None where it is
+    quiet: the brightness centre of its sound, on a log scale, against the song's own range."""
+    hop = 512
+    y = sg.sosfiltfilt(sg.butter(4, [200, 5000], "band", fs=SR, output="sos"), y)
+    cent = librosa.feature.spectral_centroid(y=y, sr=SR, hop_length=hop)[0]
+    rms = librosa.feature.rms(y=y, frame_length=2048, hop_length=hop)[0]
+    t = np.arange(cent.size) * hop / SR
+    edges = np.append(beats, beats[-1] + np.median(np.diff(beats)))
+    idx = np.searchsorted(edges, t, side="right") - 1
+    loud = np.percentile(rms, 90)
+    out = []
+    for b in range(len(beats)):
+        sel = (idx == b) & (rms > loud * 0.25)
+        out.append(float(np.log2(np.median(cent[sel]))) if sel.sum() >= 3 else None)
+    known = [v for v in out if v is not None]
+    if not known:
+        return [None] * len(beats)
+    lo, hi = np.percentile(known, 5), np.percentile(known, 95)
+    return [None if v is None else round(float(np.clip((v - lo) / (hi - lo + 1e-9), 0, 1)), 2) for v in out]
 
 
 def voice_curve(y):
@@ -95,7 +118,9 @@ def facts(stem_dir, beats):
     """All measurements for deep.json's `facts`."""
     y = {n: librosa.load(os.path.join(stem_dir, f"{n}.wav"), sr=SR, mono=True)[0]
          for n in ("vocals", "drums", "bass", "other")}
-    hits, offset = drum_hits(y["drums"], beats)
+    # the bass's and the lead's own notes too: the riffs and stabs a show's accents follow
+    hits, offset = drum_hits({**{k: (y["drums"], *band) for k, band in DRUMS.items()},
+                              "bass": (y["bass"], 30, 250), "lead": (y["other"], 300, 5000)}, beats)
     power = {n: np.percentile(librosa.feature.rms(y=v, frame_length=2048, hop_length=512)[0] ** 2, 95)
              for n, v in y.items()}
     top = max(power.values())
@@ -108,6 +133,7 @@ def facts(stem_dir, beats):
         "hits": hits,
         "gridOffsetMs": offset,
         "voice": {"stepMs": VOICE_MS, "level": voice_curve(y["vocals"])},
+        "melody": melody(y["other"], beats),
         # the music bed without drums and voice (they have their own looks): pads, synths, bass
         "sound": {"stepMs": VOICE_MS, "level": sound_curve(y["other"] + y["bass"])},
         # dB under the song's loudest stem: a stem far down is only bleed from the others
@@ -131,7 +157,7 @@ if __name__ == "__main__":
         for t, sound in ((b + 0.02, kick), (b + 0.27, hat)):
             i = int(t * SR)
             y[i:i + k.size] += sound
-    hits, offset = drum_hits(y, beats)
+    hits, offset = drum_hits({k: (y, *band) for k, band in DRUMS.items()}, beats)
     kicks, hats = (np.array(hits[n]).reshape(-1, 4) for n in ("kick", "hat"))
     assert abs(offset - 20) <= 8, offset
     assert (kicks[:, 0] > 0.8).all() and (kicks[:, 2] < 0.3).all()
@@ -157,4 +183,10 @@ if __name__ == "__main__":
     assert at_s(2) > 0.95 and 0.4 < at_s(5) < 0.6, (at_s(2), at_s(5))
     assert at_s(1.03) > 0.9 and at_s(3.2) > 0.3 and at_s(3.8) == 0, (at_s(1.03), at_s(3.2), at_s(3.8))
     assert (np.abs(np.diff(snd[int(1.2 * 100):int(2.8 * 100)])) < 0.01).all()  # a held pad holds still
+    # a lead climbing an octave per 2 s, silent from 8 s
+    t = np.arange(SR * 10) / SR
+    lead = np.where(t < 8, np.sin(2 * np.pi * 400 * np.cumsum(2 ** (t / 2)) / SR), 0)
+    mel = melody(lead, np.arange(0, 10, 0.5))
+    assert mel[2] < mel[8] < mel[14], mel  # rising
+    assert mel[17] is None and mel[19] is None, mel  # silent
     print("selfcheck ok, offset", offset)

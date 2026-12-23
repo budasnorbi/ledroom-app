@@ -5,17 +5,23 @@
  *   db.cjs <timeline.db> devices          prints the strips as JSON
  *   db.cjs <timeline.db> used <songId>    prints what the other songs' shows use, and the DJ's taste:
  *                                          {effects: {name: songs}, palettes: {colors: songs},
- *                                           taste: {name: added minus removed by the DJ}}
+ *                                           taste: {name: added minus removed by the DJ},
+ *                                           recent: {name: last generated songs using it, the
+ *                                                    latest weighing 1, then 1/2, 1/3, ...},
+ *                                           recentSongs: [[names] of each, latest first]}
  *   db.cjs <timeline.db> write <show.json> replaces the song's regions, sets its colors,
  *                                          keeps the show as generated (appData generatedShows)
  *                                          and the DJ's edited one it replaces (showCorrections);
  *                                          refuses a show that breaks the editor's region rules
+ *   db.cjs <timeline.db> marks [songId]    prints the moments the DJ marked as off (M key), with
+ *                                          what was on air and the generator's reasons, as JSON
  */
 import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
 import type { GeneratedShow } from "../../src/backend/nest/features/led/show-example";
 import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.constants";
 import type { Region } from "../../src/backend/nest/features/led/led.types";
 import { clashes } from "../../src/frontend/utils/region-clash";
+import { OFF_MARKS_KEY, type OffMark } from "../../src/backend/nest/features/led/off-marks";
 import fs from "fs";
 
 /** What in `regions` breaks the editor's rules: overlaps on a layer, layers past the last. */
@@ -36,6 +42,9 @@ function ruleBreaks(regions: Region[]): string[] {
 }
 
 type Generated = Record<string, GeneratedShow>;
+
+/** How many of the last generated songs a new show avoids the effects of first. */
+const RECENT_SONGS = 12;
 
 /** A show's regions in one comparable form: key order, float noise and empty fields left out. */
 const canonical = (regions: unknown[]) =>
@@ -123,8 +132,24 @@ if (command === "devices") {
       const key = JSON.stringify(palette);
       palettes[key] = (palettes[key] ?? 0) + 1;
     }
-  const taste = djTaste((repo.getAppData("generatedShows") ?? {}) as Generated);
-  console.log(JSON.stringify({ effects: used, palettes, taste }));
+  const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
+  const taste = djTaste(generated);
+  // the songs generated last (a playlist's batch): least-used counts alone let one batch
+  // reuse the same rarely used effects song after song, so these are avoided first
+  const recent: Record<string, number> = {};
+  const last = Object.entries(generated)
+    .filter(([other]) => other !== songId)
+    .sort(([, x], [, y]) => (y.at > x.at ? 1 : -1))
+    .slice(0, RECENT_SONGS);
+  // the song just before weighs 1, the one before it 1/2, then 1/3, ...: the nearest avoided most
+  const recentSongs = last.map(([other]) => [...effectsOf(repo.listRegions(other))]);
+  recentSongs.forEach((names, i) => {
+    for (const name of names) recent[name] = (recent[name] ?? 0) + 1 / (i + 1);
+  });
+  console.log(JSON.stringify({ effects: used, palettes, taste, recent, recentSongs }));
+} else if (command === "marks") {
+  const marks = (repo.getAppData(OFF_MARKS_KEY) ?? {}) as Record<string, OffMark[]>;
+  console.log(JSON.stringify(file ? { [file]: marks[file] ?? [] } : marks, null, 2));
 } else if (command === "write") {
   const show = JSON.parse(fs.readFileSync(file, "utf8"));
   const breaks = ruleBreaks(show.regions);

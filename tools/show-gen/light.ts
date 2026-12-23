@@ -1,7 +1,7 @@
 /**
  * How much light the effects and shows give, drawn with the app's own renderer.
  *   light.cjs profiles <catalog.json> <out.json>
- *       every Fest effect over a cycle, for each of VARIANTS: light, beat position, movement
+ *       every effect the app can draw over a cycle, for each of VARIANTS: light, beat position, movement
  *   light.cjs show <catalog.json> <song.json> <show.json> [out.json]
  *       a show's light, all layers together: printed per rekordbox phrase, per beat in out.json
  *   light.cjs check <catalog.json> <song.json> <show.json> <deep.json>
@@ -47,6 +47,7 @@ const round = (v: number) => Math.round(v * 1000) / 1000;
 
 function profile(name: string, effect: WledEffect) {
   const perStep = new Array<number>(STEPS).fill(0);
+  const fluxStep = new Array<number>(STEPS).fill(0);
   let motion = 0;
   let prev: Uint8Array | null = null;
   for (let cycle = 0; cycle < CYCLES; cycle++)
@@ -55,7 +56,12 @@ function profile(name: string, effect: WledEffect) {
       const rgb = renderFest({ ...input, newCycle: s === 0 });
       if (!rgb) return null;
       perStep[s] += light(rgb) / CYCLES;
-      if (prev) for (let i = 0; i < rgb.length; i++) motion += Math.abs(rgb[i] - prev[i]) / 255;
+      if (prev) {
+        let d = 0;
+        for (let i = 0; i < rgb.length; i++) d += Math.abs(rgb[i] - prev[i]) / 255;
+        motion += d;
+        fluxStep[s] += d / CYCLES;
+      }
       prev = rgb;
     }
   const max = Math.max(...perStep);
@@ -65,7 +71,11 @@ function profile(name: string, effect: WledEffect) {
     peak: round(perStep.indexOf(max) / STEPS),
     depth: round(max ? 1 - Math.min(...perStep) / max : 0),
     /** Share of the strip's light that changes over a cycle. */
-    motion: round(motion / CYCLES / LEDS / 3)
+    motion: round(motion / CYCLES / LEDS / 3),
+    /** The light over one cycle (STEPS frames, 1 = its brightest): what fits it to a region's hits. */
+    env: perStep.map((v) => Math.round((max ? v / max : 0) * 100) / 100),
+    /** How much the strip changes into each frame of the cycle (1 = the most): movement on the beat. */
+    flux: fluxStep.map((v) => Math.round((v / (Math.max(...fluxStep) || 1)) * 100) / 100)
   };
 }
 
@@ -78,8 +88,8 @@ function profiles(catalog: WledCatalog) {
   const base = { fx: 0, sx: 200, ix: 128, c1: 128, c2: 128, c3: 16, pal: 0 };
   const flags = { o1: false, o2: false, o3: false };
   const out: Record<string, Record<string, unknown>> = {};
+  // every effect the app can draw (Fest and Beat ones); profile() skips the rest
   catalog.effects.forEach((name, fx) => {
-    if (!name.startsWith("Fest ")) return;
     const stock = effectWithDefaults(catalog.fxdata[fx], fx, { ...base, ...flags, col: white });
     for (const [variant, params] of Object.entries(VARIANTS)) {
       const p = profile(name, { ...stock, ...flags, pal: 0, col: white, ...params });
@@ -104,6 +114,10 @@ const beatLen = (beats: number[], b: number) =>
 
 /** Light of the given regions (all layers screened together) at time t. */
 function lightAt(catalog: WledCatalog, regions: Region[], t: number, beatMs: number) {
+  return light(stripAt(catalog, regions, t, beatMs));
+}
+
+function stripAt(catalog: WledCatalog, regions: Region[], t: number, beatMs: number) {
   const strip = new Uint8Array(LEDS * 3);
   const on = regions.filter((r) => !r.hidden && r.startMs <= t && t < r.endMs);
   for (const r of on.sort((x, y) => (x.layer ?? 0) - (y.layer ?? 0))) {
@@ -126,7 +140,7 @@ function lightAt(catalog: WledCatalog, regions: Region[], t: number, beatMs: num
       0
     );
   }
-  return light(strip);
+  return strip;
 }
 
 /** PER_BEAT frames of light per beat. */
@@ -141,6 +155,23 @@ function showLight(catalog: WledCatalog, beats: number[], stored: Region[]) {
 }
 
 const bar = (beat: number) => Math.floor(beat / 4) + 1;
+
+/** Pearson correlation, null when either side does not vary (a still look, no hits). */
+export function pearson(x: number[], y: number[]): number | null {
+  const n = x.length;
+  if (n < 8) return null;
+  const mx = x.reduce((s, v) => s + v, 0) / n;
+  const my = y.reduce((s, v) => s + v, 0) / n;
+  let sxy = 0;
+  let sxx = 0;
+  let syy = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += (x[i] - mx) * (y[i] - my);
+    sxx += (x[i] - mx) ** 2;
+    syy += (y[i] - my) ** 2;
+  }
+  return sxx > 1e-9 && syy > 1e-9 ? sxy / Math.sqrt(sxx * syy) : null;
+}
 
 /**
  * Timing check of a generated show (the DJ's first problem): which looks pulse between the
@@ -256,8 +287,48 @@ export function timingCheck(
     }
   });
 
+  // 5. How well the beat looks' light follows the kick (correlation per sixteenth, -1..1),
+  // weighted by length: what the generator's fit scoring aims at
+  let fitSum = 0;
+  let fitLen = 0;
+  for (const r of regions) {
+    if (!/^(Kick pulse|Bass groove|Drop|Drop accent)\b/.test(r.label ?? "")) continue;
+    const a = Math.max(0, at(r.startMs));
+    const z = at(r.endMs - 1);
+    // light or movement, whichever follows the kick better: a moving look is on the beat
+    // when it steps on the beat
+    const lit: number[] = [];
+    const flux: number[] = [];
+    const hits: number[] = [];
+    for (let b = a; b <= z; b++) {
+      if (beats[b] < r.startMs || (beats[b + 1] ?? Infinity) > r.endMs) continue;
+      const len = beatLen(beats, b);
+      let prev = stripAt(catalog, [r], beats[b] - len / PER_BEAT, len);
+      for (let q = 0; q < 4; q++) {
+        let l = 0;
+        let d = 0;
+        for (let k = 3 * q; k < 3 * q + 3; k++) {
+          const strip = stripAt(catalog, [r], beats[b] + (len * k) / PER_BEAT, len);
+          l += light(strip) / 3;
+          for (let i = 0; i < strip.length; i++) d += Math.abs(strip[i] - prev[i]);
+          prev = strip;
+        }
+        lit.push(l);
+        flux.push(d);
+        hits.push(deep.facts.hits.kick[4 * b + q] ?? 0);
+      }
+    }
+    const pl = pearson(lit, hits);
+    const pf = pearson(flux, hits);
+    const c = pl === null ? pf : pf === null ? pl : Math.max(pl, pf);
+    if (c === null) continue;
+    fitSum += c * lit.length;
+    fitLen += lit.length;
+  }
+  const hitFit = fitLen ? round(fitSum / fitLen) : null;
+
   return {
-    summary: { offBeatLooks: offRegions, musicChangesMissed: missed, lightShifted: shifted, dimDrops, stillStretches: still },
+    summary: { offBeatLooks: offRegions, musicChangesMissed: missed, lightShifted: shifted, dimDrops, stillStretches: still, hitFit },
     findings
   };
 }

@@ -6,7 +6,14 @@ and correct. A development tool, not part of the app.
 ```sh
 node tools/show-gen/run.mjs <songId>           # plan only: prints each region and why
 node tools/show-gen/run.mjs <songId> --write   # replaces the song's regions in LEDroom
+node tools/show-gen/run.mjs <songId> --marks   # the moments the DJ marked as off (M key)
 ```
+
+LEDroom also runs it by itself while developing (`show-auto-gen.service.ts`): every
+track rekordbox analyses after the app first started with it (song requests, new set
+tracks) gets a show, one at a time, two minutes after its analysis appears. Tracks
+with regions are never touched. Outcomes are in appData `autoShowRuns`; a failed
+track is not retried (remove it from `autoShowKnown` to try again).
 
 The song id is rekordbox's track ID (the app's `getSong` ID). Writing is safe while
 LEDroom runs; open the song afterwards to see it. Every run's files stay in
@@ -31,17 +38,19 @@ list (why each region looks as it does), the thing to compare corrections agains
    steady kick but no bass is a groove, not a build. A drop bar where the kick or
    the bass pauses is a down bar. Builds
    rekordbox cut into several phrases become one; a Down where the kick comes back is
-   a build too. Intro and a loud "Up" after it: groove, cut in 4 to 16-bar chunks by
-   what plays (kick alone: a restrained pulse; bass in: beat-locked motion; synth-led:
-   slow flow), with an 8-bar accent unit on top. Up: a chill build, a level
-   meter or spotlight opening from empty to full by the drop, pulsing on the beat, glitter
-   getting denser on top; in every 8 bars from its start the pulse goes twice as
-   fast from halfway and four times from three quarters, then drops back (a shorter
-   last block: four times from halfway). Only silent fills and the last one cut a
-   build. Chorus: a run of drops gets one base look
-   (every other phrase reversed) and a repeated 32-beat unit on layer 1 (one overlay
-   for bars 1-4, another for 5-8); its last 32 beats rise gently instead. Runs that
-   sound alike (stem and band levels) share looks; impact where a drop starts.
+   a build too. **The show's shape comes from each song's own patterns, no fixed template**:
+   the motif (how many bars the kick/hat/bass/lead hits take to repeat) cuts every section
+   into units of half a motif, labelled A/B/C by their pattern; B answers A with A's look,
+   colors swapped, the other way. Intro and a loud "Up" after it: groove, by what plays
+   (kick alone: a restrained pulse; bass in: beat-locked motion; synth-led: slow flow), an
+   accent look flashing softly on the lead's riff on top. Up: a build growing with what
+   rises (a drum roll, whose own hits flash; a riser, which the opening follows; the voice)
+   from where it starts climbing; glitter only when the hats get denser. Only silent fills
+   and the last one cut a build; the pre-drop fill is rekordbox's own fill-in. Chorus: led
+   by the voice, the lead or the bass; white flashes on the leader's riff accents, and a
+   lead-led drop's movement turns with the melody (`melody` in music_facts). A phrase where
+   kick and bass ease off rises gently instead. Runs that sound alike (stem and band levels)
+   share looks.
    Down: a calm break; bars where drums and bass both play beat like a heart
    (Fest Heartbeat, nothing on top). Fill-ins with silent beats: in a drop quick
    sparkles in the drop's colors fading out over those beats (never a hard black), a stop fill elsewhere; without silence, one fill-up, but none in a drop
@@ -50,15 +59,37 @@ list (why each region looks as it does), the thing to compare corrections agains
    vocal glow on layer 3 while the vocal stem sings, over the whole phrase when
    it is only a bar short of either edge.
 
-   **Every song its own effects.** Each role (groove pulse, build, drop base, drop
-   accents, fills, ...) has a pool of catalog effects (no Strobe, Flash or Gate looks).
+   **Every song its own effects.** The main looks (groove, accents, drop, breaks, vocal)
+   draw from every effect the app can draw (Fest and Beat, about 250), the one-job roles
+   (build, glitter, fills, hits) from short lists; no Strobe, Flash, Gate, Blink or rainbow
+   looks. Variants of one effect count as one. Looks the timing check finds between the beats
+   are left out and the show made again (up to 3 times).
    Only effects that suit the role count: `light.ts` draws every effect with the app's own
    renderer and writes `profiles.json` (light, movement), and an effect must come near the
    role's light (`LIGHT` in `make_show.py`), move or pulse, and on beat-driven roles not be
    a Swell (dark on the beat). Its Size and Copies go up when it is too dim, and its
    brightness is set to the role's light; the last drop is 20% brighter.
-   Of those it takes the one the fewest other songs in LEDroom use (`db.cjs used`, written to
-   `used.json`), and the drop picks first. A song seed breaks ties, so a re-run on an
+   **Fit to the music.** For the beat looks (kick pulse, bass groove, drop, accents) the six
+   most varied candidates are scored by how well their light over a cycle (`env` in
+   `profiles.json`), or for a steady moving look its movement (`flux`), follows the kick
+   over the section: correlation per sixteenth. The best one wins when it fits 0.05 better
+   than the most varied one; a drop look must give 85% of the drop's light. The timing check
+   prints the result as `hitFit` (on the Christmas batch: 0.32 without fit, 0.59 with it, no
+   look off the beat, no more dim drops; Swing looks with a Fade envelope are left out of beat
+   roles, they peak between the beats in color). `SHOW_GEN_FIT_TOP=1` turns it off,
+   `SHOW_GEN_DEBUG=1` prints each choice, `--reuse` re-runs a song in seconds.
+   Drops aim 15% over their planned light (`SHOW_GEN_DROP_LIFT`): fit's pulsing drop looks dip
+   between the kicks, and at the plan 7 of 9 drops came out a hair under their builds. The
+   calm roles (flow, break, vocal, hats, glitter; not the build) skip a look that *looks* like
+   one already in the show or the song before: profiles closer than `SHOW_GEN_SIMILAR` (0.5)
+   by light curve, movement curve, motion and dip. In a simulated batch of the Christmas
+   playlist this put looks within a song 28% further apart and to the song before 67%.
+   Of those it takes the one the fewest of the last 12 generated songs use (the song just
+   before weighing most, so a playlist batch does not repeat itself), then the one the fewest
+   other songs in LEDroom use (`db.cjs used`, written to `used.json`), and the drop picks first.
+   Generate a playlist in its order, one song after the other. The recent songs weigh 1,
+   1/2, 1/3, ... from the latest; once a show takes a look from one of them, that song's
+   other looks weigh four times, so a show never brings back an earlier song's whole look. A song seed breaks ties, so a re-run on an
    unchanged library gives the same show. The DJ's edits count too
    (`taste`: an effect they add ranks as if fewer songs used it, one they remove as if more
    did). The two colors come from the song's energy (tempo, brightness of the sound, drum
