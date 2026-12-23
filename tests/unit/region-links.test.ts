@@ -24,8 +24,6 @@ const region = (
   label: "Drop",
   startMs,
   endMs,
-  deviceId: "d",
-  segId: 0,
   effect: { ...DEFAULT_WLED_EFFECT, fx: 5 },
   ...extra
 });
@@ -52,8 +50,6 @@ const child = {
   songId: "s",
   startMs: 9000,
   endMs: 11000,
-  deviceId: "d2",
-  segId: 1,
   layer: 1,
   parentId: "p"
 };
@@ -63,8 +59,6 @@ describe("linked regions", () => {
     const r = resolveChild(child, parent, grid);
     expect(r).toMatchObject({
       label: "Big drop",
-      deviceId: "d2",
-      segId: 1,
       layer: 1,
       parentId: "p"
     });

@@ -55,6 +55,15 @@ export class LayerSegments {
     return this.maps.get(`${host}|${name}`)?.get(segId);
   }
 
+  /** The strip's own segment under overlay segment `id` (an own segment: itself). */
+  baseOf(host: string, id: number): number {
+    for (const [key, map] of this.maps) {
+      if (key.split("|")[0] !== host) continue;
+      for (const [baseId, layerId] of map) if (layerId === id) return baseId;
+    }
+    return id;
+  }
+
   /** Forget what was set up (the devices' segments may have changed). */
   clear(): void {
     this.maps.clear();

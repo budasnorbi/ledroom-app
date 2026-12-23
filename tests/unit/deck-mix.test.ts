@@ -9,15 +9,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const device = { id: "dev", host: "10.0.0.5", name: "strip", latencyMs: 0 } as WledDevice;
 
-const region = (songId: string, segId: number, startMs: number, endMs: number): Region =>
+const region = (songId: string, startMs: number, endMs: number): Region =>
   ({
-    id: `${songId}-${segId}-${startMs}`,
+    id: `${songId}-${startMs}`,
     songId,
     label: "",
     startMs,
     endMs,
-    deviceId: device.id,
-    segId,
     effect: {
       fx: 7,
       sx: 0,
@@ -70,16 +68,18 @@ describe("DeckMixService", () => {
   const wled = {
     canStream: () => true,
     showCapacity: () => 0,
-    ownSegmentIds: () => [],
+    ownSegmentIds: () => catalog.segments.filter((x) => !x.name).map((x) => x.id),
     measuredDelayMs: () => 0,
     streamSegments: vi.fn((_host: string, segs: StreamSegment[]) => sent.push(segs)),
     getCatalog: vi.fn(async () => catalog),
     setLayerSegments: vi.fn(),
-    onSegments: () => () => {}
+    onSegments: () => () => {},
+    cachedCatalog: () => undefined,
+    takesWindows: () => false
   };
   const regions: Record<string, Region[]> = {
-    songA: [region("songA", 0, 0, 10_000), region("songA", 1, 0, 10_000)],
-    songB: [region("songB", 0, 0, 10_000)]
+    songA: [region("songA", 0, 10_000)],
+    songB: [region("songB", 0, 10_000)]
   };
   let mix: DeckMixService;
   let overlays: LayerSegments;
@@ -113,7 +113,12 @@ describe("DeckMixService", () => {
     wled.setLayerSegments.mockClear();
     const reader = { getDecks: () => decks, deckTimeMs: (i: number) => decks[i]?.timeMs ?? null };
     const timeline = { listRegions: (songId: string) => regions[songId] ?? [] };
-    const show = { isEnabled: () => showEnabled, listDevices: () => [device] };
+    const show = {
+      isEnabled: () => showEnabled,
+      listDevices: () => [device],
+      placeOf: () => ({ flip: false }),
+      effectFor: (_device: unknown, effect: unknown) => effect
+    };
     mix = new DeckMixService(
       reader as never,
       timeline as never,
@@ -131,7 +136,7 @@ describe("DeckMixService", () => {
     );
   });
 
-  it("plays deck 1 on the regions' own segments", () => {
+  it("plays deck 1 on the strip's own segments", () => {
     const segs = tick();
     expect(segs.map((s) => s.segId).sort()).toEqual([0, 1]);
     expect(segs[0].effect).toMatchObject({ fx: 7, bri: 200 });
@@ -182,10 +187,10 @@ describe("DeckMixService", () => {
     ]);
   });
 
-  it("plays deck 2 on its layer segment", async () => {
+  it("plays deck 2 on its layer segments", async () => {
     await priv().ensureLayers(device);
     decks = [null, deck("songB", 500)];
-    expect(tick().map((s) => s.segId)).toEqual([2]);
+    expect(tick().map((s) => s.segId)).toEqual([2, 3]);
   });
 
   it("reuses layer segments named by an earlier session", async () => {
@@ -260,7 +265,7 @@ describe("DeckMixService", () => {
   });
 
   it("counts cycles in the song's own beats on a pitched deck", async () => {
-    const base = region("3", 0, 0, 10_000);
+    const base = region("3", 0, 10_000);
     regions["3"] = [{ ...base, effect: { ...base.effect, clock: true, period: 1 } }];
     grids["3"] = { bpm: 120, startOffsetMs: 0 };
     decks = [deck("3", 1000, { bpm: 126 }), null];
@@ -272,7 +277,7 @@ describe("DeckMixService", () => {
   });
 
   it("plays regions on the decoded audio's time line: the deck position minus the encoder delay", async () => {
-    const base = region("4", 0, 1000, 10_000);
+    const base = region("4", 1000, 10_000);
     regions["4"] = [{ ...base, effect: { ...base.effect, clock: true, period: 1 } }];
     grids["4"] = { bpm: 120, startOffsetMs: 0, encoderDelayMs: 50 };
     decks = [deck("4", 0), null];
@@ -299,7 +304,7 @@ describe("DeckMixService", () => {
     });
     try {
       grids["5"] = { bpm: 120, startOffsetMs: 0, encoderDelayMs: 50 };
-      regions["5"] = [region("5", 0, 0, 10_000)];
+      regions["5"] = [region("5", 0, 10_000)];
       decks = [deck("5", 1000, { bpm: 126, playing: false }), null]; // loaded, not playing yet
       tick();
       await vi.advanceTimersByTimeAsync(0); // the beat grid is read

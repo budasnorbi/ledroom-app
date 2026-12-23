@@ -17,8 +17,6 @@ const region = (id: string, startMs: number, endMs: number, fx = 0): LedRegion =
   label: id,
   startMs,
   endMs,
-  deviceId: "d",
-  segId: 0,
   effect: {
     fx,
     sx: 128,

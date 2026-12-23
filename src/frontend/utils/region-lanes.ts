@@ -25,10 +25,9 @@ export function laneAtY(relativeY: number, rows: number): number {
 export function layerForNewRegion(
   regions: Record<string, LedRegion>,
   layer: number,
-  ms: number,
-  track: Pick<LedRegion, "deviceId" | "segId" | "allStrips">
+  ms: number
 ): number | null {
-  const at = { id: "", startMs: ms, endMs: ms + 1, ...track };
+  const at = { id: "", startMs: ms, endMs: ms + 1 };
   for (let l = layer; l <= MAX_REGION_LAYER; l++) {
     if (!clashes(regions, { ...at, layer: l })) return l;
   }
@@ -43,13 +42,9 @@ export function gapOnLayer(
   regions: Record<string, LedRegion>,
   layer: number,
   ms: number,
-  track: Pick<LedRegion, "deviceId" | "segId" | "allStrips">,
   durationMs: number
 ): { fromMs: number; toMs: number } {
-  // the lane's regions on this track: a region of the same times would overlap them
-  const lane = Object.values(regions).filter((r) =>
-    clashes({ [r.id]: r }, { id: "", startMs: r.startMs, endMs: r.endMs, ...track, layer })
-  );
+  const lane = Object.values(regions).filter((r) => (r.layer ?? 0) === layer);
   return {
     fromMs: Math.max(0, ...lane.filter((r) => r.endMs <= ms).map((r) => r.endMs)),
     toMs: Math.min(durationMs, ...lane.filter((r) => r.startMs >= ms).map((r) => r.startMs))

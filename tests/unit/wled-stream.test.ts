@@ -80,4 +80,21 @@ describe("encodeStatePacket (festival_fx UDP state stream)", () => {
   it("wraps the sequence number into 32 bits", () => {
     expect(encodeStatePacket(2 ** 32 + 5, false, []).readUInt32LE(4)).toBe(5);
   });
+
+  it("writes the window of the scene canvas, the whole segment without one", () => {
+    const b = encodeStatePacket(
+      1,
+      false,
+      [
+        { segId: 0, effect, window: { from: 288, to: 144, total: 576 } },
+        { segId: 1, effect }
+      ],
+      4
+    );
+    expect(b.toString("ascii", 0, 4)).toBe("LRF4");
+    expect(b.length).toBe(HEADER + 2 * 38 + 3); // and an empty audio block
+    const window = (at: number) => [32, 34, 36].map((o) => b.readUInt16LE(at + o));
+    expect(window(HEADER)).toEqual([288, 144, 576]);
+    expect(window(HEADER + 38)).toEqual([0, 0, 0]);
+  });
 });

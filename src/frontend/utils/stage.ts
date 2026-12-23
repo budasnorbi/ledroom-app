@@ -1,4 +1,4 @@
-import { isAppSegment } from "@backend/nest/features/led/led.constants";
+import { DEFAULT_LED_COUNT, isAppSegment } from "@backend/nest/features/led/led.constants";
 import type { StageObject, WledCatalog, WledDevice } from "@backend/nest/features/led/led.types";
 
 /**
@@ -22,7 +22,7 @@ export const STRIP_GAP = 3 * GRID_SIZE;
 
 /** LED count of a device's strip (a default length until its catalog is known). */
 export function stripLedCount(catalog: WledCatalog | undefined): number {
-  return catalog?.ledCount ?? 60;
+  return catalog?.ledCount ?? DEFAULT_LED_COUNT;
 }
 
 export type PlacedDevice = WledDevice & { x: number; y: number };
@@ -148,6 +148,10 @@ export function stripsBounds(
   return { minX, minY, maxX, maxY };
 }
 
+/** Where LED `i` of a strip or line `count` LEDs long hangs along it: from the far end when wired backwards. */
+export const ledSlot = (line: { flip?: boolean }, count: number, i: number): number =>
+  line.flip ? count - 1 - i : i;
+
 /** One LED's center on the stage plan (world px). */
 export type LedPosition = { deviceId: string; led: number; x: number; y: number };
 
@@ -156,7 +160,14 @@ export type LedPosition = { deviceId: string; led: number; x: number; y: number 
  * object follow the object's lines, the other strips lie straight.
  */
 export function ledPositions(
-  strips: readonly { id: string; x: number; y: number; rotation: number; ledCount: number }[],
+  strips: readonly {
+    id: string;
+    x: number;
+    y: number;
+    rotation: number;
+    ledCount: number;
+    flip?: boolean;
+  }[],
   objects: readonly Pick<StageObject, "x" | "y" | "rotation" | "lines">[]
 ): LedPosition[] {
   const out: LedPosition[] = [];
@@ -179,13 +190,14 @@ export function ledPositions(
   for (const s of strips) {
     if (inObjects.has(s.id)) continue;
     for (let i = 0; i < s.ledCount; i++)
-      place(s.id, i, (i + 0.5 - s.ledCount / 2) * LED_PITCH, 0, s);
+      place(s.id, i, (ledSlot(s, s.ledCount, i) + 0.5 - s.ledCount / 2) * LED_PITCH, 0, s);
   }
   for (const o of objects) {
     for (const { line, x, y, ux, uy } of objectLines(o.lines).lines) {
       if (!line.deviceId) continue;
       for (let j = 0; j < line.count; j++) {
-        place(line.deviceId, line.start + j, x + ux * (j + 0.5), y + uy * (j + 0.5), o);
+        const at = ledSlot(line, line.count, j) + 0.5;
+        place(line.deviceId, line.start + j, x + ux * at, y + uy * at, o);
       }
     }
   }

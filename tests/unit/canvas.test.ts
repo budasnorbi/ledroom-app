@@ -1,0 +1,82 @@
+import {
+  canvasPixel,
+  mirrorWindow,
+  type SceneLayout,
+  stripPlace
+} from "@backend/nest/features/led/canvas";
+import { describe, expect, it } from "vitest";
+
+const line = (deviceId: string, start: number, count: number, flip?: boolean) => ({
+  deviceId,
+  start,
+  count,
+  turn: 0,
+  flip
+});
+const object = (...lines: ReturnType<typeof line>[]) => ({ lines });
+const whole = (stop: number) => ({ start: 0, stop });
+
+describe("stripPlace", () => {
+  it("lays a controller's four walls end to end", () => {
+    const scene: SceneLayout = {
+      objects: [
+        object(
+          line("room", 0, 91),
+          line("room", 91, 188),
+          line("room", 279, 101),
+          line("room", 380, 119)
+        )
+      ],
+      strips: [{ id: "room", ledCount: 499 }]
+    };
+    expect(stripPlace(scene, "room", { start: 91, stop: 279 })).toEqual({
+      flow: { from: 91, to: 279, total: 499 },
+      step: { from: 1, to: 2, total: 4 },
+      flip: false
+    });
+  });
+
+  it("counts gaps when flowing, skips them when stepping, and turns a flipped line", () => {
+    const scene: SceneLayout = {
+      objects: [object(line("a", 0, 60), line("", 0, 30), line("b", 0, 60, true))],
+      strips: []
+    };
+    expect(stripPlace(scene, "b", whole(60))).toEqual({
+      flow: { from: 150, to: 90, total: 150 },
+      step: { from: 1, to: 2, total: 2 },
+      flip: true
+    });
+  });
+
+  it("gives every object a canvas of its own, and the loose strips one in stage order", () => {
+    const scene: SceneLayout = {
+      objects: [object(line("desk", 0, 40))],
+      strips: [
+        { id: "x", ledCount: 60 },
+        { id: "desk", ledCount: 40 },
+        { id: "y", ledCount: 50 }
+      ]
+    };
+    // alone on its canvas: nothing to step to
+    expect(stripPlace(scene, "desk", whole(40))).toEqual({
+      flow: { from: 0, to: 40, total: 40 },
+      step: undefined,
+      flip: false
+    });
+    expect(stripPlace(scene, "y", whole(50)).flow).toEqual({ from: 60, to: 110, total: 110 });
+    expect(stripPlace(scene, "unknown", whole(50))).toEqual({ flip: false });
+  });
+});
+
+describe("canvasPixel", () => {
+  it("covers the window once, forwards and backwards", () => {
+    const window = { from: 4, to: 8, total: 12 };
+    const pixels = (w: typeof window, count: number) =>
+      Array.from({ length: count }, (_, led) => canvasPixel(w, count, led));
+    expect(pixels(window, 4)).toEqual([4, 5, 6, 7]);
+    expect(pixels({ from: 8, to: 4, total: 12 }, 4)).toEqual([7, 6, 5, 4]);
+    expect(pixels({ from: 1, to: 2, total: 3 }, 4)).toEqual([1, 1, 1, 1]);
+    // mirrored: the pixel as far from the other end
+    expect(pixels(mirrorWindow(window), 4)).toEqual([7, 6, 5, 4]);
+  });
+});

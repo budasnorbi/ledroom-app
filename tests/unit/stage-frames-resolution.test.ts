@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Region, WledCatalog } from "@backend/nest/features/led/led.types";
+import type { StripPlace } from "@backend/nest/features/led/canvas";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
 import { fullStrip, LocalFest, type Frame } from "@render/utils/stage-frames";
 
@@ -32,10 +33,6 @@ const region = {
   label: "R",
   startMs: 0,
   endMs: 10_000,
-  deviceId: "d",
-  segId: 0,
-  allStrips: false,
-  allSegments: true,
   effect: {
     fx: ODD_EVEN,
     sx: 200,
@@ -59,7 +56,6 @@ const region = {
 
 /** The device's live view of a long strip: every 2nd LED. */
 const halfFrame: Frame = {
-  deviceId: "d",
   width: LEDS / 2,
   height: 1,
   rgb: new Uint8Array((LEDS / 2) * 3)
@@ -80,6 +76,51 @@ describe("LocalFest on a downsampled live frame", () => {
     const lit = Array.from({ length: LEDS }, (_, i) => (out.rgb[i * 3] > 0 ? 1 : 0));
     // groups of 2 LEDs taking turns in each segment, the second segment (past the frame's length) too
     expect(lit.join("")).toBe("1100".repeat(LEDS / 4));
+  });
+});
+
+describe("LocalFest over the scene canvas", () => {
+  /** What strips of 40 LEDs show of the region, one after the other, given their places. */
+  const draw = (leds: number, places: (StripPlace | undefined)[], spread?: Region["spread"]) => {
+    const one: WledCatalog = {
+      ...catalog,
+      ledCount: leds,
+      effects: ["Solid", "Fest Comet"],
+      fxdata: ["", "Fest Comet@Rate (no clock),Tail,,,,Palette;A,Bg,B;!;1;sx=200,ix=80"],
+      segments: [{ id: 0, start: 0, stop: leds }] as WledCatalog["segments"]
+    };
+    useWavesurferStore.setState({
+      bpm: 120,
+      livePreview: true,
+      previewClock: { regionId: "r", atMs: 270 },
+      ledRegions: { r: { ...region, spread, effect: { ...region.effect, ix: 80 } } }
+    });
+    const frame = { width: leds, height: 1, rgb: new Uint8Array(leds * 3) } as Frame;
+    return places.flatMap((place, i) => [
+      ...new LocalFest().compose(`d${i}`, one, frame, undefined, place && (() => place))!.rgb
+    ]);
+  };
+  const place = (from: number, to: number, total: number): StripPlace => ({
+    flow: { from, to, total },
+    flip: to < from
+  });
+
+  it("two strips flowing show the picture of one strip twice as long", () => {
+    const whole = draw(80, [undefined]);
+    expect(whole.some((v) => v > 0)).toBe(true);
+    expect(draw(40, [place(0, 40, 80), place(40, 80, 80)], "flow")).toEqual(whole);
+    // the second strip wired backwards: the same picture from its other end
+    const flipped = draw(40, [place(0, 40, 80), place(80, 40, 80)], "flow");
+    const pixels = (rgb: number[]) =>
+      Array.from({ length: rgb.length / 3 }, (_, i) => rgb.slice(i * 3, i * 3 + 3).join());
+    expect(pixels(flipped).slice(40).reverse()).toEqual(pixels(whole).slice(40));
+  });
+
+  it("stepping, a strip is one pixel: all its LEDs alike", () => {
+    const rgb = draw(40, [{ step: { from: 0, to: 1, total: 4 }, flip: false }], "step");
+    expect(
+      new Set(Array.from({ length: 40 }, (_, i) => rgb.slice(i * 3, i * 3 + 3).join())).size
+    ).toBe(1);
   });
 });
 

@@ -1,4 +1,4 @@
-import { spreadVariations, withVariation } from "@backend/nest/features/led/variation";
+import { onStrip, spreadVariations, withVariation } from "@backend/nest/features/led/variation";
 import { encodeStatePacket, StreamSegment } from "@backend/nest/features/led/wled.stream";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import { describe, expect, it } from "vitest";
@@ -56,5 +56,31 @@ describe("spreadVariations", () => {
       { mirror: true, offset: 0.75, swapColors: true }
     ]);
     expect(spreadVariations(1)).toEqual([{ mirror: false, offset: 0, swapColors: false }]);
+  });
+});
+
+describe("onStrip", () => {
+  const flow = { from: 40, to: 80, total: 120 };
+  const variation = { mirror: true, offset: 0.5, swapColors: true };
+
+  it("shows a spread region's window without the strip's variation, backwards over the canvas", () => {
+    expect(onStrip(segment, "flow", { flow, flip: true }, variation)).toEqual({
+      ...segment,
+      reverse: undefined,
+      window: flow
+    });
+    expect(
+      onStrip({ ...segment, reverse: true }, "flow", { flow, flip: false }, undefined)
+    ).toEqual({ ...segment, reverse: undefined, window: { from: 80, to: 40, total: 120 } });
+  });
+
+  it("plays the whole effect where it can't be spread, turned on a flipped strip", () => {
+    const place = { flow, flip: true };
+    expect(onStrip(segment, "step", place, undefined)).toEqual({ ...segment, reverse: true });
+    expect(onStrip({ ...segment, clock: undefined }, "flow", place, undefined).window).toBe(
+      undefined
+    );
+    // flipped and mirrored: forwards again
+    expect(onStrip(segment, undefined, place, variation).reverse).toBe(false);
   });
 });

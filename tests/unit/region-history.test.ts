@@ -17,9 +17,7 @@ const region = (id: string, startMs: number): Region =>
     songId: "s",
     label: id,
     startMs,
-    endMs: startMs + 1000,
-    deviceId: "d",
-    segId: 0
+    endMs: startMs + 1000
   }) as Region;
 
 const store = () => useWavesurferStore.getState();

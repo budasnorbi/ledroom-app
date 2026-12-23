@@ -47,16 +47,14 @@ export function lookTargets(
 }
 
 export interface BankTarget {
-  /** Effect list per device id (missing: that strip's list isn't known). */
-  effects: ReadonlyMap<string, readonly string[]>;
+  /** The show device's effect list (null: not known). */
+  effects: readonly string[] | null;
   palette: [Rgb, Rgb] | null;
   grid: SongGrid;
 }
 
-const targetOf = (region: LedRegion, target: BankTarget): LookTarget | null => {
-  const effects = target.effects.get(region.deviceId);
-  return effects ? { effects, palette: target.palette, grid: target.grid } : null;
-};
+const targetOf = ({ effects, palette, grid }: BankTarget): LookTarget | null =>
+  effects && { effects, palette, grid };
 
 /**
  * `look` on `regions`: the regions that change, and how many could not take it
@@ -69,8 +67,8 @@ export function applyLookTo(
 ): { changed: LedRegion[]; missing: number } {
   const changed: LedRegion[] = [];
   let missing = 0;
+  const to = targetOf(target);
   for (const region of regions) {
-    const to = targetOf(region, target);
     const next = to && applyLook(look, region, to);
     if (next) changed.push(next);
     else missing++;

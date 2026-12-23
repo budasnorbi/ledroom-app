@@ -4,7 +4,7 @@ import type { ChildRegion, ParentRegion, Region, StoredRegion } from "./led.type
 /**
  * Linked regions: a parent (the original, a region with its own look) and its
  * children (its copies: every copy is linked). A child stores only where and
- * when it plays and its parent; name, effect, curves and followed notes are the
+ * when it plays and its parent; name, effect, spread and curves are the
  * parent's, fitted to the child: a period fitted to the region to the child's
  * length, cycles lined up with the bars where it starts, curves cut or extended
  * to its length. So the children can never drift from the parent. Shared by the
@@ -73,15 +73,12 @@ export function resolveChild(child: ChildRegion, parent: ParentRegion, grid: Son
     songId: child.songId,
     startMs: child.startMs,
     endMs: child.endMs,
-    deviceId: child.deviceId,
-    segId: child.segId,
-    allStrips: child.allStrips,
-    allSegments: child.allSegments,
     layer: child.layer,
     groupId: child.groupId,
     hidden: child.hidden,
     parentId: parent.id,
     label: parent.label,
+    spread: parent.spread,
     effect,
     automation:
       parent.automation &&

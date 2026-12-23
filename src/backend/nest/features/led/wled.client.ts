@@ -16,6 +16,7 @@ import {
   WLED_WS_RETRY_MAX_MS,
   WLED_WS_RETRY_MIN_MS
 } from "./led.constants";
+import type { StripWindow } from "./canvas";
 import { WledCatalogSchema } from "./led.schemas";
 import { WledCatalog, WledDevice, WledEffect } from "./led.types";
 import { encodeStatePacket, encodeTimePacket, ShowTime, StreamSegment } from "./wled.stream";
@@ -50,6 +51,8 @@ export interface ApplyOptions {
   hold?: boolean;
   /** Plays the segment backwards (WLED `rev`; a strip's mirror variation); unset: unchanged. */
   reverse?: boolean;
+  /** The part of the scene canvas a clock effect shows (festival_fx `fwin`); unset: all of it. */
+  window?: StripWindow;
   /** WLED blend mode of the segment (`bm`, layer segments); unset: unchanged. */
   blendMode?: number;
 }
@@ -75,6 +78,8 @@ interface Connection {
   streamAudio: boolean;
   /** The stream takes the lookahead block (`fahead`; see wled.stream.ts). */
   streamAhead: boolean;
+  /** Segments can show a window of the scene canvas (`fwin`; see canvas.ts). */
+  windows: boolean;
   /** Largest show upload the device takes (`fshow`, bytes; 0 = none). */
   showBytes: number;
   /** JSON commands sent over the socket lately, kept to resend when WLED drops one (see resendDropped). */
@@ -212,7 +217,7 @@ export class WledClient implements OnModuleDestroy {
     effect: WledEffect,
     opts: ApplyOptions = {}
   ): void {
-    const { clock, timebaseMs, hold, reverse, blendMode } = opts;
+    const { clock, timebaseMs, hold, reverse, blendMode, window } = opts;
     const freezeKey = `${device.host}:${segId}`;
     clearTimeout(this.freezeTimers.get(freezeKey));
     this.freezeTimers.delete(freezeKey);
@@ -257,7 +262,8 @@ export class WledClient implements OnModuleDestroy {
         // takes the difference to "now" as signed, so the start wraps instead of being
         // clamped to 0, which would lose the phase for the whole region.
         ...(clock.startMs !== undefined && { t: Math.round(clock.startMs) >>> 0 }),
-        ...(clock.holdAtMs !== undefined && { f: Math.max(0, Math.round(clock.holdAtMs)) })
+        ...(clock.holdAtMs !== undefined && { f: Math.max(0, Math.round(clock.holdAtMs)) }),
+        ...(window && { w: [window.from, window.to, window.total] })
       };
     }
     this.send(device.host, payload);
@@ -331,6 +337,11 @@ export class WledClient implements OnModuleDestroy {
     return !!this.connections.get(host)?.streamAhead;
   }
 
+  /** Whether segments can show a window of the scene canvas (`fwin`). */
+  takesWindows(host: string): boolean {
+    return !!this.connections.get(host)?.windows;
+  }
+
   /** Whether the device takes segment state over UDP (festival_fx usermod reported `fudp`). */
   canStream(host: string): boolean {
     return this.connections.get(host)?.streamPort != null;
@@ -351,7 +362,7 @@ export class WledClient implements OnModuleDestroy {
       this.streamSeq,
       this.muted,
       segments,
-      !!conn?.streamAudio,
+      conn?.windows ? 4 : conn?.streamAudio ? 3 : 2,
       conn?.streamAhead ? performance.now() : undefined
     );
     this.getUdp().send(packet, port, host);
@@ -370,6 +381,7 @@ export class WledClient implements OnModuleDestroy {
   status(host: string): {
     connected: boolean;
     streaming: boolean;
+    windows: boolean;
     delayMs: number | null;
     fps: number | null;
   } {
@@ -378,6 +390,7 @@ export class WledClient implements OnModuleDestroy {
     return {
       connected: conn?.ws?.readyState === WebSocket.OPEN,
       streaming: conn?.streamPort != null,
+      windows: !!conn?.windows,
       delayMs: delay?.delayMs ?? null,
       fps: delay?.fps || null
     };
@@ -744,6 +757,7 @@ export class WledClient implements OnModuleDestroy {
         streamPort: null,
         streamAudio: false,
         streamAhead: false,
+        windows: false,
         showBytes: 0,
         recent: [],
         resends: 0,
@@ -827,6 +841,7 @@ export class WledClient implements OnModuleDestroy {
         faud?: unknown;
         fahead?: unknown;
         fshow?: unknown;
+        fwin?: unknown;
         seg?: { id: number; n?: string }[];
       };
     };
@@ -844,6 +859,7 @@ export class WledClient implements OnModuleDestroy {
     conn.streamPort = port;
     conn.streamAudio = msg.state.faud === 1;
     conn.streamAhead = msg.state.fahead === 1;
+    conn.windows = msg.state.fwin === 1;
     conn.showBytes = typeof msg.state.fshow === "number" ? msg.state.fshow : 0;
     const segments = msg.state.seg;
     if (Array.isArray(segments)) {

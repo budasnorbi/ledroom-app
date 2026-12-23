@@ -1,5 +1,4 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
-import { playsOn } from "@backend/nest/features/led/region-targets";
 import { useQuery } from "@tanstack/react-query";
 import { LucideSend } from "lucide-react";
 import { FC, useState } from "react";
@@ -7,6 +6,7 @@ import { toast } from "sonner";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { regionNoteMessage } from "../utils/region-note";
 import { regionSpanText } from "../utils/region-span";
+import { useShowCatalog } from "../utils/show-device";
 import { trpc } from "@render/utils/trpc";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
@@ -22,24 +22,19 @@ export const RegionNote: FC<{ region: LedRegion }> = ({ region }) => {
     region.parentId ? s.ledRegions[region.parentId] : undefined
   );
   const barTimesMs = useWavesurferStore((s) => s.barTimesMs);
-  const catalog = useQuery(
-    trpc.wledGetCatalog.queryOptions(
-      { deviceId: region.deviceId },
-      { enabled: !!region.deviceId, staleTime: Infinity, retry: false }
-    )
-  );
+  const catalog = useShowCatalog();
   const generated = useQuery(trpc.generatedShow.queryOptions({ songId: region.songId }));
 
   const send = () => {
     if (!note.trim()) return;
-    const nameOf = (r: LedRegion) =>
-      // the catalog is this region's strip's: another strip's numbers mean other effects
-      r.deviceId === region.deviceId
-        ? catalog.data?.effects[r.effect.fx]?.replace(/^Fest /, "")
-        : r.effect.fxName?.replace(/^Fest /, "");
+    const nameOf = (r: LedRegion) => catalog.data?.effects[r.effect.fx]?.replace(/^Fest /, "");
     // the playhead now: what is heard while playing, else where it stands
     const { ws, heardTimeMs, ledRegions } = useWavesurferStore.getState();
-    const atMs = ws ? (ws.isPlaying() && heardTimeMs ? heardTimeMs() : ws.getCurrentTime() * 1000) : undefined;
+    const atMs = ws
+      ? ws.isPlaying() && heardTimeMs
+        ? heardTimeMs()
+        : ws.getCurrentTime() * 1000
+      : undefined;
     const onAir =
       atMs === undefined
         ? []
@@ -49,8 +44,7 @@ export const RegionNote: FC<{ region: LedRegion }> = ({ region }) => {
                 r.id !== region.id &&
                 r.songId === region.songId &&
                 r.startMs <= atMs &&
-                atMs < r.endMs &&
-                playsOn(r, region.deviceId)
+                atMs < r.endMs
             )
             .map((r) => ({ region: r, effectName: nameOf(r) }));
     const message = regionNoteMessage(region, note, {

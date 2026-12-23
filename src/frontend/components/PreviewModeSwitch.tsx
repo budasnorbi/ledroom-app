@@ -72,16 +72,13 @@ export const PreviewModeSwitch: FC = () => {
     } else if (next === "strip") {
       // Show the selected region right away.
       const region = selectedRegion ? ledRegions[selectedRegion.id] : undefined;
-      if (region?.deviceId && !useWavesurferStore.getState().ws?.isPlaying()) {
+      if (region && !useWavesurferStore.getState().ws?.isPlaying()) {
         preview.mutate({
-          deviceId: region.deviceId,
-          segId: region.segId,
           effect: region.effect,
           anchor: previewAnchor(region),
           automation: region.automation,
-          allStrips: region.allStrips,
           layer: region.layer,
-          allSegments: region.allSegments
+          spread: region.spread
         });
       }
     }

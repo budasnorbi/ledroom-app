@@ -8,8 +8,6 @@ const region: Region = {
   label: "Vocal: Glow",
   startMs: 1000,
   endMs: 9000,
-  deviceId: "d",
-  segId: 0,
   layer: 2,
   effect: {
     fx: 7,

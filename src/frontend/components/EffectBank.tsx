@@ -25,6 +25,7 @@ import {
 } from "../utils/effect-bank";
 import { previewFrame } from "../utils/effect-preview";
 import { regionKind } from "../utils/learned-taste";
+import { fetchShowCatalog, useShowCatalog } from "../utils/show-device";
 import { focusPlayer } from "../utils/player-focus";
 import { showColors } from "../utils/recolor";
 import { isTypingTarget } from "../utils/shortcut-target";
@@ -98,12 +99,7 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
   };
 
   // the save form starts from the selected region: its effect's name, the music under it
-  const selectedCatalog = useQuery(
-    trpc.wledGetCatalog.queryOptions(
-      { deviceId: selected?.deviceId ?? "" },
-      { enabled: open && !!selected?.deviceId, staleTime: Infinity, retry: false }
-    )
-  );
+  const selectedCatalog = useShowCatalog(open);
   const selectedEffect = selected && selectedCatalog.data?.effects[selected.effect.fx];
   // before paint: the box appears with the name in it, so typing can't land before the name does
   useLayoutEffect(() => {
@@ -147,16 +143,8 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
       toast("Select the regions to put the look on first.");
       return;
     }
-    // each strip's effect list: the look finds its effect by name
-    const effects = new Map<string, readonly string[]>();
-    await Promise.all(
-      [...new Set(targets.map((r) => r.deviceId).filter(Boolean))].map((deviceId) =>
-        queryClient
-          .fetchQuery(trpc.wledGetCatalog.queryOptions({ deviceId }, { staleTime: Infinity }))
-          .then((catalog) => effects.set(deviceId, catalog.effects))
-          .catch(() => undefined)
-      )
-    );
+    // the effect list: the look finds its effect by name
+    const effects = (await fetchShowCatalog().catch(() => null))?.effects ?? null;
     // the regions as they are now (the effect lists took a moment)
     const now = useWavesurferStore.getState();
     const current = targets
@@ -173,7 +161,7 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
     }
     // what the app learns from swapped effects (learned-taste.ts)
     const edits = changed.flatMap((next) => {
-      const from = effects.get(next.deviceId)?.[now.ledRegions[next.id].effect.fx];
+      const from = effects?.[now.ledRegions[next.id].effect.fx];
       const music = kindOf(next);
       return music && from && from !== look.effectName
         ? [
@@ -190,17 +178,14 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
       trpcClient.ledUpsertRegion.mutate(region).catch((error) => console.error(error));
     // the selected region shows its new look right away (paused, live preview on)
     const shown = changed.find((r) => r.id === now.selectedRegion?.id) ?? changed[0];
-    if (now.livePreview && shown.deviceId && !now.ws?.isPlaying()) {
+    if (now.livePreview && !now.ws?.isPlaying()) {
       trpcClient.wledPreview
         .mutate({
-          deviceId: shown.deviceId,
-          segId: shown.segId,
           effect: shown.effect,
           anchor: previewAnchor(shown),
           automation: shown.automation,
-          allStrips: shown.allStrips,
           layer: shown.layer,
-          allSegments: shown.allSegments
+          spread: shown.spread
         })
         .catch((error) => console.error(error));
     }
@@ -406,8 +391,6 @@ const LookStrip: FC<{ look: SavedLook; palette: [Rgb, Rgb] | null }> = ({ look, 
       label: "preview",
       startMs: 0,
       endMs: PREVIEW_BEATS * beatMs,
-      deviceId: "",
-      segId: 0,
       effect: look.effect
     };
     return (

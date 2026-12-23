@@ -32,8 +32,6 @@ const region = (id: string, col: [Rgb, Rgb, Rgb]): Region =>
     label: id,
     startMs: 0,
     endMs: 1,
-    deviceId: "d",
-    segId: 0,
     effect: { col }
   }) as Region;
 const cols = () => Object.values(useWavesurferStore.getState().ledRegions).map((r) => r.effect.col);

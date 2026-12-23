@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type { Region } from "@backend/nest/features/led/led.types";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,14 +17,18 @@ const backend = vi.hoisted(() => ({
   preview: vi.fn(),
   recordEdits: vi.fn(),
   structure: null as unknown,
+  health: [] as unknown[],
+  toast: vi.fn(),
   devices: [
     { id: "d1", name: "Left strip" },
     { id: "d2", name: "Right strip" }
   ]
 }));
+vi.mock("sonner", () => ({ toast: Object.assign(backend.toast, { error: vi.fn() }) }));
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
     wledListDevices: { useQuery: () => ({ data: backend.devices }) },
+    wledHealth: { useQuery: () => ({ data: backend.health }) },
     wledGetCatalog: {
       useQuery: () => ({
         data: {
@@ -68,9 +72,6 @@ const region = (over: Partial<Region> = {}): Region => ({
   label: "Drop 1",
   startMs: 0,
   endMs: 8000,
-  deviceId: "d1",
-  segId: 0,
-  allStrips: false,
   effect: {
     fx: 1,
     sx: 200,
@@ -115,58 +116,46 @@ describe("RegionEditor", () => {
   beforeEach(() => {
     backend.upsert.mockReset();
     backend.preview.mockReset();
+    backend.toast.mockReset();
   });
 
-  it("shows the fields in order: name, effect, strip, segment", () => {
+  it("shows the fields in order: name, effect, spread, layer", () => {
     show(region());
     const labels = [...document.querySelectorAll("label")].map((l) => l.textContent ?? "");
-    const order = ["Name", "Effect", "Strip", "Segment"].map((name) =>
+    const order = ["Name", "Effect", "Spread", "Layer"].map((name) =>
       labels.findIndex((t) => t.startsWith(name))
     );
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it("sends a region to all strips: the strip picker goes, and the change is saved", async () => {
+  it("lets an effect flow through the strips, saves it, and offers a longer cycle", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     show(region());
-    expect(screen.getByText("Strip")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("switch", { name: /all strips/i }));
-    expect(current().allStrips).toBe(true);
-    expect(screen.queryByText("Strip")).not.toBeInTheDocument();
+    const spread = screen.getByRole("combobox", { name: "Spread" });
+    await userEvent.selectOptions(spread, "flow");
+    expect(current().spread).toBe("flow");
     act(() => void vi.advanceTimersByTime(1000));
-    expect(backend.upsert).toHaveBeenCalledWith(expect.objectContaining({ allStrips: true }));
+    expect(backend.upsert).toHaveBeenCalledWith(expect.objectContaining({ spread: "flow" }));
+
+    // the period stays as it is until the offer is taken
+    expect(current().effect.period).toBe(1);
+    act(() => backend.toast.mock.calls[0][1].action.onClick());
+    expect(current()).toMatchObject({ spread: "flow", effect: { period: 4 } });
+
+    await userEvent.selectOptions(spread, "each");
+    expect(current().spread).toBeUndefined();
     vi.useRealTimers();
   });
 
-  it("plays a region on all segments: the segment picker goes, and the change is saved", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    show(region());
-    expect(screen.getByText("Segment")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("switch", { name: /all segments/i }));
-    expect(current().allSegments).toBe(true);
-    expect(screen.queryByText("Segment")).not.toBeInTheDocument();
-    act(() => void vi.advanceTimersByTime(1000));
-    expect(backend.upsert).toHaveBeenCalledWith(expect.objectContaining({ allSegments: true }));
-    vi.useRealTimers();
-  });
-
-  it("won't send a region to all strips over another strip's region", async () => {
-    show(
-      region(),
-      region({ id: "r2", deviceId: "d2", startMs: 4000, endMs: 12000, label: "Other" })
-    );
-    expect(screen.getByText("All strips (occupied)")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("switch", { name: /all strips/i }));
-    expect(current().allStrips).toBe(false);
-  });
-
-  it("marks strips and segments taken by overlapping regions", () => {
-    show(region(), region({ id: "r2", segId: 1, startMs: 2000, endMs: 6000, label: "Other" }));
-    const segment = screen
-      .getAllByRole("combobox")
-      .find((c) => within(c).queryByText(/Segment 1/))!;
-    expect(within(segment).getByText(/Segment 1 .*occupied/)).toBeInTheDocument();
+  it("says when an effect or a strip's firmware can't be spread", () => {
+    backend.health = [{ name: "Left strip", connected: true, windows: false }];
+    show(region({ spread: "flow" }));
+    expect(screen.getByText("old firmware")).toBeInTheDocument();
+    cleanup();
+    show(region({ spread: "flow", effect: { ...region().effect, clock: false } }));
+    expect(screen.getByText("this effect can't")).toBeInTheDocument();
+    backend.health = [];
   });
 
   it("renames a region but won't save an empty name", async () => {

@@ -9,6 +9,7 @@ import {
   type ShowRegion
 } from "@backend/nest/features/led/show-example";
 import { useEffect } from "react";
+import { fetchShowCatalog } from "./show-device";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import type { SongStructure } from "./song-structure";
 import { queryClient, trpc, trpcClient } from "./trpc";
@@ -234,12 +235,7 @@ export async function saveShowExample(songId: string): Promise<void> {
   // the store may hold another song's regions while songs switch
   if (!music || !song || regions.some((r) => r.songId !== songId)) return;
   music.phrases = song.phrases?.phrases;
-  const deviceId = regions[0]?.deviceId;
-  const catalog = deviceId
-    ? await queryClient.fetchQuery(
-        trpc.wledGetCatalog.queryOptions({ deviceId }, { staleTime: Infinity })
-      )
-    : { effects: [], fxdata: [] };
+  const catalog = (await fetchShowCatalog()) ?? { effects: [], fxdata: [] };
   const controls = clockControls(catalog.effects, catalog.fxdata);
   const describe = (rs: LedRegion[]) =>
     examplesOf(describeShow(rs, music, catalog.effects, controls));

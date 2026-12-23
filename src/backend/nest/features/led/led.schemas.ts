@@ -88,20 +88,20 @@ export const KeyframeSchema = z.object({
 /** Keyframes per parameter, sorted by time. */
 export const AutomationSchema = z.partialRecord(AutomationParamSchema, z.array(KeyframeSchema));
 
-/** Where and when a region plays: what every region has, a linked child too. */
+/** How a region spreads over the scene's strips (see canvas.ts). */
+export const SpreadSchema = z.enum(["flow", "step"]);
+
+/**
+ * When a region plays and on which layer: what every region has, a linked child too.
+ * A region names no strip: it plays on whatever scene (stage) is on.
+ */
 export const RegionPlacementSchema = z.object({
   id: z.string(),
   songId: z.string(),
   startMs: z.number().min(0),
   endMs: z.number().min(0),
-  deviceId: z.string(),
-  segId: z.number().int().min(0),
-  /** Plays on segment `segId` of every device, not only on `deviceId` (see region-targets.ts). */
-  allStrips: z.boolean().optional(),
-  /** Plays on every one of the strip's own WLED segments, not only on `segId` (see region-targets.ts). */
-  allSegments: z.boolean().optional(),
   /**
-   * Layer: 0 (or none) plays on the segment itself; higher layers play on overlay
+   * Layer: 0 (or none) plays on the strips' own segments; higher layers play on overlay
    * segments over the same LEDs, blended (screen), so regions on different
    * layers may overlap.
    */
@@ -112,11 +112,16 @@ export const RegionPlacementSchema = z.object({
   hidden: z.boolean().optional()
 });
 
-/** A region with its own look: name, effect, curves. */
+/** A region with its own look: name, effect, how it spreads, curves. */
 export const ParentRegionSchema = RegionPlacementSchema.extend({
   /** Name shown on the waveform; required. */
   label: z.string().trim().min(1),
   effect: WledEffectSchema,
+  /**
+   * "flow": one effect runs through all strips; "step": every strip is one big
+   * pixel of it; none: every strip plays the whole effect.
+   */
+  spread: SpreadSchema.optional(),
   automation: AutomationSchema.optional()
 });
 
@@ -198,6 +203,8 @@ export const WledDeviceSchema = z.object({
   x: z.number().nullable(),
   y: z.number().nullable(),
   rotation: z.number(),
+  /** Wired backwards: its first LED is at the far end (a strip in an object: see its line). */
+  flip: z.boolean().optional(),
   /** The strip's variation of the show (none = the show as it is). */
   variation: StripVariationSchema.nullable().optional()
 });
@@ -213,13 +220,15 @@ export const StageLineSchema = z.object({
   start: z.number().int().min(0),
   count: z.number().int().min(1),
   /** Degrees this line turns from the one before (clockwise; the first: from the object's rotation). */
-  turn: z.number()
+  turn: z.number(),
+  /** Wired backwards: the line's first LED is at its end. */
+  flip: z.boolean().optional()
 });
 
 /**
  * A shape on the stage plan built from lines (e.g. a room's 4 walls), each a
- * strip or part of one, from any devices. Only how the stage plan draws them:
- * the strips play as they always do.
+ * strip or part of one, from any devices. Its lines in order are the canvas
+ * effects spread over (canvas.ts).
  */
 export const StageObjectSchema = z.object({
   id: z.string(),
@@ -235,12 +244,18 @@ export const StageObjectSchema = z.object({
 export const StageSchema = z.object({
   id: z.string(),
   name: z.string().trim().min(1).max(60),
+  /** In order: strips in no object are laid end to end like this (canvas.ts). */
   deviceIds: z.array(z.string()),
   /** Where each strip hangs on this stage's plan (a strip on several stages has a place on each). */
   placements: z
     .record(
       z.string(),
-      z.object({ x: z.number().nullable(), y: z.number().nullable(), rotation: z.number() })
+      z.object({
+        x: z.number().nullable(),
+        y: z.number().nullable(),
+        rotation: z.number(),
+        flip: z.boolean().optional()
+      })
     )
     .default({}),
   objects: z.array(StageObjectSchema)

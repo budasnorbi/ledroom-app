@@ -20,6 +20,7 @@ import { redo, resetHistory, setHistoryApplier, stopHistory, undo } from "../uti
 import { generatedColors } from "../utils/song-colors";
 import { useSongMainColor } from "../utils/use-song-main-color";
 import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
+import { fetchShowCatalog } from "../utils/show-device";
 import { clashes, freeLayer, packLayers } from "../utils/region-clash";
 import { gapOnLayer, laneAtY, laneCount, layerForNewRegion } from "../utils/region-lanes";
 import { copyParent, promoteChildren } from "@backend/nest/features/led/region-links";
@@ -224,7 +225,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const hit = Object.values(ledRegions).find(
         (r) => !r.hidden && timeMs >= r.startMs && timeMs < r.endMs
       );
-      if (!hit?.deviceId) {
+      if (!hit) {
         setPreviewClock(null);
         api.wledEndPreview.mutate().catch(logError);
         return;
@@ -253,23 +254,6 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     });
 
     // --- region persistence ---
-    let defaultDeviceId = "";
-    api.wledListDevices
-      .query()
-      .then((devices) => {
-        defaultDeviceId = devices[0]?.id ?? "";
-        if (!defaultDeviceId) return;
-        // Regions created before the device list arrived were saved without a device.
-        const store = useWavesurferStore.getState();
-        for (const data of Object.values(store.ledRegions)) {
-          if (data.songId !== songId || data.deviceId) continue;
-          const fixed = { ...data, deviceId: defaultDeviceId };
-          store.setLedRegion(fixed);
-          api.ledUpsertRegion.mutate(fixed).catch(logError);
-        }
-      })
-      .catch(logError);
-
     /**
      * Save a region's current times (and its effect, or a default one when new). A
      * region now over another one on its layer goes to a free layer (blended on the
@@ -283,13 +267,6 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         ...(existing ?? {
           label: `Region ${Object.keys(store.ledRegions).length + 1}`,
           layer: newLayer || undefined,
-          // the device list may have changed since the song loaded (first strip added)
-          deviceId:
-            queryClient.getQueryData(trpc.wledListDevices.queryKey())?.[0]?.id ?? defaultDeviceId,
-          segId: 0,
-          // the same look on every strip unless the region is given one strip
-          allStrips: true,
-          allSegments: true,
           // the song's main color with black accents, like generated regions
           effect: mainColor.current
             ? { ...DEFAULT_WLED_EFFECT, col: generatedColors(mainColor.current) }
@@ -374,7 +351,9 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const highlightRegion = (region: Region | null, selected: boolean) => {
       if (!region?.element) return;
       region.setOptions({ color: regionColor(region.id, selected) });
-      region.element.style.boxShadow = selected ? `inset 0 0 0 2px ${theme.regionRing}` : REGION_SEAM;
+      region.element.style.boxShadow = selected
+        ? `inset 0 0 0 2px ${theme.regionRing}`
+        : REGION_SEAM;
       region.element.dataset.selected = selected ? "1" : "";
     };
 
@@ -469,7 +448,6 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           now?.label !== before?.label ||
           now?.effect.fx !== before?.effect.fx ||
           now?.effect.fxName !== before?.effect.fxName ||
-          now?.deviceId !== before?.deviceId ||
           now?.hidden !== before?.hidden ||
           // the hover text gives the length and times
           now?.startMs !== before?.startMs ||
@@ -720,7 +698,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         return `looping "${label}" ${formatSongTime(region.start * 1000)}-${formatSongTime(region.end * 1000)}${dark}`;
       }
       if (command.name !== "seek") return `${command.name}: done by the app, not the window`;
-      if (useDjStore.getState().enabled) return "DJ mode is on: rekordbox moves the playhead, not this player";
+      if (useDjStore.getState().enabled)
+        return "DJ mode is on: rekordbox moves the playhead, not this player";
       const timeS = Math.min(command.ms / 1000, ws.getDuration());
       if (!command.play && ws.isPlaying()) ws.pause();
       // already there: setTime fires no seek event, so send the held frame here
@@ -731,7 +710,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const onAir = Object.values(state.ledRegions)
         .filter((r) => !r.hidden && command.ms >= r.startMs && command.ms < r.endMs)
         .sort((a, b) => (a.layer ?? 0) - (b.layer ?? 0));
-      const regions = onAir.map((r) => `layer ${(r.layer ?? 0) + 1} "${r.label}"`).join(", ") || "no region";
+      const regions =
+        onAir.map((r) => `layer ${(r.layer ?? 0) + 1} "${r.label}"`).join(", ") || "no region";
       return `${command.play ? "playing from" : "holding"} ${formatSongTime(timeS * 1000)} · on air: ${regions}${dark}`;
     });
 
@@ -1323,13 +1303,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
             useWavesurferStore.getState().setLedRegion(data);
             addRegion(data.id, data.startMs / 1000, data.endMs / 1000);
           }
-          // effect names need the devices' catalogs: label again once they are loaded
-          for (const deviceId of new Set(stored.map((r) => r.deviceId).filter(Boolean))) {
-            queryClient
-              .fetchQuery(trpc.wledGetCatalog.queryOptions({ deviceId }, { staleTime: Infinity }))
-              .then(takeSavedRegions)
-              .catch(logError);
-          }
+          // effect names need the show device's catalog: label again once it is loaded
+          fetchShowCatalog().then(takeSavedRegions).catch(logError);
           // undo history starts with the song as loaded
           // regions saved on an upper lane without overlapping anything move down
           repack();
@@ -1381,21 +1356,13 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const duration = ws.getDuration();
       const time = relativeX * duration;
       const { ledRegions } = useWavesurferStore.getState();
-      // the track a new region plays on (persistRegion's defaults)
-      const track = {
-        deviceId:
-          queryClient.getQueryData(trpc.wledListDevices.queryKey())?.[0]?.id ?? defaultDeviceId,
-        segId: 0,
-        allStrips: true,
-        allSegments: true
-      };
       const lane = laneAtY(relativeY, laneCount(ledRegions));
-      const layer = layerForNewRegion(ledRegions, lane, time * 1000, track);
+      const layer = layerForNewRegion(ledRegions, lane, time * 1000);
       if (layer === null) {
         toast.error(`Every layer is taken there (${MAX_REGION_LAYER + 1} regions at once at most)`);
         return;
       }
-      const gap = gapOnLayer(ledRegions, layer, time * 1000, track, duration * 1000);
+      const gap = gapOnLayer(ledRegions, layer, time * 1000, duration * 1000);
       const prevEnd = gap.fromMs / 1000;
       const nextStart = gap.toMs / 1000;
 

@@ -81,7 +81,6 @@ test.describe.serial("LEDroom editing", () => {
   let userData: string;
   let songId: string;
   let beatMs: number[];
-  let deviceId: string;
 
   /** A show of phrases (8 beats on, 8 off), so the waveform has empty space between regions. */
   const labels = ["A", "B", "C", "D", "E", "F"];
@@ -136,15 +135,11 @@ test.describe.serial("LEDroom editing", () => {
       encoderDelayMs: number;
     }>(win, "getSong", { ID: songId });
     beatMs = song.beatGrid.beats.map((b) => b.offsetMs - song.encoderDelayMs);
-    [{ id: deviceId }] = await call<{ id: string }[]>(win, "wledListDevices");
     const regions = labels.map((label, i) => ({
       songId,
       label,
       startMs: Math.max(0, beatMs[i * 16 + 8]),
       endMs: beatMs[i * 16 + 16],
-      deviceId,
-      segId: 0,
-      allStrips: true,
       effect: look(1)
     }));
     await call(win, "ledReplaceSongRegions", { songId, regions });

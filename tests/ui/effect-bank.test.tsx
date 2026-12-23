@@ -26,9 +26,11 @@ vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
     looks: { useQuery: () => ({ data: backend.looks, isLoading: false }) },
     saveLooks: { useMutation: () => ({ mutate: backend.saveLooks }) },
+    wledListDevices: { useQuery: () => ({ data: [{ id: "d" }] }) },
     wledGetCatalog: { useQuery: () => ({ data: { effects: NAMES } }) },
     useUtils: () => ({
       looks: { setData: backend.setData, invalidate: vi.fn() },
+      wledListDevices: { fetch: async () => [{ id: "d" }] },
       wledGetCatalog: { fetch: async () => ({ effects: NAMES }) },
       client: {
         ledUpsertRegion: { mutate: backend.upsert },
@@ -52,8 +54,6 @@ const region = (id: string, startMs: number, extra: Partial<Region> = {}): Regio
   label: id,
   startMs,
   endMs: startMs + 4000,
-  deviceId: "d",
-  segId: 0,
   effect: {
     ...DEFAULT_WLED_EFFECT,
     fx: 0,

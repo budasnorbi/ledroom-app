@@ -29,9 +29,9 @@ export type Keyframe = z.infer<typeof KeyframeSchema>;
 export type Automation = z.infer<typeof AutomationSchema>;
 
 /**
- * A time window on a song bound to a WLED effect on one segment of one device (or
- * of all, see `allStrips`). A linked child (`parentId`) comes resolved: its look
- * is its parent's (region-links.ts).
+ * A time window on a song bound to a WLED effect. It plays on every strip of the
+ * scene, spread over them as `spread` says (canvas.ts). A linked child (`parentId`)
+ * comes resolved: its look is its parent's (region-links.ts).
  */
 export type Region = z.infer<typeof RegionSchema>;
 export type ParentRegion = z.infer<typeof ParentRegionSchema>;
@@ -93,6 +93,8 @@ export interface DeviceHealth {
   connected: boolean;
   /** Takes the UDP state stream (festival_fx). */
   streaming: boolean;
+  /** Its firmware can show a window of the scene canvas (canvas.ts), so regions can spread. */
+  windows: boolean;
   /** Measured delay from sending to the LEDs (ms); null until measured. */
   delayMs: number | null;
   /** The device's frame rate, from the latency probe; null until measured. */

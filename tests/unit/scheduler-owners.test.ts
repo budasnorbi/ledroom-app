@@ -2,7 +2,6 @@ import { LayerSegments } from "@backend/nest/features/led/layer-segments";
 import { SWITCH_AHEAD_MS } from "@backend/nest/features/led/led.constants";
 import { LedService } from "@backend/nest/features/led/led.service";
 import type { Region, WledDevice } from "@backend/nest/features/led/led.types";
-import { playsOn } from "@backend/nest/features/led/region-targets";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
 import { TransportService } from "@backend/nest/features/led/transport.service";
 import type { WledClient } from "@backend/nest/features/led/wled.client";
@@ -61,9 +60,6 @@ describe("scheduler: region owners", () => {
       label: `r${i}`,
       startMs,
       endMs: startMs + 50 + Math.round(random() * 8000),
-      deviceId: random() < 0.5 ? streaming.id : json.id,
-      allStrips: random() < 0.3 || undefined,
-      segId: Math.floor(random() * 3),
       effect: { ...DEFAULT_WLED_EFFECT, fx: 1 + i }
     });
   }
@@ -82,11 +78,11 @@ describe("scheduler: region owners", () => {
     const regions = [...timeline.listRegions("s")].sort((a, b) => a.startMs - b.startMs);
     const owners = new Map<string, string>();
     for (const region of regions as Region[]) {
-      for (const d of devices.filter((x) => playsOn(region, x.id))) {
+      for (const d of devices) {
         const at = t + (wled.measuredDelayMs(d.host) ?? 0) + d.latencyMs;
         const ahead = wled.canStream(d.host) ? SWITCH_AHEAD_MS : 0;
         if (at + ahead < region.startMs || at >= region.endMs) continue;
-        owners.set(`${d.id}:${region.segId}`, region.id);
+        owners.set(`${d.id}:0`, region.id);
       }
     }
     return owners;
@@ -109,8 +105,8 @@ describe("scheduler: region owners", () => {
   });
 });
 
-describe("scheduler: a region on all segments", () => {
-  it("owns every own segment of its strip; a later region takes its segment over", () => {
+describe("scheduler: a strip with several segments", () => {
+  it("a region owns every own segment of the strip; a later one takes them over", () => {
     const timeline = new InMemoryTimelineRepository();
     const room = timeline.upsertDevice({
       name: "room",
@@ -140,14 +136,12 @@ describe("scheduler: a region on all segments", () => {
         label: id,
         startMs,
         endMs: 10_000,
-        deviceId: room.id,
-        segId: 0,
         effect: DEFAULT_WLED_EFFECT,
         ...more
       });
-    region("whole", 0, { allSegments: true });
-    region("wall", 1000, { segId: 2, layer: 1 });
-    region("wall-base", 2000, { segId: 2 });
+    region("whole", 0, {});
+    region("upper", 1000, { layer: 1 });
+    region("later", 2000, {});
     const led = new LedService(
       new TransportService(),
       timeline,
@@ -171,10 +165,10 @@ describe("scheduler: a region on all segments", () => {
     });
     // the layer region waits for its overlay segments (not set up in this test)
     expect(ownersAt(2500)).toEqual({
-      [seg(0)]: "whole",
-      [seg(1)]: "whole",
-      [seg(2)]: "wall-base",
-      [seg(3)]: "whole"
+      [seg(0)]: "later",
+      [seg(1)]: "later",
+      [seg(2)]: "later",
+      [seg(3)]: "later"
     });
   });
 });

@@ -24,7 +24,7 @@ interface StoredRegion {
   label: string;
   startMs: number;
   endMs: number;
-  allStrips?: boolean;
+  spread?: string;
   layer?: number;
   effect: { fx: number; period?: number; col: number[][] };
   automation?: Record<string, { t: number; v: unknown }[]>;
@@ -134,9 +134,6 @@ test.describe.serial("LEDroom", () => {
       label,
       startMs: Math.max(0, beatMs[i * 16]),
       endMs: beatMs[(i + 1) * 16],
-      deviceId: device.id,
-      segId: 0,
-      allStrips: true,
       effect: {
         fx: effects.indexOf(looks[i % looks.length]),
         sx: 128,
@@ -198,21 +195,14 @@ test.describe.serial("LEDroom", () => {
     expect(sent.some((c) => Array.isArray(c.seg))).toBe(true);
   });
 
-  test("the editor saves the All strips switch", async () => {
-    const toggle = win.getByRole("switch").filter({ hasText: "" }).first();
-    const allStrips = win.locator('[role="switch"]').first();
-    await allStrips.click();
-    await expect
-      .poll(async () => {
-        const r = (await stored(win, songId)).find((x) => x.label === "Drop 1");
-        // the store keeps "off" as no value
-        return !!r?.allStrips;
-      })
-      .toBe(false);
-    await toggle.click();
-    await expect
-      .poll(async () => (await stored(win, songId)).find((x) => x.label === "Drop 1")?.allStrips)
-      .toBe(true);
+  test("the editor saves how a region spreads over the strips", async () => {
+    const spread = win.getByRole("combobox", { name: "Spread" });
+    const saved = async () =>
+      (await stored(win, songId)).find((x) => x.label === "Drop 1")?.spread ?? "each";
+    await spread.selectOption("flow");
+    await expect.poll(saved).toBe("flow");
+    await spread.selectOption("each");
+    await expect.poll(saved).toBe("each");
   });
 
   test("copy, paste, duplicate and delete regions", async () => {

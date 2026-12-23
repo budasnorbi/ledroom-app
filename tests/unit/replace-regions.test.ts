@@ -15,8 +15,6 @@ const region = (id: string | undefined, startMs: number, extra: object = {}): Re
     label: id ?? "new",
     startMs,
     endMs: startMs + 1000,
-    deviceId: "d",
-    segId: 0,
     effect: { ...DEFAULT_WLED_EFFECT, fx: 1 },
     ...extra
   }) as RegionInput;
@@ -27,9 +25,7 @@ const broken = {
   songId: "s",
   label: "bad",
   startMs: 0,
-  endMs: 1,
-  deviceId: "d",
-  segId: 0
+  endMs: 1
 };
 
 describe("TimelineRepository.replaceRegions (in memory)", () => {
@@ -81,6 +77,7 @@ function fakeWled() {
     canStream: () => false,
     canStreamAhead: () => false,
     cachedCatalog: () => undefined,
+    takesWindows: () => false,
     segmentOff: vi.fn(),
     applySegment: vi.fn(),
     ownSegmentIds: () => [0],
@@ -141,8 +138,6 @@ describe("LedService.replaceSongRegions (a generated show saved by the batch)", 
         songId: "s",
         startMs: 4000,
         endMs: 5000,
-        deviceId: "d",
-        segId: 0,
         parentId: "parent"
       }
     ] as RegionInput[]);
@@ -177,73 +172,85 @@ describe("LedService devices", () => {
   });
 });
 
-describe("LedService: regions of a strip that is removed", () => {
+describe("LedService: the scene's strips", () => {
   const second = { ...strip, name: "second", host: "10.0.0.10" };
+  const catalogOf = (ledCount: number) => ({
+    effects: ["Solid", "Fest Comet"],
+    ledCount,
+    segments: [{ id: 0, start: 0, stop: ledCount, name: "" }]
+  });
 
-  it("regions for all strips go on with another strip", () => {
+  /** Two strips of 60 LEDs, whose firmware can show a window of the canvas or not. */
+  function scene(windows = true) {
     const { led, wled } = service();
+    Object.assign(wled, { cachedCatalog: () => catalogOf(60), takesWindows: () => windows });
     const a = led.upsertDevice({ ...strip, ...placed });
     const b = led.upsertDevice({ ...second, ...placed });
-    led.upsertRegion(region("all", 0, { deviceId: a.id, allStrips: true }));
-    led.upsertRegion(region("own", 2000, { deviceId: a.id }));
-    led.upsertRegion(region("other", 4000, { deviceId: b.id }));
-    const told: string[] = [];
-    led.onCatalogChanged((id) => told.push(id));
+    return { led, wled, a, b };
+  }
+  const effect = { ...DEFAULT_WLED_EFFECT, fx: 1, clock: true, period: 4 };
+  const windowsSent = (wled: ReturnType<typeof fakeWled>) =>
+    Object.fromEntries(wled.applySegment.mock.calls.map((c) => [c[0].host, c[3].window]));
 
-    led.deleteDevice(a.id);
-
-    const byId = Object.fromEntries(led.listRegions("s").map((r) => [r.id, r.deviceId]));
-    // the region for that strip alone keeps naming it: the user gives it another strip
-    expect(byId).toEqual({ all: b.id, own: a.id, other: b.id });
-    // the renderer takes the regions again instead of saving its old copies back
-    expect(told).toEqual([b.id]);
-    expect(wled.forget).toHaveBeenCalledWith("10.0.0.9");
-  });
-
-  it("a controller removed and added back gets its regions again", () => {
-    const { led } = service();
+  it("a controller removed and added back plays the show again", () => {
+    const { led, wled } = service();
     const old = led.upsertDevice({ ...strip, ...placed });
-    led.upsertRegion(region("own", 0, { deviceId: old.id }));
-    led.upsertRegion(region("all", 2000, { deviceId: old.id, allStrips: true }));
-    led.upsertRegion(region("unassigned", 4000, { deviceId: "" }));
-
+    led.upsertRegion(region("a", 0));
     led.deleteDevice(old.id);
-    // nothing to move them to: they wait
-    expect(led.listRegions("s").map((r) => r.deviceId)).toEqual([old.id, old.id, ""]);
-
-    const back = led.upsertDevice({ ...strip, ...placed });
-    expect(back.id).not.toBe(old.id);
-    expect(led.listRegions("s").map((r) => r.deviceId)).toEqual([back.id, back.id, back.id]);
+    expect(led.listRegions("s")).toHaveLength(1);
+    led.upsertDevice({ ...strip, ...placed });
+    led.loadSong("s", {
+      startOffsetMs: 0,
+      bpm: 120,
+      totalBeats: 0,
+      beats: [],
+      encoderDelayMs: 0
+    });
+    led.previewAt(500);
+    expect(wled.applySegment).toHaveBeenCalledTimes(1);
   });
 
-  it("linked copies move with the rest and keep their original", () => {
-    const { led } = service();
-    const old = led.upsertDevice({ ...strip, ...placed });
-    led.replaceSongRegions("s", [
-      region("parent", 0, { deviceId: old.id }),
-      {
-        id: "child",
-        songId: "s",
-        startMs: 4000,
-        endMs: 5000,
-        deviceId: old.id,
-        segId: 0,
-        parentId: "parent"
-      }
-    ] as RegionInput[]);
-    led.deleteDevice(old.id);
-    const back = led.upsertDevice({ ...strip, ...placed });
-    const child = led.listRegions("s").find((r) => r.id === "child");
-    expect(child).toMatchObject({ deviceId: back.id, parentId: "parent" });
+  it("sends every strip its window of the canvas, in the stage's order", () => {
+    const { led, wled, a, b } = scene();
+    led.preview(effect, undefined, undefined, 0, "flow");
+    expect(windowsSent(wled)).toEqual({
+      [a.host]: { from: 0, to: 60, total: 120 },
+      [b.host]: { from: 60, to: 120, total: 120 }
+    });
+
+    led.orderDevices([b.id, a.id]);
+    expect(led.listDevices().map((d) => d.id)).toEqual([b.id, a.id]);
+    wled.applySegment.mockClear();
+    led.preview(effect, undefined, undefined, 0, "step");
+    expect(windowsSent(wled)).toEqual({
+      [b.host]: { from: 0, to: 1, total: 2 },
+      [a.host]: { from: 1, to: 2, total: 2 }
+    });
   });
 
-  it("a second strip takes nothing over, and editing a strip moves nothing", () => {
-    const { led } = service();
-    const a = led.upsertDevice({ ...strip, ...placed });
-    led.upsertRegion(region("gone", 0, { deviceId: "removed-long-ago" }));
-    led.upsertDevice({ ...second, ...placed });
-    led.upsertDevice({ ...a, name: "renamed" });
-    expect(led.listRegions("s")[0].deviceId).toBe("removed-long-ago");
+  it("a flipped strip shows its window backwards, or plays its own effect backwards", () => {
+    const { led, wled, b } = scene();
+    led.upsertDevice({ ...b, flip: true });
+    led.preview(effect, undefined, undefined, 0, "flow");
+    expect(windowsSent(wled)[b.host]).toEqual({ from: 120, to: 60, total: 120 });
+    wled.applySegment.mockClear();
+    led.preview(effect);
+    expect(wled.applySegment.mock.calls.map((c) => [c[3].window, c[3].reverse])).toEqual([
+      [undefined, false],
+      [undefined, true]
+    ]);
+  });
+
+  it("an old firmware plays the whole effect", () => {
+    const { led, wled, a, b } = scene(false);
+    led.preview(effect, undefined, undefined, 0, "flow");
+    expect(windowsSent(wled)).toEqual({ [a.host]: undefined, [b.host]: undefined });
+  });
+
+  it("an unknown strip in a new order is left out, a missing one keeps its place at the end", () => {
+    const { led, a, b } = scene();
+    led.orderDevices([b.id, "gone", b.id]);
+    expect(led.listDevices().map((d) => d.id)).toEqual([b.id, a.id]);
   });
 });
 
@@ -278,12 +285,8 @@ describe("LedService: regions follow their effect by name", () => {
 
   it("re-reads the library only when the strip's effect list changed", async () => {
     const { led, timeline, device, catalog } = withStrip(["Solid", "Fest Strobe", "Fest Bump"]);
-    led.upsertRegion(region("a", 0, { deviceId: device.id }));
+    led.upsertRegion(region("a", 0));
     const reads = vi.spyOn(timeline, "listRegions");
-    await led.getCatalog(device.id);
-    expect(reads).toHaveBeenCalled();
-
-    reads.mockClear();
     await led.getCatalog(device.id);
     await led.getCatalog(device.id);
     expect(reads).not.toHaveBeenCalled();
@@ -301,7 +304,7 @@ describe("LedService: regions follow their effect by name", () => {
     const { led, device, setLoaded } = withStrip(["Solid", "Fest Strobe"]);
     await led.getCatalog(device.id);
     setLoaded(false);
-    led.upsertRegion(region("late", 0, { deviceId: device.id }));
+    led.upsertRegion(region("late", 0));
     expect(led.listRegions("s")[0].effect.fxName).toBeUndefined();
 
     setLoaded(true);
@@ -309,17 +312,24 @@ describe("LedService: regions follow their effect by name", () => {
     expect(led.listRegions("s")[0].effect.fxName).toBe("Fest Strobe");
   });
 
-  it("checks regions moved over from a removed strip against their new strip's list", async () => {
-    const { led, device, setLoaded } = withStrip(["Solid", "Fest Strobe"]);
-    await led.getCatalog(device.id);
-    const other = led.upsertDevice({ ...strip, ...placed, name: "b", host: "10.0.0.10" });
-    setLoaded(false); // the removed strip's list was never loaded: saved without a name
-    led.upsertRegion(region("all", 0, { deviceId: other.id, allStrips: true }));
-    setLoaded(true);
-    led.deleteDevice(other.id); // its region for all strips goes on with the first one
-    await led.getCatalog(device.id);
-    expect(led.listRegions("s")[0]).toMatchObject({ deviceId: device.id });
-    expect(led.listRegions("s")[0].effect.fxName).toBe("Fest Strobe");
+  it("follows the new first strip's effect list when the order changes", () => {
+    const lists: Record<string, string[]> = {
+      "10.0.0.9": ["Solid", "Fest Strobe"],
+      "10.0.0.10": ["Solid", "Fest Bump", "Fest Strobe"]
+    };
+    const { led, wled } = service();
+    Object.assign(wled, { cachedCatalog: (host: string) => ({ effects: lists[host] }) });
+    const a = led.upsertDevice({ ...strip, ...placed });
+    const b = led.upsertDevice({ ...strip, ...placed, name: "b", host: "10.0.0.10" });
+    led.upsertRegion(region("a", 0));
+    const told: string[] = [];
+    led.onCatalogChanged((id) => told.push(id));
+    led.orderDevices([b.id, a.id]);
+    expect(led.listRegions("s")[0].effect).toMatchObject({ fx: 2, fxName: "Fest Strobe" });
+    expect(told).toEqual([b.id]);
+    // each strip plays it under its own number
+    const { effect } = led.listRegions("s")[0];
+    expect([led.effectFor(a, effect).fx, led.effectFor(b, effect).fx]).toEqual([1, 2]);
   });
 });
 
@@ -352,7 +362,7 @@ describe("LedService stages", () => {
   it("plays on the active stage's strips only, and a strip can be on several stages", () => {
     const { led, wled } = service();
     const room = led.upsertDevice({ ...strip, ...placed });
-    led.upsertRegion(region("own", 0, { deviceId: room.id }));
+    led.upsertRegion(region("own", 0));
     led.saveStageObjects([]);
 
     const stage = led.createStage("Club");
@@ -360,9 +370,7 @@ describe("LedService stages", () => {
     expect(led.listDevices()).toEqual([]);
     expect(wled.forget).toHaveBeenCalledWith("10.0.0.9");
 
-    // the first strip of a new stage doesn't take the room strip's regions
     const c = led.upsertDevice({ ...club, ...placed });
-    expect(led.listRegions("s").map((r) => r.deviceId)).toEqual([room.id]);
     // the room strip added by its address is itself again, not a copy
     expect(led.upsertDevice({ ...strip, ...placed }).id).toBe(room.id);
     expect(
@@ -426,8 +434,8 @@ describe("LedService with the show off (Off / Stage only)", () => {
 
   function playAndStop(enabled: boolean) {
     const { led, wled } = service();
-    const d = led.upsertDevice({ ...strip, ...placed });
-    led.upsertRegion(region("r", 0, { deviceId: d.id }));
+    led.upsertDevice({ ...strip, ...placed });
+    led.upsertRegion(region("r", 0));
     led.loadSong("s", grid);
     led.setEnabled(enabled);
     led.play(0);

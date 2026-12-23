@@ -1,22 +1,14 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import { MAX_REGION_LAYER } from "@backend/nest/features/led/led.constants";
-import { playsOn } from "@backend/nest/features/led/region-targets";
 
 /**
- * Regions must not overlap on the same strip segment and layer: the scheduler
- * gives a segment's layer to one region at a time. Regions on different segments
- * or layers may overlap (layers are blended on the strip); a region on all strips
- * shares its segment with every device's regions there, and a region on all
- * segments shares every segment of its strip. A region placed over
- * another one goes to a free layer (see freeLayer), so both play, blended.
+ * Regions must not overlap on the same layer: every region plays on the whole
+ * scene, and the scheduler gives a layer to one region at a time. Regions on
+ * different layers may overlap (layers are blended on the strips). A region placed
+ * over another one goes to a free layer (see freeLayer), so both play, blended.
  */
-const sameTrack = (
-  a: Pick<LedRegion, "deviceId" | "segId" | "allStrips" | "allSegments" | "layer">,
-  b: Pick<LedRegion, "deviceId" | "segId" | "allStrips" | "allSegments" | "layer">
-) =>
-  (a.segId === b.segId || !!a.allSegments || !!b.allSegments) &&
-  (a.layer ?? 0) === (b.layer ?? 0) &&
-  (playsOn(a, b.deviceId) || playsOn(b, a.deviceId));
+const sameLayer = (a: Pick<LedRegion, "layer">, b: Pick<LedRegion, "layer">) =>
+  (a.layer ?? 0) === (b.layer ?? 0);
 
 /**
  * Regions touching within this (ms) don't overlap: region times are sums of
@@ -27,12 +19,9 @@ const sameTrack = (
 const TOUCH_MS = 5;
 
 /** Where a region sits: all `clashes` needs (linked copies, which carry no look, have it too). */
-type RegionPlacement = Pick<
-  LedRegion,
-  "id" | "startMs" | "endMs" | "deviceId" | "segId" | "allStrips" | "allSegments" | "layer"
->;
+type RegionPlacement = Pick<LedRegion, "id" | "startMs" | "endMs" | "layer">;
 
-/** Whether `region` placed on device/segment/layer would overlap another region there. */
+/** Whether `region` placed on its layer would overlap another region there. */
 export function clashes(
   regions: Record<string, RegionPlacement>,
   region: RegionPlacement
@@ -40,7 +29,7 @@ export function clashes(
   return Object.values(regions).some(
     (r) =>
       r.id !== region.id &&
-      sameTrack(region, r) &&
+      sameLayer(region, r) &&
       r.startMs < region.endMs - TOUCH_MS &&
       r.endMs > region.startMs + TOUCH_MS
   );
@@ -85,10 +74,7 @@ export function packLayers(regions: Record<string, LedRegion>): LedRegion[] {
  */
 export function freeLayer(
   regions: Record<string, LedRegion>,
-  region: Pick<
-    LedRegion,
-    "id" | "startMs" | "endMs" | "deviceId" | "segId" | "allStrips" | "allSegments" | "layer"
-  >
+  region: RegionPlacement
 ): number | null {
   const own = region.layer ?? 0;
   if (!clashes(regions, region)) return own;

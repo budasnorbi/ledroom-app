@@ -25,7 +25,7 @@ function service() {
   return { led, timeline };
 }
 
-const base = { songId: "s", deviceId: "d", segId: 0 };
+const base = { songId: "s" };
 
 describe("LedService.getGeneratedShow (the generator's half of a correction pair)", () => {
   it("is null for a song the generator never wrote", () => {

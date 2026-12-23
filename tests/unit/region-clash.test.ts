@@ -3,20 +3,12 @@ import { clashes, freeLayer, packLayers } from "@render/utils/region-clash";
 import { linkTo, unlinkAllCopies } from "@render/utils/region-link-actions";
 import { describe, expect, it } from "vitest";
 
-const region = (
-  id: string,
-  startMs: number,
-  endMs: number,
-  segId = 0,
-  deviceId = "d1"
-): Region => ({
+const region = (id: string, startMs: number, endMs: number): Region => ({
   id,
   songId: "s",
   label: id,
   startMs,
   endMs,
-  deviceId,
-  segId,
   effect: {
     fx: 0,
     sx: 0,
@@ -38,41 +30,14 @@ const region = (
 
 const byId = (...rs: Region[]) => Object.fromEntries(rs.map((r) => [r.id, r]));
 
-describe("clashes on all strips", () => {
-  const regions = byId(region("a", 0, 1000, 0, "d1"), region("b", 2000, 3000, 0, "d2"));
-  it("overlaps regions on any strip's same segment", () => {
-    expect(clashes(regions, { ...region("x", 2500, 2800), allStrips: true })).toBe(true);
-    expect(
-      clashes(byId({ ...region("a", 0, 1000), allStrips: true }), region("x", 500, 800, 0, "d9"))
-    ).toBe(true);
-  });
-  it("leaves other segments free", () => {
-    expect(clashes(regions, { ...region("x", 2500, 2800, 1), allStrips: true })).toBe(false);
-  });
-});
-
-describe("clashes on all segments", () => {
-  const regions = byId(region("a", 0, 1000, 2, "d1"), region("b", 0, 1000, 1, "d2"));
-  it("overlaps a region on any segment of the same strip", () => {
-    expect(clashes(regions, { ...region("x", 500, 800, 0), allSegments: true })).toBe(true);
-    expect(
-      clashes(byId({ ...region("a", 0, 1000), allSegments: true }), region("x", 500, 800, 3))
-    ).toBe(true);
-  });
-  it("leaves other strips free", () => {
-    expect(clashes(regions, { ...region("x", 500, 800, 0, "d3"), allSegments: true })).toBe(false);
-  });
-});
-
 describe("clashes", () => {
   const regions = byId(region("a", 0, 1000), region("b", 2000, 3000));
-  it("finds an overlap on the same strip segment", () => {
+  it("finds an overlap on the same layer", () => {
     expect(clashes(regions, { ...region("x", 900, 1500) })).toBe(true);
   });
-  it("allows touching regions and other segments or strips", () => {
+  it("allows touching regions and other layers", () => {
     expect(clashes(regions, region("x", 1000, 2000))).toBe(false);
-    expect(clashes(regions, region("x", 500, 600, 1))).toBe(false);
-    expect(clashes(regions, region("x", 500, 600, 0, "d2"))).toBe(false);
+    expect(clashes(regions, { ...region("x", 500, 600), layer: 1 })).toBe(false);
   });
   it("allows touching regions whose times are off by float rounding", () => {
     // ms from seconds * 1000 (wavesurfer) rarely land exactly on a neighbour's edge

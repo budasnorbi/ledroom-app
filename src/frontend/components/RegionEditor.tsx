@@ -1,5 +1,5 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { isAppSegment, MAX_REGION_LAYER } from "@backend/nest/features/led/led.constants";
+import { MAX_REGION_LAYER } from "@backend/nest/features/led/led.constants";
 import type {
   AutomationParam,
   Region as LedRegion,
@@ -7,6 +7,7 @@ import type {
   WledEffect
 } from "@backend/nest/features/led/led.types";
 import { trpc } from "@render/utils/trpc";
+import { useShowCatalog } from "../utils/show-device";
 import { effectWithDefaults, parseEffectControls, sortedEffects } from "@render/utils/wled-fxdata";
 import { alignToBars } from "@backend/nest/features/led/automation";
 import { defaultClockPeriod, isClockEffect } from "@render/utils/wled-timing";
@@ -45,33 +46,26 @@ import { RegionNote } from "./RegionNote";
 
 /** Delay before an edit is saved (and previewed), so slider drags don't flood the device. */
 const SEND_DEBOUNCE_MS = 100;
+/** Period (beats) offered for an effect that starts to run through all strips. */
+const FLOW_BEATS = 4;
 
 /**
- * Settings of one region: name, strip (WLED device), segment, effect and its
+ * Settings of one region: name, how it spreads over the strips, effect and its
  * on/off options and palette. The effect's other parameters are set in the curve
  * lanes. The fields sit side by side and wrap when the space is narrow.
  */
 /** The fields of a region's look: on a linked copy they are its original's (region-links.ts). */
-const LOOK_KEYS: (keyof LedRegion)[] = ["label", "effect", "automation"];
+const LOOK_KEYS: (keyof LedRegion)[] = ["label", "effect", "automation", "spread"];
 
 export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
   const setLedRegion = useWavesurferStore((s) => s.setLedRegion);
   const ledRegions = useWavesurferStore((s) => s.ledRegions);
-  /** Moving the region there would overlap another region on that segment. */
-  const occupied = (deviceId: string, segId: number) =>
-    clashes(ledRegions, { ...region, deviceId, segId });
-  /** Sending the region to all strips would overlap a region on another strip. */
-  const broadcastTaken = !region.allStrips && clashes(ledRegions, { ...region, allStrips: true });
-  /** Playing on all the strip's segments would overlap a region on another segment. */
-  const allSegmentsTaken =
-    !region.allSegments && clashes(ledRegions, { ...region, allSegments: true });
   const devices = useQuery(trpc.wledListDevices.queryOptions());
-  const catalog = useQuery(
-    trpc.wledGetCatalog.queryOptions(
-      { deviceId: region.deviceId },
-      { enabled: !!region.deviceId, staleTime: Infinity, retry: false }
-    )
-  );
+  const catalog = useShowCatalog();
+  /** Connected strips whose firmware can't show a part of a spread effect. */
+  const oldStrips = (useQuery(trpc.wledHealth.queryOptions()).data ?? [])
+    .filter((d) => d.connected && !d.windows)
+    .map((d) => d.name);
   // the picker's previews in the song's main color (its second color as the second one)
   const songColors = useSongColors(region.songId);
   const previewColors = useMemo<[Rgb, Rgb, Rgb] | undefined>(
@@ -133,19 +127,46 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
       // Only send to the device when live preview is on. While playing, the
       // backend scheduler owns the strip, so never preview then.
       const { ws, livePreview } = useWavesurferStore.getState();
-      if (next.deviceId && livePreview && !ws?.isPlaying()) {
+      if (livePreview && !ws?.isPlaying()) {
         preview.mutate({
-          deviceId: next.deviceId,
-          segId: next.segId,
           effect: next.effect,
           anchor: previewAnchor(next),
           automation: next.automation,
-          allStrips: next.allStrips,
           layer: next.layer,
-          allSegments: next.allSegments
+          spread: next.spread
         });
       }
     }, SEND_DEBOUNCE_MS);
+  };
+
+  /**
+   * Through all strips a cycle covers more ground in the same time: a short
+   * period looks hectic there, so a longer one is offered (never set by itself).
+   */
+  const setSpread = (value: string) => {
+    const spread = value === "flow" || value === "step" ? value : undefined;
+    update({ spread });
+    const { period, periodFit } = region.effect;
+    if (spread !== "flow" || !period || periodFit || period >= FLOW_BEATS) return;
+    if (region.automation?.period) return;
+    toast(`One cycle now runs through all strips in ${period} beat${period === 1 ? "" : "s"}`, {
+      action: {
+        label: `Use ${FLOW_BEATS} beats`,
+        onClick: () => {
+          // the region as it is by then (another one may be selected)
+          const { ledRegions: all, beatTimesMs, barTimesMs } = useWavesurferStore.getState();
+          const now = all[region.id];
+          if (!now) return;
+          const effect = { ...now.effect, period: FLOW_BEATS };
+          const next = {
+            ...now,
+            effect: alignToBars(effect, now.startMs, beatTimesMs, barTimesMs[0])
+          };
+          setLedRegion(next);
+          upsert.mutate(next);
+        }
+      }
+    });
   };
 
   if (devices.data && devices.data.length === 0) {
@@ -320,65 +341,37 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
         </>
       )}
 
-      {/* on all strips, the strip only picks whose effect list is shown: hidden */}
-      {!region.allStrips && (
-        <Field label="Strip">
-          <NativeSelect
-            value={region.deviceId}
-            onChange={(e) => update({ deviceId: e.target.value, segId: 0 })}
-          >
-            {!region.deviceId && <option value="">—</option>}
-            {/* a strip change goes to its first segment */}
-            {devices.data?.map((d) => {
-              const taken = d.id !== region.deviceId && occupied(d.id, 0);
-              return (
-                <option key={d.id} value={d.id} disabled={taken}>
-                  {d.name}
-                  {taken ? " (occupied)" : ""}
-                </option>
-              );
-            })}
-          </NativeSelect>
-        </Field>
-      )}
-      <Switch
-        className="h-8 shrink-0 text-xs text-muted-foreground"
-        checked={!!region.allStrips}
-        onChange={(on) => {
-          if (!on || !broadcastTaken) update({ allStrips: on });
-        }}
-        label={broadcastTaken ? "All strips (occupied)" : "All strips"}
-      />
-      <Switch
-        className="h-8 shrink-0 text-xs text-muted-foreground"
-        checked={!!region.allSegments}
-        onChange={(on) => {
-          if (!on || !allSegmentsTaken) update({ allSegments: on || undefined });
-        }}
-        label={allSegmentsTaken ? "All segments (occupied)" : "All segments"}
-      />
-      {/* on all segments, each one plays its own copy of the effect: no segment to pick */}
-      {!region.allSegments && (
-        <Field label="Segment">
-          <NativeSelect
-            value={region.segId}
-            onChange={(e) => update({ segId: Number(e.target.value) })}
-          >
-            {(
-              catalog.data?.segments.filter((s) => !isAppSegment(s.name)) ?? [
-                { id: region.segId, start: 0, stop: 0 }
-              ]
-            ).map((s) => {
-              const taken = s.id !== region.segId && occupied(region.deviceId, s.id);
-              return (
-                <option key={s.id} value={s.id} disabled={taken}>
-                  {s.name || `Segment ${s.id}`} ({s.start}–{s.stop}){taken ? " (occupied)" : ""}
-                </option>
-              );
-            })}
-          </NativeSelect>
-        </Field>
-      )}
+      <Field
+        label="Spread"
+        note={
+          // regular WLED effects keep their own state on each strip: they can't be spread
+          region.spread && !(region.effect.clock && region.effect.period) ? (
+            <FieldWarning
+              text="this effect can't"
+              title="Only Fest and Beat effects can spread over the strips: this one plays whole on each"
+            />
+          ) : (
+            region.spread &&
+            oldStrips.length > 0 && (
+              <FieldWarning
+                text="old firmware"
+                title={`Plays whole on ${oldStrips.join(", ")} until its firmware is updated`}
+              />
+            )
+          )
+        }
+      >
+        <NativeSelect
+          aria-label="Spread"
+          title="Each: every strip plays the whole effect. Flow: one effect runs through all strips. Step: every strip is one big pixel, light jumps from strip to strip."
+          value={region.spread ?? "each"}
+          onChange={(e) => setSpread(e.target.value)}
+        >
+          <option value="each">Each strip</option>
+          <option value="flow">Flow through strips</option>
+          <option value="step">Step by strip</option>
+        </NativeSelect>
+      </Field>
       <Field label="Layer">
         <NativeSelect
           aria-label="Layer"
@@ -413,16 +406,13 @@ export const SelectedRegionEditor: FC = () => {
   // With live preview on, selecting another region shows its effect on the device.
   useEffect(() => {
     const { livePreview, ws } = useWavesurferStore.getState();
-    if (!livePreview || !region?.deviceId || ws?.isPlaying()) return;
+    if (!livePreview || !region || ws?.isPlaying()) return;
     preview.mutate({
-      deviceId: region.deviceId,
-      segId: region.segId,
       effect: region.effect,
       anchor: previewAnchor(region),
       automation: region.automation,
-      allStrips: region.allStrips,
       layer: region.layer,
-      allSegments: region.allSegments
+      spread: region.spread
     });
     // Only on selection change; edits preview through RegionEditor.
   }, [region?.id]);

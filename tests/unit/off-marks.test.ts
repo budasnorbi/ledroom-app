@@ -9,8 +9,6 @@ const region = (id: string, layer: number, startMs: number, endMs: number, extra
     label: `L${id}`,
     startMs,
     endMs,
-    deviceId: "d",
-    segId: 0,
     layer,
     effect: { fx: 1, fxName: "Fest Beams In", col: [] },
     ...extra

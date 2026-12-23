@@ -142,7 +142,7 @@ if sys.argv[1:] == ["--selfcheck"]:
 SONG = json.load(open(sys.argv[1]))
 DEEP = json.load(open(sys.argv[2]))
 CATALOG = json.load(open(sys.argv[3]))
-DEVICE = sys.argv[4]
+# argv[4], the strip, is unused: regions play on the whole scene
 OUT = sys.argv[5]
 USED = json.load(open(sys.argv[6])) if len(sys.argv) > 6 else {}
 TASTE, USED_COLORS, RECENT = USED.get("taste", {}), USED.get("palettes", {}), USED.get("recent", {})
@@ -271,8 +271,7 @@ def place(label, a, b, eff=None, automation=None, layer=0, parent=None, why=""):
     layer, a = lane
     spans.append((layer, a, b))
     s, e = beat_ms(a), beat_ms(b)
-    r = dict(id=str(uuid.uuid4()), songId=SONG["id"], startMs=round(s, 3), endMs=round(e, 3),
-             deviceId=DEVICE, segId=0, allStrips=True, allSegments=True)
+    r = dict(id=str(uuid.uuid4()), songId=SONG["id"], startMs=round(s, 3), endMs=round(e, 3))
     if layer:
         r["layer"] = layer
     if parent:

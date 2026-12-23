@@ -1,3 +1,6 @@
+/** LED count assumed for a strip whose catalog was never read (it was never reachable). */
+export const DEFAULT_LED_COUNT = 60;
+
 /** Beats per bar assumed for bar-phase math (4/4). */
 export const BEATS_PER_BAR = 4;
 

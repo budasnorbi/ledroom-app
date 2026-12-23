@@ -1,5 +1,6 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
-import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
+import { trpcClient } from "@render/utils/trpc";
+import { showCatalog } from "../../utils/show-device";
 import type { Region } from "wavesurfer.js/dist/plugins/regions.js";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
 import { effectIssue, effectIssueText } from "../../utils/effect-status";
@@ -97,11 +98,9 @@ export const styleHandles = (region: Region) => {
   });
 };
 
-/** Name of a region's effect from its device's catalog ("Fest " left out, as in the picker). */
+/** Name of a region's effect from the show device's catalog ("Fest " left out, as in the picker). */
 const effectName = (data: LedRegion) =>
-  queryClient
-    .getQueryData(trpc.wledGetCatalog.queryKey({ deviceId: data.deviceId }))
-    ?.effects[data.effect.fx]?.replace(/^Fest /, "");
+  showCatalog()?.effects[data.effect.fx]?.replace(/^Fest /, "");
 
 // lucide's eye and eye-off icons (this is plain DOM, not React)
 const SVG = (paths: string) =>
@@ -180,10 +179,7 @@ export const labelRegion = (region: Region, data: LedRegion | undefined) => {
   if (!data) return showLabel(region, undefined);
   showEye(region, data);
   const effect = effectName(data);
-  const issue = effectIssue(
-    data,
-    queryClient.getQueryData(trpc.wledGetCatalog.queryKey({ deviceId: data.deviceId }))
-  );
+  const issue = effectIssue(data, showCatalog());
   const warning = issue ? effectIssueText(issue) : undefined;
   const title = [
     [data.label, effect].filter(Boolean).join(" · "),

@@ -1,9 +1,6 @@
-import { useQueries } from "@tanstack/react-query";
-import type { Region as LedRegion, WledCatalog } from "@backend/nest/features/led/led.types";
 import { useEffect, useState } from "react";
 import type WaveSurfer from "wavesurfer.js";
 import { useWavesurferStore } from "../store/wavesurfer.store";
-import { trpc } from "./trpc";
 
 /** Deepest zoom (px per second of audio), for the waveform and the curve lanes. */
 export const MAX_PX_PER_SEC = 150;
@@ -93,20 +90,4 @@ export function zoomAround(ws: WaveSurfer, x: number, deltaY: number, deltaMode 
     ws.zoom(zoom.targetPx);
     ws.setScroll(zoom.anchorS * zoom.targetPx - zoom.x);
   });
-}
-
-/** Catalogs (effect names, fxdata, segments) of every device these regions use, by device id. */
-export function useRegionCatalogs(regions: LedRegion[]): Map<string, WledCatalog> {
-  const deviceIds = [...new Set(regions.map((r) => r.deviceId).filter(Boolean))].sort();
-  const queries = useQueries({
-    queries: deviceIds.map((id) =>
-      trpc.wledGetCatalog.queryOptions({ deviceId: id }, { staleTime: Infinity, retry: false })
-    )
-  });
-  const catalogs = new Map<string, WledCatalog>();
-  deviceIds.forEach((id, i) => {
-    const data = queries[i]?.data;
-    if (data) catalogs.set(id, data);
-  });
-  return catalogs;
 }

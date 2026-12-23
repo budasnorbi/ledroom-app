@@ -1,6 +1,6 @@
 import { SHOW_SAMPLE_MS, buildShow } from "@backend/nest/features/led/show-upload";
 import type { Region } from "@backend/nest/features/led/led.types";
-import { SHOW_FRAME_BYTES, SHOW_HEADER_BYTES } from "@backend/nest/features/led/wled.stream";
+import { SHOW_HEADER_BYTES, showFrameBytes } from "@backend/nest/features/led/wled.stream";
 import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
 import { describe, expect, it } from "vitest";
 
@@ -17,16 +17,15 @@ const region = (
     label: id,
     startMs,
     endMs,
-    deviceId: "dev",
-    segId: 0,
     effect: { ...DEFAULT_WLED_EFFECT, fx },
     ...over
   }) as Region;
 
 const target = {
-  deviceId: "dev",
   deck: 0,
-  ownSegIds: [0, 1],
+  ownSegIds: [0],
+  placeOf: () => ({ flip: false }),
+  windows: false,
   songBpm: 120,
   layerId: (segId: number, layer: number) => (layer ? 10 + segId : segId)
 };
@@ -34,7 +33,7 @@ const target = {
 /** [ms, segment id, fx or "off"] per keyframe of an upload. */
 const frames = (body: Buffer) =>
   Array.from({ length: body.readUInt32LE(12) }, (_, i) => {
-    const o = SHOW_HEADER_BYTES + i * SHOW_FRAME_BYTES;
+    const o = SHOW_HEADER_BYTES + i * showFrameBytes(3);
     return [body.readFloatLE(o), body[o + 4], body[o + 5] ? body[o + 6] : "off"];
   });
 
@@ -92,5 +91,23 @@ describe("buildShow (uploaded DJ mode shows)", () => {
     expect(show.body.readInt32LE(o + 20)).toBe(1_000_000); // 2 beats at 120 BPM, in us
     expect(show.body.readInt32LE(o + 24)).toBe(0);
     expect(SHOW_SAMPLE_MS).toBeGreaterThan(0);
+  });
+
+  it("gives a spread region its window of the scene canvas, on a firmware that takes it", () => {
+    const regions = [
+      region("flow", 0, 1000, 1, {
+        spread: "flow",
+        effect: { ...DEFAULT_WLED_EFFECT, fx: 1, clock: true, period: 2 }
+      })
+    ];
+    const show = buildShow(regions, {
+      ...target,
+      windows: true,
+      placeOf: () => ({ flow: { from: 144, to: 288, total: 576 }, flip: false })
+    })!;
+    expect(show.body.toString("ascii", 0, 4)).toBe("LRS2");
+    expect(show.body.length).toBe(SHOW_HEADER_BYTES + 2 * showFrameBytes(4));
+    const block = SHOW_HEADER_BYTES + 4;
+    expect([32, 34, 36].map((o) => show.body.readUInt16LE(block + o))).toEqual([144, 288, 576]);
   });
 });

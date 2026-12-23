@@ -12,8 +12,6 @@ const original: Region = {
   label: "Drop",
   startMs: 0,
   endMs: 1000,
-  deviceId: "d",
-  segId: 0,
   effect: DEFAULT_WLED_EFFECT,
   automation: {
     sx: [

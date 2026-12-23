@@ -1,0 +1,98 @@
+import type { StageObject } from "./led.types";
+
+/**
+ * The scene canvas: the stage's strips laid end to end in order, as one long
+ * virtual strip an effect can run over. Every stage object is a canvas of its own
+ * (its lines in order, gaps included); the strips in no object share one, in the
+ * stage's strip order. Each WLED segment shows its window of the canvas:
+ * calculated over all of it, drawn only where the segment is, so several
+ * controllers show pieces of one picture. Shared by the backend (what the strips
+ * are sent) and the renderer (the stage view).
+ */
+
+/** How a region spreads over the scene; none = every strip plays the whole effect. */
+export type Spread = "flow" | "step";
+
+/**
+ * Where a segment is on the canvas, in canvas pixels: its first LED starts at
+ * `from`, its last one ends at `to` (below `from`: wired backwards).
+ */
+export interface StripWindow {
+  from: number;
+  to: number;
+  total: number;
+}
+
+/** A segment's place in the scene. */
+export interface StripPlace {
+  /** The canvas has a pixel per LED: the effect runs through the strips. */
+  flow?: StripWindow;
+  /** The canvas has a pixel per strip: the effect jumps from strip to strip. */
+  step?: StripWindow;
+  /** Wired backwards: an effect of its own starts from the segment's other end. */
+  flip: boolean;
+}
+
+export interface SceneLayout {
+  objects: readonly Pick<StageObject, "lines">[];
+  /** The stage's strips in order. */
+  strips: readonly { id: string; ledCount: number; flip?: boolean }[];
+}
+
+/** Longest canvas a window can address (u16 on the wire). */
+const MAX_CANVAS = 0xffff;
+
+/**
+ * The place of LEDs `start`..`stop` of a strip in the scene.
+ * shortcut: a segment over several lines is placed from its first line to its last
+ * one, evenly; give each line its own WLED segment where gaps or flips lie between.
+ */
+export function stripPlace(
+  scene: SceneLayout,
+  deviceId: string,
+  { start, stop }: { start: number; stop: number }
+): StripPlace {
+  const inObjects = new Set(scene.objects.flatMap((o) => o.lines.map((l) => l.deviceId)));
+  const loose = scene.strips
+    .filter((s) => !inObjects.has(s.id))
+    .map((s) => ({ deviceId: s.id, start: 0, count: s.ledCount, flip: s.flip }));
+  for (const lines of [...scene.objects.map((o) => o.lines), loose]) {
+    const slots = lines.filter((l) => l.deviceId).length;
+    let total = 0;
+    let slot = 0;
+    let found: { from: number; to: number; slot: number; flip: boolean } | null = null;
+    for (const line of lines) {
+      const end = line.start + line.count;
+      if (line.deviceId === deviceId && line.start < stop && start < end) {
+        const at = total;
+        const position = (led: number) =>
+          at + (line.flip ? line.count - (led - line.start) : led - line.start);
+        found ??= { from: position(Math.max(start, line.start)), to: 0, slot, flip: !!line.flip };
+        found.to = position(Math.min(stop, end));
+      }
+      if (line.deviceId) slot++;
+      total += line.count;
+    }
+    if (!found) continue;
+    return {
+      flow: total <= MAX_CANVAS ? { from: found.from, to: found.to, total } : undefined,
+      // a single strip has nowhere to step to: it plays the effect itself
+      step: slots > 1 ? { from: found.slot, to: found.slot + 1, total: slots } : undefined,
+      flip: found.flip
+    };
+  }
+  return { flip: false };
+}
+
+/** The window on the canvas played backwards. */
+export const mirrorWindow = ({ from, to, total }: StripWindow): StripWindow => ({
+  from: total - from,
+  to: total - to,
+  total
+});
+
+/** The canvas pixel LED `led` of a segment `count` LEDs long shows (as the firmware's Draw16). */
+export function canvasPixel(window: StripWindow, count: number, led: number): number {
+  const at = Math.floor(window.from + ((led + 0.5) * (window.to - window.from)) / count);
+  return Math.max(0, Math.min(window.total - 1, at));
+}

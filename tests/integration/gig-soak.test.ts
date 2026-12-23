@@ -32,20 +32,18 @@ function seeded(seed: number) {
   return () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
 }
 
-/** A show of 16-bar regions on both segments, with a second layer on every other block. */
+/** A show of 16-bar regions, with a second layer on every other block. */
 function show(songId: string): Region[] {
   const regions: Region[] = [];
   const blockMs = 32_000;
   for (let start = 0, n = 0; start < SONG_MS; start += blockMs, n++) {
-    for (const [segId, layer] of [[0, 0], [1, 0], ...(n % 2 ? [[0, 1]] : [])]) {
+    for (const layer of n % 2 ? [0, 1] : [0]) {
       regions.push({
-        id: `${songId}-${n}-${segId}-${layer}`,
+        id: `${songId}-${n}-${layer}`,
         songId,
         label: "block",
         startMs: start,
         endMs: start + blockMs,
-        deviceId: device.id,
-        segId,
         layer,
         effect: { ...DEFAULT_WLED_EFFECT, fx: 2 + (n % 2), clock: true, period: 1 }
       } as Region);
@@ -100,7 +98,9 @@ describe("gig rehearsal (DJ mode soak)", () => {
       },
       setLayerSegments: vi.fn(),
       ownSegmentIds: () => [0, 1],
-      onSegments: () => () => {}
+      onSegments: () => () => {},
+      cachedCatalog: () => undefined,
+      takesWindows: () => false
     };
     const overlays = new LayerSegments(wled as never);
     const mix = new DeckMixService(
@@ -112,7 +112,12 @@ describe("gig rehearsal (DJ mode soak)", () => {
         }
       } as never,
       wled as never,
-      { isEnabled: () => showOn, listDevices: () => [device] } as never,
+      {
+        isEnabled: () => showOn,
+        listDevices: () => [device],
+        placeOf: () => ({ flip: false }),
+        effectFor: (_device: unknown, effect: unknown) => effect
+      } as never,
       overlays,
       {
         getSongDetails: async (songId: string) => {

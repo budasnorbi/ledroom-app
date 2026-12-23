@@ -7,6 +7,7 @@ import {
   nextStripY,
   objectLines,
   PlacedDevice,
+  ledSlot,
   placeDevices,
   STRIP_THICKNESS,
   stripLedCount,
@@ -14,6 +15,7 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH
 } from "@render/utils/stage";
+import { type SceneLayout, stripPlace } from "@backend/nest/features/led/canvas";
 import { spreadVariations } from "@backend/nest/features/led/variation";
 import { Frame, LocalFest } from "@render/utils/stage-frames";
 import { queryClient, trpc } from "@render/utils/trpc";
@@ -170,7 +172,7 @@ function LedStripShape({
             const g = rgb[p * 3 + 1] ?? 0;
             const b = rgb[p * 3 + 2] ?? 0;
             if (r + g + b === 0) continue;
-            drawLed(ctx, i * LED_PITCH, 0, r, g, b, realistic);
+            drawLed(ctx, ledSlot(device, ledCount, i) * LED_PITCH, 0, r, g, b, realistic);
           }
         }}
       />
@@ -274,7 +276,15 @@ function StageObjectShape({
               const g = rgb[p * 3 + 1] ?? 0;
               const b = rgb[p * 3 + 2] ?? 0;
               if (r + g + b === 0) continue;
-              drawLed(ctx, j * LED_PITCH, -STRIP_THICKNESS / 2, r, g, b, realistic);
+              drawLed(
+                ctx,
+                ledSlot(line, line.count, j) * LED_PITCH,
+                -STRIP_THICKNESS / 2,
+                r,
+                g,
+                b,
+                realistic
+              );
             }
             ctx.restore();
           }
@@ -312,6 +322,7 @@ export function LedStageEditor() {
       }
     })
   );
+  const order = useMutation(trpc.wledOrderDevices.mutationOptions({ onSuccess: refreshDevices }));
   const remove = useMutation(trpc.wledDeleteDevice.mutationOptions({ onSuccess: refreshDevices }));
   /** Measured send-to-LED delay per device (the app compensates it automatically). */
   const measured = useQuery(
@@ -402,6 +413,16 @@ export function LedStageEditor() {
   catalogsRef.current = catalogs;
   const stripsRef = useRef(strips);
   stripsRef.current = strips;
+  // where each strip's segments are in the scene (canvas.ts), as the backend works it out
+  const sceneRef = useRef<SceneLayout>({ objects: [], strips: [] });
+  sceneRef.current = {
+    objects,
+    strips: strips.map((s) => ({
+      id: s.id,
+      flip: s.flip,
+      ledCount: stripLedCount(catalogs.get(s.id))
+    }))
+  };
   const liveLayerRef = useRef<Konva.Layer>(null);
   const [stageView, setStageViewState] = useState<StageView>(() => {
     const stored = localStorage.getItem(STAGE_VIEW_KEY);
@@ -429,7 +450,10 @@ export function LedStageEditor() {
       const useFrames = useWavesurferStore.getState().stripsOn;
       for (const { id, variation } of stripsRef.current) {
         const frame = useFrames ? (received.get(id) ?? null) : null;
-        const composed = local.compose(id, catalogsRef.current.get(id), frame, variation) ?? frame;
+        const composed =
+          local.compose(id, catalogsRef.current.get(id), frame, variation, (segment) =>
+            stripPlace(sceneRef.current, id, segment)
+          ) ?? frame;
         if (composed) next.set(id, composed);
       }
       live.current = next;
@@ -863,6 +887,15 @@ export function LedStageEditor() {
               <option value="off">Idle: switch off</option>
               <option value="keep">Idle: keep last effect</option>
             </NativeSelect>
+            {/* a strip in an object has its order and direction on the object's lines */}
+            {!inObjects.has(selected.id) && (
+              <StripOrderFields
+                device={selected}
+                strips={strips.filter((s) => !inObjects.has(s.id))}
+                onChange={save}
+                onMove={(ids) => order.mutate({ ids })}
+              />
+            )}
             <StripVariationFields device={selected} onChange={save} />
             <span className="text-xs text-muted-foreground">{selectedStatus}</span>
           </>
@@ -1017,6 +1050,65 @@ export function LedStageEditor() {
 /** Separates the toolbar's groups. */
 function ToolbarDivider() {
   return <div aria-hidden className="mx-1 h-5 w-px bg-border" />;
+}
+
+/**
+ * The strip's place among the strips in no object (the order effects run through
+ * them, whatever the plan looks like), and whether it is wired backwards.
+ */
+function StripOrderFields({
+  device,
+  strips,
+  onChange,
+  onMove
+}: {
+  device: PlacedDevice;
+  strips: PlacedDevice[];
+  onChange: (device: PlacedDevice) => void;
+  onMove: (ids: string[]) => void;
+}) {
+  const at = strips.findIndex((s) => s.id === device.id);
+  const move = (by: number) => {
+    const ids = strips.map((s) => s.id);
+    [ids[at], ids[at + by]] = [ids[at + by], ids[at]];
+    onMove(ids);
+  };
+  return (
+    <>
+      <span
+        className="flex items-center gap-1 text-xs text-muted-foreground"
+        title="Effects that spread over the scene (Flow, Step) run through the strips in this order"
+      >
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label="Earlier in the strip order"
+          disabled={at <= 0}
+          onClick={() => move(-1)}
+        >
+          ◀
+        </Button>
+        Strip {at + 1} of {strips.length}
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label="Later in the strip order"
+          disabled={at >= strips.length - 1}
+          onClick={() => move(1)}
+        >
+          ▶
+        </Button>
+      </span>
+      <span title="Wired backwards: its first LED is at the far end">
+        <Switch
+          className="text-xs text-muted-foreground"
+          checked={!!device.flip}
+          onChange={(flip) => onChange({ ...device, flip: flip || undefined })}
+          label="Flip"
+        />
+      </span>
+    </>
+  );
 }
 
 const NO_VARIATION = { mirror: false, offset: 0, swapColors: false };

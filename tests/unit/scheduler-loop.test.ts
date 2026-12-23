@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 describe("scheduler: focus loop", () => {
   const LEAD = 40;
   const timeline = new InMemoryTimelineRepository();
-  const strip = timeline.upsertDevice({
+  timeline.upsertDevice({
     name: "a",
     host: "10.0.0.1",
     mac: null,
@@ -39,22 +39,20 @@ describe("scheduler: focus loop", () => {
     cachedCatalog: () => undefined
   } as unknown as WledClient;
   const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;
-  const region = (id: string, startMs: number, endMs: number, segId = 0) =>
+  const region = (id: string, startMs: number, endMs: number) =>
     timeline.upsertRegion({
       id,
       songId: "s",
       label: id,
       startMs,
       endMs,
-      deviceId: strip.id,
-      segId,
       effect: { ...DEFAULT_WLED_EFFECT, fx: 1 }
     });
   region("before", 0, 1000);
   region("looped", 1000, 3000);
   region("after", 3000, 5000);
-  // another segment: a region inside the loop, starting after its start
-  region("inner", 2000, 3000, 1);
+  // a region inside the loop, starting after its start
+  region("inner", 2000, 3000);
 
   const led = new LedService(
     new TransportService(),
@@ -88,7 +86,7 @@ describe("scheduler: focus loop", () => {
     led.setLoop({ startMs: 1000, endMs: 3000 });
     // `from` (lead + switch-ahead) already wrapped, `at` still in the inner region
     const t = 3000 - LEAD - SWITCH_AHEAD_MS / 2;
-    expect(owners(t)).toEqual({ "0": "looped", "1": "inner" });
+    expect(owners(t)).toEqual({ "0": "inner" });
   });
 
   it("does not wrap while the music is before the loop", () => {

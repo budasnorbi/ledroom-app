@@ -16,6 +16,7 @@ import {
   RegionInputSchema,
   SongSettingsSchema,
   WledDeviceInputSchema,
+  SpreadSchema,
   StageObjectSchema,
   StageSchema,
   WledEffectSchema
@@ -209,6 +210,11 @@ export class TrpcControllerService {
       .mutation(({ input }) => {
         this.ledService.deleteDevice(input.id);
       }),
+    wledOrderDevices: this.trpc.procedure
+      .input(z.object({ ids: z.array(z.string()) }))
+      .mutation(({ input }) => {
+        this.ledService.orderDevices(input.ids);
+      }),
     // --- stages: the app plays on the active stage's strips ---
     stageList: this.trpc.procedure.query(() => this.ledService.listStages()),
     stageSelect: this.trpc.procedure
@@ -233,28 +239,22 @@ export class TrpcControllerService {
     wledPreview: this.trpc.procedure
       .input(
         z.object({
-          deviceId: z.string(),
-          segId: z.number().int().min(0),
           effect: WledEffectSchema,
           anchor: z.object({ regionStartMs: z.number(), atMs: z.number() }).optional(),
           automation: AutomationSchema.optional(),
-          allStrips: z.boolean().optional(),
           layer: z.number().int().min(0).optional(),
-          allSegments: z.boolean().optional()
+          spread: SpreadSchema.optional()
         })
       )
       .mutation(({ input }) => {
         // in DJ mode the strips follow rekordbox; editing must not show previews on them
         if (this.deckMix.isEnabled()) return;
         this.ledService.preview(
-          input.deviceId,
-          input.segId,
           input.effect,
           input.anchor,
           input.automation,
-          input.allStrips,
           input.layer,
-          input.allSegments
+          input.spread
         );
       }),
     wledEndPreview: this.trpc.procedure.mutation(() => {

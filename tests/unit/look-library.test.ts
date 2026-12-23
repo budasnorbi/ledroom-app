@@ -41,8 +41,6 @@ const region = (
   label: "Drop",
   startMs,
   endMs,
-  deviceId: "d",
-  segId: 0,
   effect: effect(),
   ...extra
 });
@@ -82,9 +80,7 @@ describe("lookFromRegion (saving a region's look)", () => {
         { t: 8000, v: 255, bend: 0 }
       ]
     };
-    const look = saved(
-      region("a", 4000, 12000, { effect: effect({ ix: 200 }), automation })
-    );
+    const look = saved(region("a", 4000, 12000, { effect: effect({ ix: 200 }), automation }));
     expect(look).toMatchObject({ name: "Big strobe", kind: "drop", effectName: "Fest Strobe" });
     expect(look.effect).toMatchObject({ ix: 200, fxName: "Fest Strobe" });
     expect(look.automation).toEqual(automation);
@@ -179,12 +175,10 @@ describe("applyLook (a saved look on another region)", () => {
     expect(there?.automation?.col0?.map((k) => k.v)).toEqual([BLUE, WHITE]);
   });
 
-  it("leaves the region where it is, with its name, strip and layer", () => {
+  it("leaves the region where it is, with its name, spread and layer", () => {
     const b = region("b", 16000, 24000, {
       label: "Second drop",
-      deviceId: "other",
-      segId: 2,
-      allStrips: true,
+      spread: "flow",
       layer: 1
     });
     const there = applyLook(saved(region("a", 0, 4000)), b, target());
@@ -193,9 +187,7 @@ describe("applyLook (a saved look on another region)", () => {
       label: "Second drop",
       startMs: 16000,
       endMs: 24000,
-      deviceId: "other",
-      segId: 2,
-      allStrips: true,
+      spread: "flow",
       layer: 1
     });
     expect(RegionSchema.safeParse(there).success).toBe(true);
@@ -354,26 +346,17 @@ describe("effect bank in the editor", () => {
     expect(lookTargets(regions, [])).toEqual([]);
   });
 
-  it("changes the regions whose strip has the effect and counts the others", () => {
+  it("changes the regions when the show device has the effect, else counts them", () => {
     const look = saved(region("a", 0, 4000));
-    const result = applyLookTo(
-      look,
-      [
-        region("x", 0, 4000),
-        region("y", 4000, 8000, { deviceId: "old" }),
-        region("z", 0, 1, { deviceId: "unknown" })
-      ],
-      {
-        effects: new Map([
-          ["d", NAMES],
-          ["old", ["Solid"]]
-        ]),
-        palette: [BLUE, PINK],
-        grid
-      }
-    );
-    expect(result.changed.map((r) => [r.id, r.effect.fx])).toEqual([["x", 1]]);
-    expect(result.missing).toBe(2);
+    const regions = [region("x", 0, 4000), region("y", 4000, 8000)];
+    const on = (effects: readonly string[] | null) =>
+      applyLookTo(look, regions, { effects, palette: [BLUE, PINK], grid });
+    expect(on(NAMES).changed.map((r) => [r.id, r.effect.fx])).toEqual([
+      ["x", 1],
+      ["y", 1]
+    ]);
+    expect(on(["Solid"])).toEqual({ changed: [], missing: 2 });
+    expect(on(null)).toEqual({ changed: [], missing: 2 });
   });
 
   it("uses the show's two colors when it has two, else the song's", () => {

@@ -1,5 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
-import { isColorParam, isSteppedParam, roundAutomation } from "@backend/nest/features/led/automation";
+import {
+  isColorParam,
+  isSteppedParam,
+  roundAutomation
+} from "@backend/nest/features/led/automation";
 import type {
   Automation,
   AutomationParam,
@@ -11,7 +15,8 @@ import type WaveSurfer from "wavesurfer.js";
 import { toast } from "sonner";
 import { undo } from "../../utils/region-history";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
-import { useRegionCatalogs, useTimelineView } from "../../utils/timeline-view";
+import { useShowCatalog } from "../../utils/show-device";
+import { useTimelineView } from "../../utils/timeline-view";
 import { previewAnchor } from "../../utils/preview-anchor";
 import { ColorPopover, ColorTarget } from "./ColorPopover";
 import { anchored, snapGrid, snapTo, subdivide } from "./curve-keys";
@@ -45,7 +50,7 @@ export const AutomationLanes: FC = () => {
 
   // catalogs of every device the regions use: effect names, fxdata (parameters)
   const regions = Object.values(ledRegions).sort((a, b) => a.startMs - b.startMs);
-  const catalogs = useRegionCatalogs(regions);
+  const catalog = useShowCatalog().data;
   const view = useTimelineView();
 
   // one pending save per region, so editing several regions quickly loses nothing
@@ -105,16 +110,13 @@ export const AutomationLanes: FC = () => {
         upsert.mutate(next);
         // live preview of the edit while paused (the backend owns the strip while playing)
         const { livePreview } = useWavesurferStore.getState();
-        if (next.deviceId && livePreview && !ws.isPlaying()) {
+        if (livePreview && !ws.isPlaying()) {
           preview.mutate({
-            deviceId: next.deviceId,
-            segId: next.segId,
             effect: next.effect,
             anchor: previewAnchor(next),
             automation: next.automation,
-            allStrips: next.allStrips,
             layer: next.layer,
-            allSegments: next.allSegments
+            spread: next.spread
           });
         }
       }, SAVE_DEBOUNCE_MS)
@@ -128,7 +130,7 @@ export const AutomationLanes: FC = () => {
   };
 
   // parameters (and their names) per region
-  const info = new Map(regions.map((r) => [r.id, effectParams(r, catalogs.get(r.deviceId))]));
+  const info = new Map(regions.map((r) => [r.id, effectParams(r, catalog)]));
   const curvedIn = (r: LedRegion, p: AutomationParam) => !!r.automation?.[p]?.length;
   const selected = selectedId ? ledRegions[selectedId] : undefined;
   /**

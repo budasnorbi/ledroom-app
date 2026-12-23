@@ -1,3 +1,4 @@
+import { mirrorWindow, type Spread, type StripPlace } from "./canvas";
 import type { WledDevice } from "./led.types";
 import type { StreamSegment } from "./wled.stream";
 
@@ -25,6 +26,31 @@ export function withVariation(
     // a strip played backwards flips a segment that is mirrored already (direction below 0)
     reverse: mirror !== !!segment.reverse
   };
+}
+
+/**
+ * A region's segment as one strip shows it. Spread over the scene, the segment
+ * shows its window of the canvas and the strip's variation is left out: it would
+ * break the picture at the seams. Otherwise the strip plays the whole effect, varied,
+ * from its far end when it is wired backwards. Effects without a cycle clock keep
+ * their own state on the device, so they can't be spread.
+ */
+export function onStrip(
+  segment: StreamSegment,
+  spread: Spread | undefined,
+  place: StripPlace,
+  variation: StripVariation | undefined
+): StreamSegment {
+  const window = spread && segment.clock ? place[spread] : undefined;
+  if (segment.effect && window)
+    // backwards runs over the whole canvas, not within each strip
+    return {
+      ...segment,
+      reverse: undefined,
+      window: segment.reverse ? mirrorWindow(window) : window
+    };
+  const varied = withVariation(segment, variation);
+  return segment.effect && place.flip ? { ...varied, reverse: !varied.reverse } : varied;
 }
 
 /**

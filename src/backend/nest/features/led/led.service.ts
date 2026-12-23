@@ -2,10 +2,12 @@ import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { BeatGrid } from "../rekordbox-analysis-parser/rekordbox-analysis.type";
 import { effectAt, regionClockAt } from "./automation";
+import { type Spread, type StripPlace, stripPlace } from "./canvas";
 import { effectDef, normalizeEffect } from "./effect-catalog";
 import { withEffectName } from "./effect-names";
 import {
   AUTOMATION_INTERVAL_MS,
+  DEFAULT_LED_COUNT,
   layerBlendMode,
   MULTIPLY_BLEND_MODE,
   regionLayerSegmentName,
@@ -48,10 +50,9 @@ import {
   songGrid,
   type SongGrid
 } from "./region-links";
-import { playsOn, segIdsOf } from "./region-targets";
 import { TimelineRepository } from "./timeline.repository";
 import { TransportService } from "./transport.service";
-import { withVariation } from "./variation";
+import { onStrip } from "./variation";
 import { CycleClock, WledClient } from "./wled.client";
 import { WledDiscovery } from "./wled.discovery";
 import { StreamSegment } from "./wled.stream";
@@ -123,8 +124,10 @@ export class LedService implements OnModuleDestroy {
   private readonly deviceListeners = new Set<() => void>();
   /** Told when a device's effect list changes (new firmware), with the device's id. */
   private readonly catalogListeners = new Set<(deviceId: string) => void>();
-  /** Per device, the effect list its regions were last synced to (syncEffectNames). */
-  private readonly syncedNames = new Map<string, string>();
+  /** The active stage, as last read (its strips' order and objects are the scene canvas). */
+  private stage: Stage | null = null;
+  /** The effect list the regions were last synced to (syncEffectNames). */
+  private syncedNames: string | null = null;
 
   constructor(
     private readonly transport: TransportService,
@@ -145,7 +148,7 @@ export class LedService implements OnModuleDestroy {
     this.wled.onCatalogChanged((host, catalog) => {
       for (const device of this.devices.values()) {
         if (device.host !== host) continue;
-        this.syncEffectNames(device.id, catalog.effects);
+        if (device.id === this.showDevice()?.id) this.syncEffectNames(catalog.effects);
         for (const listener of this.catalogListeners) listener(device.id);
       }
     });
@@ -254,8 +257,33 @@ export class LedService implements OnModuleDestroy {
     const stages = this.readStages();
     change(stages);
     this.timeline.saveAppData("stages", StagesSchema.parse(stages));
+    const before = this.showDevice()?.id;
     this.refreshDevices();
+    const now = this.showDevice();
+    if (now && now.id !== before) {
+      // the regions' effect numbers follow the new first strip's list
+      const names = this.wled.cachedCatalog(now.host)?.effects;
+      if (names) this.syncEffectNames(names);
+      for (const listener of this.catalogListeners) listener(now.id);
+    }
     return stages;
+  }
+
+  /**
+   * The strip whose effect list the editor shows and the regions' effect numbers
+   * refer to: the stage's first. The others find effects by name (effectFor).
+   */
+  private showDevice(): WledDevice | undefined {
+    return this.devices.values().next().value;
+  }
+
+  /** The order of the active stage's strips: the canvas order of those in no object. */
+  orderDevices(ids: string[]): void {
+    this.changeStages((stages) => {
+      const stage = this.activeStage(stages);
+      const known = [...new Set(ids)].filter((id) => stage.deviceIds.includes(id));
+      stage.deviceIds = [...known, ...stage.deviceIds.filter((id) => !known.includes(id))];
+    });
   }
 
   listStages(): { activeId: string; stages: { id: string; name: string }[] } {
@@ -481,9 +509,8 @@ export class LedService implements OnModuleDestroy {
     const previous = input.id
       ? saved.find((d) => d.id === input.id)
       : saved.find((d) => (input.mac && d.mac === input.mac) || d.host === input.host);
-    const wasHere = !!previous && this.devices.has(previous.id);
     // the MAC is learnt by discovery; an edit from a copy without it must not erase it
-    const { x, y, rotation } = input;
+    const { x, y, rotation, flip } = input;
     const stored = this.timeline.upsertDevice({
       ...input,
       id: input.id ?? previous?.id,
@@ -496,18 +523,11 @@ export class LedService implements OnModuleDestroy {
     this.changeStages((stages) => {
       const stage = this.activeStage(stages);
       if (!stage.deviceIds.includes(stored.id)) stage.deviceIds.push(stored.id);
-      stage.placements[stored.id] = { x, y, rotation };
+      stage.placements[stored.id] = { x, y, rotation, flip };
     });
-    // The only strip (again): regions of strips that are gone (a controller removed and
-    // added back gets a new id) or made before there was one play on it. Strips of
-    // other stages are not gone: their regions stay theirs.
-    if (!wasHere && this.devices.size === 1) {
-      const known = new Set(this.timeline.listDevices().map((d) => d.id));
-      this.moveRegions((region) => !known.has(region.deviceId), stored.id);
-    }
     // the live view was requested on the old host's connection
     if (moved && this.liveDeviceIds.has(stored.id)) this.wled.setLive(stored.host, true);
-    return { ...stored, x, y, rotation };
+    return { ...stored, x, y, rotation, flip };
   }
 
   /** Listen for device changes made by the backend itself. */
@@ -531,40 +551,7 @@ export class LedService implements OnModuleDestroy {
     this.timeline.deleteDevice(id);
     if (device) this.wled.forget(device.host);
     this.liveDeviceIds.delete(id);
-    this.syncedNames.delete(id);
     this.refreshDevices();
-    // Regions for all strips only named the deleted one for its effect list: they go
-    // on with another strip. Regions for that strip alone stay as they are (silent,
-    // still in the editor to be given another strip), until it is the only strip again.
-    const heir = this.devices.values().next().value;
-    if (heir) this.moveRegions((region) => region.deviceId === id && !!region.allStrips, heir.id);
-  }
-
-  /**
-   * Gives the stored regions `which` picks to device `deviceId` (every song), and
-   * tells the renderer to take its regions again. Returns how many moved.
-   */
-  private moveRegions(
-    which: (region: { deviceId: string; allStrips?: boolean }) => boolean,
-    deviceId: string
-  ): number {
-    let moved = 0;
-    this.timeline.inTransaction(() => {
-      for (const songId of Object.keys(this.timeline.countRegionsBySong())) {
-        for (const region of this.timeline.listRegions(songId)) {
-          if (!which(region)) continue;
-          this.timeline.upsertRegion({ ...region, deviceId });
-          moved++;
-        }
-      }
-    });
-    if (!moved) return 0;
-    // the moved regions' effect numbers are from another strip's list: check them again
-    this.syncedNames.delete(deviceId);
-    this.logger.log(`${moved} regions moved to strip ${this.devices.get(deviceId)?.name}`);
-    this.refreshRegions();
-    for (const listener of this.catalogListeners) listener(deviceId);
-    return moved;
   }
 
   /** WLED devices on the network, with the id of the saved device each one is (if any). */
@@ -594,20 +581,20 @@ export class LedService implements OnModuleDestroy {
 
   async getCatalog(deviceId: string, refresh?: boolean): Promise<WledCatalog> {
     const catalog = await this.wled.getCatalog(this.requireDevice(deviceId), refresh);
-    this.syncEffectNames(deviceId, catalog.effects);
+    if (deviceId === this.showDevice()?.id) this.syncEffectNames(catalog.effects);
     return catalog;
   }
 
   /**
-   * A region with the name of its effect from its device's effect list (when
+   * A region with the name of its effect from the show device's effect list (when
    * known), its settings made consistent with the effect's catalog entry
    * (normalizeEffect()).
    */
-  private namedEffect<T extends { deviceId: string; effect: WledEffect }>(region: T): T {
-    const device = this.devices.get(region.deviceId);
+  private namedEffect<T extends { effect: WledEffect }>(region: T): T {
+    const device = this.showDevice();
     const names = device && this.wled.cachedCatalog(device.host)?.effects;
     // saved without its name (effect list not loaded): the next sync names it
-    if (!names) this.syncedNames.delete(region.deviceId);
+    if (!names) this.syncedNames = null;
     // an edit picks the effect by number: its name is the one on the device now
     const named = names
       ? withEffectName({ ...region.effect, fxName: undefined }, names)
@@ -617,22 +604,22 @@ export class LedService implements OnModuleDestroy {
   }
 
   /**
-   * Regions of a device that know their effect's name follow it to its number in
-   * the device's effect list `names` (a firmware with another layout); regions
+   * Regions that know their effect's name follow it to its number in the show
+   * device's effect list `names` (a firmware with another layout); regions
    * without one learn it. Saved right away.
    */
-  private syncEffectNames(deviceId: string, names: readonly string[]): void {
+  private syncEffectNames(names: readonly string[]): void {
     // The same list as last time: the regions follow it already (new and edited ones
     // are named when saved, see namedEffect()). Spares reading every song's regions.
     const list = names.join("\n");
-    if (this.syncedNames.get(deviceId) === list) return;
+    if (this.syncedNames === list) return;
     let moved = 0;
     let lost = 0;
     // one commit for all of them, not one per region
     this.timeline.inTransaction(() => {
       for (const songId of Object.keys(this.timeline.countRegionsBySong())) {
         for (const region of this.timeline.listRegions(songId)) {
-          if (region.deviceId !== deviceId || isChild(region)) continue;
+          if (isChild(region)) continue;
           const effect = withEffectName(region.effect, names);
           // neither its name nor its number is on the device: the region shows no effect
           const slot = names[effect.fx];
@@ -643,40 +630,35 @@ export class LedService implements OnModuleDestroy {
         }
       }
     });
-    this.syncedNames.set(deviceId, list);
+    this.syncedNames = list;
     if (moved) this.logger.log(`${moved} regions moved to their effect's new number`);
     if (lost) this.logger.warn(`${lost} regions have an effect the strip no longer has`);
     this.refreshRegions();
   }
 
   /**
-   * Send an effect immediately (live preview while editing): on segment `segId`
-   * of `deviceId` (every own segment with `allSegments`), or of every device with
-   * `allStrips`; a region on a higher
-   * `layer` on the overlay segment over it, as in playback. Only one region is
-   * previewed at a time, so other previewed segments switch off.
+   * Send an effect immediately (live preview while editing) to every strip, spread
+   * over the scene as given; a region on a higher `layer` on the overlay segments,
+   * as in playback. Only one region is previewed at a time, so other previewed
+   * segments switch off.
    */
   preview(
-    deviceId: string,
-    segId: number,
     effect: WledEffect,
     anchor?: PreviewAnchor,
     automation?: Automation,
-    allStrips = false,
     layer = 0,
-    allSegments = false
+    spread?: Spread
   ): void {
     if (!this.enabled) return;
-    const devices = allStrips ? [...this.devices.values()] : [this.requireDevice(deviceId)];
-    // the segment per device (an overlay that is still being set up: not this time)
-    const targets = devices.flatMap((device) =>
-      this.segmentsOf({ segId, allSegments, layer }, device).map((seg) => ({ device, seg }))
+    // the segments per device (an overlay that is still being set up: not this time)
+    const targets = [...this.devices.values()].flatMap((device) =>
+      this.segmentsOf({ layer }, device).map((seg) => ({ device, seg }))
     );
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
     this.stillAt = null; // one region previewed (editing): no longer the song's still frame
     this.switchOff([...this.previewed].filter((k) => !keys.has(k)));
     for (const { device, seg } of targets)
-      this.applyStill(device, seg, effect, automation, anchor, layer);
+      this.applyStill(device, seg, { effect, automation, layer, spread }, anchor);
     this.previewed = keys;
   }
 
@@ -697,7 +679,7 @@ export class LedService implements OnModuleDestroy {
     for (const region of this.regions) {
       if (region.startMs > atMs) break;
       if (region.hidden || atMs >= region.endMs) continue;
-      for (const device of this.devicesOf(region)) {
+      for (const device of this.devices.values()) {
         const segs = this.segmentsOf(region, device);
         if (region.layer && !segs.length) pending.add(device);
         for (const seg of segs) owners.set(segKey(device.id, seg), { device, seg, region });
@@ -711,7 +693,7 @@ export class LedService implements OnModuleDestroy {
     this.switchOff([...this.previewed].filter((k) => !owners.has(k)));
     for (const { device, seg, region } of owners.values()) {
       const anchor = { regionStartMs: region.startMs, atMs };
-      this.applyStill(device, seg, region.effect, region.automation, anchor, region.layer ?? 0);
+      this.applyStill(device, seg, region, anchor);
     }
     this.previewed = new Set(owners.keys());
   }
@@ -724,28 +706,46 @@ export class LedService implements OnModuleDestroy {
   private applyStill(
     device: WledDevice,
     seg: number,
-    effect: WledEffect,
-    automation: Automation | undefined,
-    anchor: PreviewAnchor | undefined,
-    layer: number
+    {
+      effect: own,
+      automation,
+      layer,
+      spread
+    }: Pick<Region, "effect" | "automation" | "layer" | "spread">,
+    anchor: PreviewAnchor | undefined
   ): void {
+    const effect = this.effectFor(device, own);
     const shown = anchor
       ? effectAt(effect, automation, anchor.atMs - anchor.regionStartMs)
       : effect;
     const clock = anchor
       ? this.regionClock({ effect, automation, startMs: anchor.regionStartMs }, anchor.atMs, true)
       : this.clockFor(effect);
-    // the strip's variation, as the state stream plays it (see withVariation)
-    const { mirror = false, offset = 0, swapColors = false } = device.variation ?? {};
-    const [c0, c1, c2] = shown.col;
-    this.wled.applySegment(device, seg, swapColors ? { ...shown, col: [c2, c1, c0] } : shown, {
-      clock:
-        clock && offset && clock.startMs !== undefined
-          ? { ...clock, startMs: clock.startMs - offset * clock.periodMs }
-          : clock,
+    // placed and varied as the state stream plays it (see onStrip)
+    const placed = onStrip(
+      {
+        segId: seg,
+        effect: shown,
+        // shifts by the variation's share of a cycle: position 0 is where the clock stands
+        clock: clock && { periodMs: clock.periodMs, position: 0 },
+        reverse: clock?.mirrored
+      },
+      spread,
+      this.placeOf(device, seg),
+      device.variation ?? undefined
+    );
+    const shift = placed.clock?.position ?? 0;
+    this.wled.applySegment(device, seg, placed.effect!, {
+      clock: clock && {
+        ...clock,
+        // `reverse` has it already
+        mirrored: undefined,
+        ...(clock.startMs !== undefined && { startMs: clock.startMs - shift * clock.periodMs })
+      },
       timebaseMs: clock && anchor ? anchor.atMs + this.leadMs(device) : undefined,
       hold: true,
-      reverse: mirror,
+      reverse: !!placed.reverse,
+      window: placed.window,
       blendMode: layerBlendMode({ layer, effect })
     });
     // The strip no longer shows whatever the scheduler last applied there.
@@ -876,13 +876,15 @@ export class LedService implements OnModuleDestroy {
 
   private refreshDevices(): void {
     const stage = this.activeStage();
-    const onStage = new Set(stage.deviceIds);
+    this.stage = stage;
     const before = this.devices;
+    const saved = new Map(this.timeline.listDevices().map((d) => [d.id, d]));
+    // in the stage's order: the canvas lays the strips out like this
     this.devices = new Map(
-      this.timeline
-        .listDevices()
-        .filter((d) => onStage.has(d.id))
-        .map((d) => [d.id, { ...d, ...stage.placements[d.id] }])
+      stage.deviceIds.flatMap((id) => {
+        const d = saved.get(id);
+        return d ? [[id, { ...d, ...stage.placements[id] }] as const] : [];
+      })
     );
     // strips of another stage: no connection, nothing sent
     for (const device of before.values()) {
@@ -985,7 +987,7 @@ export class LedService implements OnModuleDestroy {
     // show off: nothing was sent, so stop/pause must not switch the strips off (Home Assistant owns them)
     if (!this.enabled) return;
     for (const region of this.regions) {
-      for (const device of this.devicesOf(region)) {
+      for (const device of this.devices.values()) {
         for (const segId of this.segmentsOf(region, device))
           this.applied.set(segKey(device.id, segId), STALE);
       }
@@ -1003,26 +1005,50 @@ export class LedService implements OnModuleDestroy {
     this.loopId = null;
   }
 
-  /** Known devices a region plays on. */
-  private devicesOf(region: Region): WledDevice[] {
-    return [...this.devices.values()].filter((d) => playsOn(region, d.id));
-  }
-
   /**
-   * The WLED segments a region plays on: its own segments (see segIdsOf), or for
-   * a higher layer the overlay segments over them (set up on first use; left out
+   * The WLED segments a region plays on: every one of the strip's own, or for a
+   * higher layer the overlay segments over them (set up on first use; left out
    * until then).
    */
-  private segmentsOf(
-    region: Pick<Region, "segId" | "allSegments" | "layer">,
-    device: WledDevice
-  ): number[] {
-    const segIds = segIdsOf(region, this.wled.ownSegmentIds(device.host));
+  private segmentsOf(region: Pick<Region, "layer">, device: WledDevice): number[] {
+    const known = this.wled.ownSegmentIds(device.host);
+    // not reported yet: every strip has segment 0
+    const segIds = known.length ? known : [0];
     const layer = region.layer ?? 0;
     if (!layer) return segIds;
     const name = regionLayerSegmentName(layer);
     this.overlays.ensure(device, name);
     return segIds.flatMap((segId) => this.overlays.get(device.host, name, segId) ?? []);
+  }
+
+  /**
+   * Where a segment (an overlay: the own segment under it) is in the scene. A
+   * strip whose firmware can't show a window of the canvas gets none, so it plays
+   * the whole effect.
+   */
+  placeOf(device: WledDevice, segId: number): StripPlace {
+    const base = this.overlays.baseOf(device.host, segId);
+    const segment = this.wled.cachedCatalog(device.host)?.segments.find((s) => s.id === base);
+    if (!segment) return { flip: !!device.flip };
+    const place = stripPlace(
+      {
+        objects: this.stage?.objects ?? [],
+        strips: [...this.devices.values()].map((d) => ({
+          id: d.id,
+          flip: d.flip,
+          ledCount: this.wled.cachedCatalog(d.host)?.ledCount ?? DEFAULT_LED_COUNT
+        }))
+      },
+      device.id,
+      segment
+    );
+    return this.wled.takesWindows(device.host) ? place : { flip: place.flip };
+  }
+
+  /** The effect as `device` numbers it: found by name in its own effect list. */
+  effectFor(device: WledDevice, effect: WledEffect): WledEffect {
+    const names = effect.fxName && this.wled.cachedCatalog(device.host)?.effects;
+    return names ? withEffectName(effect, names) : effect;
   }
 
   /**
@@ -1057,7 +1083,7 @@ export class LedService implements OnModuleDestroy {
       if (region.startMs > latest) break;
       if (region.hidden) continue; // eye off: plays nothing
       for (const { device, at, from } of targets) {
-        if (!playsOn(region, device.id) || !sent(region, at, from)) continue;
+        if (!sent(region, at, from)) continue;
         for (const segId of this.segmentsOf(region, device))
           owners.set(segKey(device.id, segId), region);
       }
@@ -1103,7 +1129,8 @@ export class LedService implements OnModuleDestroy {
       );
       const now = this.sentAt(device);
       const clock = this.regionClock(region, now);
-      this.wled.applySegment(device, segId, this.effectNow(region, now - region.startMs), {
+      const effect = this.effectFor(device, this.effectNow(region, now - region.startMs));
+      this.wled.applySegment(device, segId, effect, {
         clock,
         timebaseMs: clock ? now : undefined,
         blendMode: layerBlendMode(region)
@@ -1168,19 +1195,8 @@ export class LedService implements OnModuleDestroy {
         if (!upcoming.has(device.id)) upcoming.set(device.id, this.upcoming(device));
         segment.next = upcoming.get(device.id)!.get(segId);
       }
-      const variation = device.variation ?? undefined;
       const list = packets.get(device.host) ?? [];
-      list.push(
-        withVariation(
-          segment.next
-            ? {
-                ...segment,
-                next: { ...segment.next, state: withVariation(segment.next.state, variation) }
-              }
-            : segment,
-          variation
-        )
-      );
+      list.push(segment);
       packets.set(device.host, list);
     }
     for (const [host, segments] of packets) {
@@ -1203,7 +1219,7 @@ export class LedService implements OnModuleDestroy {
     const times = new Set<number>();
     for (const region of this.regions) {
       if (region.startMs > horizon) break;
-      if (region.hidden || !playsOn(region, device.id)) continue;
+      if (region.hidden) continue;
       if (region.startMs > at) times.add(region.startMs);
       if (region.endMs > at && region.endMs <= horizon) times.add(region.endMs);
     }
@@ -1228,7 +1244,7 @@ export class LedService implements OnModuleDestroy {
     const owners = new Map<number, Region>();
     for (const region of this.regions) {
       if (region.startMs > t) break;
-      if (region.hidden || t >= region.endMs || !playsOn(region, device.id)) continue;
+      if (region.hidden || t >= region.endMs) continue;
       for (const segId of this.segmentsOf(region, device)) owners.set(segId, region);
     }
     return owners;
@@ -1246,15 +1262,17 @@ export class LedService implements OnModuleDestroy {
   ): StreamSegment {
     const early = at < region.startMs;
     const tRel = Math.max(0, at - region.startMs);
-    const effect = this.effectNow(region, tRel);
+    const effect = this.effectFor(device, this.effectNow(region, tRel));
+    const place = (segment: StreamSegment) =>
+      onStrip(segment, region.spread, this.placeOf(device, segId), device.variation ?? undefined);
     const multiply = layerBlendMode(region) === MULTIPLY_BLEND_MODE || undefined;
-    if (!effect.clock || !effect.period) return { segId, effect, multiply };
+    if (!effect.clock || !effect.period) return place({ segId, effect, multiply });
     const { position, periodMs, hold, mirrored } = regionClockAt(
       region,
       60000 / this.transport.getBpm(),
       tRel
     );
-    return {
+    return place({
       segId,
       effect,
       clock: { periodMs, position },
@@ -1262,7 +1280,7 @@ export class LedService implements OnModuleDestroy {
       hold: hold || early || undefined,
       reverse: mirrored || undefined,
       multiply
-    };
+    });
   }
 
   /** A region's effect at `tRel` ms into it, with its curves. */

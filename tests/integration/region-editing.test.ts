@@ -131,9 +131,6 @@ function show(seed: number) {
       label: `${kind} ${from}`,
       startMs,
       endMs,
-      deviceId: "dev",
-      segId: 0,
-      allStrips: true,
       effect: {
         ...DEFAULT_WLED_EFFECT,
         fx: EFFECTS.indexOf(name),

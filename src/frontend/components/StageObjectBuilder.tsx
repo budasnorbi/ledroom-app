@@ -15,6 +15,7 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
+import { Switch } from "./ui/switch";
 
 type Line = StageObject["lines"][number];
 
@@ -111,8 +112,9 @@ export const StageObjectBuilder: FC<{
               A shape on the stage plan made of lines. Each line is a strip, or LEDs of one, from
               any controller, and starts where the line before ends: line 1 sets the direction, the
               others turn from it. A strip&apos;s lines follow on from its first LED. A gap line is
-              empty space (a door, a bare wall) as long as that many LEDs. The strips play as they
-              always do; the object only shows where their LEDs are.
+              empty space (a door, a bare wall) as long as that many LEDs. Effects that spread over
+              the scene (Flow, Step) run through the lines from first to last; flip a line whose
+              first LED is at its end.
             </DialogDescription>
           </DialogHeader>
 
@@ -149,7 +151,7 @@ export const StageObjectBuilder: FC<{
               </Button>
             </div>
 
-            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)_auto_auto] items-center gap-2">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)_auto_auto_auto] items-center gap-2">
               {lines.map((line, i) => {
                 const gap = line.deviceId === "";
                 const over = !gap && line.start + line.count > ledCountOf(line.deviceId);
@@ -218,6 +220,16 @@ export const StageObjectBuilder: FC<{
                       <span className="whitespace-nowrap text-muted-foreground">
                         LED {line.start + 1}–{line.start + line.count}
                       </span>
+                    )}
+                    {gap ? (
+                      <span />
+                    ) : (
+                      <Switch
+                        className="text-xs text-muted-foreground"
+                        checked={!!line.flip}
+                        onChange={(flip) => set(i, { flip: flip || undefined })}
+                        label="Flip"
+                      />
                     )}
                     <Button
                       type="button"

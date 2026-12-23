@@ -16,10 +16,9 @@ import {
 } from "./led.constants";
 import { Region, WledCatalog, WledDevice, WledEffect } from "./led.types";
 import { NO_GRID, resolveRegions, songGrid, type SongGrid } from "./region-links";
-import { playsOn, segIdsOf } from "./region-targets";
 import { TimelineRepository } from "./timeline.repository";
 import { WledClient } from "./wled.client";
-import { withVariation } from "./variation";
+import { onStrip } from "./variation";
 import { ShowTime, StreamSegment } from "./wled.stream";
 import { BuiltShow, buildShow } from "./show-upload";
 
@@ -246,13 +245,12 @@ export class DeckMixService implements OnModuleDestroy {
       // app scheduler. Deck 1 plays its region layers on their overlay segments; deck 2
       // plays its base layer on its own overlay segments (its upper layers are left out).
       const owners = new Map<string, { region: Region; segId: number }>();
-      const ownSegIds = this.wled.ownSegmentIds(device.host);
+      const ownSegIds = this.ownSegIds(device);
       for (const r of regions) {
         const layer = r.layer ?? 0;
         if (index > 0 && layer > 0) continue;
-        if (r.hidden || !playsOn(r, device.id) || t < r.startMs || t >= r.endMs) continue;
-        for (const segId of segIdsOf(r, ownSegIds))
-          owners.set(`${segId}:${layer}`, { region: r, segId });
+        if (r.hidden || t < r.startMs || t >= r.endMs) continue;
+        for (const segId of ownSegIds) owners.set(`${segId}:${layer}`, { region: r, segId });
       }
       for (const { region, segId } of owners.values()) {
         const layer = region.layer ?? 0;
@@ -261,7 +259,16 @@ export class DeckMixService implements OnModuleDestroy {
         // overlay segments are created on the first ticks
         const layerId = name ? this.overlays.get(device.host, name, segId) : segId;
         if (layerId === undefined) continue;
-        out.set(layerId, this.layerState(layerId, region, t, deck, this.cfxOf(index, deck)));
+        const own = { ...region, effect: this.show.effectFor(device, region.effect) };
+        out.set(
+          layerId,
+          onStrip(
+            this.layerState(layerId, own, t, deck, this.cfxOf(index, deck)),
+            region.spread,
+            this.show.placeOf(device, segId),
+            device.variation ?? undefined
+          )
+        );
       }
     });
     // layers lit before and not now: off (an uploaded show's segments are the device's)
@@ -271,7 +278,13 @@ export class DeckMixService implements OnModuleDestroy {
       device.host,
       new Set([...[...out].filter(([, s]) => s.effect).map(([id]) => id), ...shown])
     );
-    return [...out.values()].map((s) => withVariation(s, device.variation ?? undefined));
+    return [...out.values()];
+  }
+
+  /** The strip's own segments (not reported yet: segment 0, every strip has it). */
+  private ownSegIds(device: WledDevice): number[] {
+    const known = this.wled.ownSegmentIds(device.host);
+    return known.length ? known : [0];
   }
 
   /**
@@ -293,11 +306,13 @@ export class DeckMixService implements OnModuleDestroy {
       this.shows.set(key, entry);
     }
     if (entry.from !== regions || !entry.built) {
-      const ownSegIds = this.wled.ownSegmentIds(device.host);
+      const ownSegIds = this.ownSegIds(device);
       const built = buildShow(regions, {
-        deviceId: device.id,
         deck: index,
         ownSegIds,
+        placeOf: (segId) => this.show.placeOf(device, segId),
+        effects: this.wled.cachedCatalog(device.host)?.effects,
+        windows: this.wled.takesWindows(device.host),
         songBpm: grid.bpm,
         variation: device.variation ?? undefined,
         layerId: (segId, layer) => {
@@ -367,11 +382,16 @@ export class DeckMixService implements OnModuleDestroy {
       if (layerId !== undefined)
         out.set(
           layerId,
-          this.mixed(layerId, effect, deck, this.cfxOf(index, deck), () => ({
-            position,
-            periodMs: songBeatMs * effect.period!,
-            hold: false
-          }))
+          onStrip(
+            this.mixed(layerId, effect, deck, this.cfxOf(index, deck), () => ({
+              position,
+              periodMs: songBeatMs * effect.period!,
+              hold: false
+            })),
+            undefined,
+            this.show.placeOf(device, seg.id),
+            device.variation ?? undefined
+          )
         );
     }
   }

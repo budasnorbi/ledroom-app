@@ -17,8 +17,6 @@ const region = (id: string, startMs: number, endMs: number, layer?: number, fx =
   label: id,
   startMs,
   endMs,
-  deviceId: "d",
-  segId: 0,
   layer,
   effect: { ...DEFAULT_WLED_EFFECT, fx }
 });
@@ -55,8 +53,8 @@ describe("region layers on the strip (scheduler)", () => {
       y: null,
       rotation: 0
     });
-    timeline.upsertRegion({ ...region("base", 0, 8000, undefined, 3), deviceId: device.id });
-    timeline.upsertRegion({ ...region("top", 2000, 6000, 1, 7), deviceId: device.id });
+    timeline.upsertRegion({ ...region("base", 0, 8000, undefined, 3) });
+    timeline.upsertRegion({ ...region("top", 2000, 6000, 1, 7) });
 
     const packets: StreamSegment[][] = [];
     const created: { id: number; name: string; blendMode: number }[][] = [];
@@ -82,7 +80,9 @@ describe("region layers on the strip (scheduler)", () => {
       onSegments: () => () => {},
       setLive: () => {},
       setMuted: () => {},
-      isMuted: () => false
+      isMuted: () => false,
+      cachedCatalog: () => undefined,
+      takesWindows: () => false
     } as unknown as WledClient;
     const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;
     const overlays = new LayerSegments(wled);
@@ -149,9 +149,9 @@ describe("region layers held still (paused preview)", () => {
       y: null,
       rotation: 0
     });
-    timeline.upsertRegion({ ...region("base", 0, 8000, undefined, 3), deviceId: device.id });
-    timeline.upsertRegion({ ...region("top", 2000, 6000, 1, 7), deviceId: device.id });
-    timeline.upsertRegion({ ...region("later", 6000, 8000, 1, 9), deviceId: device.id });
+    timeline.upsertRegion({ ...region("base", 0, 8000, undefined, 3) });
+    timeline.upsertRegion({ ...region("top", 2000, 6000, 1, 7) });
+    timeline.upsertRegion({ ...region("later", 6000, 8000, 1, 9) });
 
     const applied: { seg: number; fx: number; hold?: boolean; blendMode?: number }[] = [];
     const off: number[] = [];
@@ -179,7 +179,9 @@ describe("region layers held still (paused preview)", () => {
       onSegments: () => () => {},
       setLive: () => {},
       setMuted: () => {},
-      isMuted: () => false
+      isMuted: () => false,
+      cachedCatalog: () => undefined,
+      takesWindows: () => false
     } as unknown as WledClient;
     const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;
     const overlays = new LayerSegments(wled);

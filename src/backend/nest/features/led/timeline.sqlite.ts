@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import fs from "fs";
 import { roundAutomation } from "./automation";
 import { StoredRegionSchema } from "./led.schemas";
 import { RegionInput, SongSettings, StoredRegion, WledDevice, WledDeviceInput } from "./led.types";
@@ -26,12 +27,9 @@ interface RegionRow {
   label: string;
   startMs: number;
   endMs: number;
-  deviceId: string;
-  segId: number;
-  allStrips: number;
-  allSegments: number;
   layer: number;
   effect: string;
+  spread: string | null;
   automation: string | null;
   parentId: string | null;
   groupId: string | null;
@@ -54,7 +52,10 @@ const RESET_BELOW_VERSION = 2;
  * crashing backend boot.
  */
 export class SqliteTimelineRepository extends TimelineRepository {
-  private constructor(private readonly db: SqliteDatabase) {
+  private constructor(
+    private readonly db: SqliteDatabase,
+    dbPath: string
+  ) {
     super();
     this.db.pragma("journal_mode = WAL");
     const version = this.db.pragma("user_version", { simple: true }) as number;
@@ -67,8 +68,6 @@ export class SqliteTimelineRepository extends TimelineRepository {
         songId   TEXT NOT NULL,
         startMs  REAL NOT NULL,
         endMs    REAL NOT NULL,
-        deviceId TEXT NOT NULL,
-        segId    INTEGER NOT NULL,
         effect   TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_regions_song ON regions(songId);
@@ -102,12 +101,6 @@ export class SqliteTimelineRepository extends TimelineRepository {
     if (!regionColumns.some((c) => c.name === "label")) {
       this.db.exec("ALTER TABLE regions ADD COLUMN label TEXT NOT NULL DEFAULT 'Region';");
     }
-    if (!regionColumns.some((c) => c.name === "allStrips")) {
-      this.db.exec("ALTER TABLE regions ADD COLUMN allStrips INTEGER NOT NULL DEFAULT 0;");
-    }
-    if (!regionColumns.some((c) => c.name === "allSegments")) {
-      this.db.exec("ALTER TABLE regions ADD COLUMN allSegments INTEGER NOT NULL DEFAULT 0;");
-    }
     if (!regionColumns.some((c) => c.name === "layer")) {
       this.db.exec("ALTER TABLE regions ADD COLUMN layer INTEGER NOT NULL DEFAULT 0;");
     }
@@ -128,19 +121,12 @@ export class SqliteTimelineRepository extends TimelineRepository {
       this.db.exec("ALTER TABLE regions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;");
     }
     if (regionColumns.some((c) => c.name === "linkId")) this.migrateLinkGroups();
-    // Regions play on every segment by default since version 3: move the older ones over,
-    // except where that would make them clash with a region on another segment.
-    if ((this.db.pragma("user_version", { simple: true }) as number) < 3) {
-      this.db.exec(`
-        UPDATE regions SET allSegments = 1 WHERE NOT EXISTS (
-          SELECT 1 FROM regions o
-          WHERE o.songId = regions.songId AND o.id <> regions.id AND o.layer = regions.layer
-            AND o.segId <> regions.segId AND o.startMs < regions.endMs AND regions.startMs < o.endMs
-            AND (o.deviceId = regions.deviceId OR o.allStrips = 1 OR regions.allStrips = 1)
-        );
-        PRAGMA user_version = 3;
-      `);
+    // how a region spreads over the scene (canvas.ts)
+    if (!regionColumns.some((c) => c.name === "spread")) {
+      this.db.exec("ALTER TABLE regions ADD COLUMN spread TEXT;");
     }
+    // Regions named the strip and segment they play on before they played on the whole scene.
+    if (regionColumns.some((c) => c.name === "deviceId")) this.dropRegionTargets(dbPath);
     // Devices saved before they had a stage position: add the columns (unplaced).
     const columns = this.db.prepare("PRAGMA table_info(devices)").all() as { name: string }[];
     if (!columns.some((c) => c.name === "x")) {
@@ -172,7 +158,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
       return null;
     }
     try {
-      return new SqliteTimelineRepository(new Database(dbPath));
+      return new SqliteTimelineRepository(new Database(dbPath), dbPath);
     } catch (error) {
       throw new Error(`Cannot open the show database ${dbPath}: ${(error as Error).message}`, {
         cause: error
@@ -201,6 +187,23 @@ export class SqliteTimelineRepository extends TimelineRepository {
     this.db.exec("ALTER TABLE regions DROP COLUMN linkId;");
   }
 
+  /**
+   * Takes the strip and segment off the regions: they play on the whole scene. An
+   * app version from before can't open the database after this, so a copy is kept
+   * next to it first.
+   */
+  private dropRegionTargets(dbPath: string): void {
+    const backup = `${dbPath}.before-scene`;
+    if (dbPath !== ":memory:" && !fs.existsSync(backup))
+      this.db.prepare("VACUUM INTO ?").run(backup);
+    const columns = this.db.prepare("PRAGMA table_info(regions)").all() as { name: string }[];
+    const old = ["deviceId", "segId", "allStrips", "allSegments"];
+    this.db.transaction(() => {
+      for (const { name } of columns)
+        if (old.includes(name)) this.db.exec(`ALTER TABLE regions DROP COLUMN ${name};`);
+    })();
+  }
+
   /** A stored row, checked; a row that doesn't fit the schema is reported and left out. */
   private toRegion(row: RegionRow): StoredRegion | null {
     const placement = {
@@ -208,10 +211,6 @@ export class SqliteTimelineRepository extends TimelineRepository {
       songId: row.songId,
       startMs: row.startMs,
       endMs: row.endMs,
-      deviceId: row.deviceId,
-      segId: row.segId,
-      allStrips: row.allStrips === 1 || undefined,
-      allSegments: row.allSegments === 1 || undefined,
       layer: row.layer || undefined,
       groupId: row.groupId ?? undefined,
       hidden: row.hidden === 1 || undefined
@@ -223,6 +222,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
         : {
             ...placement,
             label: row.label,
+            spread: row.spread ?? undefined,
             effect: JSON.parse(row.effect),
             automation: row.automation ? JSON.parse(row.automation) : undefined
           };
@@ -257,22 +257,26 @@ export class SqliteTimelineRepository extends TimelineRepository {
         ? {
             label: "",
             effect: "null",
+            spread: null,
             automation: null,
             parentId: stored.parentId
           }
         : {
             label: stored.label,
             effect: JSON.stringify(stored.effect),
-            automation: stored.automation ? JSON.stringify(roundAutomation(stored.automation)) : null,
+            spread: stored.spread ?? null,
+            automation: stored.automation
+              ? JSON.stringify(roundAutomation(stored.automation))
+              : null,
             parentId: null
           };
     this.db
       .prepare(
-        `INSERT INTO regions (id, songId, label, startMs, endMs, deviceId, segId, allStrips, allSegments, layer, effect, automation, parentId, groupId, hidden)
-         VALUES (@id, @songId, @label, @startMs, @endMs, @deviceId, @segId, @allStrips, @allSegments, @layer, @effect, @automation, @parentId, @groupId, @hidden)
+        `INSERT INTO regions (id, songId, label, startMs, endMs, layer, effect, spread, automation, parentId, groupId, hidden)
+         VALUES (@id, @songId, @label, @startMs, @endMs, @layer, @effect, @spread, @automation, @parentId, @groupId, @hidden)
          ON CONFLICT(id) DO UPDATE SET
-           songId=@songId, label=@label, startMs=@startMs, endMs=@endMs, deviceId=@deviceId,
-           segId=@segId, allStrips=@allStrips, allSegments=@allSegments, layer=@layer, effect=@effect, automation=@automation,
+           songId=@songId, label=@label, startMs=@startMs, endMs=@endMs,
+           layer=@layer, effect=@effect, spread=@spread, automation=@automation,
            parentId=@parentId, groupId=@groupId, hidden=@hidden`
       )
       .run({
@@ -280,10 +284,6 @@ export class SqliteTimelineRepository extends TimelineRepository {
         songId: stored.songId,
         startMs: stored.startMs,
         endMs: stored.endMs,
-        deviceId: stored.deviceId,
-        segId: stored.segId,
-        allStrips: stored.allStrips ? 1 : 0,
-        allSegments: stored.allSegments ? 1 : 0,
         layer: stored.layer ?? 0,
         groupId: stored.groupId ?? null,
         hidden: stored.hidden ? 1 : 0,

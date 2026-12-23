@@ -56,7 +56,9 @@ const online: { device: WledDevice; catalog: WledCatalog }[] = [];
 
 beforeAll(async () => {
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
-  const devices = db.prepare("SELECT id, name, host, mac FROM devices").all() as unknown as WledDevice[];
+  const devices = db
+    .prepare("SELECT id, name, host, mac FROM devices")
+    .all() as unknown as WledDevice[];
   db.close();
   for (const device of devices) {
     const catalog = await client.getCatalog(device, true).catch(() => null);
@@ -67,29 +69,26 @@ beforeAll(async () => {
 afterAll(() => client.onModuleDestroy());
 
 describe.skipIf(!fs.existsSync(DB_PATH))("the strip plays what the stage editor shows", () => {
-  it("every region's effect number is its named effect on each strip it plays on", () => {
+  it("every region's effect is in each strip's effect list", () => {
     expect(online.length, "no strip answers").toBeGreaterThan(0);
     const db = new DatabaseSync(DB_PATH, { readOnly: true });
     const regions = db
-      .prepare(
-        "SELECT songId, startMs, deviceId, allStrips, effect FROM regions WHERE parentId IS NULL"
-      )
-      .all() as { songId: string; startMs: number; deviceId: string; allStrips: number; effect: string }[];
+      .prepare("SELECT songId, startMs, effect FROM regions WHERE parentId IS NULL")
+      .all() as { songId: string; startMs: number; effect: string }[];
     db.close();
     const wrong: string[] = [];
     for (const r of regions) {
       const effect = JSON.parse(r.effect) as WledEffect | null;
       if (!effect?.fxName) continue;
       for (const { device, catalog } of online) {
-        if (r.deviceId !== device.id && !r.allStrips) continue;
-        const plays = catalog.effects[effect.fx];
-        if (plays !== effect.fxName)
+        // the strips find effects by name, each under its own number
+        if (!catalog.effects.includes(effect.fxName))
           wrong.push(
-            `song ${r.songId} at ${(r.startMs / 1000).toFixed(1)} s: "${effect.fxName}" is #${catalog.effects.indexOf(effect.fxName)} on ${device.name}, the region sends #${effect.fx} ("${plays}")`
+            `song ${r.songId} at ${(r.startMs / 1000).toFixed(1)} s: ${device.name} has no "${effect.fxName}"`
           );
       }
     }
-    expect(wrong, `${wrong.length} regions play another effect than they show`).toEqual([]);
+    expect(wrong, `${wrong.length} effects are missing on a strip`).toEqual([]);
   });
 
   it("a live frame of each strip is what the stage editor draws (play a show first)", async () => {
@@ -109,7 +108,9 @@ describe.skipIf(!fs.existsSync(DB_PATH))("the strip plays what the stage editor 
         after = await segments(device.host);
       } while (++attempt < STEADY_ATTEMPTS && JSON.stringify(before) !== JSON.stringify(after));
       if (frame.length !== catalog.ledCount * 3) {
-        report.push(`${device.name}: live view downsampled (${frame.length / 3} of ${catalog.ledCount} LEDs), not checked`);
+        report.push(
+          `${device.name}: live view downsampled (${frame.length / 3} of ${catalog.ledCount} LEDs), not checked`
+        );
         continue;
       }
       const lit = before.filter((s) => s.on && s.bri > 0);

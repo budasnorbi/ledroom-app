@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 describe("stream lookahead", () => {
   const LEAD = 40;
   const timeline = new InMemoryTimelineRepository();
-  const strip = timeline.upsertDevice({
+  timeline.upsertDevice({
     name: "a",
     host: "10.0.0.1",
     mac: null,
@@ -36,21 +36,18 @@ describe("stream lookahead", () => {
     cachedCatalog: () => undefined
   } as unknown as WledClient;
   const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;
-  const region = (id: string, startMs: number, endMs: number, segId: number, fx: number) =>
+  const region = (id: string, startMs: number, endMs: number, fx: number) =>
     timeline.upsertRegion({
       id,
       songId: "s",
       label: id,
       startMs,
       endMs,
-      deviceId: strip.id,
-      segId,
       effect: { ...DEFAULT_WLED_EFFECT, fx }
     });
-  region("a", 0, 1000, 0, 1);
-  region("b", 1000, 3000, 0, 2);
-  region("c", 0, 1100, 1, 3); // ends into nothing: off (idle "off")
-  region("d", 5000, 6000, 2, 4); // far ahead
+  region("a", 0, 1000, 1);
+  region("b", 1000, 3000, 2); // ends into nothing: off (idle "off")
+  region("d", 5000, 6000, 4); // far ahead
 
   const transport = new TransportService();
   const led = new LedService(transport, timeline, wled, discovery, new LayerSegments(wled));
@@ -71,13 +68,13 @@ describe("stream lookahead", () => {
   });
 
   it("sends off for a region ending into nothing on an idle-off strip", () => {
-    const next = upcoming(1100 - LEAD - 50);
-    expect(next.get(1)).toEqual({ inMs: 50, state: { segId: 1 } });
+    const next = upcoming(3000 - LEAD - 50);
+    expect(next.get(0)).toEqual({ inMs: 50, state: { segId: 0 } });
   });
 
   it("looks only STREAM_LOOKAHEAD_MS ahead", () => {
-    expect(upcoming(5000 - LEAD - STREAM_LOOKAHEAD_MS - 1).has(2)).toBe(false);
-    expect(upcoming(5000 - LEAD - STREAM_LOOKAHEAD_MS + 1).has(2)).toBe(true);
+    expect(upcoming(5000 - LEAD - STREAM_LOOKAHEAD_MS - 1).has(0)).toBe(false);
+    expect(upcoming(5000 - LEAD - STREAM_LOOKAHEAD_MS + 1).has(0)).toBe(true);
   });
 
   it("encodes the lookahead block after the audio block", () => {
@@ -92,7 +89,7 @@ describe("stream lookahead", () => {
           next: { inMs: 120.4, state: { segId: 3, effect: { ...effect, fx: 7 } } }
         }
       ],
-      true,
+      3,
       2 ** 32 + 42
     );
     const at = 10 + 32 + 3;
@@ -105,7 +102,7 @@ describe("stream lookahead", () => {
   });
 
   it("leaves the block out without a sender time (firmware without lookahead)", () => {
-    const b = encodeStatePacket(1, false, [{ segId: 0, effect: DEFAULT_WLED_EFFECT }], true);
+    const b = encodeStatePacket(1, false, [{ segId: 0, effect: DEFAULT_WLED_EFFECT }], 3);
     expect(b.length).toBe(10 + 32 + 3);
   });
 });
