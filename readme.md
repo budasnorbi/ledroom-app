@@ -25,7 +25,7 @@ show get a generic look.
 ## Requirements
 
 - **Node 22** (`.nvmrc`) and **pnpm** (workspace repo).
-- **rekordbox 7.2.19 / 7.2.20** installed for this user: the app opens its
+- **rekordbox 7.2.20**, this version only, installed for this user: the app opens its
   `master.db` (SQLCipher) read-only. `rekordbox/README.md` covers StemMixer, the
   `version.dll` proxy that adds per-stem faders and exposes deck state to LEDroom
   (required for DJ mode and for library picks in Song Requests).

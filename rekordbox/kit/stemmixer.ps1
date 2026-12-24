@@ -1,10 +1,10 @@
 # StemMixer for LEDroom users without the repo: installs or removes version.dll and
-# StemMixer.ini (both next to this script) in the newest rekordbox folder.
+# StemMixer.ini (both next to this script) in the rekordbox folder.
 # Started by "Install StemMixer.cmd" / "Uninstall StemMixer.cmd"; asks for admin rights
 # when rekordbox is in Program Files.
 param([switch]$Uninstall, [string]$RekordboxDir)
 $ErrorActionPreference = "Stop"
-$supported = @("7.2.19", "7.2.20") # rekordbox/src/offsets.h
+$supported = "7.2.20" # the one version LEDroom works with (stemmixer.ts REKORDBOX_VERSION)
 
 function Stop-WithMessage([string]$msg) {
   Write-Host $msg -ForegroundColor Red
@@ -16,13 +16,13 @@ if (-not $RekordboxDir) {
   $root = Join-Path $env:ProgramFiles "rekordbox"
   $RekordboxDir = Get-ChildItem $root -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match '(\d+\.\d+\.\d+)' -and (Test-Path (Join-Path $_.FullName "rekordbox.exe")) } |
-    Sort-Object { [version]([regex]::Match($_.Name, '\d+\.\d+\.\d+').Value) } -Descending |
+    Sort-Object { $_.Name -match [regex]::Escape($supported) }, { [version]([regex]::Match($_.Name, '\d+\.\d+\.\d+').Value) } -Descending |
     Select-Object -First 1 -ExpandProperty FullName
 }
 if (-not $RekordboxDir) { Stop-WithMessage "rekordbox was not found in $env:ProgramFiles\rekordbox." }
 $version = [regex]::Match((Split-Path $RekordboxDir -Leaf), '\d+\.\d+\.\d+').Value
-if (-not $Uninstall -and $supported -notcontains $version) {
-  Stop-WithMessage "rekordbox $version is not supported. StemMixer works with $($supported -join ' and ')."
+if (-not $Uninstall -and $version -ne $supported) {
+  Stop-WithMessage "rekordbox $version is not supported. LEDroom works with rekordbox $supported only."
 }
 if (Get-Process rekordbox -ErrorAction SilentlyContinue) { Stop-WithMessage "Close rekordbox first." }
 

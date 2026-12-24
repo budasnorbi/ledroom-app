@@ -4,7 +4,7 @@ import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   compareVersions,
-  newestRekordboxDir,
+  findRekordboxDir,
   stemMixerStatus
 } from "../../src/backend/nest/features/dependencies/stemmixer";
 
@@ -26,15 +26,18 @@ describe("rekordbox folders", () => {
     ]);
   });
 
-  it("picks the newest folder that has rekordbox.exe", () => {
-    for (const v of ["7.1.4", "7.2.20", "7.3.0"]) fs.mkdirSync(path.join(tmp, `rekordbox ${v}`));
-    for (const v of ["7.1.4", "7.2.20"])
+  it("picks 7.2.20 also beside a newer one, else the newest that has rekordbox.exe", () => {
+    for (const v of ["7.1.4", "7.2.19", "7.2.20", "7.3.0", "7.4.0"])
+      fs.mkdirSync(path.join(tmp, `rekordbox ${v}`));
+    for (const v of ["7.1.4", "7.2.19", "7.3.0"])
       fs.writeFileSync(path.join(tmp, `rekordbox ${v}`, "rekordbox.exe"), "");
-    expect(newestRekordboxDir(tmp)).toEqual({
+    expect(findRekordboxDir(tmp)?.version).toBe("7.3.0");
+    fs.writeFileSync(path.join(tmp, "rekordbox 7.2.20", "rekordbox.exe"), "");
+    expect(findRekordboxDir(tmp)).toEqual({
       path: path.join(tmp, "rekordbox 7.2.20"),
       version: "7.2.20"
     });
-    expect(newestRekordboxDir(path.join(tmp, "none"))).toBeNull();
+    expect(findRekordboxDir(path.join(tmp, "none"))).toBeNull();
   });
 });
 
@@ -47,10 +50,10 @@ describe("stemMixerStatus (Windows)", () => {
     return dir;
   };
 
-  it("flags a rekordbox version without offsets", async () => {
-    rekordbox("7.1.4");
+  it.each(["7.1.4", "7.2.19"])("flags another rekordbox version (%s)", async (version) => {
+    rekordbox(version);
     expect(await stemMixerStatus("win32")).toMatchObject({
-      rekordbox: { version: "7.1.4" },
+      rekordbox: { version },
       supported: false,
       installed: false
     });

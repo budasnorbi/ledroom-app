@@ -97,7 +97,7 @@ export const StemMixerCheck: FC = () => {
   let ok = false;
   if (!s.rekordbox) line = "rekordbox was not found.";
   else if (!s.supported)
-    line = `rekordbox ${s.rekordbox.version ?? "?"} found: StemMixer only supports 7.2.19 and 7.2.20.`;
+    line = `rekordbox ${s.rekordbox.version ?? "?"} found: LEDroom only works with ${s.requiredVersion}.`;
   else if (s.stale) line = `Made from another rekordbox version: ${howTo} again.`;
   else if (s.installed) {
     line = `Installed in rekordbox ${s.rekordbox.version}.`;

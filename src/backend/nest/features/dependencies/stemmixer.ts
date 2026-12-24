@@ -7,15 +7,17 @@ import { setting } from "../song-analysis/data-dir";
 
 const exec = promisify(execFile);
 
-/** The rekordbox versions StemMixer has offsets for (rekordbox/src/offsets.h). */
-export const STEMMIXER_VERSIONS = ["7.2.19", "7.2.20"];
+/** The one rekordbox version LEDroom works with (rekordbox/kit/stemmixer.ps1 names it too). */
+export const REKORDBOX_VERSION = "7.2.20";
 
 export interface StemMixerStatus {
   /** False on platforms StemMixer does not exist for. */
   available: boolean;
   /** The rekordbox found (Windows: its folder, macOS: rekordbox.app), null when none. */
   rekordbox: { path: string; version: string | null } | null;
+  /** It is the version LEDroom works with. */
   supported: boolean;
+  requiredVersion: string;
   /** Windows: version.dll next to rekordbox.exe; macOS: the StemMixer copy of rekordbox. */
   installed: boolean;
   /** macOS: the StemMixer copy was made from another rekordbox version (run install.sh again). */
@@ -36,10 +38,11 @@ export function compareVersions(a: string, b: string): number {
 const versionIn = (name: string) => name.match(/(\d+\.\d+\.\d+)/)?.[1] ?? null;
 
 /**
- * The newest rekordbox folder under `root` (`C:\Program Files\rekordbox`): its
- * folders are named "rekordbox 7.2.20", one per installed version.
+ * The rekordbox folder under `root` (`C:\Program Files\rekordbox`): its folders are
+ * named "rekordbox 7.2.20", one per installed version. REKORDBOX_VERSION's, else the
+ * newest (to say which one was found).
  */
-export function newestRekordboxDir(root: string): { path: string; version: string } | null {
+export function findRekordboxDir(root: string): { path: string; version: string } | null {
   let names: string[];
   try {
     names = fs.readdirSync(root);
@@ -53,7 +56,7 @@ export function newestRekordboxDir(root: string): { path: string; version: strin
         !!d.version && fs.existsSync(path.join(d.path, "rekordbox.exe"))
     )
     .sort((a, b) => compareVersions(a.version, b.version));
-  return found[0] ?? null;
+  return found.find((d) => d.version === REKORDBOX_VERSION) ?? found[0] ?? null;
 }
 
 async function plistVersion(appPath: string): Promise<string | null> {
@@ -96,13 +99,12 @@ export async function stemMixerStatus(
     const rb =
       configured && fs.existsSync(path.join(configured, "rekordbox.exe"))
         ? { path: configured, version: versionIn(path.basename(configured)) }
-        : newestRekordboxDir(
-            path.join(process.env.ProgramFiles ?? "C:\\Program Files", "rekordbox")
-          );
+        : findRekordboxDir(path.join(process.env.ProgramFiles ?? "C:\\Program Files", "rekordbox"));
     return {
       available: true,
       rekordbox: rb,
-      supported: !!rb?.version && STEMMIXER_VERSIONS.includes(rb.version),
+      supported: rb?.version === REKORDBOX_VERSION,
+      requiredVersion: REKORDBOX_VERSION,
       installed: !!rb && fs.existsSync(path.join(rb.path, "version.dll")),
       stale: false,
       installPath: rb?.path ?? null,
@@ -120,7 +122,8 @@ export async function stemMixerStatus(
     return {
       available: true,
       rekordbox: found ? { path: app, version } : null,
-      supported: !!version && STEMMIXER_VERSIONS.includes(version),
+      supported: version === REKORDBOX_VERSION,
+      requiredVersion: REKORDBOX_VERSION,
       installed,
       stale: installed && (await plistVersion(copy)) !== version,
       installPath: copy,
@@ -131,6 +134,7 @@ export async function stemMixerStatus(
     available: false,
     rekordbox: null,
     supported: false,
+    requiredVersion: REKORDBOX_VERSION,
     installed: false,
     stale: false,
     installPath: null,

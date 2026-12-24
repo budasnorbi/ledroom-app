@@ -26,6 +26,7 @@ const status = (over: Record<string, unknown>) => ({
   available: true,
   rekordbox: { path: "C:\\rekordbox 7.2.20", version: "7.2.20" },
   supported: true,
+  requiredVersion: "7.2.20",
   installed: false,
   stale: false,
   installPath: "C:\\rekordbox 7.2.20",
@@ -56,7 +57,7 @@ describe("StemMixerCheck", () => {
       kit: "C:\\kit"
     });
     render(<StemMixerCheck />);
-    expect(screen.getByText(/7\.1\.4 found: StemMixer only supports/)).toBeInTheDocument();
+    expect(screen.getByText(/7\.1\.4 found: LEDroom only works with 7\.2\.20/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });
