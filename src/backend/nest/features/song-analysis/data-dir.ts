@@ -54,6 +54,7 @@ export function setting(name: string): string | undefined {
  */
 export function writeFileAtomic(file: string, data: string): void {
   const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, data);
+  // flushed: else the rename can reach the disk before the content does
+  fs.writeFileSync(tmp, data, { flush: true });
   fs.renameSync(tmp, file);
 }

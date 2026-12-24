@@ -420,6 +420,7 @@ export class DeckMixService implements OnModuleDestroy {
         windows: this.wled.takesWindows(device.host),
         songBpm: grid.bpm,
         variation: device.variation ?? undefined,
+        capacity,
         layerId: (segId, layer) => {
           const name = index > 0 ? LAYER_NAME : layer > 0 ? regionLayerSegmentName(layer) : null;
           if (!name) return segId;
@@ -455,10 +456,10 @@ export class DeckMixService implements OnModuleDestroy {
       !entry.uploading &&
       performance.now() >= entry.retryAt
     ) {
-      if (built.body.length > capacity) {
+      if (built.tooBig) {
         // shortcut: a show over the device's limit plays live; thin out curve samples if long shows hit it
         if (!entry.retryAt)
-          this.logger.warn(`show of ${songId} too big for ${device.host} (${built.body.length} B)`);
+          this.logger.warn(`show of ${songId} too big for ${device.host} (over ${capacity} B)`);
         entry.retryAt = Infinity;
         entry.ready = null; // an older version of the show
       } else {

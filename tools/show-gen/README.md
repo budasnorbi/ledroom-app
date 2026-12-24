@@ -129,3 +129,6 @@ an RTX 4060, plus a one-time model download.
 edited (after a backup next to the database). Songs with an older analysis are analysed again,
 a minute or two each on the GPU; after a stop, run it again: it starts
 over, but the analyses already made are reused.
+
+To go back to a backup: quit LEDroom, delete `ledroom-timeline.db-wal` and `ledroom-timeline.db-shm`
+if they are there (they belong to the newer database), then copy the backup over `ledroom-timeline.db`.

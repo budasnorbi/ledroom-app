@@ -34,6 +34,11 @@ show get a generic look.
   stream; standard WLED also works over HTTP/WebSocket with less precision).
 - Song Requests needs `yt-dlp` and `ffmpeg` on PATH; Tailscale is optional (public
   guest page over mobile data through Tailscale Funnel).
+- **Laptop** for playing shows with rekordbox open beside it: Windows 10/11 64-bit, 4 cores,
+  8 GB of memory (16 GB is better: rekordbox and LEDroom took about 2.6 GB together). This is
+  an estimate: LEDroom stayed at 55-60 fps on one core of a Ryzen 9 with rekordbox open but
+  not playing; no slow laptop or old graphics chip has been tried. Making new shows
+  (`tools/show-gen`) is much heavier: do it beforehand, on a PC with a good graphics card.
 
 ## Setup
 

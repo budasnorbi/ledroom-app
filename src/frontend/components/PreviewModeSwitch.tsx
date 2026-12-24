@@ -3,6 +3,7 @@ import { trpc } from "@render/utils/trpc";
 import { FC } from "react";
 import { LucideLightbulb, LucideMonitor, LucidePowerOff, type LucideIcon } from "lucide-react";
 import { SHOW_LIGHTS_KEY, useWavesurferStore } from "../store/wavesurfer.store";
+import { useDjStore } from "../store/dj.store";
 import { Segmented } from "./ui/segmented";
 import { previewRegion } from "../utils/preview-anchor";
 
@@ -39,15 +40,8 @@ const MODES: { mode: PreviewMode; label: string; icon: LucideIcon; title: string
 
 /** Top-bar switch for where the show is shown: nowhere, in the app only, or also on the strip. */
 export const PreviewModeSwitch: FC = () => {
-  const {
-    selectedRegion,
-    ledRegions,
-    livePreview,
-    setLivePreview,
-    stripsOn,
-    setStripsOn,
-    setPreviewClock
-  } = useWavesurferStore();
+  const { livePreview, setLivePreview, stripsOn, setStripsOn, setPreviewClock } =
+    useWavesurferStore();
   const previewAt = useMutation(trpc.ledPreviewAt.mutationOptions());
   const setEnabled = useMutation(trpc.ledSetEnabled.mutationOptions());
 
@@ -60,18 +54,27 @@ export const PreviewModeSwitch: FC = () => {
     setStripsOn(next === "strip");
     // Only "Stage + LEDs" sends to the devices (playback effects as well as previews);
     // the Stage panel draws the show itself.
-    setEnabled.mutate({ enabled: next === "strip" });
-    if (next === "off") {
-      setPreviewClock(null);
-    } else {
-      const { ws, previewClock } = useWavesurferStore.getState();
-      const region = selectedRegion ? ledRegions[selectedRegion.id] : undefined;
-      if (ws?.isPlaying()) return;
-      // the moment the stage shows, else the selected region
-      if (!previewClock) {
-        if (region) previewRegion(region);
-      } else if (next === "strip") previewAt.mutate({ timeMs: previewClock.atMs });
+    if (next === "off") setPreviewClock(null);
+    // the frame after the switch: the backend drops it while the lights are off
+    setEnabled.mutate(
+      { enabled: next === "strip" },
+      { onSuccess: () => next !== "off" && showPaused(next === "strip") }
+    );
+  };
+
+  /** Paused: the moment the stage shows, else the selected region or the one at the playhead. */
+  const showPaused = (onStrips: boolean) => {
+    const { ws, previewClock, selectedRegion, ledRegions } = useWavesurferStore.getState();
+    if (!ws || ws.isPlaying() || useDjStore.getState().enabled) return;
+    if (previewClock) {
+      if (onStrips) previewAt.mutate({ timeMs: previewClock.atMs });
+      return;
     }
+    const t = ws.getCurrentTime() * 1000;
+    const region =
+      (selectedRegion && ledRegions[selectedRegion.id]) ??
+      Object.values(ledRegions).find((r) => !r.hidden && t >= r.startMs && t < r.endMs);
+    if (region) previewRegion(region);
   };
 
   return (

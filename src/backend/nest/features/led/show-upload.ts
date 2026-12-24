@@ -5,7 +5,13 @@ import type { Region } from "./led.types";
 import type { StripPlace } from "./canvas";
 import { withEffectName } from "./effect-names";
 import { onStrip, StripVariation } from "./variation";
-import { encodeSegmentBlock, encodeShowUpload, StreamSegment } from "./wled.stream";
+import {
+  encodeSegmentBlock,
+  encodeShowUpload,
+  SHOW_HEADER_BYTES,
+  showFrameBytes,
+  StreamSegment
+} from "./wled.stream";
 
 /** Curves are sampled this often (ms); a sample becomes a keyframe only when the state changed. */
 export const SHOW_SAMPLE_MS = 40;
@@ -16,6 +22,8 @@ export interface BuiltShow {
   hash: number;
   /** WLED segments the show drives. */
   segIds: Set<number>;
+  /** Over the target's capacity: building stopped there, the body is empty. */
+  tooBig?: boolean;
 }
 
 export interface ShowTarget {
@@ -33,6 +41,8 @@ export interface ShowTarget {
   /** The song's own tempo: region periods count its beats. */
   songBpm: number;
   variation?: StripVariation;
+  /** The most bytes the device takes (none: no limit). */
+  capacity?: number;
 }
 
 /**
@@ -89,6 +99,7 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
     );
   };
 
+  const maxFrames = ((target.capacity ?? Infinity) - SHOW_HEADER_BYTES) / showFrameBytes(format);
   const frames: { ms: number; block: Buffer }[] = [];
   for (const [segId, { base, lane }] of lanes) {
     const times = [...new Set(lane.flatMap((r) => [r.startMs, r.endMs]))].sort((a, b) => a - b);
@@ -100,15 +111,19 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
       frames.push({ ms, block });
       last = block;
     };
-    times.forEach((t, i) => {
+    for (const [i, t] of times.entries()) {
       // on overlap the region that started last wins (regions come in start order)
       const owner = lane.filter((r) => r.startMs <= t && t < r.endMs).at(-1);
       emit(t, state(segId, base, owner, t));
-      if (!owner?.automation) return;
-      const until = times[i + 1] ?? owner.endMs;
-      for (let s = t + SHOW_SAMPLE_MS; s < until; s += SHOW_SAMPLE_MS)
-        emit(s, state(segId, base, owner, s), true);
-    });
+      if (owner?.automation) {
+        const until = times[i + 1] ?? owner.endMs;
+        for (let s = t + SHOW_SAMPLE_MS; s < until; s += SHOW_SAMPLE_MS)
+          emit(s, state(segId, base, owner, s), true);
+      }
+      // most shows with curves are: sampling the rest would hold up every strip for 0.2 s and more
+      if (frames.length > maxFrames)
+        return { body: Buffer.alloc(0), hash: 0, segIds: new Set(lanes.keys()), tooBig: true };
+    }
   }
   frames.sort((a, b) => a.ms - b.ms); // stable: a segment's frames keep their order
 

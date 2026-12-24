@@ -120,9 +120,10 @@ export function laneValue(
   stepped = false
 ): number | Rgb | undefined {
   if (!keys || keys.length === 0) return undefined;
-  if (t <= keys[0].t) return keys[0].v;
+  // of points at the same time (one put on the region's start) the last counts
   const last = keys[keys.length - 1];
   if (t >= last.t) return last.v;
+  if (t < keys[0].t) return keys[0].v;
   let i = 0;
   while (i < keys.length - 2 && keys[i + 1].t <= t) i++;
   const a = keys[i];

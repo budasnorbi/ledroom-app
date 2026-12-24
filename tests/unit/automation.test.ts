@@ -61,6 +61,16 @@ describe("laneValue", () => {
     expect(laneValue(keys, -50)).toBe(0);
     expect(laneValue(keys, 5000)).toBe(100);
   });
+  it("starts with the later of two points on the region's start", () => {
+    const keys = [
+      { t: 0, v: 255, bend: 0 },
+      { t: 0, v: 0, bend: 0 },
+      { t: 1000, v: 100, bend: 0 }
+    ];
+    expect(laneValue(keys, 0)).toBe(0);
+    expect(laneValue(keys, 0, true)).toBe(0);
+    expect(laneValue(keys.slice(0, 2), 0)).toBe(0);
+  });
   it("interpolates between points", () => {
     expect(laneValue(keys, 500)).toBeCloseTo(50);
   });

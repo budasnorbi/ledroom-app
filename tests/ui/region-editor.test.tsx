@@ -166,6 +166,7 @@ describe("RegionEditor", () => {
     show(region());
     const strips = screen.getByRole("combobox", { name: "Strips" });
     const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))));
+    await frame(); // the test before may have left a focus change waiting
     strips.focus();
     fireEvent.keyDown(strips, { key: "ArrowRight" });
     fireEvent.change(strips, { target: { value: "left" } });

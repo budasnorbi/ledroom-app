@@ -78,6 +78,25 @@ describe("buildShow (uploaded DJ mode shows)", () => {
     );
   });
 
+  it("stops building a show the device has no room for", () => {
+    const fade = {
+      bri: [
+        { t: 0, v: 0, bend: 0 },
+        { t: 60_000, v: 255, bend: 0 }
+      ]
+    };
+    const regions = Array.from({ length: 50 }, (_, i) =>
+      region(`r${i}`, i * 60_000, (i + 1) * 60_000, 1, { automation: fade })
+    );
+    const size = buildShow(regions.slice(0, 1), target)!.body.length;
+    expect(buildShow(regions.slice(0, 1), { ...target, capacity: size })!.tooBig).toBeUndefined();
+    expect(buildShow(regions.slice(0, 1), { ...target, capacity: size - 1 })!.tooBig).toBe(true);
+    let placed = 0;
+    const counting = { ...target, placeOf: () => (placed++, { flip: false }) };
+    expect(buildShow(regions, { ...counting, capacity: 1000 })!.tooBig).toBe(true);
+    expect(placed).toBeLessThan(2000); // one region's samples, not all fifty
+  });
+
   it("samples a clock region's start with its cycle position 0 at the song's tempo", () => {
     const show = buildShow(
       [
