@@ -281,7 +281,7 @@ async function init() {
       if (deckPushTimer) return;
       deckPushTimer = setTimeout(
         pushDecks,
-        Math.max(0, DJ_PUSH_INTERVAL_MS - (Date.now() - lastDeckPush))
+        Math.max(0, DJ_PUSH_INTERVAL_MS - Math.abs(Date.now() - lastDeckPush))
       );
     });
 

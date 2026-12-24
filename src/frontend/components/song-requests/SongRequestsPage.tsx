@@ -139,11 +139,8 @@ export const SongRequestsPage: FC = () => {
     for (const r of added) toast(`New song request #${r.id}`, { description: r.title || r.url });
     const ids = added.map((r) => r.id);
     setFresh((s) => new Set([...s, ...ids]));
-    const t = setTimeout(
-      () => setFresh((s) => new Set([...s].filter((id) => !ids.includes(id)))),
-      15_000
-    );
-    return () => clearTimeout(t);
+    // not cleared when the list changes: the mark would stay on
+    setTimeout(() => setFresh((s) => new Set([...s].filter((id) => !ids.includes(id)))), 15_000);
   }, [list.data]);
 
   // The DJ is looking at the list: clear the unread count of the overlay shown over rekordbox.

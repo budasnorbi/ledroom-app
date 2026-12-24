@@ -275,7 +275,8 @@ export class DeckMixService implements OnModuleDestroy {
     }
     for (const device of devices) {
       if (!this.wled.canStream(device.host)) continue;
-      if (wall - (this.sentAt.get(device.host) ?? 0) < WLED_STREAM_INTERVAL_MS) continue;
+      // abs: Windows sets its clock back by seconds at times, the lights must not wait for it
+      if (Math.abs(wall - (this.sentAt.get(device.host) ?? 0)) < WLED_STREAM_INTERVAL_MS) continue;
       // ahead of deck 2; with nothing playing the strip is Home Assistant's, and a set-up lights it
       if (decks.some((d) => d?.playing)) this.overlays.ensure(device, LAYER_NAME);
       const times: ShowTime[] = [];

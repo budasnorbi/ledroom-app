@@ -8,6 +8,7 @@ import {
 } from "@render/components/LayoutSplitter";
 import { LoadError } from "@render/components/ui/loading";
 import { Segmented } from "@render/components/ui/segmented";
+import { lastPointerArea } from "@render/utils/pointer-area";
 import { isTypingTarget } from "@render/utils/shortcut-target";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -42,6 +43,25 @@ describe("isTypingTarget (keys the app's shortcuts leave alone)", () => {
     expect(isTypingTarget(document.body)).toBe(false);
     expect(isTypingTarget(null)).toBe(false);
     expect(isTypingTarget(window)).toBe(false);
+  });
+});
+
+describe("lastPointerArea", () => {
+  it("stays on the stage while a dialog or message opened from it is used", () => {
+    render(
+      <>
+        <div data-area="stage">stage</div>
+        <div role="dialog">
+          <button>Save</button>
+        </div>
+        <p>timeline</p>
+      </>
+    );
+    fireEvent.pointerDown(screen.getByText("stage"));
+    fireEvent.pointerDown(screen.getByText("Save"));
+    expect(lastPointerArea()).toBe("stage");
+    fireEvent.pointerDown(screen.getByText("timeline"));
+    expect(lastPointerArea()).toBeNull();
   });
 });
 

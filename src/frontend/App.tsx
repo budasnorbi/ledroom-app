@@ -109,7 +109,17 @@ function App() {
   };
   const rekordboxReady = !!config.data?.rekordbox;
 
-  // The library only changes when rekordbox does; don't refetch it on every window focus.
+  // The library only changes when rekordbox does: read again when the DJ comes back to this
+  // window. (React Query's own check waits for the page to be hidden, which it never is here:
+  // backgroundThrottling is off, see index.ts.)
+  useEffect(() => {
+    const reread = () => {
+      void queryClient.invalidateQueries(trpc.getSongsList.queryFilter());
+      void queryClient.invalidateQueries(trpc.getPlaylists.queryFilter());
+    };
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+  }, []);
   const songsList = useQuery(
     trpc.getSongsList.queryOptions(undefined, {
       staleTime: Infinity,
@@ -271,7 +281,8 @@ function App() {
         {(page !== "show" || welcome || !rekordboxReady) && <div className="flex-1" />}
         <div
           className={cn(
-            "flex-1 min-w-0 flex justify-center gap-2",
+            // never narrower than what is in it, or it runs over the buttons beside it
+            "flex-1 min-w-70 flex justify-center gap-2",
             (page !== "show" || welcome || !rekordboxReady) && "hidden"
           )}
         >

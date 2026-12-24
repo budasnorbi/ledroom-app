@@ -1360,7 +1360,8 @@ export class LedService implements OnModuleDestroy {
       if (!device || !this.wled.canStream(device.host)) continue;
       const due =
         changed.has(device.host) ||
-        wall - (this.streamSentAt.get(device.host) ?? 0) >= WLED_STREAM_INTERVAL_MS;
+        // abs: Windows sets its clock back by seconds at times, the lights must not wait for it
+        Math.abs(wall - (this.streamSentAt.get(device.host) ?? 0)) >= WLED_STREAM_INTERVAL_MS;
       if (!due) continue;
       const region = owners.get(key);
       if (region) {
@@ -1500,7 +1501,7 @@ export class LedService implements OnModuleDestroy {
     for (const [key, region] of owners) {
       if (!region.automation || this.applied.get(key) !== region.id) continue;
       const last = this.automationSent.get(key);
-      if (last && wall - last.at < AUTOMATION_INTERVAL_MS) continue;
+      if (last && Math.abs(wall - last.at) < AUTOMATION_INTERVAL_MS) continue;
       const [deviceId, segId] = this.splitKey(key);
       const device = this.devices.get(deviceId);
       if (!device || this.wled.canStream(device.host)) continue;

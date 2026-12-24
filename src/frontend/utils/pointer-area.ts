@@ -5,10 +5,16 @@
  */
 let lastArea: string | null = null;
 
+/** Drawn outside the area they were opened from: a press in them stays in that area. */
+const FLOATING =
+  '[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"], ' +
+  '[data-slot$="-overlay"], [data-sonner-toaster]';
+
 window.addEventListener(
   "pointerdown",
   (e) => {
     const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest(FLOATING)) return;
     lastArea = target?.closest("[data-area]")?.getAttribute("data-area") ?? null;
   },
   true

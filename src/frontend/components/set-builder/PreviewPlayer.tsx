@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { HotCue, LibraryTrack } from "@backend/nest/features/set-builder/set-builder.schemas";
 import { LucideHeadphones, LucidePause, LucidePlay, LucideVolume2 } from "lucide-react";
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import WaveSurfer from "wavesurfer.js";
 import { useSetBuilderStore } from "../../store/set-builder.store";
 import { cn } from "../../utils/cn";
@@ -204,15 +205,48 @@ export const PreviewPlayer: FC<{
     wsRef.current?.setVolume(volume);
   }, [volume, ready]);
 
-  useEffect(() => {
-    wsRef.current?.setSinkId(outputDeviceId).catch(() => {
-      // device gone: stays on the current output
+  /** The (track, output) the player is set to: nothing starts before, it would play elsewhere. */
+  const [outputFor, setOutputFor] = useState<string | null>(null);
+  const outputKey = track ? `${track.id}|${outputDeviceId}` : null;
+  /** The chosen output isn't there: nothing plays, the default one may be the PA. */
+  const outputMissing = useRef(false);
+  const tellMissing = () =>
+    toast.error("The preview output is not connected", {
+      id: "preview-output",
+      description: "Connect it, or pick another one beside the volume."
     });
-  }, [outputDeviceId, ready]);
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (!ws || !ready) return;
+    let current = true;
+    ws.setSinkId(outputDeviceId).then(
+      () => {
+        if (!current) return;
+        outputMissing.current = false;
+        setOutputFor(outputKey);
+      },
+      () => {
+        if (!current) return;
+        outputMissing.current = true;
+        ws.pause();
+        startedFor.current = `${track?.id}:${request}`; // not by itself once it is connected
+        tellMissing();
+      }
+    );
+    return () => {
+      current = false;
+    };
+  }, [outputDeviceId, ready, devices]);
+
+  const playPause = () => {
+    if (outputMissing.current) tellMissing();
+    else void wsRef.current?.playPause();
+  };
 
   const playFrom = useCallback((timeS: number) => {
     const ws = wsRef.current;
     if (!ws || !ws.getDuration()) return;
+    if (outputMissing.current) return void tellMissing();
     const at = Math.min(timeS, ws.getDuration() - 0.05);
     ws.setTime(at);
     ws.play().catch(() => {
@@ -242,10 +276,11 @@ export const PreviewPlayer: FC<{
   useEffect(() => {
     const key = track ? `${track.id}:${request}` : null;
     if (!track || !ready || cues.isLoading || startedFor.current === key) return;
+    if (outputFor !== outputKey) return;
     startedFor.current = key;
     const start = cueList.find((c) => c.slot === START_SLOT) ?? cueList.find((c) => c.slot === 0);
     playFrom(start?.timeS ?? 0);
-  }, [track?.id, request, ready, cues.isLoading, cueList, playFrom]);
+  }, [track?.id, request, ready, cues.isLoading, cueList, playFrom, outputFor, outputKey]);
 
   // 1-8 = hot cues A-H, Space = play / pause
   useEffect(() => {
@@ -261,7 +296,7 @@ export const PreviewPlayer: FC<{
         playCue(Number(m[1]) - 1);
       } else if (e.code === "Space") {
         e.preventDefault();
-        void wsRef.current?.playPause();
+        playPause();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -275,7 +310,7 @@ export const PreviewPlayer: FC<{
           type="button"
           disabled={!ready}
           onMouseDown={keepFocus}
-          onClick={() => void wsRef.current?.playPause()}
+          onClick={playPause}
           className="grid place-items-center size-9 rounded-full bg-primary text-primary-foreground disabled:opacity-40 shrink-0"
           aria-label={playing ? "Pause" : "Play"}
           title="Play / pause (Space)"

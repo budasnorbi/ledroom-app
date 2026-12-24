@@ -63,15 +63,14 @@ export const PreviewModeSwitch: FC = () => {
     setEnabled.mutate({ enabled: next === "strip" });
     if (next === "off") {
       setPreviewClock(null);
-    } else if (next === "strip") {
+    } else {
       const { ws, previewClock } = useWavesurferStore.getState();
       const region = selectedRegion ? ledRegions[selectedRegion.id] : undefined;
       if (ws?.isPlaying()) return;
       // the moment the stage shows, else the selected region
-      if (previewClock) previewAt.mutate({ timeMs: previewClock.atMs });
-      else if (region) {
-        previewRegion(region);
-      }
+      if (!previewClock) {
+        if (region) previewRegion(region);
+      } else if (next === "strip") previewAt.mutate({ timeMs: previewClock.atMs });
     }
   };
 

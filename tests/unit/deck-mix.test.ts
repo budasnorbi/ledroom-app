@@ -455,6 +455,13 @@ describe("DeckMixService", () => {
     }
   });
 
+  it("keeps sending when Windows sets its clock back", () => {
+    tick();
+    vi.setSystemTime(Date.now() - 3500);
+    priv().tick();
+    expect(sent).toHaveLength(2);
+  });
+
   it("sets no layer segments up while nothing plays (the strip is Home Assistant's)", () => {
     const ensure = vi.spyOn(overlays, "ensure");
     decks = [deck("songA", 1000, { playing: false }), null];

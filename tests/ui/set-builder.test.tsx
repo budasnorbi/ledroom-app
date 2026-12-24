@@ -89,8 +89,10 @@ vi.mock("wavesurfer.js", () => ({
           ws.volume = v;
         }),
         setSinkId: vi.fn(async (id: string) => {
+          if (id === "unplugged") throw new Error("NotFoundError");
           player.sinks.push(id);
         }),
+        pause: vi.fn(),
         handlers: {} as Record<string, ((...a: unknown[]) => void)[]>,
         time: 0,
         playing: false,
@@ -743,6 +745,24 @@ describe("PreviewPlayer", () => {
     const ws = player.instances[0];
     expect(ws.setTime).toHaveBeenCalledWith(32);
     expect(ws.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("plays nothing while the chosen output is not connected", async () => {
+    backend.cues = cues;
+    useSetBuilderStore.setState({ outputDeviceId: "unplugged" });
+    try {
+      render(<PreviewPlayer track={track("1")} />);
+      await ready();
+      const ws = player.instances[0];
+      fireEvent.click(screen.getByRole("button", { name: "Hot cue B" }));
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(ws.play).not.toHaveBeenCalled();
+      expect(ws.playPause).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => useSetBuilderStore.setState({ outputDeviceId: "" }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    expect(player.instances[0].playPause).toHaveBeenCalledTimes(1);
   });
 
   it("a next track (data already cached) starts only once its own player is ready", async () => {

@@ -60,7 +60,8 @@ export const DependencyList: FC<{ only?: ToolId[]; missingOnly?: boolean }> = ({
       </ul>
       {tools.some((t) => !t.path) && (
         <span className="text-xs text-muted-foreground">
-          Install them, or put the files on PATH or in {status.data.binDir}, then check again.
+          Put the files in {status.data.binDir} and check again, or install them and restart
+          LEDroom.
         </span>
       )}
       <Button

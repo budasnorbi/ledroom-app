@@ -160,6 +160,8 @@ export const SetBuilderPage: FC = () => {
     trpc.setsRefreshLibrary.mutationOptions({
       onSuccess: (data) => {
         queryClient.setQueryData(trpc.setsLibrary.queryKey(undefined), data);
+        void queryClient.invalidateQueries(trpc.getSongsList.queryFilter());
+        void queryClient.invalidateQueries(trpc.getPlaylists.queryFilter());
         toast.success(`Library re-read: ${data.length} tracks`);
       },
       onError: (e) => toast.error(e.message)
