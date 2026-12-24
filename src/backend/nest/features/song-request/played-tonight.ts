@@ -40,9 +40,10 @@ export class PlayedTonight {
     }
     let added = false;
     for (const songId of audible) {
+      if (this.has(songId, now)) continue; // else the rest of this play counts for the next night
       const ms = (this.audibleMs.get(songId) ?? 0) + step;
       this.audibleMs.set(songId, ms);
-      if (ms >= PLAYED_AFTER_MS && !this.has(songId, now)) {
+      if (ms >= PLAYED_AFTER_MS) {
         this.played.set(songId, now);
         this.audibleMs.delete(songId); // a later replay counts from zero again
         added = true;

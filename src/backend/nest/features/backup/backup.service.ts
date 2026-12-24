@@ -48,7 +48,12 @@ export class BackupService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Backs up what is there now, then closes LEDroom; the next start puts the backup back. */
   async restore(name: string, sets: boolean): Promise<void> {
-    await this.create(name);
+    try {
+      await this.create(name);
+    } catch (error) {
+      // damaged is why it is replaced; the restore keeps the damaged files in backups/replaced
+      if (!/damaged|malformed|not a database/.test((error as Error).message)) throw error;
+    }
     requestRestore(this.dir(), name, sets);
     setTimeout(() => {
       if (app.isPackaged) app.relaunch();

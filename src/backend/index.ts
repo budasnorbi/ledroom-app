@@ -348,13 +348,13 @@ async function offerRestore(message: string): Promise<boolean> {
     type: "error",
     title: "LEDroom could not start",
     message: "LEDroom's saved data could not be opened.",
-    detail: `${message}\n\nPut back the backup of ${new Date(newest.at).toLocaleString()} (${newest.songs} songs with a show, ${newest.sets} DJ sets)? The files that do not open are kept in backups/replaced.`,
+    detail: `${message}\n\nPut back the backup of ${new Date(newest.at).toLocaleString()} (${sets ? `${newest.sets} DJ sets` : `${newest.songs} songs with a show`})? The files that do not open are kept in backups/replaced.`,
     buttons: ["Put the backup back", "Close LEDroom"],
     defaultId: 0,
     cancelId: 1
   });
   if (response === 0) {
-    requestRestore(userData, newest.name, sets);
+    requestRestore(userData, newest.name, sets, !sets); // only the one that does not open
     app.relaunch();
   }
   return true;

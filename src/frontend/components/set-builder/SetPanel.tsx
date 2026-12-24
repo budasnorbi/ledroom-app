@@ -363,7 +363,7 @@ const RekordboxSyncButton: FC = () => {
     <button
       type="button"
       onClick={() => syncNow.mutate()}
-      title={`The rekordbox folder “LedRoom Sets” mirrors these sets, one playlist each (edits made there are overwritten). Click to back up the library and sync now.${status.data?.error ? `\n${status.data.error}` : ""}`}
+      title={`The rekordbox folder “LedRoom Sets” mirrors these sets, one playlist each (tracks changed there come back into the set, names are overwritten). Click to back up the library and sync now.${status.data?.error ? `\n${status.data.error}` : ""}`}
       className={cn(
         "flex shrink-0 items-center gap-1 px-2 py-1 rounded-md border text-foreground whitespace-nowrap",
         state === "waiting" && "animate-pulse border-amber-500/60",

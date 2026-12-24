@@ -16,7 +16,11 @@ const PENDING = "restore.json";
 const NAME = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/;
 
 const InfoSchema = z.object({ songs: z.number(), sets: z.number() });
-const PendingSchema = z.object({ name: z.string().regex(NAME), sets: z.boolean() });
+const PendingSchema = z.object({
+  name: z.string().regex(NAME),
+  sets: z.boolean(),
+  shows: z.boolean()
+});
 
 export interface Backup {
   /** Its folder, named after when it was made. */
@@ -32,7 +36,11 @@ export interface Backup {
 interface Db {
   backup(file: string): Promise<unknown>;
   pragma(source: string, options?: { simple: boolean }): unknown;
-  prepare(sql: string): { get(): unknown };
+  prepare(sql: string): {
+    get(...values: unknown[]): unknown;
+    all(): unknown[];
+    run(...values: unknown[]): unknown;
+  };
   close(): void;
 }
 type DbConstructor = new (
@@ -144,10 +152,54 @@ export async function createBackup(userData: string, keep?: string): Promise<voi
       await fs.promises.rm(path.join(root, old.name), { recursive: true, force: true });
 }
 
-/** Has the next start put this backup back (applyRestore): the databases are in use until then. */
-export function requestRestore(userData: string, name: string, sets: boolean): void {
+/**
+ * Has the next start put this backup back (applyRestore): the databases are in use until then.
+ * `shows` false: the DJ sets alone.
+ */
+export function requestRestore(userData: string, name: string, sets: boolean, shows = true): void {
   if (!listBackups(userData).some((b) => b.name === name)) throw new Error("No such backup");
-  fs.writeFileSync(path.join(backupsDir(userData), PENDING), JSON.stringify({ name, sets }));
+  fs.writeFileSync(path.join(backupsDir(userData), PENDING), JSON.stringify({ name, sets, shows }));
+}
+
+/**
+ * What LEDroom knows about the playlists it synced stays as it is now, as they do not go back in
+ * time with the restored databases (`file`.restoring): with the backup's, the next sync would take
+ * a set's older playlist for an edit made in rekordbox and undo the restore, and make a second
+ * Navidrome playlist of every newer set.
+ */
+function keepSyncState(userData: string, file: string): void {
+  const Database = require("better-sqlite3") as DbConstructor;
+  const opened: Db[] = [];
+  const open = (name: string, readonly: boolean) => {
+    const db = new Database(path.join(userData, name), { readonly, fileMustExist: true });
+    opened.push(db);
+    return db;
+  };
+  try {
+    const now = open(file, true);
+    const restored = open(`${file}.restoring`, false);
+    if (file === SHOWS_DB) {
+      const row = now
+        .prepare("SELECT data FROM app_settings WHERE key = 'navidromeServers'")
+        .get() as { data: string } | undefined;
+      if (row)
+        restored
+          .prepare("INSERT OR REPLACE INTO app_settings (key, data) VALUES ('navidromeServers', ?)")
+          .run(row.data);
+    } else {
+      const sets = now
+        .prepare("SELECT id, rekordboxPlaylistId, rekordboxTracks FROM sets")
+        .all() as { id: string; rekordboxPlaylistId: string | null; rekordboxTracks: string }[];
+      const keep = restored.prepare(
+        "UPDATE sets SET rekordboxPlaylistId = ?, rekordboxTracks = ? WHERE id = ?"
+      );
+      for (const s of sets) keep.run(s.rekordboxPlaylistId, s.rekordboxTracks, s.id);
+    }
+  } catch {
+    // the present database cannot be read (why it is replaced), or is of an older version
+  } finally {
+    for (const db of opened) db.close();
+  }
 }
 
 /**
@@ -166,13 +218,14 @@ export function applyRestore(userData: string): void {
     moved.push([from, to]);
   };
   try {
-    const { name, sets } = PendingSchema.parse(JSON.parse(fs.readFileSync(pending, "utf8")));
-    const files = [SHOWS_DB, ...(sets ? [SETS_DB] : [])].filter((f) =>
+    const { name, sets, shows } = PendingSchema.parse(JSON.parse(fs.readFileSync(pending, "utf8")));
+    const files = [...(shows ? [SHOWS_DB] : []), ...(sets ? [SETS_DB] : [])].filter((f) =>
       fs.existsSync(path.join(root, name, f))
     );
     // copied first: a full disk stops it while nothing is replaced yet
     for (const f of files)
       fs.copyFileSync(path.join(root, name, f), path.join(userData, `${f}.restoring`));
+    for (const f of files) keepSyncState(userData, f);
     const replaced = path.join(root, REPLACED);
     fs.rmSync(replaced, { recursive: true, force: true });
     fs.mkdirSync(replaced);

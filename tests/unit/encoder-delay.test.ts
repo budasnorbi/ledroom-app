@@ -47,7 +47,7 @@ describe("firstFrame (where an MP3's Xing / Info tag is)", () => {
     ["MPEG-2 stereo", header(0xf3, STEREO), 21, 576],
     ["MPEG-2 mono", header(0xf3, MONO), 13, 576],
     ["MPEG-2.5 mono", header(0xe3, MONO), 13, 576],
-    ["MPEG-1 stereo with CRC", header(0xfa, STEREO), 38, 1152]
+    ["MPEG-1 stereo with CRC", header(0xfa, STEREO), 36, 1152] // ffprobe: skipped only there
   ])("%s", (_, bytes, tagOffset, samplesPerFrame) => {
     expect(firstFrame(bytes)).toEqual({ tagOffset, samplesPerFrame });
   });

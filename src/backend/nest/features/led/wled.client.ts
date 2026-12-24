@@ -116,6 +116,8 @@ const WS_RESEND_DELAY_MS = 30;
 /** Wait before asking for a state WLED was too busy to send (ms): what kept it busy may be a long read. */
 const WS_STATE_RETRY_MS = 300;
 const WS_MAX_RESENDS = 5;
+/** Segments set up per command: WLED refuses WebSocket messages over 1428 bytes. */
+const WS_MAX_NEW_SEGMENTS = 12;
 const WS_DROPPED = '{"error":3}';
 
 /**
@@ -547,18 +549,19 @@ export class WledClient implements OnModuleDestroy {
     // forgotten meanwhile (strip removed): sending would open its connection again
     if (!this.connections.has(device.host)) return false;
     if (segments.length === 0) return true;
-    this.send(device.host, {
-      seg: segments.map((s) => ({
-        id: s.id,
-        start: s.start,
-        stop: s.stop,
-        n: s.name,
-        bm: s.blendMode,
-        on: false,
-        frz: false
-      })),
-      v: false
-    });
+    for (let i = 0; i < segments.length; i += WS_MAX_NEW_SEGMENTS)
+      this.send(device.host, {
+        seg: segments.slice(i, i + WS_MAX_NEW_SEGMENTS).map((s) => ({
+          id: s.id,
+          start: s.start,
+          stop: s.stop,
+          n: s.name,
+          bm: s.blendMode,
+          on: false,
+          frz: false
+        })),
+        v: false
+      });
     // the rest of the catalog (effect names, LED count) stays known: only the segments changed
     const catalog = this.catalogs.get(device.host);
     if (!catalog) return true;
@@ -940,12 +943,15 @@ export class WledClient implements OnModuleDestroy {
    * which the strip gets no stream, so that is asked for.
    */
   private resendDropped(conn: Connection): void {
-    if (conn.resendTimer || conn.resends >= WS_MAX_RESENDS) return;
-    conn.resends++;
+    if (conn.resendTimer) return;
     const recent = () =>
       conn.recent.filter(
         (r) => performance.now() - r.at < WS_RESEND_WINDOW_MS + WS_RESEND_DELAY_MS
       );
+    // the state is asked for until it came: without it the strip gets no stream
+    const needsState = conn.streamPort === null && !recent().length;
+    if (conn.resends >= WS_MAX_RESENDS && !needsState) return;
+    conn.resends++;
     const delayMs = recent().length ? WS_RESEND_DELAY_MS : WS_STATE_RETRY_MS;
     conn.resendTimer = setTimeout(() => {
       conn.resendTimer = null;

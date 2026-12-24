@@ -37,9 +37,9 @@ export function followScore(now: LibraryTrack, t: LibraryTrack): number {
   );
 }
 
-/** Lower case without accents, so "beyonce" finds "Beyoncé". */
+/** Lower case without accents and with plain apostrophes: "beyonce" finds "Beyoncé", "don't" "Don’t". */
 export const normalize = (s: string): string =>
-  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  s.normalize("NFD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'").toLowerCase();
 
 const haystacks = new WeakMap<LibraryTrack, string>();
 function haystack(t: LibraryTrack): string {

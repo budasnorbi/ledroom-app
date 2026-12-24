@@ -193,7 +193,7 @@ export function fitAutomation(automation: Automation, from: Span, to: Span): Aut
     const lane = moved.filter((k) => k.t > 0 && (stepped ? k.t < lenMs : k.t <= lenMs));
     // the segment cut by the start keeps the bend of the point it started at
     const before = moved.filter((k) => k.t <= 0).pop();
-    lane.unshift({ t: 0, v: atStart, bend: before && before.t < 0 ? before.bend : 0 });
+    lane.unshift({ t: 0, v: atStart, bend: before?.bend ?? 0 });
     const last = lane[lane.length - 1];
     // the curve's value at the new end (a cut through a fade keeps the fade up to there)
     if (!stepped && last.t < lenMs) lane.push({ t: lenMs, v: laneValue(moved, lenMs)!, bend: 0 });

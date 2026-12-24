@@ -126,8 +126,10 @@ export class RekordboxPlaylist {
   /** Settings plus whether StemMixer answers right now. */
   async status(): Promise<RekordboxPlaylistStatus> {
     // an ADD holds the pipe (an import can take a while): keep the last answer instead of timing out
-    if (this.adding)
+    if (this.adding) {
+      this.retryLater(); // files that wait are tried after it
       return { ...this.deps.load(), stemMixer: this.stemMixer, lastError: this.lastError };
+    }
     try {
       const r = await (this.deps.send ?? ((l: string) => sendCommand(l, undefined, 3000)))("PING");
       this.stemMixer = r.startsWith("OK ") ? r.slice(3) : null;

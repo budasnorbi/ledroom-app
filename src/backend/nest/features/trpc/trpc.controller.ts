@@ -41,6 +41,9 @@ import {
 
 @Injectable()
 export class TrpcControllerService {
+  /** Counts the songs opened: one whose files took longer than the next one's comes too late. */
+  private songLoads = 0;
+
   constructor(
     private rekordboxDBService: RekordboxDBService,
     private ledService: LedService,
@@ -127,7 +130,9 @@ export class TrpcControllerService {
     ledLoadSong: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .mutation(async ({ input }) => {
+        const load = ++this.songLoads;
         const song = await this.rekordboxDBService.getSongDetails(input.songId);
+        if (load !== this.songLoads) return this.ledService.getState();
         this.ledService.loadSong(input.songId, {
           ...song.beatGrid,
           encoderDelayMs: song.encoderDelayMs

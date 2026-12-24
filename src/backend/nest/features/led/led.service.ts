@@ -679,6 +679,8 @@ export class LedService implements OnModuleDestroy {
     if (device.mac === found.mac && device.host === found.host) return;
     if (device.host !== found.host)
       this.logger.log(`WLED "${device.name}" moved ${device.host} -> ${found.host}`);
+    // its light may be Home Assistant's by now: the paused frame stays away then
+    if (!this.holdsStill()) this.dropPreview();
     this.upsertDevice({ ...device, host: found.host, mac: found.mac });
     for (const listener of this.deviceListeners) listener();
   }
@@ -889,7 +891,7 @@ export class LedService implements OnModuleDestroy {
 
   /** End live preview: previewed segments switch off (playback re-applies the timeline). */
   endPreview(): void {
-    this.switchOff(this.previewed);
+    this.switchOff(this.heldKeys());
     this.dropPreview();
   }
 
@@ -1133,7 +1135,19 @@ export class LedService implements OnModuleDestroy {
 
   /** Every segment the app may have left lit. */
   private litKeys(): Set<string> {
-    return new Set([...this.applied.keys(), ...this.previewed, ...this.kept]);
+    return new Set([...this.applied.keys(), ...this.heldKeys(), ...this.kept]);
+  }
+
+  /**
+   * Previewed segments still the app's: a festival strip gave them back to Home Assistant after
+   * HANDBACK_MS, and switching them off would switch off its light.
+   */
+  private heldKeys(): string[] {
+    const held = this.holdsStill();
+    return [...this.previewed].filter((key) => {
+      const device = this.devices.get(this.splitKey(key)[0]);
+      return held || !device || !this.wled.canStream(device.host);
+    });
   }
 
   private switchOff(keys: Iterable<string>): void {
@@ -1322,6 +1336,13 @@ export class LedService implements OnModuleDestroy {
 
     this.sendAutomation(owners);
 
+    // set to switch off since: what it kept goes off below
+    for (const key of this.kept) {
+      if (this.devices.get(this.splitKey(key)[0])?.idle !== "off") continue;
+      this.kept.delete(key);
+      if (!this.applied.has(key)) this.applied.set(key, STALE);
+    }
+
     // Segments that lost their region: honour the device's idle behaviour. Keys
     // with a null value were already switched off.
     for (const [key, regionId] of this.applied) {
@@ -1338,6 +1359,8 @@ export class LedService implements OnModuleDestroy {
         // failsafe (no packets for 2 s) doesn't replace the kept effect
         if (device && this.wled.canStream(device.host)) this.wled.releaseSegment(device, segId);
         this.applied.delete(key);
+        // also when "keep" was chosen after the region started (STALE: maybe never lit)
+        if (device && regionId !== STALE) this.kept.add(key);
       }
     }
 

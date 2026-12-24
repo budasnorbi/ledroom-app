@@ -224,7 +224,9 @@ const metaCache = new Map<string, SongMeta>();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- third-party JSON, read defensively
 async function getJson(url: string): Promise<any> {
   const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(TIMEOUT) });
-  if (r.status === 404 || r.status === 400 || r.status === 403) return { notFound: true };
+  // Apple answers 403 to too many lookups: later it works again
+  const refused = r.status === 403 && !url.startsWith("https://itunes.apple.com/");
+  if (r.status === 404 || r.status === 400 || refused) return { notFound: true };
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
@@ -357,8 +359,9 @@ export function searchArgs(
   // "Song (feat. X) - Radio Edit" -> "song": its words in order, nothing that needs escaping
   const core = song.title.replace(/\s*[([].*?[)\]]/g, "").replace(/\s+-\s+.*$/, "");
   const words = core.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  // Whole words of the request title only: "Recovery" must not lift the ban on cover versions.
-  const wantedWords = new Set(wanted.split(/[^\p{L}\p{N}]+/u));
+  // Whole words of the requested title and artist only ("Live" is a band too): "Recovery" must not
+  // lift the ban on cover versions.
+  const wantedWords = new Set(`${artist.toLowerCase()} ${wanted}`.split(/[^\p{L}\p{N}]+/u));
   const avoid = UNWANTED.filter((w) => !w.split(" ").every((part) => wantedWords.has(part))).map(
     (w) => w.replace(/ /g, "\\s*")
   );

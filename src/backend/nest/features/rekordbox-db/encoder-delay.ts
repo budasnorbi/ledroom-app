@@ -28,20 +28,19 @@ export const DEFAULT_FIRST_FRAME: FirstFrame = { tagOffset: 36, samplesPerFrame:
 
 /**
  * Reads an MPEG audio frame header (its first 4 bytes). The tag follows the
- * header (4 bytes), an optional CRC (2) and the side info, whose size depends on
- * the MPEG version and on mono / stereo: 32 or 17 bytes for MPEG-1, 17 or 9 for
- * MPEG-2 and 2.5. Null when the bytes are no Layer III frame header.
+ * header (4 bytes) and the side info, whose size depends on the MPEG version and on
+ * mono / stereo: 32 or 17 bytes for MPEG-1, 17 or 9 for MPEG-2 and 2.5. A CRC does not
+ * move it: encoders and decoders (LAME, ffmpeg) leave it at the place without one. Null when the bytes are no Layer III frame header.
  */
 export function firstFrame(header: Uint8Array): FirstFrame | null {
   if (header.length < 4 || header[0] !== 0xff || (header[1] & 0xe0) !== 0xe0) return null;
   const version = (header[1] >> 3) & 3; // 3 = MPEG-1, 2 = MPEG-2, 0 = MPEG-2.5, 1 = reserved
   const layer = (header[1] >> 1) & 3; // 1 = Layer III
   if (version === 1 || layer !== 1) return null;
-  const crc = (header[1] & 1) === 0;
   const mono = ((header[3] >> 6) & 3) === 3;
   const mpeg1 = version === 3;
   const sideInfo = mpeg1 ? (mono ? 17 : 32) : mono ? 9 : 17;
-  return { tagOffset: 4 + (crc ? 2 : 0) + sideInfo, samplesPerFrame: mpeg1 ? 1152 : 576 };
+  return { tagOffset: 4 + sideInfo, samplesPerFrame: mpeg1 ? 1152 : 576 };
 }
 
 /**

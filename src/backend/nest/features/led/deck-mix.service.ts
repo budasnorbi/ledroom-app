@@ -273,6 +273,12 @@ export class DeckMixService implements OnModuleDestroy {
       void this.wled.segmentsOffNow(host, [...lit.keys()]);
       this.lit.delete(host);
     }
+    // a device that lost its link may have restarted and lost its shows: upload again, also
+    // when the deck is empty meanwhile
+    for (const [key, entry] of this.shows) {
+      const host = key.slice(0, key.lastIndexOf("#"));
+      if (!this.wled.status(host).connected) entry.ready = null;
+    }
     for (const device of devices) {
       if (!this.wled.canStream(device.host)) continue;
       // abs: Windows sets its clock back by seconds at times, the lights must not wait for it
@@ -370,7 +376,8 @@ export class DeckMixService implements OnModuleDestroy {
     for (const [id, left] of this.lit.get(device.host) ?? []) {
       if (lit.has(id)) continue;
       out.set(id, { segId: id });
-      if (left > 1) lit.set(id, left - 1);
+      // repeated while a deck plays: after 30 s of silence the strip would be Home Assistant's
+      if (left > 1 || decks.some((d) => d?.playing)) lit.set(id, Math.max(1, left - 1));
     }
     this.lit.set(device.host, lit);
     return [...out.values()];
@@ -448,9 +455,7 @@ export class DeckMixService implements OnModuleDestroy {
         return null;
       }
     }
-    // a device that lost its link may have restarted and lost the show: upload again
     const { connected } = this.wled.status(device.host);
-    if (!connected) entry.ready = null;
     const built = entry.built;
     if (
       built &&

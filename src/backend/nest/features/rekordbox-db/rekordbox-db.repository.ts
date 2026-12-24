@@ -143,6 +143,8 @@ export async function checkMasterDb(file: string): Promise<void> {
 @Injectable()
 export class RekordboxRepository implements OnModuleDestroy {
   private connection: Promise<sqlite3.Database> | null = null;
+  /** The database `connection` opened: a query on an older one must not close it. */
+  private current: sqlite3.Database | null = null;
   /** Set on shutdown: no new connection opens after it. */
   private closed = false;
 
@@ -154,7 +156,7 @@ export class RekordboxRepository implements OnModuleDestroy {
   /** After the rekordbox folder changed: the next query opens the new master.db. */
   async reopen(): Promise<void> {
     const connection = this.connection;
-    this.connection = null;
+    this.connection = this.current = null;
     const db = await connection?.catch(() => null);
     if (db) await new Promise<void>((res) => db.close(() => res()));
   }
@@ -163,18 +165,25 @@ export class RekordboxRepository implements OnModuleDestroy {
   private db(): Promise<sqlite3.Database> {
     if (this.closed) return Promise.reject(new Error("The rekordbox database is closed"));
     if (!this.connection) {
-      this.connection = this.openDB().catch((error) => {
-        this.connection = null;
-        throw error;
-      });
+      const connection = this.openDB().then(
+        (db) => {
+          if (this.connection === connection) this.current = db;
+          return db;
+        },
+        (error) => {
+          if (this.connection === connection) this.connection = null;
+          throw error;
+        }
+      );
+      this.connection = connection;
     }
     return this.connection;
   }
 
   /** After a failed query: close the connection, the next query reopens. */
   private reset(db: sqlite3.Database) {
-    if (this.connection) {
-      this.connection = null;
+    if (this.current === db) {
+      this.connection = this.current = null;
       db.close();
     }
   }
@@ -188,7 +197,7 @@ export class RekordboxRepository implements OnModuleDestroy {
   async onModuleDestroy() {
     this.closed = true;
     const connection = this.connection;
-    this.connection = null;
+    this.connection = this.current = null;
     const db = await connection?.catch(() => null);
     if (db) await new Promise<void>((res) => db.close(() => res()));
   }

@@ -133,7 +133,7 @@ export class RequestOverlay {
     const unread = this.unread;
     void Promise.all([this.loaded, this.targetPoint()])
       .then(([, point]) => {
-        if (win.isDestroyed()) return;
+        if (win.isDestroyed() || !this.unread) return; // seen in the list meanwhile
         const d = screen.getDisplayNearestPoint(point).bounds;
         win.setBounds({
           x: d.x + d.width - WIDTH - MARGIN,

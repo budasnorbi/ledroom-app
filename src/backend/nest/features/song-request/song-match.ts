@@ -52,20 +52,30 @@ function overlap(a: string, b: string): number {
   return wa.filter((w) => wb.has(w)).length / wa.length;
 }
 
+/** The words naming a remix in a title, "(Skrillex Remix)" or "- Skrillex Remix"; "" for none. */
+function remixOf(title: string): string {
+  const parts = title.match(/[([][^)\]]*[)\]]|\s[-–—]\s.*$/g) ?? [];
+  const remix = parts.find((p) => /\b(remix|bootleg|flip|rework|mashup)\b/i.test(p));
+  return remix ? simplify(remix.replace(/[()[\]]/g, " ")) : "";
+}
+
 /**
  * The candidate that is the requested song, or null when none is close
  * enough: the title must match (word overlap ≥ 0.8 both ways), an artist must
- * match when one is known, and the length must be within 15 % when known (no
+ * match when one is known, a remix must be the same remix, and the length must be within 15 % when known (no
  * live versions, extended mixes or loops).
  */
 export function bestMatch(candidates: readonly MatchTrack[], song: WantedSong): MatchTrack | null {
   const title = simplify(song.title);
   const artists = song.artists.map(simplify).filter(Boolean);
+  const remix = remixOf(song.title);
   let best: { t: MatchTrack; score: number } | null = null;
   for (const t of candidates) {
     const name = simplify(t.name);
     const titleScore = Math.min(overlap(title, name), overlap(name, title));
     if (titleScore < 0.8) continue;
+    const other = remixOf(t.name);
+    if (remix !== other && Math.max(overlap(remix, other), overlap(other, remix)) < 0.8) continue;
     const names = t.artists.map((a) => simplify(a.name));
     const artistOk =
       !artists.length ||
