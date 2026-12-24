@@ -185,6 +185,139 @@ export function encodeShowUpload(
   return buf;
 }
 
+/** A keyframe of an uploaded show; `glides`: straight on to the segment's next one. */
+export interface ShowFrame {
+  ms: number;
+  block: Buffer;
+  glides?: boolean;
+}
+
+/** Block bytes that glide (speed, intensity, custom 1-3, colors); the opacity too, as 16 bit. */
+const GLIDE_BYTES = [3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+/** Bytes that must be the same for two states to look the same, whatever glides. */
+const FIXED_BYTES = [0, 1, 2, 8, 9, 29, 30, 31, 32, 33, 34, 35, 36, 37];
+/** Clock position error (cycles) nobody sees: 1/200 of a cycle. */
+const GLIDE_POSITION = 65536 / 200;
+
+const opacityOf = (block: Buffer) => (block[10] << 8) | block[28];
+
+/** The state `ms` after `block` when nothing changes but the running clock. */
+export function holdBlock(block: Buffer, ms: number): Buffer {
+  const out = Buffer.from(block);
+  const periodUs = block.readInt32LE(20);
+  if (periodUs && !(block[8] & OPT_HOLD))
+    out.writeInt32LE((block.readInt32LE(24) + Math.round((ms * 1000 * 65536) / periodUs)) | 0, 24);
+  return out;
+}
+
+/**
+ * What the strip shows at share `u` of the way from keyframe `a` to `b`, `ms` after `a`
+ * (festival_fx showGlide()): the clock, effect and options are `a`'s.
+ */
+export function glideBlock(a: Buffer, b: Buffer, u: number, ms: number): Buffer {
+  const out = holdBlock(a, ms);
+  for (const i of GLIDE_BYTES) out[i] = Math.round(a[i] + (b[i] - a[i]) * u);
+  const from = opacityOf(a);
+  const opacity = Math.round(from + (opacityOf(b) - from) * u);
+  out[10] = opacity >> 8;
+  out[28] = opacity & 0xff;
+  return out;
+}
+
+/**
+ * Whether two states look the same: values at most one step apart (opacity: 2 %, the
+ * eye's limit, as it has 16 bits). `values`: the gliding ones only.
+ */
+export function sameGlide(a: Buffer, b: Buffer, values = false): boolean {
+  const oa = opacityOf(a);
+  const ob = opacityOf(b);
+  if (Math.abs(oa - ob) > Math.max(16, Math.max(oa, ob) * 0.02)) return false;
+  if (GLIDE_BYTES.some((i) => Math.abs(a[i] - b[i]) > 1)) return false;
+  if (values) return true;
+  if (FIXED_BYTES.some((i) => (a[i] ?? 0) !== (b[i] ?? 0))) return false;
+  // the cycle length: its effect is the position, so a drifting one (direction curve) may differ a bit
+  const pa = a.readInt32LE(20);
+  const pb = b.readInt32LE(20);
+  return (
+    Math.sign(pa) === Math.sign(pb) &&
+    Math.abs(pa - pb) <= Math.abs(pa) * 0.05 &&
+    Math.abs((a.readInt32LE(24) - b.readInt32LE(24)) | 0) <= GLIDE_POSITION
+  );
+}
+
+/** Keyframe of a gliding show (see encodeGlideShow). */
+export const GLIDE_FRAME_BYTES = 16;
+export const GLIDE_HEADER_BYTES = SHOW_HEADER_BYTES + 4;
+/** The segment mask holds this many segments. */
+export const GLIDE_MAX_SEGMENTS = 32;
+/** Bit of a keyframe's look number: glides to the segment's next keyframe. */
+const FRAME_GLIDES = 0x8000;
+
+/**
+ * Uploaded show for firmware that glides between keyframes (`fglide`): "LRS3", the
+ * header as in encodeShowUpload, look count (u32), the keyframes sorted by time, then
+ * the looks. A keyframe: song time (f32 ms), the segments it is for (u32, bit = segment
+ * id), its look (u16; bit 15: runs in straight lines to the segment's next keyframe),
+ * opacity (u16), clock position (i32, 1/65536 cycles). A look: an LRF4 segment block
+ * with id, opacity and clock position 0. Kept apart as most keyframes only move the
+ * brightness.
+ */
+export function encodeGlideShow(
+  deck: number,
+  hash: number,
+  frames: (ShowFrame & { segments: number })[]
+): Buffer {
+  const looks = new Map<string, number>();
+  const blocks: Buffer[] = [];
+  const keyframes = Buffer.alloc(frames.length * GLIDE_FRAME_BYTES);
+  frames.forEach(({ ms, block, glides, segments }, i) => {
+    const look = Buffer.from(block);
+    look[0] = look[10] = look[28] = 0;
+    look.writeInt32LE(0, 24);
+    const key = look.toString("latin1");
+    let n = looks.get(key);
+    if (n === undefined) {
+      looks.set(key, (n = blocks.length));
+      blocks.push(look);
+    }
+    const o = i * GLIDE_FRAME_BYTES;
+    keyframes.writeFloatLE(ms, o);
+    keyframes.writeUInt32LE(segments >>> 0, o + 4);
+    keyframes.writeUInt16LE((n & (FRAME_GLIDES - 1)) | (glides ? FRAME_GLIDES : 0), o + 8);
+    keyframes.writeUInt16LE(opacityOf(block), o + 10);
+    keyframes.writeInt32LE(block.readInt32LE(24), o + 12);
+  });
+  const header = Buffer.alloc(GLIDE_HEADER_BYTES);
+  header.write("LRS3", 0, "ascii");
+  header[4] = deck;
+  header.writeUInt32LE(hash >>> 0, 8);
+  header.writeUInt32LE(frames.length, 12);
+  header.writeUInt32LE(blocks.length, 16);
+  return Buffer.concat([header, keyframes, ...blocks]);
+}
+
+/** The keyframes of an encodeGlideShow() body, as the strip reads them. */
+export function decodeGlideShow(body: Buffer): (ShowFrame & { segments: number })[] {
+  const count = body.readUInt32LE(12);
+  const looksAt = GLIDE_HEADER_BYTES + count * GLIDE_FRAME_BYTES;
+  return Array.from({ length: count }, (_, i) => {
+    const o = GLIDE_HEADER_BYTES + i * GLIDE_FRAME_BYTES;
+    const look = body.readUInt16LE(o + 8);
+    const at = looksAt + (look & (FRAME_GLIDES - 1)) * SEGMENT_BYTES[4];
+    const block = Buffer.from(body.subarray(at, at + SEGMENT_BYTES[4]));
+    const opacity = body.readUInt16LE(o + 10);
+    block[10] = opacity >> 8;
+    block[28] = opacity & 0xff;
+    block.writeInt32LE(body.readInt32LE(o + 12), 24);
+    return {
+      ms: body.readFloatLE(o),
+      block,
+      glides: (look & FRAME_GLIDES) !== 0,
+      segments: body.readUInt32LE(o + 4)
+    };
+  });
+}
+
 /** Where a deck with an uploaded show is (see encodeTimePacket). */
 export interface ShowTime {
   deck: number;

@@ -5,10 +5,16 @@ import type { Region } from "./led.types";
 import type { StripPlace } from "./canvas";
 import { withEffectName } from "./effect-names";
 import { onStrip, StripVariation } from "./variation";
+import { glideFrames } from "./show-glide";
 import {
+  encodeGlideShow,
   encodeSegmentBlock,
   encodeShowUpload,
+  GLIDE_FRAME_BYTES,
+  GLIDE_HEADER_BYTES,
+  GLIDE_MAX_SEGMENTS,
   SHOW_HEADER_BYTES,
+  ShowFrame,
   showFrameBytes,
   StreamSegment
 } from "./wled.stream";
@@ -36,6 +42,8 @@ export interface ShowTarget {
   effects?: readonly string[];
   /** The firmware takes canvas windows (LRF4 segment blocks). */
   windows: boolean;
+  /** The firmware glides between keyframes (LRS3): curves go as their points, not as samples. */
+  glides?: boolean;
   /** The WLED segment a region plays on: deck 2 and region layers use overlay segments (undefined: not set up yet). */
   layerId: (segId: number, layer: number) => number | undefined;
   /** The song's own tempo: region periods count its beats. */
@@ -99,6 +107,8 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
     );
   };
 
+  if (target.glides) return buildGlideShow(target, lanes, state);
+
   const maxFrames = ((target.capacity ?? Infinity) - SHOW_HEADER_BYTES) / showFrameBytes(format);
   const frames: { ms: number; block: Buffer }[] = [];
   for (const [segId, { base, lane }] of lanes) {
@@ -134,6 +144,60 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
     hash,
     segIds: new Set(lanes.keys())
   };
+}
+
+/** The show for firmware that glides: far fewer keyframes, shared by segments that show the same. */
+function buildGlideShow(
+  target: ShowTarget,
+  lanes: Map<number, { base: number; lane: Region[] }>,
+  state: (segId: number, base: number, region: Region | undefined, t: number) => StreamSegment
+): BuiltShow {
+  const segIds = new Set(lanes.keys());
+  const tooBig = { body: Buffer.alloc(0), hash: 0, segIds, tooBig: true };
+  if ([...segIds].some((id) => id >= GLIDE_MAX_SEGMENTS)) return tooBig;
+  const maxFrames = ((target.capacity ?? Infinity) - GLIDE_HEADER_BYTES) / GLIDE_FRAME_BYTES;
+  // segments with the same regions at the same place show the same: worked out once
+  const alike = new Map<string, { base: number; lane: Region[]; segments: number }>();
+  for (const [segId, { base, lane }] of lanes) {
+    const groups = [...new Set(lane.map((r) => r.stripGroup))];
+    const key = JSON.stringify([lane.map((r) => r.id), groups.map((g) => target.placeOf(base, g))]);
+    const known = alike.get(key);
+    if (known) known.segments |= 1 << segId;
+    else alike.set(key, { base, lane, segments: 1 << segId });
+  }
+  const frames: (ShowFrame & { segments: number })[] = [];
+  for (const { base, lane, segments } of alike.values()) {
+    const times = [...new Set(lane.flatMap((r) => [r.startMs, r.endMs]))].sort((a, b) => a - b);
+    for (const [i, t] of times.entries()) {
+      // on overlap the region that started last wins (regions come in start order)
+      const owner = lane.filter((r) => r.startMs <= t && t < r.endMs).at(-1);
+      // id 0 in every block: the frame's mask names the segments
+      const known = new Map<number, Buffer>();
+      const at = (ms: number) => {
+        let block = known.get(ms);
+        if (!block) known.set(ms, (block = encodeSegmentBlock(state(0, base, owner, ms), 4)));
+        return block;
+      };
+      const curves = Object.values(owner?.automation ?? {}).flat();
+      const stretch = curves.length
+        ? glideFrames(
+            t,
+            times[i + 1] ?? owner!.endMs,
+            curves.map((k) => owner!.startMs + k.t),
+            at,
+            !!owner!.automation?.dir?.length
+          )
+        : [{ ms: t, block: at(t) }];
+      for (const frame of stretch) frames.push({ ...frame, segments });
+      if (frames.length > maxFrames) return tooBig;
+    }
+  }
+  const sorted = frames.sort((a, b) => a.ms - b.ms);
+  const body = encodeGlideShow(target.deck, 0, sorted);
+  if (body.length > (target.capacity ?? Infinity)) return tooBig;
+  const hash = createHash("sha1").update(body).digest().readUInt32LE(0);
+  body.writeUInt32LE(hash, 8);
+  return { body, hash, segIds };
 }
 
 /** All a show is built from, to tell whether it has to be built again. */

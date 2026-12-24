@@ -80,6 +80,8 @@ interface Connection {
   streamAhead: boolean;
   /** Segments can show a window of the scene canvas (`fwin`; see canvas.ts). */
   windows: boolean;
+  /** Uploaded shows can glide between keyframes (`fglide`; see encodeGlideShow). */
+  glides: boolean;
   /** Largest show upload the device takes (`fshow`, bytes; 0 = none). */
   showBytes: number;
   /** JSON commands sent over the socket lately, kept to resend when WLED drops one (see resendDropped). */
@@ -367,6 +369,11 @@ export class WledClient implements OnModuleDestroy {
   /** Whether the stream takes each segment's next state ahead of time (`fahead`). */
   canStreamAhead(host: string): boolean {
     return !!this.connections.get(host)?.streamAhead;
+  }
+
+  /** Whether uploaded shows can glide between keyframes (`fglide`). */
+  takesGlides(host: string): boolean {
+    return this.connections.get(host)?.glides ?? false;
   }
 
   /** Whether segments can show a window of the scene canvas (`fwin`). */
@@ -870,6 +877,7 @@ export class WledClient implements OnModuleDestroy {
         streamAudio: false,
         streamAhead: false,
         windows: false,
+        glides: false,
         showBytes: 0,
         recent: [],
         resends: 0,
@@ -965,6 +973,7 @@ export class WledClient implements OnModuleDestroy {
         fahead?: unknown;
         fshow?: unknown;
         fwin?: unknown;
+        fglide?: unknown;
         seg?: { id: number; start?: number; stop?: number; n?: string }[];
       };
     };
@@ -983,6 +992,7 @@ export class WledClient implements OnModuleDestroy {
     conn.streamAudio = msg.state.faud === 1;
     conn.streamAhead = msg.state.fahead === 1;
     conn.windows = msg.state.fwin === 1;
+    conn.glides = msg.state.fglide === 1;
     conn.showBytes = typeof msg.state.fshow === "number" ? msg.state.fshow : 0;
     const segments = msg.state.seg;
     if (Array.isArray(segments)) {

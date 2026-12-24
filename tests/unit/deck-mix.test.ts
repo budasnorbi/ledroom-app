@@ -81,7 +81,8 @@ describe("DeckMixService", () => {
     onOwnSegmentsChanged: () => () => {},
     cachedCatalog: () => undefined,
     savedLedCount: () => null,
-    takesWindows: () => false
+    takesWindows: () => false,
+    takesGlides: () => false
   };
   const regions: Record<string, Region[]> = {
     songA: [region("songA", 0, 10_000)],

@@ -418,6 +418,7 @@ export class DeckMixService implements OnModuleDestroy {
         placeOf: (segId, group) => this.show.placeOf(device, segId, group),
         effects: this.wled.cachedCatalog(device.host)?.effects,
         windows: this.wled.takesWindows(device.host),
+        glides: this.wled.takesGlides(device.host),
         songBpm: grid.bpm,
         variation: device.variation ?? undefined,
         capacity,
