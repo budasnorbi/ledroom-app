@@ -187,15 +187,13 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     const sets = this.syncSets();
     const { result, pulled } = await this.rekordbox.withOwnConnection(async (db) => {
       // rekordbox is closed here: its hand edits since the last sync come into the sets first
-      const edits = rekordboxEdits(
-        sets,
-        await readSyncFolder(db),
-        this.sets.syncedTracks(),
-        await collectionIds(
-          db,
-          sets.flatMap((s) => s.trackIds)
-        )
-      );
+      const folder = await readSyncFolder(db);
+      const synced = this.sets.syncedTracks();
+      const known = await collectionIds(db, [
+        ...[...sets, ...folder].flatMap((s) => s.trackIds),
+        ...Object.values(synced).flat()
+      ]);
+      const edits = rekordboxEdits(sets, folder, synced, known);
       for (const set of sets) {
         if (!edits[set.id]) continue;
         set.trackIds = edits[set.id];

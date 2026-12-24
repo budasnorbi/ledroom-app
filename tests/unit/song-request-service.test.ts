@@ -58,6 +58,34 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it("marks a download played that was imported after the library was read", async () => {
+    const file = path.join(root, "new.mp3");
+    withLegacy(`OUT_DIR=${root}`, [
+      { id: 1, source: "youtube", tag: "abc", url: "u", file, createdAt: "x", status: "done" }
+    ]);
+    const track = (id: string, filePath: string) => ({ id, filePath }) as never;
+    const setBuilder = {
+      getLibrary: async () => [track("1", "D:/a.mp3")],
+      refresh: vi.fn(async () => [track("1", "D:/a.mp3"), track("2", file)])
+    };
+    let changed = () => undefined as void;
+    const decks = {
+      onChange: (cb: () => void) => ((changed = cb), () => undefined),
+      getDecks: () => [{ songId: "2", playing: true, fader: 1 }, null]
+    };
+    const now = vi.spyOn(Date, "now");
+    service = new SongRequestService(setBuilder as never, decks as never);
+    await service.onModuleInit();
+    await new Promise((r) => setTimeout(r, 0));
+    for (let ms = 0; ms <= 31_000; ms += 500) {
+      now.mockReturnValue(1_800_000_000_000 + ms);
+      changed();
+    }
+    await new Promise((r) => setTimeout(r, 0));
+    expect(setBuilder.refresh).toHaveBeenCalledTimes(1);
+    expect(service.list().requests[0].played).toBe(true);
+  });
+
   it("imports the old server's .env and request list once", async () => {
     withLegacy(
       [

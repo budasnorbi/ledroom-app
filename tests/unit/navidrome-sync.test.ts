@@ -210,6 +210,20 @@ describe("NavidromeSyncService", () => {
     expect([...nd.playlists.values()][0].songs).toEqual(["s0", "new"]);
   });
 
+  it("leaves the playlists alone when the server has none of the music", async () => {
+    const s = server("http://a:4533");
+    sets.saveTracks(sets.create("Warm").id, ["a", "b"]);
+    const service = makeService();
+    await service.saveServers([input(s)]);
+    await settled(service);
+    const before = [...s.playlists.values()].map((p) => p.songs);
+    expect(before).toEqual([["s0", "s1"]]);
+    s.songs = [];
+    service.request(true);
+    await vi.waitFor(() => expect(service.getStatus().state).toBe("error"));
+    expect([...s.playlists.values()].map((p) => p.songs)).toEqual(before);
+  });
+
   it("does not scan when every track is found", async () => {
     const nd = server("http://nd1");
     sets.saveTracks(sets.create("Friday").id, ["a"]);
@@ -220,14 +234,14 @@ describe("NavidromeSyncService", () => {
   });
 
   it("syncs without the new tracks when the account may not scan", async () => {
-    const nd = server("http://nd1", []);
+    const nd = server("http://nd1", ["/music/House/A.mp3"]);
     nd.admin = false;
-    sets.saveTracks(sets.create("Friday").id, ["a"]);
+    sets.saveTracks(sets.create("Friday").id, ["a", "c"]);
     const service = makeService();
     await service.saveServers([input(nd)]);
 
     expect(await settled(service)).toMatchObject({ state: "synced", skipped: 1 });
-    expect([...nd.playlists.values()][0].songs).toEqual([]);
+    expect([...nd.playlists.values()][0].songs).toEqual(["s0"]);
   });
 
   it("still syncs the other servers when one fails", async () => {

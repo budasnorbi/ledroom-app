@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type { Region } from "@backend/nest/features/led/led.types";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -160,6 +160,21 @@ describe("RegionEditor", () => {
     cleanup();
     show(region({ stripGroup: "gone" }));
     expect(screen.getByText("plays on all")).toBeInTheDocument();
+  });
+
+  it("gives the keys back to the player after a pick, not while arrows step through", async () => {
+    show(region());
+    const strips = screen.getByRole("combobox", { name: "Strips" });
+    const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))));
+    strips.focus();
+    fireEvent.keyDown(strips, { key: "ArrowRight" });
+    fireEvent.change(strips, { target: { value: "left" } });
+    await frame();
+    expect(document.activeElement).toBe(strips);
+    fireEvent.pointerDown(strips);
+    fireEvent.change(strips, { target: { value: "" } });
+    await frame();
+    expect(document.activeElement).not.toBe(strips);
   });
 
   it("says when an effect or a strip's firmware can't be spread", () => {

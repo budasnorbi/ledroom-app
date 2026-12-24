@@ -29,6 +29,7 @@ import { useWavesurferStore } from "../store/wavesurfer.store";
 import { previewRegion } from "../utils/preview-anchor";
 import { cn } from "../utils/cn";
 import { focusPlayer } from "../utils/player-focus";
+import { isPicking } from "../utils/shortcut-target";
 import { clashes } from "../utils/region-clash";
 import { linkTo, unlinkAllCopies } from "../utils/region-link-actions";
 import { Input } from "./ui/input";
@@ -111,10 +112,16 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     ]);
   };
 
+  /** The last key changed a closed dropdown (arrows, letters): the next one is for it too. */
+  const stepping = useRef(false);
+  const leaveDropdown = () => {
+    if (!stepping.current) focusPlayer();
+  };
+
   /** A dropdown's pick: the player's shortcuts work again after it. */
   const pick = (patch: Partial<LedRegion>) => {
     update(patch);
-    focusPlayer();
+    leaveDropdown();
   };
 
   const update = (patch: Partial<LedRegion>) => {
@@ -229,7 +236,14 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
 
   return (
     // label above a 32px control = 52px a line; fields shrink, then wrap in a narrow column
-    <div className="flex flex-wrap items-end text-sm gap-x-2 gap-y-2">
+    <div
+      className="flex flex-wrap items-end text-sm gap-x-2 gap-y-2"
+      onPointerDownCapture={() => (stepping.current = false)}
+      onKeyDownCapture={(e) => {
+        const opens = e.altKey || ["Enter", " ", "F4"].includes(e.key);
+        stepping.current = e.target instanceof HTMLSelectElement && !opens && !isPicking(e.target);
+      }}
+    >
       <RegionName key={region.id} label={region.label} onChange={(label) => update({ label })} />
       {region.parentId && (
         <LinkedCopyNote
@@ -422,7 +436,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
           value={region.spread ?? "each"}
           onChange={(e) => {
             setSpread(e.target.value);
-            focusPlayer();
+            leaveDropdown();
           }}
         >
           <option value="each">Each strip</option>

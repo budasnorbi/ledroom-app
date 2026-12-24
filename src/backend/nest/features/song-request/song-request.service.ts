@@ -159,6 +159,8 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   });
   /** The library once read (for the key playing now and played marks without waiting). */
   private library: LibraryTrack[] | null = null;
+  /** Deck tracks not in the library as read, that it was read again for. */
+  private readonly looked = new Set<string>();
 
   /** All optional: tests construct the service without the library, the decks and the app DB (song-request.json then). */
   constructor(
@@ -174,6 +176,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     const decks = this.decks;
     if (decks) {
       this.unsubscribeDecks = decks.onChange(() => {
+        this.findNewSongs(decks.getDecks());
         if (!this.played.update(decks.getDecks(), Date.now())) return;
         this.stored.played = this.played.toJSON();
         this.save();
@@ -183,6 +186,20 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
       ?.getLibrary()
       .then((l) => (this.library = l))
       .catch(() => undefined);
+  }
+
+  /** A song imported since the library was read is on a deck: read the library again, once per song. */
+  private findNewSongs(decks: readonly ({ songId: string | null } | null)[]): void {
+    const library = this.library;
+    if (!library) return;
+    const ids = decks.flatMap((d) => (d?.songId && !this.looked.has(d.songId) ? [d.songId] : []));
+    if (!ids.length) return;
+    ids.forEach((id) => this.looked.add(id));
+    if (ids.every((id) => library.some((t) => t.id === id))) return;
+    this.setBuilder
+      ?.refresh()
+      .then((l) => (this.library = l))
+      .catch(() => undefined); // logged there
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -620,6 +637,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
 
   hide(id: number): void {
     this.server?.hide(id);
+    this.rekordbox.forget(id);
   }
 
   /** Pause: the guest page stays up, nothing new is searched or sent. Kept across restarts. */

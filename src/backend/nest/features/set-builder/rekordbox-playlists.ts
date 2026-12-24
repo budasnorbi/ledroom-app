@@ -101,7 +101,9 @@ const sameTracks = (a: string[], b: string[]) =>
  * Sets whose rekordbox playlist was edited there since the last sync, with the playlist's
  * tracks to take over: rekordbox has priority, even over edits made to the set in the app
  * meanwhile. `synced` is set id → the tracks the playlist held after the last sync; a set
- * without one (synced before this was kept) counts its own tracks as synced.
+ * without one (synced before this was kept) counts its own tracks as synced. Tracks deleted
+ * from the collection (which takes them out of the playlists too) are no edit: `inCollection`
+ * covers the ids of all three lists.
  */
 export function rekordboxEdits(
   sets: SyncSet[],
@@ -115,8 +117,9 @@ export function rekordboxEdits(
     const playlist = set.playlistId ? playlists.get(set.playlistId) : undefined;
     if (!playlist) continue; // deleted in rekordbox: the sync makes it again
     const app = set.trackIds.filter((id) => inCollection.has(id));
-    const last = synced[set.id] ?? app;
-    if (!sameTracks(playlist.trackIds, last)) edits[set.id] = playlist.trackIds;
+    const last = synced[set.id]?.filter((id) => inCollection.has(id)) ?? app;
+    const tracks = playlist.trackIds.filter((id) => inCollection.has(id));
+    if (!sameTracks(tracks, last)) edits[set.id] = tracks;
   }
   return edits;
 }

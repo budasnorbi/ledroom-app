@@ -15,6 +15,8 @@ import { PHASE_PLAYLISTS, PHASES, type LibraryTrack, type Phase } from "./set-bu
 export class SetBuilderService implements OnApplicationBootstrap {
   private readonly logger = new Logger(SetBuilderService.name);
   private library: Promise<LibraryTrack[]> | null = null;
+  /** The master.db `library` was read from. */
+  private readFrom: string | null = null;
 
   constructor(private readonly rekordbox: RekordboxDBService) {}
 
@@ -24,7 +26,10 @@ export class SetBuilderService implements OnApplicationBootstrap {
   }
 
   getLibrary(): Promise<LibraryTrack[]> {
-    if (!this.library) {
+    // another rekordbox folder picked, or the saved one loaded after the first read at start
+    const source = this.rekordbox.databasePath;
+    if (!this.library || this.readFrom !== source) {
+      this.readFrom = source;
       const loading: Promise<LibraryTrack[]> = this.load().catch((error) => {
         if (this.library === loading) this.library = null; // the next call tries again (not a newer refresh)
         this.logger.error(`Reading the rekordbox library failed: ${(error as Error).message}`);

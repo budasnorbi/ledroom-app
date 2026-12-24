@@ -219,10 +219,16 @@ function App() {
   // DJ mode: the main player shows the song on rekordbox deck 1
   const djEnabled = useDjStore((s) => s.enabled);
   const deck1Song = useDjStore((s) => s.decks?.decks[0]?.songId ?? null);
+  /** The deck song last switched to: another one picked since stays open. */
+  const followed = useRef<string | null>(null);
   useEffect(() => {
-    if (!djEnabled || !deck1Song || deck1Song === selectedSong?.ID) return;
-    const song = songsList.data?.find((s) => s.ID === deck1Song);
-    if (song) selectSong(song);
+    if (!djEnabled || !deck1Song) followed.current = null;
+    else if (deck1Song !== followed.current) {
+      const song = songsList.data?.find((s) => s.ID === deck1Song);
+      if (!song) return; // not in the list yet
+      followed.current = deck1Song;
+      if (deck1Song !== selectedSong?.ID) selectSong(song);
+    }
   }, [djEnabled, deck1Song, songsList.data]);
 
   if (config.isLoading) return <StartupScreen />;

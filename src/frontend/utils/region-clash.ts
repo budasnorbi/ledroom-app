@@ -74,13 +74,15 @@ export function packLayers(regions: Record<string, LedRegion>): LedRegion[] {
 /**
  * The layer `region` can play on without overlapping another region there: its
  * own layer when that is free, else the lowest free one, none below `floor`; null
- * when every layer is taken at that time.
+ * when every layer is taken at that time. A Darken region of an upper layer never goes
+ * to the base lane: there it would shine.
  */
 export function freeLayer(
   regions: Record<string, LedRegion>,
-  region: RegionPlacement,
+  region: RegionPlacement & { effect?: Pick<LedRegion["effect"], "blend"> },
   floor = 0
 ): number | null {
+  if (region.layer && region.effect?.blend === "darken") floor = Math.max(floor, 1);
   const own = Math.max(floor, region.layer ?? 0);
   if (own <= MAX_REGION_LAYER && !clashes(regions, { ...region, layer: own })) return own;
   for (let layer = floor; layer <= MAX_REGION_LAYER; layer++)

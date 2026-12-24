@@ -231,6 +231,11 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     // tracks new to rekordbox may not be scanned yet: scan, then look again
     if (missing() && (await scanLibrary(session, this.logger)))
       match = songMatcher(await allSongs(session));
+    // none found: a fresh rekordbox library, or music the server can't reach right now,
+    // which would empty every playlist
+    const tracks = sets.flatMap((s) => s.trackIds);
+    if (tracks.length && !tracks.some((t) => paths.has(t) && match(paths.get(t)!)))
+      throw new Error("none of the set tracks are on this server");
     const existing = new Map((await playlists(session)).map((p) => [p.id, p.name]));
     let skipped = 0;
     for (const set of sets) {

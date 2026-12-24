@@ -109,6 +109,31 @@ describe("rekordbox request playlist (StemMixer)", () => {
     expect(reports.at(-1)).toEqual([1, { status: "added", playlist: "Party Requests" }]);
   });
 
+  it("doesn't send a request the DJ removed while rekordbox was closed", async () => {
+    let up = false;
+    const sent: string[] = [];
+    const rb = new RekordboxPlaylist({
+      load: () => ({ enabled: true, playlist: "Party Requests" }),
+      save: () => undefined,
+      report: () => undefined,
+      log: () => undefined,
+      retryMs: 20,
+      send: async (line) => {
+        if (!up) throw new Error("StemMixer did not answer");
+        sent.push(line);
+        return "OK 1";
+      }
+    });
+    rb.add(1, "D:\\a.mp3");
+    rb.add(2, "D:\\b.mp3");
+    await rb.idle();
+    rb.forget(1);
+    up = true;
+    await rb.status();
+    await rb.idle();
+    expect(sent.filter((l) => l.startsWith("ADD"))).toEqual(["ADD Party Requests\tD:\\b.mp3"]);
+  });
+
   it("adds each file once, in order, and reports what rekordbox said", async () => {
     const fake = fakeStemMixer((l) =>
       l.includes("missing.m4a") ? "ERR file not found" : "OK 42 1"

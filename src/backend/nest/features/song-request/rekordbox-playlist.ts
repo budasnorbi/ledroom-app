@@ -92,6 +92,8 @@ export class RekordboxPlaylist {
   private adding = 0;
   /** Files that could not reach rekordbox (not running yet): sent again once StemMixer answers. */
   private readonly failed = new Map<number, string>();
+  /** Requests the DJ removed: not sent any more. */
+  private readonly forgotten = new Set<number>();
   private retryTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly deps: Deps) {}
@@ -147,6 +149,7 @@ export class RekordboxPlaylist {
     this.sent.add(key);
     this.queue = this.queue
       .then(async () => {
+        if (this.forgotten.has(id)) return void this.sent.delete(key);
         if (/[\t\r\n]/.test(s.playlist) || /[\t\r\n]/.test(file))
           throw new Error("bad characters in name");
         this.adding++;
@@ -162,7 +165,10 @@ export class RekordboxPlaylist {
       .catch((e: Error) => {
         this.sent.delete(key);
         // only "rekordbox not reachable" heals by itself; a missing playlist or file needs the DJ
-        if (/not running|busy|did not answer|window not ready/.test(e.message)) {
+        if (
+          !this.forgotten.has(id) &&
+          /not running|busy|did not answer|window not ready/.test(e.message)
+        ) {
           this.failed.set(id, file);
           this.retryLater();
         } else this.failed.delete(id);
@@ -170,6 +176,12 @@ export class RekordboxPlaylist {
         this.deps.report(id, { status: "failed", error: e.message });
         this.deps.log(`[rekordbox] #${id} not added: ${e.message}`);
       });
+  }
+
+  /** The DJ removed a request: its file no longer waits for rekordbox. */
+  forget(id: number): void {
+    this.forgotten.add(id);
+    this.failed.delete(id);
   }
 
   /** While files wait for rekordbox, ask StemMixer again every RETRY_MS (also with the DJ tab closed). */

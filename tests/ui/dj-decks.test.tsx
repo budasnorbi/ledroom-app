@@ -9,15 +9,18 @@ const trpcMock = vi.hoisted(() => ({
   mutate: vi.fn(),
   setCfx: vi.fn(),
   invalidate: vi.fn(),
+  readSongs: vi.fn(),
+  readCounts: vi.fn(),
   catalog: undefined as unknown
 }));
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
     useUtils: () => ({
       djState: { invalidate: trpcMock.invalidate },
-      ledRegionCounts: { invalidate: vi.fn() },
+      ledRegionCounts: { invalidate: trpcMock.readCounts },
+      getSongsList: { invalidate: trpcMock.readSongs },
       listSongSettings: { invalidate: vi.fn() },
-      client: { ledPlay: { mutate: vi.fn() } }
+      client: { ledPlay: { mutate: vi.fn() }, djSetCfxTest: { mutate: trpcMock.setCfx } }
     }),
     djState: { useQuery: () => ({ data: trpcMock.djState.data }) },
     djSetEnabled: { useMutation: () => ({ mutate: trpcMock.mutate }) },
@@ -101,6 +104,21 @@ describe("DjDecks", () => {
     expect(trpcMock.setCfx).toHaveBeenLastCalledWith({ deck: 1, value: -0.5 });
     fireEvent.doubleClick(knob);
     expect(trpcMock.setCfx).toHaveBeenLastCalledWith({ deck: 1, value: null });
+    // rekordbox closes: the slider goes, and its value with it
+    fireEvent.change(knob, { target: { value: "-1" } });
+    act(() => onDjDecks!(push({ connected: false })));
+    expect(trpcMock.setCfx).toHaveBeenLastCalledWith({ deck: 1, value: null });
+  });
+
+  it("reads the song list again for a new track on a deck, once", () => {
+    trpcMock.readSongs.mockClear();
+    trpcMock.djState.data = { enabled: true, connected: false, decks: [null, null] };
+    render(<DjDecks />);
+    act(() => onDjDecks!(push())); // song 7 is not in the list
+    expect(trpcMock.readSongs).toHaveBeenCalledTimes(1);
+    act(() => onDjDecks!(push({ decks: [push().decks[1], null] })));
+    act(() => onDjDecks!(push()));
+    expect(trpcMock.readSongs).toHaveBeenCalledTimes(1);
   });
 });
 

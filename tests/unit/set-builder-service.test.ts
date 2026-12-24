@@ -107,6 +107,18 @@ describe("SetBuilderService (the collection as the set builder sees it)", () => 
     expect(repo.getLibraryRows).toHaveBeenCalledTimes(2);
   });
 
+  it("reads the library again after another rekordbox folder was picked", async () => {
+    const repo = fakeRepo({ rows: [row("1")] });
+    const rekordbox = new RekordboxDBService(repo);
+    const source = vi.spyOn(rekordbox, "databasePath", "get").mockReturnValue("old");
+    const service = new SetBuilderService(rekordbox);
+    await service.getLibrary();
+    source.mockReturnValue("new");
+    await service.getLibrary();
+    await service.getLibrary();
+    expect(repo.getLibraryRows).toHaveBeenCalledTimes(2);
+  });
+
   it("tries again after a failed read", async () => {
     const repo = fakeRepo({ rows: [row("1")] });
     repo.getLibraryRows.mockRejectedValueOnce(new Error("database locked"));

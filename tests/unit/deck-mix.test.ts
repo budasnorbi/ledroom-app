@@ -410,6 +410,20 @@ describe("DeckMixService", () => {
       tick();
       expect(uploads).toHaveLength(1); // unchanged show: not sent again
 
+      // paused: nothing more is sent after the off, the strip goes back to Home Assistant
+      decks = [deck("5", 1000, { bpm: 126, playing: false }), null];
+      const playing = times.length;
+      for (let i = 0; i < 8; i++) tick();
+      expect(times.length).toBe(playing + 5); // told five times, as packets may be lost
+      const [packets, timed] = [sent.length, times.length];
+      expect(times.at(-1)).toEqual([]);
+      tick();
+      expect([sent.length, times.length]).toEqual([packets, timed]);
+      decks = [deck("5", 1000, { bpm: 126, fader: 0.5 }), null];
+      tick();
+      expect(times.at(-1)).toHaveLength(1);
+      expect(uploads).toHaveLength(1);
+
       // a hand on the platter: live, as the device's own clock would run on
       vi.mocked(performance.now).mockReturnValue(600);
       tick();

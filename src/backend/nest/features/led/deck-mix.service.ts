@@ -118,8 +118,11 @@ export class DeckMixService implements OnModuleDestroy {
   private readonly drops: { songId: string; guess: DropGuess }[] = [];
   /** Uploaded shows per "host#deck". */
   private readonly shows = new Map<string, DeckShow>();
-  /** Hosts last sent a time packet naming a deck (they get one naming none when that ends). */
-  private readonly timed = new Set<string>();
+  /**
+   * Hosts sent a time packet naming a deck, with how many packets naming none each still gets
+   * once that ends (UDP: one alone may be lost, and the uploaded show run on).
+   */
+  private readonly timed = new Map<string, number>();
 
   constructor(
     private readonly reader: DeckReaderService,
@@ -139,6 +142,7 @@ export class DeckMixService implements OnModuleDestroy {
     this.show.holdScans(enabled);
     if (enabled) {
       this.overlays.clear();
+      this.cfxTest.fill(null); // the app's test sliders start centered
       this.loaded = []; // the songs on the decks count as newly loaded
       this.timer = setInterval(() => this.tick(), MIX_TICK_MS);
       this.logger.log("DJ mode on: following rekordbox decks");
@@ -277,8 +281,9 @@ export class DeckMixService implements OnModuleDestroy {
       const times: ShowTime[] = [];
       const segments = this.deviceState(device, decks, times);
       if (segments.length) this.wled.streamSegments(device.host, segments);
-      if (times.length || this.timed.has(device.host)) this.wled.streamTime(device.host, times);
-      if (times.length) this.timed.add(device.host);
+      const left = times.length ? OFF_PACKETS + 1 : (this.timed.get(device.host) ?? 0);
+      if (left) this.wled.streamTime(device.host, times);
+      if (left > 1) this.timed.set(device.host, left - 1);
       else this.timed.delete(device.host);
       this.sentAt.set(device.host, wall);
     }
@@ -303,12 +308,13 @@ export class DeckMixService implements OnModuleDestroy {
       const deckT = (this.reader.deckTimeMs(index, now) ?? deck.timeMs) + this.leadMs(device);
       // held: streamed, as the strip's clock runs on through an uploaded show
       const show = deckHeld(deck, now) ? null : this.showOf(device, index, deck.songId);
-      if (show) {
+      // paused: no time either, it would keep the strip from Home Assistant
+      if (show && deck.playing) {
         const grid = this.gridOf(deck.songId)!;
         times.push({
           deck: index,
           hash: show.hash,
-          playing: deck.playing && deck.fader > 0,
+          playing: deck.fader > 0,
           level: deckLevel(deck),
           songMs: deckT - grid.encoderDelayMs,
           rate: deck.bpm / grid.bpm
@@ -416,7 +422,8 @@ export class DeckMixService implements OnModuleDestroy {
         layerId: (segId, layer) => {
           const name = index > 0 ? LAYER_NAME : layer > 0 ? regionLayerSegmentName(layer) : null;
           if (!name) return segId;
-          this.overlays.ensure(device, name);
+          // a set-up lights the strip: not while it may be Home Assistant's
+          if (this.reader.getDecks().some((d) => d?.playing)) this.overlays.ensure(device, name);
           return this.overlays.get(device.host, name, segId);
         }
       };

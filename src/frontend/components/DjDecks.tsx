@@ -69,6 +69,26 @@ export const DjDecks: FC = () => {
     [songs.data]
   );
 
+  // a track added to rekordbox since the list was read, a show made since the counts were
+  const loaded = (live?.decks ?? []).flatMap((d) => (d?.songId ? [d.songId] : []));
+  const loadedKey = loaded.join();
+  const lookedFor = useRef(new Set<string>());
+  useEffect(() => {
+    if (!enabled || !loadedKey) return;
+    void queryClient.invalidateQueries(trpc.ledRegionCounts.queryFilter());
+    if (!songs.data) return;
+    const unknown = loaded.filter((id) => !titles.has(id) && !lookedFor.current.has(id));
+    unknown.forEach((id) => lookedFor.current.add(id));
+    if (unknown.length) void queryClient.invalidateQueries(trpc.getSongsList.queryFilter());
+  }, [enabled, loadedKey, !songs.data]);
+  useEffect(
+    () =>
+      window.electron.onShowGenerated?.(
+        () => void queryClient.invalidateQueries(trpc.ledRegionCounts.queryFilter())
+      ),
+    []
+  );
+
   const connected = live?.connected ?? false;
 
   const toggle = () => {
@@ -170,7 +190,16 @@ export const DjDecks: FC = () => {
 const CfxTest: FC<{ deck: number }> = ({ deck }) => {
   const set = useMutation(trpc.djSetCfxTest.mutationOptions());
   const [value, setValue] = useState(0);
+  const now = useRef(0);
+  // the slider goes away (rekordbox closed): the knob counts again
+  useEffect(
+    () => () => {
+      if (now.current !== 0) trpcClient.djSetCfxTest.mutate({ deck, value: null });
+    },
+    [deck]
+  );
   const change = (v: number) => {
+    now.current = v;
     setValue(v);
     set.mutate({ deck, value: v === 0 ? null : v });
   };

@@ -90,6 +90,13 @@ describe("freeLayer (regions over each other)", () => {
     x.effect = { ...x.effect, blend: "darken" };
     expect(packLayers({ ...regions, x })).toEqual([]);
   });
+  it("never moves a Darken region down to the base lane", () => {
+    const x = { a: { ...region("a", 0, 8000), layer: 1 } };
+    const dark = { ...region("x", 5000, 7000), layer: 1 };
+    expect(freeLayer(x, dark)).toBe(0);
+    dark.effect = { ...dark.effect, blend: "darken" };
+    expect(freeLayer(x, dark)).toBe(2);
+  });
   it("is null when every layer is taken", () => {
     const full = {
       ...regions,

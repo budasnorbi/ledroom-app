@@ -43,6 +43,14 @@ describe("rekordboxEdits", () => {
     ).toEqual({ s: ["a", "c"] });
   });
 
+  it("keeps the app's edits when a synced track was deleted from the collection", () => {
+    const synced = { s: ["a", "gone", "b"] };
+    const edited = set(["a", "gone", "b", "c", "d"]);
+    // rekordbox takes it out of the playlist, or leaves the entry behind
+    expect(rekordboxEdits([edited], folder(["a", "b"]), synced, library)).toEqual({});
+    expect(rekordboxEdits([edited], folder(["a", "gone", "b"]), synced, library)).toEqual({});
+  });
+
   it("leaves a set alone whose playlist was deleted in rekordbox, or never synced", () => {
     expect(rekordboxEdits([set(["a"])], [], { s: ["a"] }, library)).toEqual({});
     expect(
