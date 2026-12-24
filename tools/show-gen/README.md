@@ -68,7 +68,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    draw from every effect the app can draw (Fest and Beat, about 250), the one-job roles
    (build, glitter, fills, hits) from short lists; no Strobe, Flash, Gate, Blink or rainbow
    looks. Variants of one effect count as one. Looks the timing check finds between the beats
-   are left out and the show made again (up to 3 times).
+   are left out and the show made again (up to 8 times).
    Only effects that suit the role count: `light.ts` draws every effect with the app's own
    renderer and writes `profiles.json` (light, movement), and an effect must come near the
    role's light (`LIGHT` in `make_show.py`), move or pulse, and on beat-driven roles not be

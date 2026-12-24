@@ -126,7 +126,7 @@ asNode(light, ["profiles", catalog, profiles]);
 console.log(`3/4 the show for ${device.name}`);
 const fxNames = JSON.parse(fs.readFileSync(catalog, "utf8")).effects;
 // looks the timing check finds peaking between the beats (in the song's real colors, which the
-// profiles cannot foresee) are left out and the show made again, up to 3 times
+// profiles cannot foresee) are left out and the show made again, up to 8 times
 const avoid = new Set();
 let plan;
 let check;
@@ -152,7 +152,7 @@ for (let attempt = 1; ; attempt++) {
     .filter(Boolean)
     .map((label) => (fxNames.includes(label) ? label : `Fest ${label}`))
     .filter((name) => fxNames.includes(name) && !avoid.has(name));
-  if (!late.length || attempt === 3) break;
+  if (!late.length || attempt === 8) break;
   late.forEach((name) => avoid.add(name));
   console.log(`  between the beats: ${[...new Set(late)].join(", ")}; made again without them`);
 }

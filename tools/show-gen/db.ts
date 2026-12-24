@@ -48,7 +48,10 @@ type Generated = Record<string, GeneratedShow>;
 /** How many of the last generated songs a new show avoids the effects of first. */
 const RECENT_SONGS = 12;
 
-/** A show's regions in one comparable form: key order, float noise and empty fields left out. */
+/**
+ * A show's regions in one comparable form: key order, float noise and empty fields left out,
+ * and the number of a named effect (new firmware renumbers them, that is no edit).
+ */
 const canonical = (regions: unknown[]) =>
   regions
     .map((r) =>
@@ -57,7 +60,7 @@ const canonical = (regions: unknown[]) =>
         if (v && typeof v === "object" && !Array.isArray(v))
           return Object.fromEntries(
             Object.entries(v)
-              .filter(([, x]) => x !== null && x !== undefined)
+              .filter(([k, x]) => x !== null && x !== undefined && !(k === "fx" && v.fxName))
               .sort(([a], [b]) => a.localeCompare(b))
           );
         return v;
