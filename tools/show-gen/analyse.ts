@@ -73,6 +73,7 @@ async function main() {
       decodedS: n / RATE,
       encoderDelayMs: song.encoderDelayMs,
       firstBar,
+      bpm: song.beatGrid.bpm,
       beats: song.beatGrid.beats.map((b, i) => ({ ms: beatMs[i], bar: b.beatWithinBar })),
       structure,
       phrases: song.phrases,

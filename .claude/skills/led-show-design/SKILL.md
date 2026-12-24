@@ -163,8 +163,8 @@ Fades down over the whole outro to the song's end: no dead last bar, no closing 
 ## Technical gotchas
 - A region with `periodFit` must also have `period` (`period = beats / periodFit`), or it
   renders black.
-- Linked copies (`parentId`) stretch the parent's curves to fit: a curve that must follow
-  its own music cannot be linked.
+- Linked copies (`parentId`) of another length get the parent's curves cut or held at the end,
+  not stretched: a curve that must reach its end, or follow its own music, cannot be linked.
 - Write with `db.cjs write <show.json>`: it replaces the song's regions and palette, is safe
   while LEDroom runs, and refuses a show that breaks the editor's region rules (no overlap
   on a layer, layers 0-2): fix the generator, not the check.

@@ -106,9 +106,8 @@ const median = (beats: number[]) =>
     .map((ms, i) => ms - beats[i])
     .sort((a, b) => a - b)[beats.length >> 1];
 
-const resolved = (beats: number[], stored: Region[]) =>
-  resolveRegions(stored, { beatTimesMs: beats, firstBarMs: beats[0], bpm: 60000 / median(beats) })
-    .regions;
+const resolved = (beats: number[], stored: Region[], beatMs: number) =>
+  resolveRegions(stored, { beatTimesMs: beats, firstBarMs: beats[0], bpm: 60000 / beatMs }).regions;
 const beatLen = (beats: number[], b: number) =>
   (beats[b + 1] ?? beats[b] + (beats[b] - beats[b - 1])) - beats[b];
 
@@ -123,7 +122,8 @@ function stripAt(catalog: WledCatalog, regions: Region[], t: number, beatMs: num
   for (const r of on.sort((x, y) => (x.layer ?? 0) - (y.layer ?? 0))) {
     const effect = effectAt(r.effect, r.automation, t - r.startMs);
     let rgb: Uint8Array | null;
-    if (effect.fx === 0) rgb = Uint8Array.from({ length: LEDS * 3 }, (_, i) => effect.col[0][i % 3]);
+    if (effect.fx === 0)
+      rgb = Uint8Array.from({ length: LEDS * 3 }, (_, i) => effect.col[0][i % 3]);
     else {
       const { position } = regionClockAt(r, beatMs, t - r.startMs);
       const cycle = Math.floor(position);
@@ -143,15 +143,26 @@ function stripAt(catalog: WledCatalog, regions: Region[], t: number, beatMs: num
   return strip;
 }
 
-/** PER_BEAT frames of light per beat. */
-const beatFrames = (catalog: WledCatalog, regions: Region[], beats: number[], b: number) =>
+/**
+ * PER_BEAT frames of light per beat. `beatMs`: the one beat length the app's cycle clocks
+ * count in (the song's bpm), also where the grid's own beats are longer or shorter.
+ */
+const beatFrames = (
+  catalog: WledCatalog,
+  regions: Region[],
+  beats: number[],
+  b: number,
+  beatMs: number
+) =>
   Array.from({ length: PER_BEAT }, (_, k) =>
-    lightAt(catalog, regions, beats[b] + (beatLen(beats, b) * k) / PER_BEAT, beatLen(beats, b))
+    lightAt(catalog, regions, beats[b] + (beatLen(beats, b) * k) / PER_BEAT, beatMs)
   );
 
-function showLight(catalog: WledCatalog, beats: number[], stored: Region[]) {
-  const regions = resolved(beats, stored);
-  return beats.map((_, b) => round(beatFrames(catalog, regions, beats, b).reduce((a, v) => a + v, 0) / PER_BEAT));
+function showLight(catalog: WledCatalog, beats: number[], stored: Region[], beatMs: number) {
+  const regions = resolved(beats, stored, beatMs);
+  return beats.map((_, b) =>
+    round(beatFrames(catalog, regions, beats, b, beatMs).reduce((a, v) => a + v, 0) / PER_BEAT)
+  );
 }
 
 const bar = (beat: number) => Math.floor(beat / 4) + 1;
@@ -183,9 +194,14 @@ export function timingCheck(
   beats: number[],
   stored: Region[],
   reasons: { beats: [number, number]; layer: number; look: string; why: string }[],
-  deep: { stems: Record<string, number[]>; bands: Record<string, number[]>; facts: { hits: { kick: number[] } } }
+  deep: {
+    stems: Record<string, number[]>;
+    bands: Record<string, number[]>;
+    facts: { hits: { kick: number[] } };
+  },
+  beatMs = median(beats)
 ) {
-  const regions = resolved(beats, stored);
+  const regions = resolved(beats, stored, beatMs);
   const at = (ms: number) => beats.findIndex((b, i) => ms < (beats[i + 1] ?? Infinity) && ms >= b);
   const findings: string[] = [];
   const kick = (b: number) => (deep.facts.hits.kick[4 * b] ?? 0) > 0.4;
@@ -196,14 +212,15 @@ export function timingCheck(
   for (const r of regions) {
     // only looks meant for the beat: vocals and quiet parts follow a stem, hats sit between
     // the kicks on purpose, glitter and sparkles twinkle at random
-    if (/^(Vocal|Hats|Glitter|Accent)/.test(r.label ?? "") || (r.automation?.bri?.length ?? 0) > 8) continue;
+    if (/^(Vocal|Hats|Glitter|Accent)/.test(r.label ?? "") || (r.automation?.bri?.length ?? 0) > 8)
+      continue;
     const a = Math.max(0, at(r.startMs));
     const z = at(r.endMs - 1);
     let pulsing = 0;
     let off = 0;
     for (let b = a; b <= z; b++) {
       if (!kick(b) || beats[b] < r.startMs || beats[b + 1] > r.endMs) continue;
-      const f = beatFrames(catalog, [r], beats, b);
+      const f = beatFrames(catalog, [r], beats, b, beatMs);
       const max = Math.max(...f);
       if (max < 0.02 || 1 - Math.min(...f) / max < 0.25) continue;
       pulsing++;
@@ -221,14 +238,20 @@ export function timingCheck(
   // 2. Where the music changes (stems and bands, 4 beats after vs before) vs where the light does
   const series = [...Object.values(deep.stems), ...Object.values(deep.bands)];
   const mean = (x: number[], a: number, b: number) =>
-    x.slice(Math.max(0, a), b).reduce((s, v) => s + v, 0) / Math.max(1, Math.min(b, x.length) - Math.max(0, a));
+    x.slice(Math.max(0, a), b).reduce((s, v) => s + v, 0) /
+    Math.max(1, Math.min(b, x.length) - Math.max(0, a));
   const novelty = beats.map((_, b) =>
-    b < 4 ? 0 : series.reduce((s, x) => s + Math.abs(mean(x, b, b + 4) - mean(x, b - 4, b)), 0) / series.length
+    b < 4
+      ? 0
+      : series.reduce((s, x) => s + Math.abs(mean(x, b, b + 4) - mean(x, b - 4, b)), 0) /
+        series.length
   );
   const changes = novelty
     .map((v, b) => ({ v, b }))
     // one change per bar or so: the 4-beat windows smear a change over a couple of beats
-    .filter(({ v, b }) => v >= 0.15 && novelty.slice(Math.max(0, b - 4), b + 5).every((w) => w <= v));
+    .filter(
+      ({ v, b }) => v >= 0.15 && novelty.slice(Math.max(0, b - 4), b + 5).every((w) => w <= v)
+    );
   const edges = new Set<number>();
   for (const r of regions)
     if (r.endMs - r.startMs >= 3.5 * beatLen(beats, Math.max(0, at(r.startMs)))) {
@@ -248,15 +271,22 @@ export function timingCheck(
       );
     } else {
       missed++;
-      findings.push(`section: the music changes at bar ${bar(b)} beat ${(b % 4) + 1} (${v.toFixed(2)}), the light does not`);
+      findings.push(
+        `section: the music changes at bar ${bar(b)} beat ${(b % 4) + 1} (${v.toFixed(2)}), the light does not`
+      );
     }
   }
 
   // 3. Drops brighter than their builds (by the generator's reasons)
-  const perBeat = showLight(catalog, beats, stored);
+  const perBeat = showLight(catalog, beats, stored, beatMs);
   const runs: { kind: "build" | "drop"; a: number; b: number }[] = [];
   for (const r of reasons.filter((x) => x.layer <= 1).sort((x, y) => x.beats[0] - y.beats[0])) {
-    const kind = /\bbuild\b/i.test(r.why) && !/drop sound/.test(r.why) ? "build" : /drop sound/.test(r.why) ? "drop" : null;
+    const kind =
+      /\bbuild\b/i.test(r.why) && !/drop sound/.test(r.why)
+        ? "build"
+        : /drop sound/.test(r.why)
+          ? "drop"
+          : null;
     if (!kind) continue;
     const last = runs[runs.length - 1];
     if (last && last.kind === kind && r.beats[0] <= last.b) last.b = Math.max(last.b, r.beats[1]);
@@ -277,13 +307,17 @@ export function timingCheck(
   });
 
   // 4. Stretches where no look starts or ends on any layer
-  const starts = [...new Set(regions.flatMap((r) => [at(r.startMs), at(r.endMs - 1) + 1]))].sort((x, y) => x - y);
+  const starts = [...new Set(regions.flatMap((r) => [at(r.startMs), at(r.endMs - 1) + 1]))].sort(
+    (x, y) => x - y
+  );
   let still = 0;
   starts.forEach((s, i) => {
     const next = starts[i + 1];
     if (next !== undefined && next - s > 64) {
       still++;
-      findings.push(`samey: bars ${bar(s)}-${bar(next - 1)}, ${(next - s) / 4} bars without a change`);
+      findings.push(
+        `samey: bars ${bar(s)}-${bar(next - 1)}, ${(next - s) / 4} bars without a change`
+      );
     }
   });
 
@@ -303,12 +337,12 @@ export function timingCheck(
     for (let b = a; b <= z; b++) {
       if (beats[b] < r.startMs || (beats[b + 1] ?? Infinity) > r.endMs) continue;
       const len = beatLen(beats, b);
-      let prev = stripAt(catalog, [r], beats[b] - len / PER_BEAT, len);
+      let prev = stripAt(catalog, [r], beats[b] - len / PER_BEAT, beatMs);
       for (let q = 0; q < 4; q++) {
         let l = 0;
         let d = 0;
         for (let k = 3 * q; k < 3 * q + 3; k++) {
-          const strip = stripAt(catalog, [r], beats[b] + (len * k) / PER_BEAT, len);
+          const strip = stripAt(catalog, [r], beats[b] + (len * k) / PER_BEAT, beatMs);
           l += light(strip) / 3;
           for (let i = 0; i < strip.length; i++) d += Math.abs(strip[i] - prev[i]);
           prev = strip;
@@ -328,7 +362,14 @@ export function timingCheck(
   const hitFit = fitLen ? round(fitSum / fitLen) : null;
 
   return {
-    summary: { offBeatLooks: offRegions, musicChangesMissed: missed, lightShifted: shifted, dimDrops, stillStretches: still, hitFit },
+    summary: {
+      offBeatLooks: offRegions,
+      musicChangesMissed: missed,
+      lightShifted: shifted,
+      dimDrops,
+      stillStretches: still,
+      hitFit
+    },
     findings
   };
 }
@@ -336,11 +377,14 @@ export function timingCheck(
 const [command, catalogPath, ...files] = process.argv.slice(2);
 const read = (path: string) => JSON.parse(fs.readFileSync(path, "utf8"));
 const catalog = read(catalogPath) as WledCatalog;
+/** The beat length the app plays the song's cycles at (analyses before 2026-12-24 lack the bpm). */
+const beatMsOf = (song: { bpm?: number }, beats: number[]) =>
+  song.bpm ? 60000 / song.bpm : median(beats);
 if (command === "profiles") fs.writeFileSync(files[0], JSON.stringify(profiles(catalog)));
 else if (command === "show") {
   const song = read(files[0]);
   const beats = (song.beats as { ms: number }[]).map((b) => b.ms);
-  const perBeat = showLight(catalog, beats, read(files[1]).regions);
+  const perBeat = showLight(catalog, beats, read(files[1]).regions, beatMsOf(song, beats));
   if (files[2]) fs.writeFileSync(files[2], JSON.stringify(perBeat));
   for (const p of song.phrases.phrases as { beat: number; endBeat: number; label: string }[]) {
     const part = perBeat.slice(p.beat - 1, p.endBeat - 1);
@@ -354,7 +398,15 @@ else if (command === "show") {
 } else if (command === "check") {
   const [songFile, showFile, deepFile] = files;
   const show = read(showFile);
-  const beats = (read(songFile).beats as { ms: number }[]).map((b) => b.ms);
-  const result = timingCheck(catalog, beats, show.regions, show.reasons ?? [], read(deepFile));
+  const song = read(songFile);
+  const beats = (song.beats as { ms: number }[]).map((b) => b.ms);
+  const result = timingCheck(
+    catalog,
+    beats,
+    show.regions,
+    show.reasons ?? [],
+    read(deepFile),
+    beatMsOf(song, beats)
+  );
   console.log(JSON.stringify(result));
 } else throw new Error(`Unknown command ${command}`);

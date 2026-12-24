@@ -3,6 +3,7 @@ Demucs stems) plus, per beat of rekordbox's grid, 3-band energy, stem activity a
 hits on 16th-note slots (music_facts.py). Usage: deep_analyse.py song.json out.json work_dir"""
 import json
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -77,6 +78,9 @@ def main():
         "stems": stems,
         "facts": music_facts.facts(stem_dir, beat_s),
     }, open(out_path, "w"))
+    # 200 MB a song, and --reuse needs only the JSON
+    for name in ("demix", "spec"):
+        shutil.rmtree(os.path.join(work, name), ignore_errors=True)
     print("segments:", [(round(s.start, 1), s.label) for s in res.segments])
 
 

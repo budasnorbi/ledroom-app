@@ -13,12 +13,13 @@ LEDroom also runs it by itself while developing (`show-auto-gen.service.ts`): ev
 track rekordbox analyses after the app first started with it (song requests, new set
 tracks) gets a show, one at a time, two minutes after its analysis appears. Tracks
 with regions are never touched. Outcomes are in appData `autoShowRuns`; a failed
-track is not retried (remove it from `autoShowKnown` to try again).
+track is tried three times (then remove it from `autoShowKnown` to try again).
 
 The song id is rekordbox's track ID (the app's `getSong` ID). Writing is safe while
 LEDroom runs; open the song afterwards to see it. Every run's files stay in
 `%TEMP%/ledroom-show-gen/<songId>/`: `show.json` holds the regions and a `reasons`
 list (why each region looks as it does), the thing to compare corrections against.
+The separated stems and spectrograms (200 MB a song) are deleted after the analysis.
 
 ## What it reads
 
@@ -31,6 +32,9 @@ list (why each region looks as it does), the thing to compare corrections agains
    hits per 16th note (from the drums stem), how far the kicks sit off the beat grid, which
    stems are only bleed, and the song's energy.
 3. `make_show.py`: the rules, cut on rekordbox's phrases and corrected by the stems.
+   Phrases rekordbox put a beat early throughout a song are moved onto the bars. Drums or
+   bass more than 25 dB under the loudest stem count as not playing. The intro is one rise
+   out of the dark, the outro fades until the music has ended.
    A Chorus bar is a drop only with kick (drums stem) and bass together: a Chorus
    without them is still the build, one that gets them later starts its drop there,
    and a single bar without them between two drops is a dip (stop fill). An Up right after
@@ -45,7 +49,8 @@ list (why each region looks as it does), the thing to compare corrections agains
    (kick alone: a restrained pulse; bass in: beat-locked motion; synth-led: slow flow), an
    accent look flashing softly on the lead's riff on top. Up: a build growing with what
    rises (a drum roll, whose own hits flash; a riser, which the opening follows; the voice)
-   from where it starts climbing; glitter only when the hats get denser. Only silent fills
+   from where it starts climbing; a voice in it glows at half its light, so the drop stays
+   brighter; glitter only when the hats get denser and a layer is free. Only silent fills
    and the last one cut a build; the pre-drop fill is rekordbox's own fill-in. Chorus: led
    by the voice, the lead or the bass; white flashes on the leader's riff accents, and a
    lead-led drop's movement turns with the melody (`melody` in music_facts). A phrase where

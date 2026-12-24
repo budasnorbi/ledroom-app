@@ -104,7 +104,49 @@ def simplify(pts, tol):
     return [pts[i] for i in sorted(keep)]
 
 
+def cut(keys, dt):
+    """Keyframes from `dt` ms on: a curve whose region starts that much later."""
+    after = [k for k in keys if k["t"] > dt]
+    before = [k for k in keys if k["t"] <= dt]
+    if not before or not after:
+        return [dict((before or after)[-1 if before else 0], t=0)]
+    p, q = before[-1], after[0]
+    u = (dt - p["t"]) / (q["t"] - p["t"])
+    v = p["v"]
+    if not isinstance(v, list):
+        v = round(v + (q["v"] - v) * u, 3)
+    elif u:
+        v = [round(x + (y - x) * u) for x, y in zip(v, q["v"])]
+    return [dict(p, t=0, v=v)] + [dict(k, t=round(k["t"] - dt, 3)) for k in after]
+
+
+def on_bars(phrases, bar):
+    """`phrases` moved onto the bars where rekordbox cut the whole song a beat early (17 of
+    the DJ's 81: every phrase on beat 4, the music changing on the 1 after it). An upbeat
+    before the first bar is left dark. `bar` = each beat's number in its bar."""
+    at = lambda beat: bar[beat - 1] if 0 < beat <= len(bar) else None
+    starts = {at(p["beat"]) for p in phrases[1:]}
+    if starts == {4}:
+        move = lambda beat: beat + 1 if beat else beat
+        phrases = [dict(p, beat=move(p["beat"]) if i else p["beat"], endBeat=move(p["endBeat"]),
+                        fillBeat=move(p["fillBeat"])) for i, p in enumerate(phrases)]
+    elif starts != {1}:
+        return phrases  # no single fault: the grid itself may be off
+    first = phrases[0]["beat"]
+    down = next((b for b in range(first, first + 4) if at(b) == 1), first)
+    return [dict(phrases[0], beat=down)] + phrases[1:]
+
+
 if sys.argv[1:] == ["--selfcheck"]:
+    line = [dict(t=0, v=0, bend=0), dict(t=100, v=100, bend=0)]
+    assert [(k["t"], k["v"]) for k in cut(line, 25)] == [(0, 25), (75, 100)]
+    assert [(k["t"], k["v"]) for k in cut(line, 200)] == [(0, 100)]
+    ph = lambda *b: [dict(beat=x, endBeat=y, fillBeat=None) for x, y in zip(b, b[1:])]
+    four = [1, 2, 3, 4] * 20
+    assert [p["beat"] for p in on_bars(ph(1, 32, 64, 79), four)] == [1, 33, 65]  # a beat early
+    assert on_bars(ph(1, 33, 65, 79), four) == ph(1, 33, 65, 79)
+    assert on_bars(ph(1, 31, 63, 79), four) == ph(1, 31, 63, 79)  # not understood: as it is
+    assert on_bars(ph(1, 35, 79), [3, 4] + four)[0]["beat"] == 3  # an upbeat
     dim, full = dict(light=0.1, motion=1, depth=1), dict(light=0.6, motion=1, depth=0)
     assert setting({"stock": dim, "copies": full}, 0.05) == "stock"
     assert setting({"stock": dim, "copies": full}, 0.4) == "copies"
@@ -166,6 +208,14 @@ OTHER = STEMS.get("other") or MID
 FACTS = DEEP["facts"]  # music_facts.py
 if FACTS["stemDb"]["vocals"] < -25:  # only what leaks in from the other stems: nobody sings
     VOX = [0.0] * N
+# the same for drums and bass: measured against their own loudest part, bleed reads as playing
+if FACTS["stemDb"].get("drums", 0) < -25:
+    DRUMS = [0.0] * N
+    FACTS["hits"].update({k: [0.0] * (4 * N) for k in ("kick", "snare", "hat")})
+    FACTS["gridOffsetMs"] = 0
+if FACTS["stemDb"].get("bass", 0) < -25:
+    BASS = [0.0] * N
+    FACTS["hits"]["bass"] = [0.0] * (4 * N)
 # per beat: the kick lands on it, a hat between it and the next
 KICK = [float(FACTS["hits"]["kick"][4 * i] > 0.4) for i in range(N)]
 HAT = [float(FACTS["hits"]["hat"][4 * i + 2] > 0.4) for i in range(N)]
@@ -269,7 +319,10 @@ def place(label, a, b, eff=None, automation=None, layer=0, parent=None, why=""):
     if lane is None:
         print(f"skipped {label or 'copy'} at bars {a // 4 + 1}-{(b - 1) // 4 + 1}: every layer taken")
         return None
-    layer, a = lane
+    layer, late = lane
+    if late > a and automation:  # the curve goes on from where the region now starts
+        automation = {k: cut(keys, beat_ms(late) - beat_ms(a)) for k, keys in automation.items()}
+    a = late
     spans.append((layer, a, b))
     s, e = beat_ms(a), beat_ms(b)
     r = dict(id=str(uuid.uuid4()), songId=SONG["id"], startMs=round(s, 3), endMs=round(e, 3))
@@ -291,8 +344,24 @@ def place(label, a, b, eff=None, automation=None, layer=0, parent=None, why=""):
     return r
 
 
+def open_runs(a, b):
+    """The stretches of [a, b), a bar or longer, where an upper layer is free throughout."""
+    out = []
+    for i in range(a, b):
+        free = {l for l in range(1, MAX_LAYER + 1)
+                if not any(ll == l and s <= i < e for ll, s, e in spans)}
+        if out and out[-1][1] == i and out[-1][2] & free:
+            out[-1][1:] = [i + 1, out[-1][2] & free]
+        elif free:
+            out.append([i, i + 1, free])
+    return [(x, y) for x, y, _ in out if y - x >= 4]
+
+
 def look(key, a, b, label, make, automation=None, layer=0, why=""):
-    """First use makes the look; later uses are linked copies (curves stretch to fit)."""
+    """First use makes the look; later uses are linked copies. A copy of another length gets the
+    original's curves cut or held, not stretched: with curves, each length is its own original."""
+    if automation:
+        key = (key, b - a, round((beat_ms(b) - beat_ms(a)) / 250))  # ms too: the tempo may change
     if key in looks:
         return place("", a, b, layer=layer, parent=looks[key], why=why)
     eff = make()
@@ -307,7 +376,7 @@ def look(key, a, b, label, make, automation=None, layer=0, why=""):
 # --- phrases (rekordbox, 1-based beats) to 0-based sections --------------------
 phrases = [dict(p, a=p["beat"] - 1, b=min(N, p["endBeat"] - 1),
                 fill=(p["fillBeat"] - 1) if p["fillBeat"] else None)
-           for p in SONG["phrases"]["phrases"]]
+           for p in on_bars(SONG["phrases"]["phrases"], [b["bar"] for b in SONG["beats"]])]
 # rekordbox sometimes splits a section into a 1-bar phrase (a fill of its own): merge it back
 merged = []
 for p in phrases:
@@ -442,6 +511,13 @@ for i, s in enumerate(sections):
         runs[-1].append(s)
 
 clusters = []  # [features of the first run of each sound, ...]
+# the outro runs until the music has ended, also past rekordbox's last phrase
+if sections and sections[-1]["kind"] == "outro":
+    heard = [i for i in range(N) if max(LOW[i], MID[i], HIGH[i]) > 0.1]
+    sections[-1]["b"] = max(sections[-1]["b"], heard[-1] + 1 if heard else 0)
+# the intro's one rise out of the dark, over all its phrases
+INTRO = [s for i, s in enumerate(sections) if all(x["kind"] == "intro" for x in sections[:i + 1])]
+
 for run in runs:
     drops = [s for s in run if s["kind"] == "chorus"]
     f = [sum(mean(xs, s["a"], body(s)) for s in drops) / len(drops) for xs in FEATURES]
@@ -1047,21 +1123,23 @@ def build(s, base):
                                    "col0": ramp(sx, y, rise, end, A, M)},
               why=base + f": build from bar {rise // 4 + 1}, where {grows}: opening to full by the drop")
         if what == "drums":
-            # no hits in the pull-back: `out` holds it dark from its first beat
+            # no hits in the pull-back: dark after the last one before it
             stop = back[0] if back and y >= end and y - sx >= 4 else y
             slots = [q for q in range(4 * sx, 4 * stop) if max(hit("kick", q), hit("hat", q)) >= 0.5]
             keys = spikes(sx, y, slots, lambda q: 60 + round(140 * (q - 4 * rise) / max(1, 4 * (end - rise))))
             if keys:
                 label, mk = make("hit", "hit", col=[W, K, K])
-                place(label, sx, y, mk(), {"bri": out(keys, sx, y)}, layer=1,
+                place(label, sx, y, mk(), {"bri": keys}, layer=1,
                       why=base + ": the roll's own hits flash, brighter towards the drop")
+    # before the glitter: the voice matters more when only one layer is left
+    # and soft, on top of an opening look: the drop must stay the brighter one
+    vocal_overlay(a, end, base, 0.5)
     hats = [sum(hit("hat", 4 * i + j) for j in range(4)) for i in range(N)]
     if mean(hats, end - 8, end) > mean(hats, a, a + 8) + 0.5:
-        for x, y in parts:
+        for x, y in (r for part in parts for r in open_runs(*part)):
             label, mk = make("build_top", "build_top")
             place(label, x, y, mk(), {"ix": ramp(x, y, a, end, 0, 170), "bri": out(ramp(x, y, a, end, 40, 210), x, y)},
                   layer=2, why=base + ": the hats get denser: glitter getting denser too")
-    vocal_overlay(a, end, base)
 
 
 def riff(key, role, a, b, src, top, why, layer=1, col=None, decay=0.5):
@@ -1123,8 +1201,8 @@ def drop(s, base):
         vocal_overlay(a, b, base)
 
 
-def vocal_overlay(a, b, why):
-    """A soft glow on layer 2 over the bars where the vocal stem sings."""
+def vocal_overlay(a, b, why, k=1):
+    """A soft glow on layer 2 over the bars where the vocal stem sings, `k` times its light."""
     bars = list(range(a, b, 4))
     sings = [mean(VOX, x, min(b, x + 4)) > 0.55 for x in bars]
     # one quiet bar between sung bars is a breath, not the end of the line
@@ -1144,7 +1222,7 @@ def vocal_overlay(a, b, why):
         start = a if start - a <= 4 else start
         end = b if b - end <= 4 else end
         if end - start >= 8:
-            glow, sung = vocal_bri(start, end, bri("vocal", "vocal", [120])[0])
+            glow, sung = vocal_bri(start, end, bri("vocal", "vocal", [120], k)[0])
             if sung:
                 label, mk = make("vocal", "vocal")
                 # own region, not a linked copy: its curve follows this line's own beats
@@ -1212,18 +1290,27 @@ def groove(s, base):
             # the DJ's kick pulse (song 236069467): the bars narrow a little
             bars = role == "pulse" and pick(key, role).startswith("Fest Bars Pulse")
 
-            # the intro's curve is the DJ's own; the other grooves follow the brightness plan
-            lo, hi = (0, 120) if intro else bri(key, role, [150, 210])
+            # the intro's curve is the DJ's own, one rise over the whole intro; the other
+            # grooves follow the brightness plan
+            lo, hi = bri(key, role, [150, 210])
+            if intro:
+                i0, i1 = beat_ms(INTRO[0]["a"]), beat_ms(INTRO[-1]["b"])
+                lo, hi = (round(120 * (beat_ms(i) - i0) / (i1 - i0)) for i in (x, y))
 
             def auto(L, bars=bars, lo=lo, hi=hi):
                 return {"bri": [kf(0, lo), kf(L, hi)]} | ({"ix": [kf(0, 120), kf(L, 105)]} if bars else {})
             why = f"{base}: {what}, pattern {'ABC'[lab]} (bars {x // 4 + 1}-{y // 4})"
-            if role == "flow" and not intro and "sound" in FACTS:
+            if intro:  # its own region: each part goes on where the one before it stopped
+                label, mk = make(key, role, col=answer(role) if lab == 1 else None)
+                place(label, x, y, mk(), auto(beat_ms(y) - beat_ms(x)),
+                      why=why + ", rising out of the dark over the whole intro")
+                continue
+            if role == "flow" and "sound" in FACTS:
                 follow_sound(key, role, x, y, hi, why)
                 continue
             # the wow factor the DJ asked for: movement that follows the melody, here as in the
             # drops; its own region, a copy would stretch another unit's melody over this one
-            if MELODY_GROOVES and role == "motion" and not intro and leader(x, y) == "lead" \
+            if MELODY_GROOVES and role == "motion" and leader(x, y) == "lead" \
                     and can_turn(key, role) and (turns := melody_dir(x, y)):
                 label, mk = make(key, role, col=answer(role) if lab == 1 else None)
                 place(label, x, y, mk(), auto(beat_ms(y) - beat_ms(x)) | {"dir": turns},
