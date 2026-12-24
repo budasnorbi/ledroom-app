@@ -69,6 +69,12 @@ describe("LayoutSplitter", () => {
     expect(onDone.mock.calls.map(([h]) => h)).toEqual([316, 284, 364]);
   });
 
+  it("starts from the height shown when the saved one doesn't fit the window", () => {
+    const { bar, onDone } = setup(900, 800);
+    fireEvent.keyDown(bar, { key: "ArrowDown" });
+    expect(onDone).toHaveBeenLastCalledWith(800 - MIN_TIMELINE_HEIGHT - 16);
+  });
+
   it("never squeezes the timeline out, nor the stage away", () => {
     const tall = setup(630, 800);
     fireEvent.keyDown(tall.bar, { key: "ArrowUp", shiftKey: true });

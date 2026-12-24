@@ -664,7 +664,7 @@ export function LedStageEditor() {
 
   // --- remove strip = remove device (undo restores it with the same id) ---
   const removeSelected = () => {
-    if (!selected) return;
+    if (!selected || inObjects.has(selected.id)) return; // its object's lines need it
     const removed: WledDevice = selected;
     const ids = strips.map((s) => s.id);
     setStrips((prev) => prev.filter((s) => s.id !== removed.id));
@@ -841,7 +841,17 @@ export function LedStageEditor() {
             >
               Vary strips
             </Button>
-            <Button size="sm" variant="destructive" onClick={removeSelected} disabled={!selected}>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={removeSelected}
+              disabled={!selected || inObjects.has(selected.id)}
+              title={
+                selected && inObjects.has(selected.id)
+                  ? "Part of an object: take it out of the object's lines first"
+                  : undefined
+              }
+            >
               Remove
             </Button>
           </>
@@ -975,6 +985,23 @@ export function LedStageEditor() {
             <Button size="sm" variant="outline" onClick={() => setBuilding(selectedObject)}>
               Edit lines
             </Button>
+            {/* a strip in an object isn't drawn by itself: its settings open from here */}
+            {strips
+              .filter((s) => selectedObject.lines.some((l) => l.deviceId === s.id))
+              .map((s) => (
+                <Button
+                  key={s.id}
+                  size="sm"
+                  variant="outline"
+                  title="This strip's settings: name, address, offset, idle"
+                  onClick={() => {
+                    setSelectedObjectId(null);
+                    setSelectedId(s.id);
+                  }}
+                >
+                  {s.name}
+                </Button>
+              ))}
             <NativeSelect
               className="w-20"
               value={selectedObject.rotation}

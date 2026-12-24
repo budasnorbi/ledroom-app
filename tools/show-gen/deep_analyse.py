@@ -25,7 +25,9 @@ def main():
 
     res = allin1.analyze(song["path"], out_dir=os.path.join(work, "struct"),
                          demix_dir=os.path.join(work, "demix"), spec_dir=os.path.join(work, "spec"),
-                         keep_byproducts=True, device="cuda", multiprocess=False)
+                         keep_byproducts=True, device="cuda", multiprocess=False,
+                         # else a song analysed before gives its old result and no stems
+                         overwrite=True)
 
     SR = 22050
     HOP = 256

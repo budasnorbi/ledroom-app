@@ -107,7 +107,7 @@ export const DjDecks: FC = () => {
   };
 
   return (
-    <div className="flex items-center min-w-0 gap-2 text-xs">
+    <>
       <button
         type="button"
         onClick={toggle}
@@ -118,7 +118,7 @@ export const DjDecks: FC = () => {
             : "rekordbox is not running (or this version is not supported)"
         }
         className={cn(
-          "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border cursor-pointer shrink-0",
+          "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-xs cursor-pointer shrink-0",
           enabled ? "bg-primary text-primary-foreground border-primary" : "hover:bg-muted"
         )}
       >
@@ -128,58 +128,61 @@ export const DjDecks: FC = () => {
         DJ mode
       </button>
       {enabled && !connected && (
-        <span className="text-muted-foreground">waiting for rekordbox…</span>
+        <span className="text-xs text-muted-foreground">waiting for rekordbox…</span>
       )}
-      {enabled &&
-        connected &&
-        live?.decks.map((d, i) => (
-          <div
-            key={i}
-            className="flex items-center min-w-0 gap-1.5 px-2 py-0.5 rounded-md bg-muted/60"
-            title={d?.songId ? titles.get(d.songId) : "no track"}
-          >
-            <span className="font-semibold">{i + 1}</span>
-            {d?.playing ? (
-              <LucidePlay className="size-3" />
-            ) : (
-              <LucidePause className="size-3 opacity-60" />
-            )}
-            <span className="truncate max-w-32">
-              {d?.songId ? (titles.get(d.songId) ?? d.songId) : "—"}
-            </span>
-            {d && (
-              <span
-                ref={(el) => {
-                  timeLabels.current[i] = el;
-                }}
-                className="tabular-nums text-muted-foreground"
-              >
-                {clock(d.timeMs)}
-              </span>
-            )}
-            {d && <span className="tabular-nums text-muted-foreground">{d.bpm.toFixed(1)}</span>}
-            {d?.songId && counts.data && !counts.data[d.songId] && (
-              <span
-                className="text-warning"
-                title="No show yet: a generic look plays (calm pulse, drop when the bass comes back) while one is made"
-              >
-                generic
-              </span>
-            )}
-            {/* channel fader */}
-            <span
-              className="relative w-1.5 h-4 overflow-hidden rounded-sm bg-background"
-              title="channel fader"
+      {/* a row of their own under the top bar: beside its buttons they pushed them out of the window */}
+      {enabled && connected && (
+        <div className="flex items-center justify-end order-last min-w-0 gap-2 text-xs basis-full">
+          {live?.decks.map((d, i) => (
+            <div
+              key={i}
+              className="flex items-center min-w-0 gap-1.5 px-2 py-0.5 rounded-md bg-muted/60"
+              title={d?.songId ? titles.get(d.songId) : "no track"}
             >
+              <span className="font-semibold">{i + 1}</span>
+              {d?.playing ? (
+                <LucidePlay className="size-3" />
+              ) : (
+                <LucidePause className="size-3 opacity-60" />
+              )}
+              <span className="truncate max-w-32">
+                {d?.songId ? (titles.get(d.songId) ?? d.songId) : "—"}
+              </span>
+              {d && (
+                <span
+                  ref={(el) => {
+                    timeLabels.current[i] = el;
+                  }}
+                  className="tabular-nums text-muted-foreground"
+                >
+                  {clock(d.timeMs)}
+                </span>
+              )}
+              {d && <span className="tabular-nums text-muted-foreground">{d.bpm.toFixed(1)}</span>}
+              {d?.songId && counts.data && !counts.data[d.songId] && (
+                <span
+                  className="text-warning"
+                  title="No show yet: a generic look plays (calm pulse, drop when the bass comes back) while one is made"
+                >
+                  generic
+                </span>
+              )}
+              {/* channel fader */}
               <span
-                className="absolute inset-x-0 bottom-0 bg-primary"
-                style={{ height: `${(d?.fader ?? 0) * 100}%` }}
-              />
-            </span>
-            <CfxTest deck={i} />
-          </div>
-        ))}
-    </div>
+                className="relative w-1.5 h-4 overflow-hidden rounded-sm bg-background"
+                title="channel fader"
+              >
+                <span
+                  className="absolute inset-x-0 bottom-0 bg-primary"
+                  style={{ height: `${(d?.fader ?? 0) * 100}%` }}
+                />
+              </span>
+              <CfxTest deck={i} />
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 };
 

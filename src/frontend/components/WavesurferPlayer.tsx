@@ -788,7 +788,13 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         const key = e.key.toLowerCase();
         if (key === "z" || key === "y") {
           e.preventDefault();
-          if (key === "y" || e.shiftKey) redo();
+          // after a click on the stage: not a region edit the DJ isn't looking at
+          if (lastPointerArea() === "stage")
+            toast("Ctrl+Z works on the timeline: click there first", {
+              id: "undo-on-stage",
+              description: "A strip or object removed here comes back with Undo in its message."
+            });
+          else if (key === "y" || e.shiftKey) redo();
           else undo();
           return;
         }

@@ -477,7 +477,7 @@ function QrFullscreen() {
           <LucideMaximize2 /> Show
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex items-center justify-center w-screen h-screen max-w-none sm:max-w-none rounded-none bg-neutral-950 text-white">
+      <DialogContent className="flex items-center justify-center w-screen h-screen max-h-none max-w-none sm:max-w-none rounded-none bg-neutral-950 text-white">
         <QrPanel big />
       </DialogContent>
     </Dialog>

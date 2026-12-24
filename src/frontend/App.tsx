@@ -249,8 +249,9 @@ function App() {
     <div className="flex flex-col w-full h-full">
       <Toaster position="bottom-right" />
 
-      {/* top bar: the song search fills the room the sides leave, so it never runs under the buttons */}
-      <header className="flex items-center gap-2 2xl:gap-3 px-3 border-b h-12 shrink-0 bg-toolbar text-toolbar-foreground">
+      {/* top bar: the song search fills the room the sides leave, so it never runs under the buttons.
+          In DJ mode the decks take a row of their own below (DjDecks) */}
+      <header className="flex flex-wrap items-center gap-2 2xl:gap-3 px-3 border-b min-h-12 py-1 shrink-0 bg-toolbar text-toolbar-foreground">
         <div className="flex items-center gap-2 pr-1 font-semibold tracking-tight shrink-0">
           <LucideAudioWaveform className="size-5 text-primary" />
           LEDroom
@@ -333,7 +334,7 @@ function App() {
             </Combobox>
           </div>
         </div>
-        <div className="flex items-center justify-end gap-3 shrink-0">
+        <div className="contents">
           <DjDecks />
           {page === "show" && !welcome && rekordboxReady && (
             <>
@@ -343,11 +344,17 @@ function App() {
           )}
           <Dialog>
             <DialogTrigger asChild>
-              <Button variant="ghost" size="icon-sm" title="Settings" aria-label="Settings">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="ml-auto"
+                title="Settings"
+                aria-label="Settings"
+              >
                 <LucideSettings />
               </Button>
             </DialogTrigger>
-            <DialogContent className="p-0 overflow-hidden sm:max-w-md">
+            <DialogContent className="p-0 sm:max-w-md">
               <SettingsDialog />
             </DialogContent>
           </Dialog>

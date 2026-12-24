@@ -101,7 +101,9 @@ export const LayoutSplitter: FC<{
         const max = Math.max(min, total() - minTimeline);
         const step = (e.shiftKey ? 4 : 1) * KEY_STEP * (e.key === grow ? 1 : -1);
         onDone(
-          e.key === "Home" ? Math.min(max, initial) : Math.max(min, Math.min(max, size + step))
+          e.key === "Home"
+            ? Math.min(max, initial)
+            : Math.max(min, Math.min(max, Math.min(size, max) + step))
         );
       }}
       onPointerDown={(e) => {
@@ -111,10 +113,11 @@ export const LayoutSplitter: FC<{
         el.setPointerCapture(e.pointerId);
         const start = columns ? e.clientX : e.clientY;
         const max = Math.max(min, total() - minTimeline);
+        const from = Math.min(size, max); // as shown: a bigger saved size doesn't fit this window
         let next = size;
         const move = (ev: PointerEvent) => {
           const delta = start - (columns ? ev.clientX : ev.clientY);
-          next = Math.round(Math.max(min, Math.min(max, size + delta)));
+          next = Math.round(Math.max(min, Math.min(max, from + delta)));
           onResize(next);
         };
         const up = () => {
