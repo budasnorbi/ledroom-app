@@ -47,10 +47,13 @@ describe("RekordboxSyncService start-up", () => {
       [list[2].id]: "p3"
     });
     expect(service.getStatus().setsVersion).toBe(1);
+    // an edit in the app before the first sync isn't taken for one made in rekordbox
+    expect(sets.syncedTracks()[list[0].id]).toEqual(["a", "b"]);
   });
 
   it("does not bring back sets the user deleted", async () => {
     const sets = new InMemorySetRepository();
+    sets.markImported();
     sets.delete(sets.create("Deleted before the sync ran").id);
     await startup(sets, folder, ["a", "b", "c"]);
     expect(sets.list()).toEqual([]);

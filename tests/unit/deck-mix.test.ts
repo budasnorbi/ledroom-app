@@ -440,4 +440,14 @@ describe("DeckMixService", () => {
       Object.assign(w, { showCapacity: () => 0 });
     }
   });
+
+  it("sets no layer segments up while nothing plays (the strip is Home Assistant's)", () => {
+    const ensure = vi.spyOn(overlays, "ensure");
+    decks = [deck("songA", 1000, { playing: false }), null];
+    tick();
+    expect(ensure).not.toHaveBeenCalled();
+    decks = [deck("songA", 1000), null];
+    tick();
+    expect(ensure).toHaveBeenCalled();
+  });
 });

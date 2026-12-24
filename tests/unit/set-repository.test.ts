@@ -110,12 +110,12 @@ function contract(name: string, make: () => SetRepository) {
       expect(make().get("nope")).toBeNull();
     });
 
-    it("remembers it once had sets, even after all are deleted", () => {
+    it("remembers that the sets were imported, not that one was made", () => {
       const repo = make();
-      expect(repo.hadSets()).toBe(false);
-      repo.delete(repo.create("Gone").id);
-      expect(repo.list()).toEqual([]);
-      expect(repo.hadSets()).toBe(true);
+      repo.create("New");
+      expect(repo.imported()).toBe(false);
+      repo.markImported();
+      expect(repo.imported()).toBe(true);
     });
 
     it("knows the rekordbox playlists of deleted sets, also of one deleted during a sync", () => {
@@ -152,7 +152,9 @@ describe.skipIf(!sqliteAvailable)("SqliteSetRepository", () => {
     first.saveTarget(id, [6]);
     const again = SqliteSetRepository.tryOpen(file)!;
     expect(again.get(id)).toMatchObject({ name: "Saved", trackIds: ["9", "8"], target: [6] });
-    expect(again.hadSets()).toBe(true);
+    expect(again.imported()).toBe(false); // the import is still to come
+    again.markImported();
+    expect(SqliteSetRepository.tryOpen(file)!.imported()).toBe(true);
   });
 
   it("marks a store from before the marker that holds sets", () => {
@@ -163,6 +165,6 @@ describe.skipIf(!sqliteAvailable)("SqliteSetRepository", () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded like the store loads it
     const Database = require("better-sqlite3");
     new Database(file).exec("DROP TABLE meta");
-    expect(SqliteSetRepository.tryOpen(file)!.hadSets()).toBe(true);
+    expect(SqliteSetRepository.tryOpen(file)!.imported()).toBe(true);
   });
 });

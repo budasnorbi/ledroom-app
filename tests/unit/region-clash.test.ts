@@ -85,6 +85,11 @@ describe("freeLayer (regions over each other)", () => {
     const stacked = { ...regions, y: { ...region("y", 0, 2000), layer: 1 } };
     expect(packLayers(stacked)).toEqual([]);
   });
+  it("leaves a Darken region on its layer, though it overlaps nothing", () => {
+    const x = { ...region("x", 4000, 5000), layer: 1 };
+    x.effect = { ...x.effect, blend: "darken" };
+    expect(packLayers({ ...regions, x })).toEqual([]);
+  });
   it("is null when every layer is taken", () => {
     const full = {
       ...regions,

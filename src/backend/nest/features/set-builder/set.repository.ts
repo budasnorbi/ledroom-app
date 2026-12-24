@@ -11,10 +11,11 @@ export abstract class SetRepository {
   /** `createdAt` orders the sets (newest first); given when importing a known order. */
   abstract create(name: string, createdAt?: number): DjSet;
   /**
-   * Whether this store has ever held a set: an empty store that never did is fresh
-   * data (new machine, wiped app data), the only case the sets come back from rekordbox.
+   * Whether the sets in rekordbox were taken over once: not yet on fresh data (new
+   * machine, wiped app data), the only case they come back from there.
    */
-  abstract hadSets(): boolean;
+  abstract imported(): boolean;
+  abstract markImported(): void;
   abstract rename(id: string, name: string): void;
   abstract delete(id: string): void;
   abstract saveTracks(id: string, trackIds: string[]): void;
@@ -45,7 +46,7 @@ export class InMemorySetRepository extends SetRepository {
   private playlists: Record<string, string> = {};
   private synced: Record<string, string[]> = {};
   private removed = new Set<string>();
-  private created = false;
+  private wasImported = false;
 
   list(): DjSetSummary[] {
     return [...this.sets.values()]
@@ -64,11 +65,13 @@ export class InMemorySetRepository extends SetRepository {
   create(name: string, createdAt = Date.now()): DjSet {
     const set: DjSet = { id: randomUUID(), name, createdAt, trackIds: [], target: [] };
     this.sets.set(set.id, set);
-    this.created = true;
     return this.get(set.id)!;
   }
-  hadSets(): boolean {
-    return this.created;
+  imported(): boolean {
+    return this.wasImported;
+  }
+  markImported(): void {
+    this.wasImported = true;
   }
   rename(id: string, name: string): void {
     const s = this.sets.get(id);
@@ -152,9 +155,10 @@ export class SqliteSetRepository extends SetRepository {
       this.db.exec("ALTER TABLE sets ADD COLUMN rekordboxPlaylistId TEXT");
     if (!columns.some((c) => c.name === "rekordboxTracks"))
       this.db.exec("ALTER TABLE sets ADD COLUMN rekordboxTracks TEXT"); // JSON array of content IDs
+    const marked = this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'meta'").get();
     this.db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     // a store from before the marker: holding sets is proof enough
-    if (this.db.prepare("SELECT 1 FROM sets LIMIT 1").get()) this.markHadSets();
+    if (!marked && this.db.prepare("SELECT 1 FROM sets LIMIT 1").get()) this.markImported();
   }
 
   /** Null when better-sqlite3 can't be loaded; a file that fails to open throws. */
@@ -211,15 +215,15 @@ export class SqliteSetRepository extends SetRepository {
     this.db
       .prepare("INSERT INTO sets (id, name, createdAt, target) VALUES (?, ?, ?, '[]')")
       .run(id, name, createdAt);
-    this.markHadSets();
     return this.get(id)!;
   }
 
-  hadSets(): boolean {
+  /** The key is from when it was set with the first set made. */
+  imported(): boolean {
     return !!this.db.prepare("SELECT 1 FROM meta WHERE key = 'hadSets'").get();
   }
 
-  private markHadSets() {
+  markImported(): void {
     this.db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('hadSets', '1')").run();
   }
 

@@ -26,7 +26,7 @@ import { Popover } from "radix-ui";
 import { FC, ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWavesurferStore } from "../store/wavesurfer.store";
-import { previewAnchor } from "../utils/preview-anchor";
+import { previewRegion } from "../utils/preview-anchor";
 import { cn } from "../utils/cn";
 import { focusPlayer } from "../utils/player-focus";
 import { clashes } from "../utils/region-clash";
@@ -75,7 +75,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     [songColors]
   );
   const upsert = useMutation(trpc.ledUpsertRegion.mutationOptions());
-  const preview = useMutation(trpc.wledPreview.mutationOptions());
   const recordEdits = useMutation(trpc.recordEdits.mutationOptions());
 
   /** The edit waiting to be saved. */
@@ -110,6 +109,12 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
       { kind, as: "replaced", effect: from },
       { kind, as: "chosen", effect: to }
     ]);
+  };
+
+  /** A dropdown's pick: the player's shortcuts work again after it. */
+  const pick = (patch: Partial<LedRegion>) => {
+    update(patch);
+    focusPlayer();
   };
 
   const update = (patch: Partial<LedRegion>) => {
@@ -151,14 +156,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
       // backend scheduler owns the strip, so never preview then.
       const { ws, livePreview } = useWavesurferStore.getState();
       if (livePreview && !ws?.isPlaying()) {
-        preview.mutate({
-          effect: next.effect,
-          anchor: previewAnchor(next),
-          automation: next.automation,
-          layer: next.layer,
-          spread: next.spread,
-          stripGroup: next.stripGroup
-        });
+        previewRegion(next);
       }
     }, SEND_DEBOUNCE_MS);
     waiting.current = { id: next.id, timer, save };
@@ -351,7 +349,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
                 title="Add light: the layer shines over the ones under it. Darken: it dims or cuts them (white = untouched, black = cut), as strongly as its brightness."
                 value={region.effect.blend ?? "light"}
                 onChange={(e) =>
-                  update({
+                  pick({
                     effect: {
                       ...region.effect,
                       blend: e.target.value === "darken" ? "darken" : undefined
@@ -387,7 +385,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
           aria-label="Strips"
           title="Which strips play this region. Make groups with Groups in Edit stage."
           value={region.stripGroup ?? ""}
-          onChange={(e) => update({ stripGroup: e.target.value || undefined })}
+          onChange={(e) => pick({ stripGroup: e.target.value || undefined })}
         >
           <option value="">All strips</option>
           {groups.map((g) => (
@@ -422,7 +420,10 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
           aria-label="Spread"
           title="Each: every strip plays the whole effect. Flow: one effect runs through all strips. Step: every strip is one big pixel, light jumps from strip to strip."
           value={region.spread ?? "each"}
-          onChange={(e) => setSpread(e.target.value)}
+          onChange={(e) => {
+            setSpread(e.target.value);
+            focusPlayer();
+          }}
         >
           <option value="each">Each strip</option>
           <option value="flow">Flow through strips</option>
@@ -434,7 +435,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
           aria-label="Layer"
           title="Regions on different layers may overlap: the strip blends them (screen)"
           value={region.layer ?? 0}
-          onChange={(e) => update({ layer: Number(e.target.value) || undefined })}
+          onChange={(e) => pick({ layer: Number(e.target.value) || undefined })}
         >
           {Array.from({ length: MAX_REGION_LAYER + 1 }, (_, layer) => {
             const taken =
@@ -458,20 +459,12 @@ export const SelectedRegionEditor: FC = () => {
   const region = useWavesurferStore((s) =>
     s.selectedRegion ? s.ledRegions[s.selectedRegion.id] : undefined
   );
-  const preview = useMutation(trpc.wledPreview.mutationOptions());
 
   // With live preview on, selecting another region shows its effect on the device.
   useEffect(() => {
     const { livePreview, ws } = useWavesurferStore.getState();
     if (!livePreview || !region || ws?.isPlaying()) return;
-    preview.mutate({
-      effect: region.effect,
-      anchor: previewAnchor(region),
-      automation: region.automation,
-      layer: region.layer,
-      spread: region.spread,
-      stripGroup: region.stripGroup
-    });
+    previewRegion(region);
     // Only on selection change; edits preview through RegionEditor.
   }, [region?.id]);
 

@@ -73,6 +73,8 @@ const STALE = "";
 const MAX_LISTED_UNKNOWN_EFFECTS = 5;
 /** A strip the app stops sending to goes back to Home Assistant after this (firmware). */
 const HANDBACK_MS = 30000;
+/** An edit of several regions is saved one by one: the held frame is sent once after them. */
+const STILL_DELAY_MS = 30;
 
 /** What a preview needs of a region: its look and which strips show it. */
 type RegionLook = Pick<Region, "effect" | "automation" | "layer" | "spread" | "stripGroup">;
@@ -103,6 +105,7 @@ export class LedService implements OnModuleDestroy {
   private stillAt: number | null = null;
   /** When a still frame was last sent (performance.now()). */
   private stillSentAt = -Infinity;
+  private stillTimer: NodeJS.Timeout | null = null;
   /** The loaded song's beat grid: linked children are fitted to it. */
   private grid: SongGrid = NO_GRID;
   private devices = new Map<string, WledDevice>();
@@ -535,9 +538,8 @@ export class LedService implements OnModuleDestroy {
       for (const [key, regionId] of this.applied) {
         if (regionId !== null && changed.has(regionId)) this.applied.set(key, STALE);
       }
-      // While paused the editor previews effects directly; re-evaluating here
-      // would switch the previewed segment straight back off.
       if (this.transport.isPlaying()) this.tick();
+      else this.refreshStill();
     }
     return region ?? (stored as Region);
   }
@@ -1026,6 +1028,15 @@ export class LedService implements OnModuleDestroy {
     return performance.now() - this.stillSentAt < HANDBACK_MS;
   }
 
+  /** Paused: the held frame with an edit just saved, once for all regions of one edit. */
+  private refreshStill(): void {
+    if (this.stillAt === null || this.stillTimer) return;
+    this.stillTimer = setTimeout(() => {
+      this.stillTimer = null;
+      this.resendStill();
+    }, STILL_DELAY_MS);
+  }
+
   /** Paused: the held frame again, on the strips and places as they are now. */
   private resendStill(): void {
     if (this.transport.isPlaying()) return;
@@ -1275,7 +1286,7 @@ export class LedService implements OnModuleDestroy {
         // a region sent ahead starts now: released from its first frame right away
         if (this.waiting.has(key)) {
           const device = this.devices.get(this.splitKey(key)[0]);
-          if (device && this.sentAt(device) >= region.startMs) {
+          if (device && !this.isEarly(region, this.sentAt(device))) {
             this.waiting.delete(key);
             changed.add(device.host);
           }
@@ -1354,7 +1365,7 @@ export class LedService implements OnModuleDestroy {
       const region = owners.get(key);
       if (region) {
         // a region sent ahead holds its first frame until the tick releases it (see tick)
-        if (this.sentAt(device) < region.startMs) this.waiting.add(key);
+        if (this.isEarly(region, this.sentAt(device))) this.waiting.add(key);
         else this.waiting.delete(key);
       }
       const segment: StreamSegment | null = region
@@ -1432,8 +1443,10 @@ export class LedService implements OnModuleDestroy {
     segId: number,
     at = this.sentAt(device)
   ): StreamSegment {
-    const early = at < region.startMs;
-    const tRel = Math.max(0, at - region.startMs);
+    const early = this.isEarly(region, at);
+    // before the loop's end: as the region is at the loop's start
+    const from = early && at >= region.startMs ? this.playLoop!.startMs : at;
+    const tRel = Math.max(0, from - region.startMs);
     const effect = this.effectFor(device, this.effectNow(region, tRel));
     const place = (segment: StreamSegment) =>
       onStrip(
@@ -1458,6 +1471,18 @@ export class LedService implements OnModuleDestroy {
       reverse: mirrored || undefined,
       multiply
     });
+  }
+
+  /** Whether a region sent at song time `at` is sent ahead: of its start, or of the loop's (ownersAt). */
+  private isEarly(region: Region, at: number): boolean {
+    const loop = this.playLoop;
+    return (
+      at < region.startMs ||
+      (!!loop &&
+        at >= region.endMs &&
+        at + SWITCH_AHEAD_MS >= loop.endMs &&
+        region.startMs < loop.startMs + SWITCH_AHEAD_MS)
+    );
   }
 
   /** A region's effect at `tRel` ms into it, with its curves. */
@@ -1526,5 +1551,6 @@ export class LedService implements OnModuleDestroy {
 
   onModuleDestroy(): void {
     this.stopLoop();
+    if (this.stillTimer) clearTimeout(this.stillTimer);
   }
 }

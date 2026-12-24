@@ -34,7 +34,7 @@ vi.mock("@render/utils/trpc", async () =>
       wledGetCatalog: { fetch: async () => ({ effects: NAMES }) },
       client: {
         ledUpsertRegion: { mutate: backend.upsert },
-        wledPreview: { mutate: backend.preview },
+        ledPreviewAt: { mutate: backend.preview },
         recordEdits: { mutate: backend.recordEdits }
       }
     })

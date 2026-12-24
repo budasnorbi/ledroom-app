@@ -272,7 +272,8 @@ export class DeckMixService implements OnModuleDestroy {
     for (const device of devices) {
       if (!this.wled.canStream(device.host)) continue;
       if (wall - (this.sentAt.get(device.host) ?? 0) < WLED_STREAM_INTERVAL_MS) continue;
-      this.overlays.ensure(device, LAYER_NAME);
+      // ahead of deck 2; with nothing playing the strip is Home Assistant's, and a set-up lights it
+      if (decks.some((d) => d?.playing)) this.overlays.ensure(device, LAYER_NAME);
       const times: ShowTime[] = [];
       const segments = this.deviceState(device, decks, times);
       if (segments.length) this.wled.streamSegments(device.host, segments);

@@ -4,7 +4,7 @@ import { FC } from "react";
 import { LucideLightbulb, LucideMonitor, LucidePowerOff, type LucideIcon } from "lucide-react";
 import { SHOW_LIGHTS_KEY, useWavesurferStore } from "../store/wavesurfer.store";
 import { Segmented } from "./ui/segmented";
-import { previewAnchor } from "../utils/preview-anchor";
+import { previewRegion } from "../utils/preview-anchor";
 
 /**
  * Show modes, for playback and editing alike:
@@ -48,7 +48,6 @@ export const PreviewModeSwitch: FC = () => {
     setStripsOn,
     setPreviewClock
   } = useWavesurferStore();
-  const preview = useMutation(trpc.wledPreview.mutationOptions());
   const previewAt = useMutation(trpc.ledPreviewAt.mutationOptions());
   const setEnabled = useMutation(trpc.ledSetEnabled.mutationOptions());
 
@@ -71,14 +70,7 @@ export const PreviewModeSwitch: FC = () => {
       // the moment the stage shows, else the selected region
       if (previewClock) previewAt.mutate({ timeMs: previewClock.atMs });
       else if (region) {
-        preview.mutate({
-          effect: region.effect,
-          anchor: previewAnchor(region),
-          automation: region.automation,
-          layer: region.layer,
-          spread: region.spread,
-          stripGroup: region.stripGroup
-        });
+        previewRegion(region);
       }
     }
   };

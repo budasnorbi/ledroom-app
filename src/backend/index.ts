@@ -61,6 +61,9 @@ const AUDIO_TYPES: Record<string, string> = {
 /** Least time between two rekordbox deck pushes to the renderer (ms). */
 const DJ_PUSH_INTERVAL_MS = 33;
 
+/** Longest the backend may take to close when LEDroom quits (ms). */
+const CLOSE_TIMEOUT_MS = 10_000;
+
 async function init() {
   function createWindow(): BrowserWindow {
     const mainWindow = new BrowserWindow({
@@ -116,15 +119,22 @@ async function init() {
   // process ("FATAL ERROR: Error::ThrowAsJavaScriptException napi_throw").
   let backend: ReturnType<typeof bootstrapNest> | null = null;
   let quitting = false;
+  let closed = false;
   app.on("before-quit", (event) => {
+    if (closed || !backend) {
+      quitting = true; // not started: nothing to close
+      return;
+    }
+    // also asked again meanwhile (the window's "closed", then "window-all-closed")
+    event.preventDefault();
     if (quitting) return;
     quitting = true;
-    if (!backend) return; // not started: nothing to close
-    event.preventDefault();
-    void backend
-      .then((b) => b.close())
-      .catch(() => undefined)
-      .finally(() => app.quit());
+    const done = backend.then((b) => b.close()).catch(() => undefined);
+    // never hang: the lock would keep LEDroom from being opened again
+    void Promise.race([done, new Promise((res) => setTimeout(res, CLOSE_TIMEOUT_MS))]).then(() => {
+      closed = true;
+      app.quit();
+    });
   });
 
   // This method will be called when Electron has finished

@@ -40,7 +40,7 @@ export function clashes(
  * a region that no longer overlaps anything sits on the base lane: a region on an
  * upper layer only stays there while it overlaps another one. A region stays above
  * the overlapping regions it was above (the strip blends upper layers over lower
- * ones), and none moves up.
+ * ones), and none moves up. A Darken region stays: on the base lane it would shine.
  */
 export function packLayers(regions: Record<string, LedRegion>): LedRegion[] {
   const order = Object.values(regions).sort(
@@ -50,6 +50,10 @@ export function packLayers(regions: Record<string, LedRegion>): LedRegion[] {
   const moved: LedRegion[] = [];
   for (const r of order) {
     const own = r.layer ?? 0;
+    if (r.effect.blend === "darken") {
+      placed[r.id] = r;
+      continue;
+    }
     // above every overlapping region that was below it
     let layer = 0;
     for (const p of Object.values(placed)) {

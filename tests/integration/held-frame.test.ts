@@ -137,3 +137,30 @@ it("doesn't light a deleted region that waited for its overlay segments", async 
   }
   expect(sent.filter((s) => s.startsWith("lit"))).toEqual([]);
 });
+
+it("shows an edit made while paused, once for all regions of the edit", async () => {
+  const { led, sent, cut } = setUp();
+  led.upsertRegion(region("a"));
+  cut(900);
+  led.previewAt(500);
+  sent.length = 0;
+  led.upsertRegion({ ...region("a"), effect: { ...region("a").effect, fx: 2 } });
+  led.upsertRegion({ ...region("b"), startMs: 1000, endMs: 2000 });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect(sent).toEqual(["lit 0"]);
+});
+
+it("sets the layers up as soon as a strip that didn't answer reports", async () => {
+  const { overlays, device, strip, cut } = setUp();
+  strip.answers = false;
+  overlays.ensure(device, "x");
+  await settle();
+  strip.answers = true;
+  overlays.ensure(device, "x"); // just failed: not asked again and again
+  await settle();
+  expect(strip.segs).toHaveLength(1);
+  cut(900);
+  overlays.ensure(device, "x");
+  await settle();
+  expect(strip.segs).toHaveLength(2);
+});

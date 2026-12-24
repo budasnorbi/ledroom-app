@@ -3,6 +3,16 @@ export const isTextField = (target: Element | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA"].includes(target.tagName));
 
+/** An open dropdown or popover (the focus is in it): what is picked belongs to the region it was opened for. */
+export const isPicking = (target: Element | null): boolean => {
+  if (target?.closest('[role="dialog"]')) return true;
+  try {
+    return !!target?.matches("select:open");
+  } catch {
+    return false; // jsdom doesn't know :open
+  }
+};
+
 /**
  * Whether a key press belongs to the control it happened in, so the app's
  * window-wide shortcuts (Space = play, Delete = remove the selected region or

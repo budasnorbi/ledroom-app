@@ -32,7 +32,7 @@ import { showColors } from "../utils/recolor";
 import { isTypingTarget } from "../utils/shortcut-target";
 import { useSongColors } from "../utils/use-song-main-color";
 import { cachedSongStructure } from "../utils/use-song-structure";
-import { previewAnchor } from "../utils/preview-anchor";
+import { previewRegion } from "../utils/preview-anchor";
 import { Button } from "./ui/button";
 import { NativeSelect } from "./ui/native-select";
 
@@ -178,18 +178,7 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
     for (const region of changed) trpcClient.ledUpsertRegion.mutate(region).catch(saveFailed);
     // the selected region shows its new look right away (paused, live preview on)
     const shown = changed.find((r) => r.id === now.selectedRegion?.id) ?? changed[0];
-    if (now.livePreview && !now.ws?.isPlaying()) {
-      trpcClient.wledPreview
-        .mutate({
-          effect: shown.effect,
-          anchor: previewAnchor(shown),
-          automation: shown.automation,
-          layer: shown.layer,
-          spread: shown.spread,
-          stripGroup: shown.stripGroup
-        })
-        .catch((error) => console.error(error));
-    }
+    if (now.livePreview && !now.ws?.isPlaying()) previewRegion(shown);
     focusPlayer();
     toast(
       `"${look.name}" on ${changed.length} region${changed.length === 1 ? "" : "s"}` +

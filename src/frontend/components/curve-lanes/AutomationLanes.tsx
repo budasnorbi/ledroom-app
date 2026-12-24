@@ -17,7 +17,7 @@ import { undoOfEdit } from "../../utils/region-history";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
 import { useShowCatalog } from "../../utils/show-device";
 import { useTimelineView } from "../../utils/timeline-view";
-import { previewAnchor } from "../../utils/preview-anchor";
+import { previewRegion } from "../../utils/preview-anchor";
 import { ColorPopover, ColorTarget } from "./ColorPopover";
 import { anchored, snapGrid, snapTo, subdivide } from "./curve-keys";
 import { ALL_PARAMS, baseValue, effectParams, formatValue, laneScale } from "./lane-params";
@@ -46,7 +46,6 @@ export const AutomationLanes: FC = () => {
     barTimesMs
   } = useWavesurferStore();
   const upsert = useMutation(trpc.ledUpsertRegion.mutationOptions());
-  const preview = useMutation(trpc.wledPreview.mutationOptions());
 
   // catalogs of every device the regions use: effect names, fxdata (parameters)
   const regions = Object.values(ledRegions).sort((a, b) => a.startMs - b.startMs);
@@ -120,14 +119,7 @@ export const AutomationLanes: FC = () => {
         // live preview of the edit while paused (the backend owns the strip while playing)
         const { livePreview } = useWavesurferStore.getState();
         if (sameSong && livePreview && !ws.isPlaying()) {
-          preview.mutate({
-            effect: next.effect,
-            anchor: previewAnchor(next),
-            automation: next.automation,
-            layer: next.layer,
-            spread: next.spread,
-            stripGroup: next.stripGroup
-          });
+          previewRegion(next);
         }
       }, SAVE_DEBOUNCE_MS)
     );

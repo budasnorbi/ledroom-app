@@ -17,7 +17,7 @@ import { useWavesurferStore } from "../store/wavesurfer.store";
 import { heardDecks, useDjStore } from "../store/dj.store";
 import { curveDrag } from "../utils/timeline-view";
 import { lastPointerArea } from "../utils/pointer-area";
-import { isTextField, isTypingTarget } from "../utils/shortcut-target";
+import { isPicking, isTextField, isTypingTarget } from "../utils/shortcut-target";
 import {
   redo,
   replaceRegions,
@@ -354,7 +354,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     let handPicked: string | null = null;
     ws.on("timeupdate", (timeS) => {
       // a name or number being typed belongs to the region it was started in
-      if (isTextField(document.activeElement)) return;
+      if (isTextField(document.activeElement) || isPicking(document.activeElement)) return;
       if (curveDrag.active) return; // its lanes must stay under the pointer
       const t = timeS * 1000;
       let hit: LedRegion | null = null;
@@ -1479,7 +1479,10 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const prevEnd = gap.fromMs / 1000;
       const nextStart = gap.toMs / 1000;
 
-      const start = Math.max(prevEnd, snapTime(time, false));
+      let start = Math.max(prevEnd, snapTime(time, false));
+      // snapped onto the next region: from the beat before it
+      const latest = nextStart - MIN_FREE_LENGTH_S;
+      if (start > latest) start = Math.max(prevEnd, beatTimes.findLast((t) => t <= latest) ?? 0);
       const startIndex = beatTimes.length ? nearestIndex(beatTimes, start) : -1;
       const barEnd =
         startIndex >= 0 && startIndex + 4 < beatTimes.length

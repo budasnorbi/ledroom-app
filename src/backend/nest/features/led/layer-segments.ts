@@ -24,6 +24,8 @@ export class LayerSegments {
   /** Per "host|name": overlay segment id for each of the strip's own segment ids. */
   private readonly maps = new Map<string, Map<number, number>>();
   private readonly failedAt = new Map<string, number>();
+  /** Sets that failed as the device didn't answer: tried again as soon as it reports. */
+  private readonly unanswered = new Set<string>();
   /** The set-up running (or last run) per host. */
   private readonly queue = new Map<string, Promise<void>>();
   private readonly pending = new Set<string>();
@@ -40,6 +42,11 @@ export class LayerSegments {
 
   /** Forgets the overlay sets of `host` the device no longer has (it rebooted, or they were deleted). */
   private check(host: string, segments: SeenSegment[]): void {
+    for (const key of this.unanswered) {
+      if (key.split("|")[0] !== host) continue;
+      this.unanswered.delete(key);
+      this.failedAt.delete(key);
+    }
     for (const [key, map] of this.maps) {
       const [keyHost, name] = key.split("|");
       if (keyHost !== host) continue;
@@ -72,6 +79,7 @@ export class LayerSegments {
   clear(): void {
     this.maps.clear();
     this.failedAt.clear();
+    this.unanswered.clear();
   }
 
   /** Sets up the `name` overlay segments on a device (in the background, once). */
@@ -92,10 +100,12 @@ export class LayerSegments {
   }
 
   private async setUp(device: WledDevice, name: string, key: string): Promise<void> {
+    let answered = false;
     try {
       const catalog = await this.wled.getCatalog(device, true);
       // the saved copy of an unreachable strip: its segments may be gone, and nothing can be made
       if (catalog.offline) throw new Error("the device does not answer");
+      answered = true;
       const own = catalog.segments.filter((s) => !isAppSegment(s.name));
       const existing = catalog.segments.filter((s) => s.name === name);
       const map = new Map<number, number>();
@@ -139,6 +149,7 @@ export class LayerSegments {
       this.setUpAt.set(key, performance.now());
     } catch (err) {
       this.failedAt.set(key, performance.now());
+      if (!answered) this.unanswered.add(key);
       this.logger.warn(`${device.host}: "${name}" segments not set up: ${(err as Error).message}`);
     }
   }

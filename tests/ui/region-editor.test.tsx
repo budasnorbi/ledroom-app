@@ -14,7 +14,7 @@ const FXDATA = [
 ];
 const backend = vi.hoisted(() => ({
   upsert: vi.fn(),
-  preview: vi.fn(),
+  preview: vi.fn(async () => undefined),
   recordEdits: vi.fn(),
   structure: null as unknown,
   health: [] as unknown[],
@@ -49,8 +49,7 @@ vi.mock("@render/utils/trpc", async () =>
     },
     ledUpsertRegion: { useMutation: () => ({ mutate: backend.upsert }) },
     recordEdits: { useMutation: () => ({ mutate: backend.recordEdits }) },
-    useUtils: () => ({}),
-    wledPreview: { useMutation: () => ({ mutate: backend.preview }) }
+    useUtils: () => ({ client: { ledPreviewAt: { mutate: backend.preview } } })
   })
 );
 vi.mock("@tanstack/react-query", async (actual) =>
@@ -117,7 +116,7 @@ const current = (id = "r1") => useWavesurferStore.getState().ledRegions[id];
 describe("RegionEditor", () => {
   beforeEach(() => {
     backend.upsert.mockReset();
-    backend.preview.mockReset();
+    backend.preview.mockClear();
     backend.toast.mockReset();
   });
 

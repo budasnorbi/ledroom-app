@@ -83,17 +83,13 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   private rekordboxOpen = false;
   /** A start-up passed: until then nothing is written, the folder may hold sets not yet imported. */
   private started = false;
-  /** The app began without ever having had sets: they come from the rekordbox folder, once. */
-  private fresh: boolean;
 
   /** `navidrome` optional: tests run without it. */
   constructor(
     private readonly rekordbox: RekordboxDBService,
     private readonly sets: SetRepository,
     private readonly navidrome?: NavidromeSyncService
-  ) {
-    this.fresh = !sets.hadSets();
-  }
+  ) {}
 
   onApplicationBootstrap() {
     void this.startup();
@@ -256,14 +252,14 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   }
 
   /**
-   * At start: an app that never had sets takes them from the rekordbox folder (a new
+   * At start: fresh app data takes the sets from the rekordbox folder, once (a new
    * machine, wiped data; not one whose sets were all deleted); set tracks gone from the
    * collection are dropped; then a sync.
    */
   private async startup() {
     let changed = false;
     try {
-      if (this.fresh) {
+      if (!this.sets.imported()) {
         const playlists = await this.rekordbox.withOwnConnection(readSyncFolder);
         // list() is newest first: the folder's first playlist gets the newest time
         const now = Date.now();
@@ -271,9 +267,11 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
           const set = this.sets.create(p.name, now - i);
           this.sets.saveTracks(set.id, p.trackIds);
           this.sets.savePlaylistIds({ [set.id]: p.id });
+          // or an edit here before the first sync looks like one made in rekordbox
+          this.sets.saveSyncedTracks({ [set.id]: p.trackIds });
           changed = true;
         }
-        this.fresh = false;
+        this.sets.markImported();
       }
       const tracks = new Map(
         this.sets.list().map(({ id }) => [id, this.sets.get(id)?.trackIds ?? []])

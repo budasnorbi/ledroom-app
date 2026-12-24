@@ -79,6 +79,20 @@ describe("stream lookahead", () => {
     expect(upcoming(5000 - LEAD - STREAM_LOOKAHEAD_MS + 1).has(0)).toBe(true);
   });
 
+  it("holds the loop's first look while it is sent ahead of the loop's end", () => {
+    const early = (at: number) =>
+      (led as unknown as { isEarly(r: unknown, at: number): boolean }).isEarly(
+        timeline.listRegions("s").find((r) => r.id === "a"),
+        at
+      );
+    expect(early(2990)).toBe(false);
+    led.setLoop({ startMs: 0, endMs: 3000 });
+    expect(early(2990)).toBe(true);
+    expect(early(2000)).toBe(false); // long over, the loop's end is far
+    expect(early(500)).toBe(false); // playing
+    led.setLoop(null);
+  });
+
   it("encodes the lookahead block after the audio block", () => {
     const effect = { ...DEFAULT_WLED_EFFECT, fx: 9 };
     const b = encodeStatePacket(
