@@ -5,20 +5,24 @@
 //   node tools/show-gen/run.mjs <songId> --marks   prints the moments the DJ marked as off (M key)
 //   node tools/show-gen/run.mjs --remake [songId ...]   makes every generated show the DJ has not
 //                                                       edited again (or only these), after a backup
+//   node tools/show-gen/run.mjs --report   checks every show in LEDroom and lists the weakest first
 // Without --write it only prints the plan. Needs ffmpeg, and the Python venv from
 // tools/show-gen/README.md (.venv-showgen, or SHOW_GEN_PYTHON for another one).
-import { execFileSync } from "child_process";
+import { execFile, execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
+import { promisify } from "util";
+import { writeReport } from "./report.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
 const args = process.argv.slice(2);
 const remake = args.includes("--remake");
 const ids = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--strip");
-const songId = remake ? "remake" : ids[0]; // the remake's own work folder
+const report = args.includes("--report");
+const songId = remake ? "remake" : report ? "report" : ids[0]; // their own work folders
 const write = args.includes("--write");
 const ifEmpty = args.includes("--if-empty");
 const stripName = args.includes("--strip") ? args[args.indexOf("--strip") + 1] : undefined;
@@ -55,11 +59,8 @@ const electron = path.join(
   "dist",
   process.platform === "win32" ? "electron.exe" : "Electron.app/Contents/MacOS/Electron"
 );
-const asNode = (script, argv) =>
-  run(electron, [script, ...argv], {
-    ELECTRON_RUN_AS_NODE: "1",
-    NODE_PATH: path.join(repo, "node_modules")
-  });
+const nodeEnv = { ELECTRON_RUN_AS_NODE: "1", NODE_PATH: path.join(repo, "node_modules") };
+const asNode = (script, argv) => run(electron, [script, ...argv], nodeEnv);
 
 // the TypeScript steps reuse the app's own code, bundled for Electron's Node (esbuild
 // comes with the build tools, in pnpm's store)
@@ -113,6 +114,9 @@ if (args.includes("--marks")) {
   process.exit(0);
 }
 
+/** Processes the report's songs are shared out to. */
+const REPORT_PARTS = Math.max(1, Math.min(8, os.availableParallelism() - 2));
+
 // the strip first: a missing one must not be found out after the minutes of analysis
 const catalogOf = (d) =>
   path.join(userData, "wled-catalogs", `${(d.mac ?? d.id).replace(/[^a-zA-Z0-9_-]/g, "")}.json`);
@@ -124,6 +128,27 @@ const device = devices.find((d) => fs.existsSync(catalogOf(d)));
 if (!device)
   throw new Error(`No effect list of ${devices[0].name} yet: open LEDroom with the strip on`);
 const catalog = catalogOf(device);
+
+if (report) {
+  const shows = path.join(work, "shows.json");
+  asNode(path.join(work, "db.cjs"), [timelineDb, "shows", shows]);
+  const parts = await Promise.all(
+    Array.from({ length: REPORT_PARTS }, (_, i) =>
+      promisify(execFile)(
+        electron,
+        [path.join(work, "light.cjs"), "report", catalog, shows, path.dirname(work), `${i}`].concat(
+          `${REPORT_PARTS}`
+        ),
+        { env: { ...process.env, ...nodeEnv }, maxBuffer: 1 << 28 }
+      )
+    )
+  );
+  writeReport(
+    parts.flatMap(({ stdout }) => JSON.parse(stdout)),
+    path.join(work, "report.md")
+  );
+  process.exit(0);
+}
 
 const song = path.join(work, "song.json");
 const deep = path.join(work, "deep.json");

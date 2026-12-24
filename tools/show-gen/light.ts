@@ -6,6 +6,8 @@
  *       a show's light, all layers together: printed per rekordbox phrase, per beat in out.json
  *   light.cjs check <catalog.json> <song.json> <show.json> <deep.json>
  *       timing check (timingCheck), as JSON: { summary, findings }
+ *   light.cjs report <catalog.json> <shows.json> <work folder> <part> <parts>
+ *       timing check of every parts-th show of db.cjs shows, with the analyses in the work folder
  * Light = the mean over the strip of each LED's brightest channel (so a pure red counts
  * as much as white), at 0..1 of full.
  */
@@ -20,6 +22,7 @@ import { effectWithDefaults } from "../../src/backend/nest/features/led/effect-d
 import { paletteLut, renderFest } from "../../src/frontend/utils/fest-render";
 import { screenOver } from "../../src/frontend/utils/stage-frames";
 import fs from "fs";
+import path from "path";
 
 const LEDS = 120;
 /** Frames per cycle, and cycles (some looks change from cycle to cycle). */
@@ -377,9 +380,15 @@ export function timingCheck(
 const [command, catalogPath, ...files] = process.argv.slice(2);
 const read = (path: string) => JSON.parse(fs.readFileSync(path, "utf8"));
 const catalog = read(catalogPath) as WledCatalog;
-/** The beat length the app plays the song's cycles at (analyses before 2026-12-24 lack the bpm). */
-const beatMsOf = (song: { bpm?: number }, beats: number[]) =>
-  song.bpm ? 60000 / song.bpm : median(beats);
+/**
+ * The beat length the app plays the song's cycles at. Analyses before 2026-12-24 lack the bpm:
+ * the mean beat of an even grid (its beats are whole ms, so the median is up to half a ms off).
+ */
+const beatMsOf = (song: { bpm?: number }, beats: number[]) => {
+  if (song.bpm) return 60000 / song.bpm;
+  const mean = (beats[beats.length - 1] - beats[0]) / (beats.length - 1);
+  return Math.abs(mean - median(beats)) < 1 ? mean : median(beats);
+};
 if (command === "profiles") fs.writeFileSync(files[0], JSON.stringify(profiles(catalog)));
 else if (command === "show") {
   const song = read(files[0]);
@@ -409,4 +418,29 @@ else if (command === "show") {
     beatMsOf(song, beats)
   );
   console.log(JSON.stringify(result));
+} else if (command === "report") {
+  const [showsFile, work, part, parts] = files;
+  const shows = read(showsFile) as {
+    songId: string;
+    regions: Region[];
+    reasons: Parameters<typeof timingCheck>[3];
+    by: string;
+  }[];
+  const results = shows
+    .filter((_, i) => i % Number(parts) === Number(part))
+    .map(({ songId, regions, reasons, by }) => {
+      const file = (name: string) => path.join(work, songId, name);
+      if (!fs.existsSync(file("song.json")) || !fs.existsSync(file("deep.json")))
+        return { songId, by, problem: "no analysis on this computer" };
+      const song = read(file("song.json"));
+      const beats = (song.beats as { ms: number }[]).map((b) => b.ms);
+      const beatMs = beatMsOf(song, beats);
+      // most regions start on a beat: if not, the beat grid changed since the analysis
+      const onBeat = regions.filter((r) => beats.some((b) => Math.abs(b - r.startMs) < 25));
+      if (onBeat.length < regions.length / 2)
+        return { songId, by, title: song.title, problem: "analysed on another beat grid" };
+      const check = timingCheck(catalog, beats, regions, reasons, read(file("deep.json")), beatMs);
+      return { songId, by, title: song.title, ...check };
+    });
+  console.log(JSON.stringify(results));
 } else throw new Error(`Unknown command ${command}`);

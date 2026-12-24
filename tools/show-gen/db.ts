@@ -14,6 +14,8 @@
  *                                          and the DJ's edited one it replaces (showCorrections);
  *                                          refuses a show that breaks the editor's region rules;
  *                                          with --if-empty a song that has regions is left alone
+ *   db.cjs <timeline.db> shows <out.json>  writes every song's regions as they are now, with the
+ *                                          generator's reasons and whether the DJ edited them
  *   db.cjs <timeline.db> untouched        prints the songs whose generated show the DJ has not edited
  *   db.cjs <timeline.db> backup <file>    copies the database (also while the app runs)
  *   db.cjs <timeline.db> marks [songId]    prints the moments the DJ marked as off (M key), with
@@ -168,6 +170,17 @@ if (command === "devices") {
       songs.filter((id) => generated[id] && !edited(generated[id], repo.listRegions(id)))
     )
   );
+} else if (command === "shows") {
+  const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
+  const shows = Object.keys(repo.countRegionsBySong()).map((songId) => {
+    const regions = repo.listRegions(songId);
+    const made = generated[songId];
+    const by = !made
+      ? "Made by the DJ"
+      : `Generated ${made.at.slice(0, 10)}${edited(made, regions) ? ", edited by the DJ" : ""}`;
+    return { songId, regions, reasons: made?.reasons ?? [], by };
+  });
+  fs.writeFileSync(file, JSON.stringify(shows));
 } else if (command === "backup") {
   new Database(dbPath, { readonly: true }).prepare("VACUUM INTO ?").run(file);
 } else if (command === "marks") {

@@ -119,6 +119,8 @@ matching). Run `pnpm test` after changes.
   Tailwind, wavesurfer.js timeline, Konva stage editor.
 - App state lives in Electron's user data folder (SQLite + JSON settings); an installed
   app reads `.env` and data from there, during development from the repo.
+- Shows, strips, settings and DJ sets are backed up to `backups/` in that folder, at start and
+  every hour they changed; Settings > Backups puts one back.
 
 ## Repository layout
 

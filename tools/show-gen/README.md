@@ -7,6 +7,7 @@ and correct. A development tool, not part of the app.
 node tools/show-gen/run.mjs <songId>           # plan only: prints each region and why
 node tools/show-gen/run.mjs <songId> --write   # replaces the song's regions in LEDroom
 node tools/show-gen/run.mjs <songId> --marks   # the moments the DJ marked as off (M key)
+node tools/show-gen/run.mjs --report           # checks every show in LEDroom, weakest first
 ```
 
 LEDroom also runs it by itself while developing (`show-auto-gen.service.ts`): every
@@ -85,7 +86,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    `SHOW_GEN_DEBUG=1` prints each choice, `--reuse` re-runs a song in seconds.
    Drops aim 15% over their planned light (`SHOW_GEN_DROP_LIFT`): fit's pulsing drop looks dip
    between the kicks, and at the plan 7 of 9 drops came out a hair under their builds. The
-   calm roles (flow, break, vocal, hats, glitter; not the build) skip a look that *looks* like
+   calm roles (flow, break, vocal, hats, glitter; not the build) skip a look that _looks_ like
    one already in the show or the song before: profiles closer than `SHOW_GEN_SIMILAR` (0.5)
    by light curve, movement curve, motion and dip. In a simulated batch of the Christmas
    playlist this put looks within a song 28% further apart and to the song before 67%.
@@ -104,6 +105,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    `show.json`'s `design` lists every pick.
    `DOUBT` lines name drops and beat grids the analyses disagree on: look there first.
    After the plan, `light.ts show` prints how much light each phrase really gets.
+
 4. `db.ts`: writes the regions and the song's two colors into LEDroom's database.
    It also keeps the show as generated (appData `generatedShows`, with the reasons), so
    the show log saves it next to the DJ's corrected version: a correction pair. An edited
@@ -122,6 +124,15 @@ python -m venv --system-site-packages .venv-showgen   # reuses an installed CUDA
 
 allin1 runs on the GPU (`device="cuda"` in `deep_analyse.py`); about 30 s a song on
 an RTX 4060, plus a one-time model download.
+
+## Show report
+
+`--report` runs the timing check on every show as it is in LEDroom now, the DJ's edits included,
+and changes none of them. It prints the 15 weakest and writes every finding to
+`%TEMP%/ledroom-show-gen/report/report.md`. The score (`report.mjs`) counts drops no brighter than
+their build and looks off the beat most, then long stretches without a change, then music changes
+the light misses. It uses the analyses of earlier runs: a song without one is listed as not checked.
+A score says where to look first, not whether the DJ will like the show.
 
 ## Making all shows again
 
