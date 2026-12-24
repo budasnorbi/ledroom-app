@@ -116,6 +116,10 @@ the four functions allin1 uses (pure PyTorch, with a self-check:
 `python natten_shim.py`). madmom must come from git for Python 3.12.
 
 ```sh
+
+`node tools/show-gen/run.mjs --remake` makes every generated show again that the DJ has not
+edited (after a backup next to the database). Songs with an older analysis are analysed again,
+a minute or two each on the GPU; run it again to go on after a stop.
 python -m venv --system-site-packages .venv-showgen   # reuses an installed CUDA torch
 .venv-showgen/Scripts/python -m pip install allin1 librosa "git+https://github.com/CPJKU/madmom"
 ```

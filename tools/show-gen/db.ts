@@ -14,6 +14,8 @@
  *                                          and the DJ's edited one it replaces (showCorrections);
  *                                          refuses a show that breaks the editor's region rules;
  *                                          with --if-empty a song that has regions is left alone
+ *   db.cjs <timeline.db> untouched        prints the songs whose generated show the DJ has not edited
+ *   db.cjs <timeline.db> backup <file>    copies the database (also while the app runs)
  *   db.cjs <timeline.db> marks [songId]    prints the moments the DJ marked as off (M key), with
  *                                          what was on air and the generator's reasons, as JSON
  */
@@ -24,6 +26,7 @@ import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.consta
 import type { Region } from "../../src/backend/nest/features/led/led.types";
 import { clashes } from "../../src/frontend/utils/region-clash";
 import { OFF_MARKS_KEY, type OffMark } from "../../src/backend/nest/features/led/off-marks";
+import Database from "better-sqlite3";
 import fs from "fs";
 
 /** What in `regions` breaks the editor's rules: overlaps on a layer, layers past the last. */
@@ -157,6 +160,16 @@ if (command === "devices") {
     for (const name of names) recent[name] = (recent[name] ?? 0) + 1 / (i + 1);
   });
   console.log(JSON.stringify({ effects: used, palettes, taste, recent, recentSongs }));
+} else if (command === "untouched") {
+  const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
+  const songs = Object.keys(repo.countRegionsBySong());
+  console.log(
+    JSON.stringify(
+      songs.filter((id) => generated[id] && !edited(generated[id], repo.listRegions(id)))
+    )
+  );
+} else if (command === "backup") {
+  new Database(dbPath, { readonly: true }).prepare("VACUUM INTO ?").run(file);
 } else if (command === "marks") {
   const marks = (repo.getAppData(OFF_MARKS_KEY) ?? {}) as Record<string, OffMark[]>;
   console.log(JSON.stringify(file ? { [file]: marks[file] ?? [] } : marks, null, 2));

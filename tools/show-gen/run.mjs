@@ -3,6 +3,8 @@
 //   node tools/show-gen/run.mjs <songId> --write --if-empty   not over a show the song has
 //   node tools/show-gen/run.mjs <songId> --reuse   skips the analysis when an earlier run's is there
 //   node tools/show-gen/run.mjs <songId> --marks   prints the moments the DJ marked as off (M key)
+//   node tools/show-gen/run.mjs --remake [songId ...]   makes every generated show the DJ has not
+//                                                       edited again (or only these), after a backup
 // Without --write it only prints the plan. Needs ffmpeg, and the Python venv from
 // tools/show-gen/README.md (.venv-showgen, or SHOW_GEN_PYTHON for another one).
 import { execFileSync } from "child_process";
@@ -14,7 +16,9 @@ import { fileURLToPath } from "url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
 const args = process.argv.slice(2);
-const songId = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--strip");
+const remake = args.includes("--remake");
+const ids = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--strip");
+const songId = remake ? "remake" : ids[0]; // the remake's own work folder
 const write = args.includes("--write");
 const ifEmpty = args.includes("--if-empty");
 const stripName = args.includes("--strip") ? args[args.indexOf("--strip") + 1] : undefined;
@@ -77,6 +81,31 @@ for (const name of ["analyse", "db", "light"]) {
     "--define:__REKORDBOX_DB_KEY__=undefined",
     `--outfile=${path.join(work, `${name}.cjs`)}`
   ]);
+}
+
+if (remake) {
+  const db = (...argv) => asNode(path.join(work, "db.cjs"), [timelineDb, ...argv]);
+  const time = new Date().toISOString().replace(/[:.]/g, "-");
+  const backup = path.join(userData, `ledroom-timeline.before-remake-${time}.db`);
+  db("backup", backup);
+  console.log(`Backup: ${backup}`);
+  const untouched = () => JSON.parse(db("untouched"));
+  const songs = untouched().filter((id) => !ids.length || ids.includes(id));
+  const failed = [];
+  const strip = stripName ? ["--strip", stripName] : [];
+  songs.forEach((id, i) => {
+    if (!untouched().includes(id)) return; // edited while this runs
+    console.log(`${i + 1}/${songs.length} ${id}`);
+    try {
+      run(process.execPath, [fileURLToPath(import.meta.url), id, "--reuse", "--write", ...strip]);
+    } catch {
+      failed.push(id); // its error is printed already
+    }
+  });
+  console.log(
+    `${songs.length - failed.length} shows made again, failed: ${failed.join(" ") || "none"}`
+  );
+  process.exit(failed.length ? 1 : 0);
 }
 
 if (args.includes("--marks")) {
