@@ -67,11 +67,19 @@ export function sendCommand(
   });
 }
 
+/** A request's file that is not in rekordbox yet. */
+export interface WaitingFile {
+  id: number;
+  file: string;
+}
+
 interface Deps {
   load: () => RekordboxPlaylistStored;
   save: (s: RekordboxPlaylistStored) => void;
   report: (id: number, result: RekordboxResult) => void;
   log: (msg: string) => void;
+  /** Keeps the files not in rekordbox yet, for resume() after a restart. */
+  saveWaiting?: (waiting: WaitingFile[]) => void;
   send?: (line: string) => Promise<string>;
   /** How often files waiting for rekordbox are tried again (tests shorten it). */
   retryMs?: number;
@@ -81,11 +89,14 @@ interface Deps {
  * Adds every request's audio file to a rekordbox playlist through StemMixer,
  * which runs rekordbox's own import inside the rekordbox process: downloads
  * join the collection (analysed by rekordbox), tracks already in it keep their
- * cues. One file at a time, in request order; a file is sent once.
+ * cues. One file at a time, in request order; a file in the queue is not queued twice.
  */
 export class RekordboxPlaylist {
   private queue: Promise<void> = Promise.resolve();
-  private readonly sent = new Set<string>();
+  /** Playlist and file of what is in the queue, with the request it is for. */
+  private readonly queued = new Map<string, number>();
+  /** Every request whose file is not in rekordbox yet (queued or failed). */
+  private readonly waiting = new Map<number, string>();
   private lastError: string | null = null;
   private stemMixer: string | null = null;
   /** ADDs talking to StemMixer right now. */
@@ -120,7 +131,6 @@ export class RekordboxPlaylist {
       enabled: patch.enabled ?? s.enabled,
       playlist: patch.playlist?.trim() || s.playlist
     });
-    if (patch.playlist !== undefined) this.sent.clear(); // another playlist: send again
   }
 
   /** Settings plus whether StemMixer answers right now. */
@@ -147,11 +157,16 @@ export class RekordboxPlaylist {
     const s = this.deps.load();
     if (!s.enabled || !s.playlist || !file) return;
     const key = `${s.playlist}\n${file.toLowerCase()}`;
-    if (this.sent.has(key)) return;
-    this.sent.add(key);
+    if (this.queued.has(key)) return;
+    this.queued.set(key, id);
+    this.setWaiting(id, file);
+    /** Out of the queue, unless another request took the file over (forget()). */
+    const release = () => {
+      if (this.queued.get(key) === id) this.queued.delete(key);
+    };
     this.queue = this.queue
       .then(async () => {
-        if (this.forgotten.has(id)) return void this.sent.delete(key);
+        if (this.forgotten.has(id)) return release();
         if (/[\t\r\n]/.test(s.playlist) || /[\t\r\n]/.test(file))
           throw new Error("bad characters in name");
         this.adding++;
@@ -159,24 +174,31 @@ export class RekordboxPlaylist {
           () => this.adding--
         );
         if (!reply.startsWith("OK")) throw new Error(reply.replace(/^ERR\s*/, "") || "no answer");
+        release();
         this.failed.delete(id);
+        this.setWaiting(id, null);
         this.lastError = null;
         this.deps.report(id, { status: "added", playlist: s.playlist });
         this.deps.log(`[rekordbox] #${id} added to "${s.playlist}"`);
       })
       .catch((e: Error) => {
-        this.sent.delete(key);
-        // only "rekordbox not reachable" heals by itself; a missing playlist or file needs the DJ
+        release();
+        // these heal by themselves (or once the DJ lifts the protection); a missing playlist or
+        // file needs the DJ
         if (
           !this.forgotten.has(id) &&
-          /not running|busy|did not answer|window not ready/.test(e.message)
+          /not running|busy|did not answer|window not ready|library protection/.test(e.message)
         ) {
           this.failed.set(id, file);
           this.retryLater();
-        } else this.failed.delete(id);
+        } else {
+          this.failed.delete(id);
+          this.setWaiting(id, null);
+        }
+        const known = this.lastError === e.message; // tried again and again: logged once
         this.lastError = e.message;
         this.deps.report(id, { status: "failed", error: e.message });
-        this.deps.log(`[rekordbox] #${id} not added: ${e.message}`);
+        if (!known) this.deps.log(`[rekordbox] #${id} not added: ${e.message}`);
       });
   }
 
@@ -184,6 +206,21 @@ export class RekordboxPlaylist {
   forget(id: number): void {
     this.forgotten.add(id);
     this.failed.delete(id);
+    this.setWaiting(id, null);
+    // another guest may ask for the same song before its turn comes
+    for (const [key, by] of this.queued) if (by === id) this.queued.delete(key);
+  }
+
+  /** After a restart: the files that were not in rekordbox yet. */
+  resume(waiting: WaitingFile[]): void {
+    for (const { id, file } of waiting) this.add(id, file);
+  }
+
+  private setWaiting(id: number, file: string | null): void {
+    if ((this.waiting.get(id) ?? null) === file) return;
+    if (file) this.waiting.set(id, file);
+    else this.waiting.delete(id);
+    this.deps.saveWaiting?.([...this.waiting].map(([id, file]) => ({ id, file })));
   }
 
   /** While files wait for rekordbox, ask StemMixer again every RETRY_MS (also with the DJ tab closed). */

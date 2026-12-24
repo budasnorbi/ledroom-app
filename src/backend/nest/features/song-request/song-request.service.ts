@@ -22,7 +22,11 @@ import type { LibraryTrack } from "../set-builder/set-builder.schemas";
 import { SetBuilderService } from "../set-builder/set-builder.service";
 import { matchLibrary, searchCatalog } from "./catalog";
 import { PlayedTonight } from "./played-tonight";
-import { DEFAULT_REKORDBOX_PLAYLIST, RekordboxPlaylist } from "./rekordbox-playlist";
+import {
+  DEFAULT_REKORDBOX_PLAYLIST,
+  RekordboxPlaylist,
+  type WaitingFile
+} from "./rekordbox-playlist";
 import { RequestOverlay } from "./request-overlay";
 import z from "zod";
 
@@ -61,6 +65,8 @@ interface Stored {
   played?: Record<string, number>;
   /** Requests paused by the DJ (the guest page stays up). */
   paused?: boolean;
+  /** Files not in rekordbox yet (see RekordboxPlaylist). */
+  waiting?: WaitingFile[];
 }
 
 /** State of the public address (Tailscale Funnel). */
@@ -149,12 +155,17 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   private readonly overlay = new RequestOverlay();
   /**
    * Library picks go into rekordbox's "Party Requests" playlist through StemMixer (cues kept).
-   * Downloads don't: the StemMixer watch folder imports them.
+   * Downloads don't: the StemMixer watch folder imports them (once: one still in the folder from
+   * an earlier party goes in here).
    */
   private readonly rekordbox = new RekordboxPlaylist({
     load: () => DEFAULT_REKORDBOX_PLAYLIST,
     save: () => undefined,
     report: () => undefined, // the outcome is logged
+    saveWaiting: (waiting) => {
+      this.stored.waiting = waiting;
+      this.save();
+    },
     log: (msg) => this.logger.log(msg)
   });
   /** The library once read (for the key playing now and played marks without waiting). */
@@ -251,7 +262,8 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
       setupDone,
       partyKey: s.partyKey ?? "",
       played: s.played ?? {},
-      paused: s.paused ?? false
+      paused: s.paused ?? false,
+      waiting: s.waiting ?? []
     };
   }
 
@@ -473,15 +485,16 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
       catalog: this.catalog(),
       onRequest: (alert) => {
         if (this.stored.settings.alertOverlay !== false) this.overlay.notify(alert);
-        if (alert.source !== "library") return;
-        const file = this.server?.listRequests().requests.find((r) => r.id === alert.id)?.file;
-        if (file) this.rekordbox.add(alert.id, file);
+        const made = this.server?.listRequests().requests.find((r) => r.id === alert.id);
+        if (made?.file && (alert.source === "library" || made.skipped))
+          this.rekordbox.add(alert.id, made.file);
       },
       paused: this.stored.paused ?? false
     });
     try {
       await server.start();
       this.server = server;
+      this.rekordbox.resume(this.stored.waiting ?? []);
       // YouTube breaks old yt-dlp versions often: update in the background on every start
       if (ytdlp)
         void this.updateYtdlp().then((r) =>

@@ -1,0 +1,131 @@
+import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
+import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
+import { NO_GRID, resolveRegions } from "@backend/nest/features/led/region-links";
+import type { Rgb } from "@backend/nest/features/led/led.types";
+import { packLayers } from "@render/utils/region-clash";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const save = vi.hoisted(() => vi.fn(async (_: unknown) => undefined));
+const generatedShow = vi.hoisted(() => vi.fn());
+vi.mock("@render/utils/trpc", async () =>
+  (await import("../ui/trpc-mock")).trpcModule({
+    useUtils: () => ({
+      getSong: { getData: () => ({ Title: "Song" }) },
+      wledListDevices: { fetch: async () => [{ id: "d1" }] },
+      // the new firmware put an effect before the one the show uses
+      wledGetCatalog: {
+        fetch: async () => ({
+          effects: ["Solid", "Fest New", "Fest Laser"],
+          fxdata: ["", "", ""]
+        })
+      },
+      client: { generatedShow: { query: generatedShow }, saveShowExample: { mutate: save } }
+    })
+  })
+);
+
+const RED: Rgb = [255, 0, 0];
+const BLUE: Rgb = [0, 0, 255];
+const effect = { ...DEFAULT_WLED_EFFECT, fx: 1, fxName: "Fest Laser" };
+/** As make_show.py writes them: the vocal glow always on layer 2 (0-based), also with layer 1 free. */
+const show = {
+  songId: "s",
+  palette: [RED, BLUE],
+  regions: [
+    { id: "base", songId: "s", label: "Break", startMs: 0, endMs: 8000, effect },
+    { id: "voice", songId: "s", label: "Vocal", startMs: 0, endMs: 8000, layer: 2, effect }
+  ],
+  reasons: [{ why: "a" }, { why: "b" }],
+  design: {}
+};
+
+describe("tools/show-gen/db.ts", () => {
+  const argv = process.argv;
+  let repo: InMemoryTimelineRepository;
+  let file: string;
+  /** Runs db.ts as run.mjs does, on `repo`; returns what it prints. */
+  const db = async (...args: string[]) => {
+    const out: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((s) => void out.push(String(s)));
+    vi.resetModules(); // the script runs on import: again for every command
+    const { SqliteTimelineRepository } = await import("@backend/nest/features/led/timeline.sqlite");
+    vi.spyOn(SqliteTimelineRepository, "tryOpen").mockReturnValue(repo as never);
+    process.argv = ["node", "db.cjs", "test.db", ...args];
+    await import("../../tools/show-gen/db");
+    return out.join("\n");
+  };
+  beforeEach(() => {
+    repo = new InMemoryTimelineRepository();
+    file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "show-db-")), "show.json");
+    fs.writeFileSync(file, JSON.stringify(show));
+  });
+  afterEach(() => {
+    process.argv = argv;
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  });
+
+  it("control: a show nobody opened counts as not edited", async () => {
+    await db("write", file);
+    expect(JSON.parse(await db("untouched"))).toEqual(["s"]);
+  });
+
+  it("a generated show that was only opened in the editor still counts as not edited", async () => {
+    await db("write", file);
+    // WavesurferPlayer "ready": repack() saves what packLayers() moves, no edit by the DJ
+    const { regions } = resolveRegions(repo.listRegions("s"), NO_GRID);
+    for (const r of packLayers(Object.fromEntries(regions.map((r) => [r.id, r]))))
+      repo.upsertRegion(r);
+    expect(JSON.parse(await db("untouched"))).toEqual(["s"]);
+  });
+
+  it("a new show is not approved because the one it replaced was", async () => {
+    await db("write", file);
+    repo.saveSongSettings({ ...repo.getSongSettings("s")!, review: "approved" });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        ...show,
+        regions: show.regions.map((r) => ({ ...r, effect: { ...effect, fxName: "Fest New" } }))
+      })
+    );
+    await db("write", file); // run.mjs --remake
+    expect(repo.getSongSettings("s")?.review ?? null).toBeNull();
+  });
+
+  it("the background show keeps the colors the DJ picked for the song before it came", async () => {
+    const mine: [Rgb, Rgb] = [
+      [0, 255, 0],
+      [255, 255, 0]
+    ];
+    repo.saveSongSettings({ songId: "s", palette: mine });
+    await db("write", file, "--if-empty");
+    expect(repo.getSongSettings("s")?.palette).toEqual(mine);
+  });
+});
+
+describe("show log", () => {
+  it("logs the generated show under its own effects after new firmware renumbered them", async () => {
+    const { saveShowExample } = await import("@render/utils/show-log");
+    const region = { id: "r", songId: "s", label: "r", startMs: 0, endMs: 4000 };
+    // generated when Fest Laser was number 1
+    generatedShow.mockResolvedValue({ at: "2026", why: {}, regions: [{ ...region, effect }] });
+    const flat = (v: unknown) => Array.from({ length: 16 }, () => v);
+    await saveShowExample("s", {
+      songEnergy: {
+        beatMs: Array.from({ length: 16 }, (_, i) => i * 500),
+        structure: { kind: flat("drop"), gap: flat(false), energy: flat(1), bass: flat(1) }
+      },
+      // the song's own region was moved to the new number (syncEffectNames)
+      ledRegions: { r: { ...region, effect: { ...effect, fx: 2 } } }
+    } as never);
+    const logged = save.mock.calls[0][0] as {
+      regions: { look: { effect: string } }[];
+      generated: { regions: { look: { effect: string } }[] };
+    };
+    expect(logged.regions[0].look.effect).toBe("Fest Laser");
+    expect(logged.generated.regions[0].look.effect).toBe("Fest Laser");
+  });
+});

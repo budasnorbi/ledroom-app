@@ -1,3 +1,4 @@
+import { withEffectName } from "@backend/nest/features/led/effect-names";
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import {
   PLAN_SPEEDS,
@@ -254,7 +255,16 @@ export async function saveShowExample(
     title: song.Title ?? "",
     regions: describe(regions),
     ...(generated && {
-      generated: { at: generated.at, regions: describe(baseRegions(generated.regions)) }
+      generated: {
+        at: generated.at,
+        // kept with the effect numbers of its day: new firmware may have renumbered them
+        regions: describe(
+          baseRegions(generated.regions).map((r) => ({
+            ...r,
+            effect: withEffectName(r.effect, catalog.effects)
+          }))
+        )
+      }
     })
   });
 }

@@ -16,7 +16,8 @@
  *                                          with --if-empty a song that has regions is left alone
  *   db.cjs <timeline.db> shows <out.json>  writes every song's regions as they are now, with the
  *                                          generator's reasons and whether the DJ edited them
- *   db.cjs <timeline.db> untouched        prints the songs whose generated show the DJ has not edited
+ *   db.cjs <timeline.db> untouched        prints the songs whose generated show the DJ has neither
+ *                                          edited nor approved
  *   db.cjs <timeline.db> backup <file>    copies the database (also while the app runs)
  *   db.cjs <timeline.db> marks [songId]    prints the moments the DJ marked as off (M key), with
  *                                          what was on air and the generator's reasons, as JSON
@@ -26,7 +27,9 @@ import type { GeneratedShow } from "../../src/backend/nest/features/led/show-exa
 import { StoredRegionSchema } from "../../src/backend/nest/features/led/led.schemas";
 import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.constants";
 import type { Region } from "../../src/backend/nest/features/led/led.types";
-import { clashes } from "../../src/frontend/utils/region-clash";
+import { clashes, packLayers } from "../../src/frontend/utils/region-clash";
+import { recolorRegions } from "../../src/frontend/utils/recolor";
+import { NO_GRID, resolveRegions } from "../../src/backend/nest/features/led/region-links";
 import { OFF_MARKS_KEY, type OffMark } from "../../src/backend/nest/features/led/off-marks";
 import Database from "better-sqlite3";
 import fs from "fs";
@@ -78,9 +81,19 @@ const asStored = (region: unknown) => {
   const parsed = StoredRegionSchema.safeParse(region);
   return parsed.success ? parsed.data : region;
 };
+/** On the layers the editor packs them to when the song is opened: that is no edit either. */
+function packed(regions: unknown[]): unknown[] {
+  const looks = resolveRegions(regions as Region[], NO_GRID).regions.filter((r) => r.effect);
+  const layers = new Map(
+    packLayers(Object.fromEntries(looks.map((r) => [r.id, r]))).map((r) => [r.id, r.layer])
+  );
+  return (regions as Region[]).map((r) =>
+    layers.has(r.id) ? { ...r, layer: layers.get(r.id) } : r
+  );
+}
 /** The DJ changed the generated show. */
 const edited = (generated: GeneratedShow, now: unknown[]) =>
-  now.length > 0 && canonical(generated.regions.map(asStored)) !== canonical(now);
+  now.length > 0 && canonical(packed(generated.regions.map(asStored))) !== canonical(packed(now));
 
 /** The effects of a show, each once (linked copies carry none of their own). */
 const effectsOf = (regions: unknown[]) =>
@@ -167,7 +180,12 @@ if (command === "devices") {
   const songs = Object.keys(repo.countRegionsBySong());
   console.log(
     JSON.stringify(
-      songs.filter((id) => generated[id] && !edited(generated[id], repo.listRegions(id)))
+      songs.filter(
+        (id) =>
+          generated[id] &&
+          repo.getSongSettings(id)?.review !== "approved" &&
+          !edited(generated[id], repo.listRegions(id))
+      )
     )
   );
 } else if (command === "shows") {
@@ -210,6 +228,18 @@ if (command === "devices") {
       repo.saveAppData("showCorrections", corrections);
       console.log(`${show.songId}: the DJ's edited show kept in showCorrections`);
     }
+    const settings = repo.getSongSettings(show.songId);
+    // colors the DJ picked before the show came: it is made in them
+    if (ifEmpty && settings?.palette) {
+      const looks = (show.regions as Region[]).filter((r) => r.effect);
+      const colored = recolorRegions(
+        Object.fromEntries(looks.map((r) => [r.id, r])),
+        show.palette,
+        settings.palette
+      );
+      show.regions = (show.regions as Region[]).map((r) => colored[r.id] ?? r);
+      show.palette = settings.palette;
+    }
     // kept for the show log: the generator's version next to what the DJ makes of it
     generated[show.songId] = {
       at: new Date().toISOString(),
@@ -218,8 +248,13 @@ if (command === "devices") {
       design: show.design
     };
     repo.saveAppData("generatedShows", generated);
-    const settings = repo.getSongSettings(show.songId);
-    repo.saveSongSettings({ ...settings, songId: show.songId, palette: show.palette });
+    // a review was of the show this one replaces
+    repo.saveSongSettings({
+      ...settings,
+      songId: show.songId,
+      palette: show.palette,
+      review: null
+    });
     return { before, after: repo.replaceRegions(show.songId, show.regions) };
   });
   if (!saved) {

@@ -367,6 +367,13 @@ export function searchArgs(
   );
   const common = [`title!~='(?i)\\b(${avoid.join("|")})\\b'`, `duration<${maxDurationSec}`];
   if (words.length) common.push(`title~='(?i)${words.join(".*")}'`);
+  // a remix: its own words too, or the original's extended mix would pass
+  const remix = song.title
+    .split(/[()[\]]|\s[-–—]\s/)
+    .find((part) => /\b(remix|bootleg|flip|rework|mashup)\b/i.test(part));
+  for (const word of remix?.split(/[^\p{L}\p{N}]+/u) ?? [])
+    if (word && !/^(extended|radio|edit|version|mix)$/i.test(word))
+      common.push(`title~='(?i)${word}'`);
   const dur = song.durationSec;
   const extended = [...common, `title~='(?i)extended|original mix|club mix'`];
   const radio = [...common];

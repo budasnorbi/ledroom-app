@@ -138,7 +138,7 @@ A score says where to look first, not whether the DJ will like the show.
 ## Making all shows again
 
 `node tools/show-gen/run.mjs --remake` makes every generated show again that the DJ has not
-edited (after a backup next to the database). Songs with an older analysis are analysed again,
+edited or approved (after a backup next to the database). Songs with an older analysis are analysed again,
 a minute or two each on the GPU; after a stop, run it again: it starts
 over, but the analyses already made are reused.
 
