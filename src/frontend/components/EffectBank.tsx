@@ -10,6 +10,7 @@ import {
   type SavedLook
 } from "@backend/nest/features/led/look-library";
 import type { SongGrid } from "@backend/nest/features/led/region-links";
+import { saveFailed } from "@render/utils/save-failed";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { LucideLibrary, LucidePlus, LucideX } from "lucide-react";
 import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -174,8 +175,7 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
 
     // one change of the store: one undo step
     now.setLedRegions({ ...now.ledRegions, ...Object.fromEntries(changed.map((r) => [r.id, r])) });
-    for (const region of changed)
-      trpcClient.ledUpsertRegion.mutate(region).catch((error) => console.error(error));
+    for (const region of changed) trpcClient.ledUpsertRegion.mutate(region).catch(saveFailed);
     // the selected region shows its new look right away (paused, live preview on)
     const shown = changed.find((r) => r.id === now.selectedRegion?.id) ?? changed[0];
     if (now.livePreview && !now.ws?.isPlaying()) {

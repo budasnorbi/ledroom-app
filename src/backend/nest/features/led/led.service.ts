@@ -71,6 +71,8 @@ const STALE = "";
 
 /** Unknown device effects named in the health report (the rest only counted). */
 const MAX_LISTED_UNKNOWN_EFFECTS = 5;
+/** A strip the app stops sending to goes back to Home Assistant after this (firmware). */
+const HANDBACK_MS = 30000;
 
 /** What a preview needs of a region: its look and which strips show it. */
 type RegionLook = Pick<Region, "effect" | "automation" | "layer" | "spread" | "stripGroup">;
@@ -99,6 +101,8 @@ export class LedService implements OnModuleDestroy {
   private regions: Region[] = [];
   /** Song time of the still frame held now (previewAt), null when none: a late re-send checks it. */
   private stillAt: number | null = null;
+  /** When a still frame was last sent (performance.now()). */
+  private stillSentAt = -Infinity;
   /** The loaded song's beat grid: linked children are fitted to it. */
   private grid: SongGrid = NO_GRID;
   private devices = new Map<string, WledDevice>();
@@ -159,13 +163,15 @@ export class LedService implements OnModuleDestroy {
         if (device.host !== host) continue;
         if (device.id === this.showDevice()?.id) this.syncEffectNames(catalog.effects);
         for (const listener of this.catalogListeners) listener(device.id);
-        this.resendStill(); // its segments and place in the scene are known now, or changed
+        if (this.holdsStill()) this.resendStill(); // its segments or place in the scene changed
       }
     });
     this.wled.onSegments((host) => {
       const own = this.wled.ownSegmentIds(host).join();
-      if (this.ownSegments.get(host) === own) return;
+      const known = this.ownSegments.get(host);
+      if (known === own) return;
       this.ownSegments.set(host, own);
+      if (known !== undefined && !this.holdsStill()) return;
       if ([...this.devices.values()].some((d) => d.host === host)) this.resendStill();
     });
   }
@@ -554,7 +560,7 @@ export class LedService implements OnModuleDestroy {
     if (this.transport.isPlaying()) this.tick();
     // paused: the still frame without it
     else if (this.stillAt !== null) this.previewAt(this.stillAt);
-    else if (this.previewed.size) this.endPreview();
+    else this.endPreview(); // also one that waits for its overlay segments
   }
 
   // --- WLED devices ---
@@ -738,6 +744,7 @@ export class LedService implements OnModuleDestroy {
       this.segmentsOf(region, device).map((seg) => ({ device, seg }))
     );
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
+    this.stillSentAt = performance.now();
     this.stillAt = null; // one region previewed (editing): no longer the song's still frame
     this.previewing = { region, anchor };
     this.switchOff([...this.previewed].filter((k) => !keys.has(k)));
@@ -754,6 +761,7 @@ export class LedService implements OnModuleDestroy {
    */
   previewAt(atMs: number): void {
     if (!this.enabled) return;
+    this.stillSentAt = performance.now();
     this.stillAt = atMs;
     this.previewing = null;
     const owners = new Map<string, { device: WledDevice; seg: number; region: Region }>();
@@ -1003,6 +1011,14 @@ export class LedService implements OnModuleDestroy {
     }
     for (const device of this.devices.values()) this.wled.connect(device);
     this.resendStill();
+  }
+
+  /**
+   * Whether the strips still hold the frame sent last: after HANDBACK_MS without the app they
+   * are Home Assistant's again, and a scene chosen there must not bring the old frame back.
+   */
+  private holdsStill(): boolean {
+    return performance.now() - this.stillSentAt < HANDBACK_MS;
   }
 
   /** Paused: the held frame again, on the strips and places as they are now. */

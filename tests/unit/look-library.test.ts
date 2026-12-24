@@ -264,6 +264,12 @@ describe("applyLook (a saved look on another region)", () => {
 });
 
 describe("stretchAutomation", () => {
+  it("leaves steps between the beats on a region of about the same length", () => {
+    const lane = [0, 6000, 6250, 6500].map((t, i) => ({ t, v: i, bend: 0 }));
+    const put = stretchAutomation({ c3: lane }, 8000, 8001, 500).c3!;
+    expect(put.map((k) => Math.round(k.t))).toEqual([0, 6001, 6251, 6501]);
+  });
+
   it("returns the curves untouched for the same length", () => {
     const automation: Automation = { ix: [{ t: 0, v: 1, bend: 0 }] };
     expect(stretchAutomation(automation, 4000, 4000, 500)).toBe(automation);

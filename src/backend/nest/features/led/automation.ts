@@ -176,14 +176,8 @@ export interface Span {
  * A shrunk start cuts the curve and puts a point with the cut value on the new
  * start; a shrunk end drops the points past it and runs a flat line from the last
  * point left to a new end point. A region moved as a whole (same length) keeps its curves as they are.
- * With `beatMs`, the steps of a speed staircase stay on whole beats of the region.
  */
-export function fitAutomation(
-  automation: Automation,
-  from: Span,
-  to: Span,
-  beatMs?: number
-): Automation {
+export function fitAutomation(automation: Automation, from: Span, to: Span): Automation {
   const lenMs = to.endMs - to.startMs;
   // a move in float seconds changes the length by tiny fractions of a ms
   if (Math.abs(from.endMs - from.startMs - lenMs) < 0.5) return automation;
@@ -195,18 +189,13 @@ export function fitAutomation(
     const moved = keys.map((k) => ({ ...k, t: k.t + shift }));
     const atStart = laneValue(moved, 0, stepped)!;
     // a point on the end stays (a step there never plays, so a staircase drops it)
-    let lane = moved.filter((k) => k.t > 0 && (stepped ? k.t < lenMs : k.t <= lenMs));
+    const lane = moved.filter((k) => k.t > 0 && (stepped ? k.t < lenMs : k.t <= lenMs));
     // the segment cut by the start keeps the bend of the point it started at
     const before = moved.filter((k) => k.t <= 0).pop();
     lane.unshift({ t: 0, v: atStart, bend: before && before.t < 0 ? before.bend : 0 });
     const last = lane[lane.length - 1];
     // the curve's value at the new end (a cut through a fade keeps the fade up to there)
     if (!stepped && last.t < lenMs) lane.push({ t: lenMs, v: laneValue(moved, lenMs)!, bend: 0 });
-    if (stepped && beatMs && beatMs > 0) {
-      lane = lane.map((k) => ({ ...k, t: Math.round(k.t / beatMs) * beatMs }));
-      // steps rounded onto the same beat: the later one wins
-      lane = lane.filter((k, i) => k.t < lenMs && lane[i + 1]?.t !== k.t);
-    }
     out[param] = lane;
   }
   return out;

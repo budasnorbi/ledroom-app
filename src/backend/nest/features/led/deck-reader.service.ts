@@ -56,6 +56,10 @@ const RATE_SMOOTHING = 0.2;
  */
 const MAX_RUN_ON_MS = 500;
 
+/** Whether a playing deck's position stands still. */
+export const deckHeld = (d: DeckState, now = performance.now()): boolean =>
+  d.playing && now - d.readAt > MAX_RUN_ON_MS;
+
 type Reader = { trackState: (cb: (state: TrackState | null) => void) => () => void };
 
 /**

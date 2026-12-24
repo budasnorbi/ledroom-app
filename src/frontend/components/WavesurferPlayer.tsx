@@ -103,7 +103,11 @@ interface Props {
 }
 
 export const WavesurferPlayer: FC<Props> = ({ songId }) => {
-  const song = useQuery(trpc.getSong.queryOptions({ ID: songId }));
+  // read when the song is opened, not again while it is: new data builds the player anew
+  // (the music stops, the undo steps are gone)
+  const song = useQuery(
+    trpc.getSong.queryOptions({ ID: songId }, { staleTime: Infinity, refetchOnMount: "always" })
+  );
   // read when a region is drawn (the waveform's handlers are set up once per song)
   const mainColor = useRef<Rgb | null>(null);
   mainColor.current = useSongMainColor(songId);
@@ -267,12 +271,15 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       api.ledSeek.mutate({ timeMs: timeS * 1000 }).catch(logError);
       if (!ws.isPlaying()) previewAt(timeS * 1000);
     });
-    ws.on("timeupdate", () => {
+    const syncClock = () => {
       const now = performance.now();
       if (!ws.isPlaying() || now - lastSyncMs < SYNC_INTERVAL_MS) return;
       lastSyncMs = now;
       api.ledSync.mutate({ timeMs: heardTimeMs() }).catch(logError);
-    });
+    };
+    ws.on("timeupdate", syncClock);
+    // timeupdate comes with the page's frames: one a second while the window is minimised
+    const syncTimer = setInterval(syncClock, SYNC_INTERVAL_MS);
 
     // --- region persistence ---
     /**
@@ -299,12 +306,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         endMs: region.end * 1000
       };
       if (existing?.automation) {
-        data.automation = fitAutomation(
-          existing.automation,
-          existing,
-          data,
-          store.bpm ? 60000 / store.bpm : undefined
-        );
+        data.automation = fitAutomation(existing.automation, existing, data);
       }
       data.effect = fitPeriod(data.effect, data.endMs - data.startMs, store.bpm);
       data.effect = alignToBars(data.effect, data.startMs, store.beatTimesMs, store.barTimesMs[0]);
@@ -965,13 +967,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         const data = gesture.data;
         const next: LedRegion = { ...data, startMs: start * 1000, endMs: end * 1000 };
         if (data.automation) {
-          const bpm = useWavesurferStore.getState().bpm;
-          next.automation = fitAutomation(
-            data.automation,
-            data,
-            next,
-            bpm ? 60000 / bpm : undefined
-          );
+          next.automation = fitAutomation(data.automation, data, next);
         }
         const store = useWavesurferStore.getState();
         next.effect = fitPeriod(next.effect, next.endMs - next.startMs, store.bpm);
@@ -1522,6 +1518,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       curveDrag.active = false;
       stopViewFollow();
       unsubscribeSelection();
+      clearInterval(syncTimer);
       unsubscribeLabels();
       minimap.dispose();
       stopHistory();
@@ -1536,7 +1533,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
   if (song.isLoading) return <WaveformSkeleton label="Reading the song…" />;
 
-  if (song.isError) {
+  if (song.isError && !song.data) {
     return (
       <LoadError
         title="Could not open this song"

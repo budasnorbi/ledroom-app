@@ -61,7 +61,6 @@ export function copyParent(
 /** A child with its parent's look, fitted to the child's length and start. */
 export function resolveChild(child: ChildRegion, parent: ParentRegion, grid: SongGrid): Region {
   const length = child.endMs - child.startMs;
-  const beatMs = grid.bpm ? 60000 / grid.bpm : undefined;
   const effect = alignToBars(
     fitPeriod(parent.effect, length, grid.bpm),
     child.startMs,
@@ -86,8 +85,7 @@ export function resolveChild(child: ChildRegion, parent: ParentRegion, grid: Son
       fitAutomation(
         parent.automation,
         { startMs: 0, endMs: parent.endMs - parent.startMs },
-        { startMs: 0, endMs: length },
-        beatMs
+        { startMs: 0, endMs: length }
       )
   };
 }

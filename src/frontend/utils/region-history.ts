@@ -17,6 +17,8 @@ const LIMIT = 100;
 
 let past: Snapshot[] = [];
 let future: Snapshot[] = [];
+/** How many undos there were: a toast's undo tells by it that its step was taken back already. */
+let undos = 0;
 /** Regions before the change in progress (null = nothing in progress). */
 let pending: Snapshot | null = null;
 let settleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -125,6 +127,7 @@ export function undo(): void {
   commit();
   const to = past.pop();
   if (!to) return;
+  undos++;
   future.push(useWavesurferStore.getState().ledRegions);
   apply(to);
 }
@@ -153,8 +156,11 @@ export function undoOfLast(): () => boolean {
  */
 export function undoOfEdit(): () => boolean {
   const step = pending;
+  const before = undos;
   return () => {
     commit();
+    // undone with Ctrl+Z, then edited: the step on top starts from the same regions
+    if (undos !== before) return false;
     if (!step || past.at(-1) !== step) return false;
     undo();
     return true;

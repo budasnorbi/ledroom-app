@@ -8,7 +8,9 @@ import { TrpcControllerService } from "./features/trpc/trpc.controller";
 
 export async function bootstrapNest() {
   const app = await NestFactory.createApplicationContext(AppModule, {
-    logger: ["error", "warn", "debug", "verbose", "log"]
+    logger: ["error", "warn", "debug", "verbose", "log"],
+    // a failure is thrown, for the message about it: Nest would end the process without a word
+    abortOnError: false
   });
   const trpc = app.get(TrpcControllerService);
   const led = app.get(LedService);

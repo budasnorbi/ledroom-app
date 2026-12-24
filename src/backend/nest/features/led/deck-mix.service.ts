@@ -4,7 +4,7 @@ import { type ClockState, effectAt, regionClockAt } from "./automation";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { withCfx } from "./cfx";
 import { deckLevel } from "./deck-level";
-import { DeckReaderService, DeckState } from "./deck-reader.service";
+import { deckHeld, DeckReaderService, DeckState } from "./deck-reader.service";
 import { LedService } from "./led.service";
 import { DropGuess, genericEffect } from "./generic-look";
 import { LayerSegments } from "./layer-segments";
@@ -300,7 +300,8 @@ export class DeckMixService implements OnModuleDestroy {
       if (!deck?.songId) return;
       // the deck's position on rekordbox's time line, which its beat grid shares
       const deckT = (this.reader.deckTimeMs(index, now) ?? deck.timeMs) + this.leadMs(device);
-      const show = this.showOf(device, index, deck.songId);
+      // held: streamed, as the strip's clock runs on through an uploaded show
+      const show = deckHeld(deck, now) ? null : this.showOf(device, index, deck.songId);
       if (show) {
         const grid = this.gridOf(deck.songId)!;
         times.push({
@@ -565,7 +566,7 @@ export class DeckMixService implements OnModuleDestroy {
       segId: layerId,
       effect,
       clock: { periodMs: (clock.periodMs * songBpm) / deck.bpm, position: clock.position },
-      hold: clock.hold || undefined,
+      hold: clock.hold || deckHeld(deck) || undefined,
       reverse: clock.mirrored || undefined
     };
   }

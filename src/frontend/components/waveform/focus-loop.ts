@@ -9,6 +9,9 @@ import { FOCUS_MAX_PX_PER_SEC } from "../../utils/timeline-view";
 /** Space left and right of a focused region (L), as a share of its length. */
 const FOCUS_MARGIN = 0.03;
 
+/** How often the loop's end is checked without the page's frames (ms). */
+const HIDDEN_CHECK_MS = 50;
+
 const logError = (err: unknown) => console.error(err);
 
 /**
@@ -85,11 +88,14 @@ export function focusLoop(ws: WaveSurfer) {
     return { start: data.startMs / 1000, end: data.endMs / 1000 };
   };
 
-  ws.on("timeupdate", (timeS) => {
+  const repeat = (timeS: number) => {
     if (!ws.isPlaying() || useDjStore.getState().enabled) return;
     const range = loopRange();
     if (range && timeS >= range.end) ws.setTime(range.start);
-  });
+  };
+  ws.on("timeupdate", repeat);
+  // timeupdate comes with the page's frames: one a second while the window is minimised
+  const timer = setInterval(() => repeat(ws.getCurrentTime()), HIDDEN_CHECK_MS);
   // a region ending at the song's end: playback finishes before it reaches the end time
   ws.on("finish", () => {
     const range = loopRange();
@@ -107,6 +113,7 @@ export function focusLoop(ws: WaveSurfer) {
     toggleLoop,
     stopLoop,
     dispose: () => {
+      clearInterval(timer);
       unsubscribe();
       stopLoop(false);
     }

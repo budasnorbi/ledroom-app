@@ -135,11 +135,17 @@ const complete = () => {
   const { facts } = JSON.parse(fs.readFileSync(deep, "utf8"));
   return !!(facts.melody && facts.sound && facts.hits.lead);
 };
-if (args.includes("--reuse") && complete()) {
-  console.log(`1-2/4 the last analysis reused`);
+const beats = () =>
+  fs.existsSync(song) && JSON.stringify(JSON.parse(fs.readFileSync(song, "utf8")).beats);
+const beatsBefore = beats();
+// always: the grid, phrases or cues may have been corrected in rekordbox since
+console.log(`1/4 reading the song from rekordbox`);
+asNode(path.join(work, "analyse.cjs"), [songId, song, timelineDb]);
+// the analysis measures beat by beat: it is only good for the grid it was made on
+if (args.includes("--reuse") && complete() && beats() === beatsBefore) {
+  console.log(`2/4 the last analysis reused`);
 } else {
-  console.log(`1/4 reading the song from rekordbox`);
-  asNode(path.join(work, "analyse.cjs"), [songId, song, timelineDb]);
+  fs.rmSync(deep, { force: true }); // stopped from here on: not taken for the new grid's
   console.log(`2/4 allin1, stems, bands and hits (a minute or two)`);
   run(python, [path.join(here, "deep_analyse.py"), song, deep, work]);
 }

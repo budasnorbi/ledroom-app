@@ -216,13 +216,15 @@ export const RegionCurve: FC<{
   };
   const pickColor = (x: number, value: Rgb, apply: (rgb: Rgb) => void, whole?: typeof apply) =>
     onPickColor({ songId: part.region.songId, x, y: COLOR_BAND_Y, value, apply, whole });
-  /** A new color point at `x` (the color the band has there), its picker open. */
+  /** A new color point at `x` (the color the band has there), or the one already there; its picker open. */
   const addColorPoint = (x: number, free: boolean) => {
     const t = timeAt(x, free);
-    const value = laneValue(keys, t) as Rgb;
-    const next = addPoint(keys, t, value);
-    const index = next.findIndex((k) => k.t === t);
-    onChange(next);
+    // the snapped time may be another point's
+    const at = keys.findIndex((k) => Math.abs(k.t - t) < 0.5);
+    const next = at < 0 ? addPoint(keys, t, laneValue(keys, t) as Rgb) : keys;
+    const index = at < 0 ? next.findIndex((k) => k.t === t) : at;
+    const value = next[index].v as Rgb;
+    if (at < 0) onChange(next);
     pickColor(
       x,
       value,
@@ -247,7 +249,8 @@ export const RegionCurve: FC<{
     let still = true;
     curveDrag.set(true);
     const onMove = (ev: PointerEvent) => {
-      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > CLICK_SLOP_PX) still = false;
+      if (still && Math.hypot(ev.clientX - startX, ev.clientY - startY) <= CLICK_SLOP_PX) return;
+      still = false;
       move({ ...localXY(ev), dy: ev.clientY - startY, free: ev.altKey });
     };
     const onUp = (ev: PointerEvent) => {

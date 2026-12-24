@@ -12,6 +12,8 @@ import {
   type ElectronApplication,
   type Page
 } from "@playwright/test";
+import { spawn } from "child_process";
+import electronPath from "electron";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -115,6 +117,36 @@ test.describe.serial("LEDroom", () => {
     await expect(win.getByRole("button", { name: "Song colors" })).toBeVisible({
       timeout: 120_000
     });
+  });
+
+  test("keeps running while minimised, and comes back when LEDroom is opened again", async () => {
+    const minimised = () =>
+      app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().some((w) => w.isMinimized())
+      );
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .find((w) => w.isVisible())!
+        .minimize()
+    );
+    await expect.poll(minimised).toBe(true);
+    // the loop and the clock sync hang on the page's timers
+    const ticks = await win.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          let n = 0;
+          setInterval(() => n++, 50);
+          setTimeout(() => resolve(n), 2000);
+        })
+    );
+    expect(ticks).toBeGreaterThan(20);
+    // a second LEDroom on the same data quits and brings this one forward
+    const second = spawn(electronPath as unknown as string, [".", `--user-data-dir=${userData}`], {
+      cwd: path.resolve(__dirname, "../.."),
+      env: appEnv()
+    });
+    await new Promise((resolve) => second.on("exit", resolve));
+    await expect.poll(minimised).toBe(false);
   });
 
   test("shows the song's regions on the waveform, and logs them as training data", async () => {

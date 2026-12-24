@@ -264,7 +264,15 @@ describe("fitAutomation", () => {
     expect(fitAutomation(auto, span(0, 1000), span(3000, 4000))).toBe(auto);
   });
 
-  it("keeps speed steps on whole beats, without an end step", () => {
+  it("leaves the steps of a staircase where they are on the song, on the beat or not", () => {
+    const steps = [key(0, 4), key(6000, 8), key(6250, 12), key(6500, 16), key(6750, 20)];
+    const grown = fitAutomation({ c3: steps }, span(0, 8000), span(0, 10000));
+    expect(grown.c3!.map((k) => k.t)).toEqual([0, 6000, 6250, 6500, 6750]);
+    const earlier = fitAutomation({ c3: steps }, span(1000, 9000), span(900, 9000));
+    expect(earlier.c3!.map((k) => k.t + 900)).toEqual([900, 1000, 7000, 7250, 7500, 7750]);
+  });
+
+  it("keeps speed steps, without an end step", () => {
     // 16 beats of 500 ms, steps at 8, 12, 14 beats; grown to 20 beats
     const steps = [key(0, 0), key(4000, -1), key(6000, -2), key(7000, -3)];
     const grown = fitAutomation({ period: steps }, span(0, 8000), span(0, 10000), 500);

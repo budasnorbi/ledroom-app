@@ -62,4 +62,16 @@ it("a toast's undo takes back its own edit with the rest of that drag, never a l
   at(300);
   expect(late()).toBe(false);
   expect(start()).toBe(300);
+
+  // its own edit already undone, then another made from the same regions
+  const gone = undoOfEdit();
+  at(400);
+  const undone = undoOfEdit();
+  vi.advanceTimersByTime(500);
+  undo();
+  at(500);
+  vi.advanceTimersByTime(500);
+  expect(gone()).toBe(false);
+  expect(undone()).toBe(false);
+  expect(start()).toBe(500);
 });

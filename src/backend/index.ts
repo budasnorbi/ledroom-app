@@ -2,6 +2,7 @@ import { electronApp, is, optimizer } from "@electron-toolkit/utils";
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   nativeImage,
   nativeTheme,
@@ -75,7 +76,9 @@ async function init() {
       // taskbar / title bar icon while running unpackaged (the installed app has it in its .exe)
       ...(process.platform === "darwin" ? {} : { icon }),
       webPreferences: {
-        preload: join(__dirname, "../preload/preload.js")
+        preload: join(__dirname, "../preload/preload.js"),
+        // minimised, the music plays on: its loop and clock sync need the page's timers
+        backgroundThrottling: false
       }
     });
 
@@ -122,7 +125,7 @@ async function init() {
   // This method will be called when Electron has finished
   // initialization and is ready to create browser windows.
   // Some APIs can only be used after this event occurs.
-  app.whenReady().then(async () => {
+  await app.whenReady().then(async () => {
     protocol.handle("audio", async (request) => {
       try {
         // inside the try: a malformed URL is a missing file, not a failed request
@@ -277,6 +280,14 @@ async function init() {
         mainWindow.show();
       }
     });
+
+    // LEDroom opened a second time: that one quits (see the lock below), this one comes forward
+    app.on("second-instance", () => {
+      if (mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    });
   });
 
   // Quit when all windows are closed, except on macOS. There, it's common
@@ -289,8 +300,12 @@ async function init() {
   });
 }
 
+// Two running at once would both drive the strips and save over each other's edits.
+if (!app.requestSingleInstanceLock()) app.quit();
 // init() is async: a failure rejects its promise (a try/catch around the call never saw it)
-init().catch((error) => {
-  console.error(error);
-  app.quit();
-});
+else
+  init().catch((error) => {
+    console.error(error);
+    dialog.showErrorBox("LEDroom could not start", String(error?.message ?? error));
+    app.quit();
+  });

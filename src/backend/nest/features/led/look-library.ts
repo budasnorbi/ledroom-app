@@ -115,7 +115,9 @@ export function stretchAutomation(
   for (const [param, keys] of Object.entries(automation) as [AutomationParam, Keyframe[]][]) {
     if (!keys.length) continue;
     let lane = keys.map((k) => ({ ...k, t: Math.min(toMs, Math.max(0, k.t * scale)) }));
-    if (isSteppedParam(param) && beatMs && beatMs > 0) {
+    // about the same length (region edges are no whole ms): the steps stay where they are
+    const sameLength = Math.abs(toMs - fromMs) < 5;
+    if (isSteppedParam(param) && !sameLength && beatMs && beatMs > 0) {
       // a step on the region's end would never play: it goes on the last beat before it
       const lastBeat = Math.max(0, Math.floor((toMs - 1) / beatMs) * beatMs);
       lane = lane.map((k) => ({ ...k, t: Math.min(lastBeat, Math.round(k.t / beatMs) * beatMs) }));

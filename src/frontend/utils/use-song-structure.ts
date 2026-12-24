@@ -41,7 +41,8 @@ export function analyseAudio(
  */
 export function useSongStructure(songId: string): SongStructure | null {
   const ws = useWavesurferStore((s) => s.ws);
-  const song = useQuery(trpc.getSong.queryOptions({ ID: songId }));
+  // the player reads it anew when the song is opened
+  const song = useQuery(trpc.getSong.queryOptions({ ID: songId }, { staleTime: Infinity }));
   const key = songId;
   const [structure, setStructure] = useState<SongStructure | null>(cache.get(key) ?? null);
 

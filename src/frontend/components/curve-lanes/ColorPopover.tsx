@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Rgb } from "@backend/nest/features/led/led.types";
+import { saveFailed } from "@render/utils/save-failed";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { hexToRgb, rgbToHex } from "@render/utils/wled-fxdata";
 import { Popover } from "radix-ui";
@@ -73,9 +74,7 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
       MAX_SAVED_COLORS
     );
     queryClient.setQueryData(key, (old) => ({ ...old, songId: target.songId, colors }));
-    trpcClient.updateSongSettings
-      .mutate({ songId: target.songId, colors })
-      .catch((err: unknown) => console.error(err));
+    trpcClient.updateSongSettings.mutate({ songId: target.songId, colors }).catch(saveFailed);
   };
 
   const flush = () => {

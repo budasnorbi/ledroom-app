@@ -105,9 +105,13 @@ export class LayerSegments {
         if (layer) map.set(s.id, layer.id);
         else missing.push(s);
       }
-      if (catalog.segments.length + missing.length > catalog.maxSegments) {
+      // the set's segments on bounds the strip no longer has are moved, not left behind
+      const used = new Set(map.values());
+      const spare = existing.filter((l) => !used.has(l.id)).map((l) => l.id);
+      const added = Math.max(0, missing.length - spare.length);
+      if (catalog.segments.length + added > catalog.maxSegments) {
         throw new Error(
-          `${missing.length} more segments needed, the device allows ${catalog.maxSegments} in all`
+          `${added} more segments needed, the device allows ${catalog.maxSegments} in all`
         );
       }
       // the free ids in order: a segment deleted in WLED leaves a gap in the list, and WLED
@@ -115,6 +119,11 @@ export class LayerSegments {
       const taken = new Set(catalog.segments.map((s) => s.id));
       let next = 0;
       for (const s of missing) {
+        const moved = spare.shift();
+        if (moved !== undefined) {
+          map.set(s.id, moved);
+          continue;
+        }
         while (taken.has(next)) next++;
         map.set(s.id, next++);
       }

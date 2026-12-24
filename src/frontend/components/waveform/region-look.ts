@@ -1,4 +1,5 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
+import { saveFailed } from "@render/utils/save-failed";
 import { trpcClient } from "@render/utils/trpc";
 import { showCatalog } from "../../utils/show-device";
 import type { Region } from "wavesurfer.js/dist/plugins/regions.js";
@@ -119,7 +120,7 @@ const toggleHidden = (id: string) => {
   if (!region) return;
   const next = { ...region, hidden: region.hidden ? undefined : true };
   store.setLedRegion(next);
-  trpcClient.ledUpsertRegion.mutate(next).catch((error) => console.error(error));
+  trpcClient.ledUpsertRegion.mutate(next).catch(saveFailed);
 };
 
 /** The eye covers the region's name: shown on hover or focus, always on a hidden region. */

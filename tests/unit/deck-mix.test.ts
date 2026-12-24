@@ -47,7 +47,7 @@ const deck = (songId: string, timeMs: number, over: Partial<DeckState> = {}): De
   mid: 0.5,
   high: 0.5,
   cfx: 0,
-  readAt: 0,
+  readAt: performance.now(),
   rate: 1,
   ...over
 });
@@ -367,6 +367,20 @@ describe("DeckMixService", () => {
     expect(clock.position).toBeCloseTo(1); // 500 ms into the region at 120 BPM
   });
 
+  it("holds the lights of a deck held by its platter", async () => {
+    regions["6"] = [region("6", 0, 10_000)];
+    regions["6"][0].effect = { ...regions["6"][0].effect, clock: true, period: 1 };
+    grids["6"] = { bpm: 120, startOffsetMs: 0 };
+    decks = [deck("6", 1000), null];
+    expect(tick()[0].hold).toBeFalsy();
+    vi.mocked(performance.now).mockReturnValue(400);
+    expect(tick()[0].hold).toBeFalsy();
+    vi.mocked(performance.now).mockReturnValue(600);
+    expect(tick()[0].hold).toBe(true);
+    decks = [deck("6", 1100), null]; // let go
+    expect(tick()[0].hold).toBeFalsy();
+  });
+
   it("uploads a deck's show once the device takes shows, then streams only the deck's time", async () => {
     const w = wled as unknown as Record<string, unknown>;
     const uploads: Buffer[] = [];
@@ -396,10 +410,18 @@ describe("DeckMixService", () => {
       tick();
       expect(uploads).toHaveLength(1); // unchanged show: not sent again
 
+      // a hand on the platter: live, as the device's own clock would run on
+      vi.mocked(performance.now).mockReturnValue(600);
+      tick();
+      expect(times.at(-1)).toEqual([]);
+      expect(sent.at(-1)!.length).toBeGreaterThan(0);
+      sent = [];
+
       // a layer added whose overlay can't be made: live, the old show isn't uploaded again
       const before = regions["5"];
       regions["5"] = [...before, { ...region("5", 0, 10_000), id: "over", layer: 1 }];
       vi.mocked(performance.now).mockReturnValue(5000); // regions are read again
+      decks = [deck("5", 1000, { bpm: 126, fader: 0.5 }), null];
       overlays.ensure = () => undefined;
       for (let i = 0; i < 5; i++) {
         tick();
