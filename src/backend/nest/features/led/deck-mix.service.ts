@@ -448,10 +448,12 @@ export class DeckMixService implements OnModuleDestroy {
       }
     }
     // a device that lost its link may have restarted and lost the show: upload again
-    if (!this.wled.status(device.host).connected) entry.ready = null;
+    const { connected } = this.wled.status(device.host);
+    if (!connected) entry.ready = null;
     const built = entry.built;
     if (
       built &&
+      connected && // else the upload counts for nothing and would go again and again
       built.hash !== entry.ready?.hash &&
       !entry.uploading &&
       performance.now() >= entry.retryAt

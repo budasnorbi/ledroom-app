@@ -151,7 +151,7 @@ async function init() {
         let contentType = AUDIO_TYPES[ext] ?? "audio/mpeg";
         // Chromium can't decode AIFF: hand it the same samples as WAV
         if (ext === ".aif" || ext === ".aiff" || ext === ".aifc") {
-          const wav = aiffToWav(data);
+          const wav = await aiffToWav(data);
           if (!wav) return new Response(null, { status: 415 });
           data = wav;
           contentType = "audio/wav";

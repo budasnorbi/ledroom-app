@@ -195,6 +195,15 @@ describe("WledClient", () => {
     expect(socket.sent.length).toBeLessThan(sent + 2 * 6);
   });
 
+  it("asks for the state when WLED was too busy to send it on connecting", () => {
+    client.connect(device("10.0.0.3"));
+    const socket = socketsOf("10.0.0.3")[0];
+    socket.open();
+    socket.emit("message", { data: '{"error":3}' });
+    vi.advanceTimersByTime(400);
+    expect(socket.sent.map((s) => JSON.parse(s))).toEqual([{ v: true }]);
+  });
+
   it("warns once while a device is offline, and again only after it came back", async () => {
     const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
     const log = vi.spyOn(Logger.prototype, "log").mockImplementation(() => {});
@@ -377,6 +386,25 @@ describe("WledClient", () => {
       effects: ["Solid"],
       segments: [{ id: 0 }, { id: 1, name: "over" }]
     });
+
+    // the segments alone are one request, not the whole effect list
+    fetchMock.mockClear();
+    fetchMock.mockImplementationOnce(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ seg: [{ id: 0, start: 0, stop: 60 }] })
+    }));
+    expect(await client.getCatalog(d, "segments")).toMatchObject({
+      effects: ["Solid"],
+      segments: [{ id: 0, start: 0, stop: 60 }]
+    });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["http://10.0.0.9/json/state"]);
+
+    // back after a drop: who waits for its segments is told once it answers HTTP
+    const seen = vi.fn();
+    client.onSegments(seen);
+    socketsOf(d.host)[0].open();
+    await vi.waitFor(() => expect(seen).toHaveBeenCalledWith(d.host, [{ id: 0, name: "" }]));
 
     // cut in two in WLED's own page: the list follows, and who asked is told
     const changed = vi.fn();

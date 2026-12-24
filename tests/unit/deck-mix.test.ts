@@ -385,9 +385,10 @@ describe("DeckMixService", () => {
     const w = wled as unknown as Record<string, unknown>;
     const uploads: Buffer[] = [];
     const times: unknown[][] = [];
+    let connected = true;
     Object.assign(w, {
       showCapacity: () => 100_000,
-      status: () => ({ connected: true }),
+      status: () => ({ connected }),
       uploadShow: async (_host: string, body: Buffer) => (uploads.push(body), true),
       streamTime: (_host: string, t: unknown[]) => times.push(t)
     });
@@ -409,6 +410,20 @@ describe("DeckMixService", () => {
       ]);
       tick();
       expect(uploads).toHaveLength(1); // unchanged show: not sent again
+
+      // its socket is down: sent once it is back, not over and over meanwhile
+      connected = false;
+      for (let i = 0; i < 3; i++) {
+        tick();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(uploads).toHaveLength(1);
+      connected = true;
+      tick();
+      await vi.advanceTimersByTimeAsync(0);
+      tick();
+      expect(uploads).toHaveLength(2);
+      uploads.pop();
 
       // paused: nothing more is sent after the off, the strip goes back to Home Assistant
       decks = [deck("5", 1000, { bpm: 126, playing: false }), null];

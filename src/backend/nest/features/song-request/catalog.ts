@@ -102,13 +102,24 @@ export function indexLetter(title: string): string {
   return c >= "A" && c <= "Z" ? c : "#";
 }
 
+// one for all: localeCompare with options sets one up per call, and sorting the whole library
+// that way held up the lights (same process) every time a guest's page read it
+const titleOrder = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
 /** A-Z first, "#" last (like iOS Contacts), then the title. */
-const byIndex = (a: string, b: string): number => {
-  const la = indexLetter(a);
-  const lb = indexLetter(b);
-  if (la !== lb) return la === "#" ? 1 : lb === "#" ? -1 : la < lb ? -1 : 1;
-  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+const byIndex = (a: Hit, b: Hit): number => {
+  if (a.letter !== b.letter)
+    return a.letter === "#" ? 1 : b.letter === "#" ? -1 : a.letter < b.letter ? -1 : 1;
+  return titleOrder.compare(a.t.title, b.t.title);
 };
+
+/** A track in the answer; `letter` is its index letter when browsing, else empty. */
+interface Hit {
+  t: LibraryTrack;
+  text: number;
+  score: number;
+  letter: string;
+}
 
 /**
  * One page of the library as guests see it. Browsing (no search): every track A-Z by title,
@@ -129,19 +140,24 @@ export function searchCatalog(
 ): CatalogPage {
   const words = normalize(opts.q).split(/\s+/).filter(Boolean);
   const now = opts.now;
-  const hits: { t: LibraryTrack; text: number; score: number }[] = [];
+  const browsing = !words.length;
+  const hits: Hit[] = [];
   for (const t of library) {
     if (!t.title || opts.exclude?.has(t.id)) continue;
     if (words.length) {
       const h = haystack(t);
       if (!words.every((w) => h.includes(w))) continue;
     }
-    hits.push({ t, text: textRank(t, words), score: now ? followScore(now, t) : 0 });
+    hits.push({
+      t,
+      text: textRank(t, words),
+      score: now ? followScore(now, t) : 0,
+      letter: browsing ? indexLetter(t.title) : ""
+    });
   }
-  const browsing = !words.length;
   hits.sort(
     browsing
-      ? (a, b) => byIndex(a.t.title, b.t.title)
+      ? byIndex
       : // a search: how well the words match first, then what fits the mix
         (a, b) =>
           b.text - a.text ||
@@ -152,12 +168,12 @@ export function searchCatalog(
   return {
     ranked: !browsing && !!now,
     total: hits.length,
-    tracks: hits.slice(opts.offset, opts.offset + opts.limit).map(({ t }) => ({
+    tracks: hits.slice(opts.offset, opts.offset + opts.limit).map(({ t, letter }) => ({
       id: t.id,
       title: t.title,
       artist: t.artist,
       art: !!t.imageUrl,
-      ...(browsing ? { letter: indexLetter(t.title) } : {})
+      ...(browsing ? { letter } : {})
     }))
   };
 }

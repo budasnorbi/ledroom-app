@@ -72,8 +72,11 @@ function parse(buf: Buffer): { format: Format; data: Buffer } | null {
   return { format, data };
 }
 
+/** Samples converted in one go, a few ms: the lights are sent from this process in between. */
+const CHUNK_SAMPLES = 400_000;
+
 /** The WAV of an AIFF file's bytes, or null when they aren't AIFF with plain samples. */
-export function aiffToWav(aiff: Buffer): Buffer | null {
+export async function aiffToWav(aiff: Buffer): Promise<Buffer | null> {
   const parsed = parse(aiff);
   if (!parsed) return null;
   const { format, data } = parsed;
@@ -96,17 +99,27 @@ export function aiffToWav(aiff: Buffer): Buffer | null {
   wav.write("data", 36, "latin1");
   wav.writeUInt32LE(length, 40);
 
-  const out = wav.subarray(44);
-  data.copy(out, 0, 0, length);
+  const chunk = CHUNK_SAMPLES * bytes;
+  for (let at = 0; at < length; at += chunk) {
+    const end = Math.min(at + chunk, length);
+    data.copy(wav, 44 + at, at, end);
+    swapSamples(wav.subarray(44 + at, 44 + end), bytes, format.littleEndian);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return wav;
+}
+
+/** AIFF samples to WAV samples, in place. */
+function swapSamples(out: Buffer, bytes: number, littleEndian: boolean): void {
   if (bytes === 1) {
     // AIFF 8-bit is signed, WAV 8-bit unsigned
-    for (let i = 0; i < length; i++) out[i] = (out[i] + 128) & 0xff;
-  } else if (!format.littleEndian) {
+    for (let i = 0; i < out.length; i++) out[i] = (out[i] + 128) & 0xff;
+  } else if (!littleEndian) {
     if (bytes === 2) out.swap16();
     else if (bytes === 4) out.swap32();
     else if (bytes === 8) out.swap64();
     else
-      for (let i = 0; i < length; i += bytes) {
+      for (let i = 0; i < out.length; i += bytes) {
         for (let a = i, b = i + bytes - 1; a < b; a++, b--) {
           const t = out[a];
           out[a] = out[b];
@@ -114,5 +127,4 @@ export function aiffToWav(aiff: Buffer): Buffer | null {
         }
       }
   }
-  return wav;
 }

@@ -58,10 +58,10 @@ const fmt = (wav: Buffer) => ({
 });
 
 describe("aiffToWav", () => {
-  it("turns 16-bit stereo big-endian into little-endian WAV, header and all", () => {
+  it("turns 16-bit stereo big-endian into little-endian WAV, header and all", async () => {
     // frames: (L=0x0102, R=0x0304), (L=-2, R=0x7fff)
     const samples = Buffer.from([0x01, 0x02, 0x03, 0x04, 0xff, 0xfe, 0x7f, 0xff]);
-    const wav = aiffToWav(aiff({ channels: 2, bits: 16, rate: 44100, samples }))!;
+    const wav = (await aiffToWav(aiff({ channels: 2, bits: 16, rate: 44100, samples })))!;
     expect(fmt(wav)).toEqual({
       tag: "RIFFWAVE",
       format: 1,
@@ -76,9 +76,9 @@ describe("aiffToWav", () => {
     expect([0, 2, 4, 6].map((i) => wav.readInt16LE(44 + i))).toEqual([0x0102, 0x0304, -2, 0x7fff]);
   });
 
-  it("swaps 24-bit samples and keeps 48 kHz", () => {
+  it("swaps 24-bit samples and keeps 48 kHz", async () => {
     const samples = Buffer.from([0x12, 0x34, 0x56, 0xff, 0xff, 0xfe]);
-    const wav = aiffToWav(
+    const wav = (await aiffToWav(
       aiff({
         channels: 1,
         bits: 24,
@@ -86,39 +86,60 @@ describe("aiffToWav", () => {
         samples,
         extra: [chunk("NAME", Buffer.from("odd"))]
       })
-    )!;
+    ))!;
     expect(fmt(wav)).toMatchObject({ rate: 48000, bits: 24, blockAlign: 3, dataSize: 6 });
     expect(wav.readIntLE(44, 3)).toBe(0x123456);
     expect(wav.readIntLE(47, 3)).toBe(-2);
   });
 
-  it("makes 8-bit signed samples unsigned", () => {
-    const wav = aiffToWav(
+  it("makes 8-bit signed samples unsigned", async () => {
+    const wav = (await aiffToWav(
       aiff({ channels: 1, bits: 8, rate: 22050, samples: Buffer.from([0x00, 0x7f, 0x80]) })
-    )!;
+    ))!;
     expect([...wav.subarray(44)]).toEqual([0x80, 0xff, 0x00]);
   });
 
-  it("leaves AIFF-C sowt (already little-endian) as it is, and writes floats as float WAV", () => {
+  it("leaves AIFF-C sowt (already little-endian) as it is, and writes floats as float WAV", async () => {
     const le = Buffer.from([0x02, 0x01]);
     expect(
-      aiffToWav(
+      (await aiffToWav(
         aiff({ channels: 1, bits: 16, rate: 44100, samples: le, aifc: "sowt" })
-      )!.readInt16LE(44)
+      ))!.readInt16LE(44)
     ).toBe(0x0102);
 
     const f = Buffer.alloc(4);
     f.writeFloatBE(0.5);
-    const wav = aiffToWav(aiff({ channels: 1, bits: 32, rate: 44100, samples: f, aifc: "fl32" }))!;
+    const wav = (await aiffToWav(
+      aiff({ channels: 1, bits: 32, rate: 44100, samples: f, aifc: "fl32" })
+    ))!;
     expect(fmt(wav).format).toBe(3);
     expect(wav.readFloatLE(44)).toBe(0.5);
   });
 
-  it("refuses what isn't AIFF with plain samples", () => {
-    expect(aiffToWav(Buffer.from("RIFF....WAVEfmt "))).toBeNull();
-    expect(aiffToWav(Buffer.alloc(4))).toBeNull();
+  it("refuses what isn't AIFF with plain samples", async () => {
+    expect(await aiffToWav(Buffer.from("RIFF....WAVEfmt "))).toBeNull();
+    expect(await aiffToWav(Buffer.alloc(4))).toBeNull();
     expect(
-      aiffToWav(aiff({ channels: 1, bits: 8, rate: 8000, samples: Buffer.alloc(2), aifc: "ulaw" }))
+      await aiffToWav(
+        aiff({ channels: 1, bits: 8, rate: 8000, samples: Buffer.alloc(2), aifc: "ulaw" })
+      )
     ).toBeNull();
+  });
+
+  it("converts a long file in pieces, letting timers run in between", async () => {
+    const samples = Buffer.alloc(3 * 1_000_001);
+    for (let i = 0; i < samples.length; i += 3) samples.writeUIntBE((i / 3) & 0xffffff, i, 3);
+    let turns = 0;
+    let done = false;
+    const count = () => {
+      turns++;
+      if (!done) setImmediate(count);
+    };
+    setImmediate(count);
+    const wav = (await aiffToWav(aiff({ channels: 1, bits: 24, rate: 44100, samples })))!;
+    done = true;
+    expect(turns).toBeGreaterThan(1);
+    for (const n of [0, 399_999, 400_000, 800_000, 1_000_000])
+      expect(wav.readUIntLE(44 + n * 3, 3)).toBe(n);
   });
 });

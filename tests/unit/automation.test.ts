@@ -125,6 +125,12 @@ describe("cyclePosition", () => {
     expect(cyclePosition(effect({ period: 1 }), { dir }, beatMs, 1000)).toBeCloseTo(2, 3);
     expect(cyclePosition(effect({ period: 1 }), { dir }, beatMs, 2000)).toBeCloseTo(4, 2);
   });
+  it("doesn't jump at a hard step of the direction curve", () => {
+    const dir = [key(0, 0.25), key(8000, 0.25), key(8000, 1), key(16000, 1)];
+    expect(cyclePosition(effect({ period: 4 }), { dir }, beatMs, 7999)).toBeCloseTo(1, 2);
+    expect(cyclePosition(effect({ period: 4 }), { dir }, beatMs, 8000)).toBeCloseTo(1, 4);
+    expect(cyclePosition(effect({ period: 4 }), { dir }, beatMs, 10000)).toBeCloseTo(2, 4);
+  });
   it("integrates a gliding direction (slows down to a stop, speeds up again)", () => {
     // 1 -> -1 linearly over 2000 ms: the speed is |direction|
     const dir = [key(0, 1), key(2000, -1)];

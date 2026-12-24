@@ -102,7 +102,7 @@ export class LayerSegments {
   private async setUp(device: WledDevice, name: string, key: string): Promise<void> {
     let answered = false;
     try {
-      const catalog = await this.wled.getCatalog(device, true);
+      const catalog = await this.wled.getCatalog(device, "segments");
       // the saved copy of an unreachable strip: its segments may be gone, and nothing can be made
       if (catalog.offline) throw new Error("the device does not answer");
       answered = true;

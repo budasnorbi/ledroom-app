@@ -248,7 +248,8 @@ export function cyclePosition(
     if (!dirLane) integral = baseDir * (b - a);
     else {
       const h = (b - a) / DIR_STEPS;
-      let sum = dirAt(a) + dirAt(b);
+      // just before b: with two points there (a hard step) b itself is past the step
+      let sum = dirAt(a) + dirAt(b - 1e-6);
       for (let k = 1; k < DIR_STEPS; k++) sum += (k % 2 ? 4 : 2) * dirAt(a + k * h);
       integral = (sum * h) / 3;
     }
