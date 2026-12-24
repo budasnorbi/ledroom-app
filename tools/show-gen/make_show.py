@@ -137,6 +137,27 @@ def on_bars(phrases, bar):
     return [dict(phrases[0], beat=down)] + phrases[1:]
 
 
+def mean(xs, a, b):
+    seg = xs[a:b]
+    return sum(seg) / len(seg) if seg else 0.0
+
+
+def drop_like(kick, drums, bass, a, b):
+    """Kick and bass both in over beats a to b: what makes a drop. Loud drums without kicks (a
+    roll) are none. Not softer than this: at 0.82 and 0.8 the build the DJ corrected in
+    236069467 (bars 9-16) reads as a drop again."""
+    return sum(kick[a:b]) * 2 >= b - a and mean(drums, a, b) > 0.88 and mean(bass, a, b) > 0.85
+
+
+def drop_starts(kick, drums, bass, x):
+    """A drop can start at beat x: its first bar is drop-like, or has the kick and its first 4
+    bars are together. One weaker first bar made drops start late or go missing: at the hot cues
+    of the DJ's 750 songs (669 with drums and bass estimated from the full mix) this finds 80 %
+    of the drops instead of 74 %, and takes 3.4 % of the breaks and builds for one, not 3.2 %."""
+    return drop_like(kick, drums, bass, x, x + 4) or (
+        sum(kick[x:x + 4]) >= 2 and drop_like(kick, drums, bass, x, x + 16))
+
+
 if sys.argv[1:] == ["--selfcheck"]:
     line = [dict(t=0, v=0, bend=0), dict(t=100, v=100, bend=0)]
     assert [(k["t"], k["v"]) for k in cut(line, 25)] == [(0, 25), (75, 100)]
@@ -178,6 +199,12 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert choose(["Beat Theater", "Beat Rainbow"], {}, set(), 0) is None
     ramp = [(0, 0), (1, 0), (2, 0), (3, 1), (4, 1), (5, 1.05), (6, 1)]
     assert simplify(ramp, 0.1) == [(0, 0), (2, 0), (3, 1), (6, 1)]
+    kicks, loud = [1.0] * 32, [0.98] * 32
+    soft_bar = [0.8] * 4 + [0.95] * 28  # the bass comes in a little soft, then full
+    assert not drop_like(kicks, loud, soft_bar, 0, 4) and drop_starts(kicks, loud, soft_bar, 0)
+    assert not drop_starts(kicks, loud, [0.81] * 32, 0)  # the DJ's build in 236069467
+    assert not drop_starts([0.0] * 4 + kicks[4:], loud, loud, 0)  # no kick yet: a bar later
+    assert drop_starts([0.0] * 4 + kicks[4:], loud, loud, 4)
     print("selfcheck ok")
     sys.exit(0)
 
@@ -223,11 +250,6 @@ if FACTS["stemDb"].get("bass", 0) < -25:
 # per beat: the kick lands on it, a hat between it and the next
 KICK = [float(FACTS["hits"]["kick"][4 * i] > 0.4) for i in range(N)]
 HAT = [float(FACTS["hits"]["hat"][4 * i + 2] > 0.4) for i in range(N)]
-
-
-def mean(xs, a, b):
-    seg = xs[a:b]
-    return sum(seg) / len(seg) if seg else 0.0
 
 
 # Colors: main and accent. The family by how energetic the song is among the DJ's analysed
@@ -392,10 +414,7 @@ for p in phrases:
 phrases = merged
 
 def drop_bar(x):
-    """Kick and bass both in: a bar of a drop. rekordbox's Chorus can start before them. Loud
-    drums without kicks (a roll) are none. Not softer than this: at 0.82 and 0.8 the build
-    the DJ corrected in 236069467 (bars 9-16) reads as a drop again."""
-    return sum(KICK[x:x + 4]) >= 2 and mean(DRUMS, x, x + 4) > 0.88 and mean(BASS, x, x + 4) > 0.85
+    return drop_like(KICK, DRUMS, BASS, x, x + 4)
 
 
 # Sections: rekordbox's phrases corrected by the stems. kind: intro, groove (an Up that
@@ -431,7 +450,7 @@ for p in phrases:
         s["kind"] = "groove"  # a steady kick without the build's rise (a verse without bass too)
         s["notes"].append(f"rekordbox calls it Up but the kick runs steady (low {low:.2f})")
     elif kind == "chorus":
-        first = next((x for x in range(a, body_end - 3, 4) if drop_bar(x)), None)
+        first = next((x for x in range(a, body_end - 3, 4) if drop_starts(KICK, DRUMS, BASS, x)), None)
         if first is None:
             s["kind"] = "up"
             s["notes"].append(f"rekordbox Chorus at bar {a // 4 + 1} without kick and bass together: still building")

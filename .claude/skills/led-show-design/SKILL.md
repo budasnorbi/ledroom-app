@@ -49,6 +49,8 @@ stems (drums, bass, vocals, other).
 - **A drop needs kick and bass together** (drums stem > 0.88, bass > 0.85 over a bar). Do
   not soften it: at 0.82 the build the DJ corrected in 236069467 (bars 9-16) reads as a drop.
   A "Chorus" without them is still the build; one that gets them later starts its drop there.
+  Where a drop starts, its first 4 bars together may meet the limits instead of its first bar
+  alone (*awaiting the DJ's verdict*).
 - **A "drop" under 8 bars right after a build, with no drop after it, is the build's peak**
   (236069467 bars 14-16).
 - **A single bar without kick and bass between two drops is a down bar**, not a new section.

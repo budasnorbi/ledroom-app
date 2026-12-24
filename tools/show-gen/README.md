@@ -37,7 +37,8 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    bass more than 25 dB under the loudest stem count as not playing. The intro is one rise
    out of the dark, the outro fades until the music has ended.
    A Chorus bar is a drop only with kick (drums stem) and bass together: a Chorus
-   without them is still the build, one that gets them later starts its drop there,
+   without them is still the build, one that gets them later starts its drop there
+   (at its first bar with both, or with the kick and both over the next 4 bars together),
    and a single bar without them between two drops is a dip (stop fill). An Up right after
    a drop with kick and bass still in is the drop going on (mash-ups); an Up with a
    steady kick but no bass is a groove, not a build. A drop bar where the kick or
