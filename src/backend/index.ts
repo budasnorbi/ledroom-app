@@ -16,6 +16,7 @@ import { pathToFileURL } from "url";
 import icon from "../../resources/icon.png?asset";
 import { aiffToWav } from "./aiff-to-wav";
 import { startAutoUpdate } from "./auto-update";
+import { applyRestore, listBackups, requestRestore } from "./nest/features/backup/backup-files";
 import { moveLegacyUserData } from "./user-data-migration";
 
 // The app was called "electron-trpc-react" before it became LEDroom: bring its
@@ -319,9 +320,42 @@ async function init() {
 // Two running at once would both drive the strips and save over each other's edits.
 if (!app.requestSingleInstanceLock()) app.quit();
 // init() is async: a failure rejects its promise (a try/catch around the call never saw it)
-else
-  init().catch((error) => {
+else {
+  try {
+    // a backup picked in Settings: before the backend opens the databases
+    applyRestore(app.getPath("userData"));
+  } catch (error) {
+    dialog.showErrorBox(
+      "The backup was not put back",
+      `LEDroom starts with the data it had.\n\n${(error as Error).message}`
+    );
+  }
+  init().catch(async (error) => {
     console.error(error);
-    dialog.showErrorBox("LEDroom could not start", String(error?.message ?? error));
+    const message = String(error?.message ?? error);
+    if (!(await offerRestore(message))) dialog.showErrorBox("LEDroom could not start", message);
     app.quit();
   });
+}
+
+/** A damaged database keeps LEDroom from starting, so also from Settings: offers the newest backup here. */
+async function offerRestore(message: string): Promise<boolean> {
+  const sets = message.startsWith("Cannot open the set database");
+  const userData = app.getPath("userData");
+  const [newest] = listBackups(userData);
+  if (!newest || !(sets || message.startsWith("Cannot open the show database"))) return false;
+  const { response } = await dialog.showMessageBox({
+    type: "error",
+    title: "LEDroom could not start",
+    message: "LEDroom's saved data could not be opened.",
+    detail: `${message}\n\nPut back the backup of ${new Date(newest.at).toLocaleString()} (${newest.songs} songs with a show, ${newest.sets} DJ sets)? The files that do not open are kept in backups/replaced.`,
+    buttons: ["Put the backup back", "Close LEDroom"],
+    defaultId: 0,
+    cancelId: 1
+  });
+  if (response === 0) {
+    requestRestore(userData, newest.name, sets);
+    app.relaunch();
+  }
+  return true;
+}

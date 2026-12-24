@@ -4,6 +4,7 @@ import { LucideLaptop, LucideMoon, LucideSun } from "lucide-react";
 import { FC } from "react";
 import { ThemePreference, useThemeStore } from "../store/theme.store";
 import { learnedTaste } from "../utils/learned-taste";
+import { Backups } from "./Backups";
 import { Button } from "./ui/button";
 import { DependencyList, StemMixerCheck } from "./setup/Dependencies";
 import { FoldersForm } from "./setup/Setup";
@@ -63,6 +64,7 @@ export const SettingsDialog: FC = () => {
         <StemMixerCheck />
         <DependencyList />
       </div>
+      <Backups />
       <LearnedTasteList />
       <p className="text-muted-foreground">
         WLED controllers are added on the Stage: every strip there is one device.

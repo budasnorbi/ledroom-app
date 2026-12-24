@@ -4,6 +4,7 @@ import type { DecorateRouterRecord } from "@trpc/server/unstable-core-do-not-imp
 import z from "zod";
 import { AppConfigService } from "../app-config/app-config.service";
 import { FoldersSchema } from "../app-config/folders";
+import { BackupService } from "../backup/backup.service";
 import { dependenciesStatus } from "../dependencies/dependencies";
 import { openStemMixerKit } from "../dependencies/stemmixer";
 import { DeckMixService } from "../led/deck-mix.service";
@@ -50,7 +51,8 @@ export class TrpcControllerService {
     private rekordboxSync: RekordboxSyncService,
     private navidromeSync: NavidromeSyncService,
     private songRequests: SongRequestService,
-    private appConfig: AppConfigService
+    private appConfig: AppConfigService,
+    private backup: BackupService
   ) {}
 
   /** A set change: the rekordbox and Navidrome playlists follow it. */
@@ -77,6 +79,12 @@ export class TrpcControllerService {
     pickFolder: this.trpc.procedure
       .input(z.object({ defaultPath: z.string().max(500).optional() }))
       .mutation(({ input }) => this.appConfig.pickFolder(input.defaultPath)),
+    // --- Backups of LEDroom's own data (Settings) ---
+    backupStatus: this.trpc.procedure.query(() => this.backup.status()),
+    backupNow: this.trpc.procedure.mutation(() => this.backup.create()),
+    restoreBackup: this.trpc.procedure
+      .input(z.object({ name: z.string().max(40), sets: z.boolean() }))
+      .mutation(({ input }) => this.backup.restore(input.name, input.sets)),
     // --- Dependencies: tools and StemMixer the user installs by hand (Settings, Song Requests) ---
     dependenciesStatus: this.trpc.procedure.query(() => dependenciesStatus()),
     openStemMixerKit: this.trpc.procedure.mutation(() => openStemMixerKit()),
