@@ -77,6 +77,13 @@ export const SetPanel: FC<{
   const [naming, setNaming] = useState<"new" | "rename" | "duplicate" | null>(null);
   const [name, setName] = useState("");
   const [dropAt, setDropAt] = useState<number | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  // which row was picked: a track can be in the set twice
+  const [pickedRow, setPickedRow] = useState(-1);
+  const pick = (id: string, row: number) => {
+    setPickedRow(row);
+    onPreview(id);
+  };
   const active = sets.find((s) => s.id === activeSetId) ?? null;
   const totalS = tracks.reduce((sum, t) => sum + (t.lengthS ?? 0), 0);
   // what plays on its own: hot cue B to the last hot cue (intros / outros overlap)
@@ -229,6 +236,7 @@ export const SetPanel: FC<{
       </div>
 
       <div
+        ref={listRef}
         role="listbox"
         aria-label="Set tracks"
         tabIndex={0}
@@ -239,11 +247,12 @@ export const SetPanel: FC<{
         onKeyDown={trackListKeys({
           ids: tracks.map((t) => t.id),
           selectedId: previewId,
+          selectedIndex: tracks[pickedRow]?.id === previewId ? pickedRow : undefined,
           onSelect: onPreview,
-          scrollTo: (i) =>
-            document
-              .getElementById(rowId("set", tracks[i].id))
-              ?.scrollIntoView({ block: "nearest" })
+          scrollTo: (i) => {
+            setPickedRow(i);
+            listRef.current?.children[i]?.scrollIntoView({ block: "nearest" });
+          }
         })}
         className="flex-1 min-h-0 overflow-y-auto p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
       >
@@ -288,7 +297,7 @@ export const SetPanel: FC<{
                 id={rowId("set", t.id)}
                 track={t}
                 selected={previewId === t.id}
-                onSelect={() => onPreview(t.id)}
+                onSelect={() => pick(t.id, i)}
                 leading={
                   <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">
                     {i + 1}

@@ -41,6 +41,8 @@ export const rowId = (list: string, trackId: string) => `${list}-row-${trackId}`
 export function trackListKeys(opts: {
   ids: string[];
   selectedId: string | null;
+  /** The picked row, where a track can be in the list twice (else its first row counts). */
+  selectedIndex?: number;
   onSelect: (id: string) => void;
   onEnter?: (id: string) => void;
   scrollTo: (index: number) => void;
@@ -48,8 +50,11 @@ export function trackListKeys(opts: {
 }) {
   return (e: KeyboardEvent<HTMLElement>) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const current = opts.selectedId ? opts.ids.indexOf(opts.selectedId) : -1;
+    const current =
+      opts.selectedIndex ?? (opts.selectedId ? opts.ids.indexOf(opts.selectedId) : -1);
     if (e.key === "Enter") {
+      // on a button in a row: that button's own click
+      if (e.target !== e.currentTarget) return;
       if (current >= 0 && opts.onEnter) {
         e.preventDefault();
         opts.onEnter(opts.ids[current]);

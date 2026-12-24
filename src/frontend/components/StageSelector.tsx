@@ -19,12 +19,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 /** Longest wait for the new stage's strip LED counts before showing it (an offline strip takes seconds). */
 const CATALOG_WAIT_MS = 1000;
 
+/** Counts the loads: a slow one must not overwrite the stage picked after it. */
+let loads = 0;
+
 /**
  * The active stage's strips, objects and the strips' LED counts, fetched first and
  * shown together: put in one at a time, the plan would flash the old objects over
  * the new strips, and strips at the default length until their LED counts came.
  */
 async function showActiveStage(): Promise<void> {
+  const turn = ++loads;
   const [list, devices, objects] = await Promise.all([
     trpcClient.stageList.query(),
     trpcClient.wledListDevices.query(),
@@ -43,6 +47,7 @@ async function showActiveStage(): Promise<void> {
     ),
     new Promise((resolve) => setTimeout(resolve, CATALOG_WAIT_MS))
   ]);
+  if (turn !== loads) return;
   queryClient.setQueryData(trpc.stageList.queryKey(), list);
   queryClient.setQueryData(trpc.wledListDevices.queryKey(), devices);
   queryClient.setQueryData(trpc.stageObjects.queryKey(), objects);

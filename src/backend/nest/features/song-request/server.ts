@@ -440,6 +440,9 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       "--socket-timeout",
       "30",
       "--windows-filenames",
+      // --print alone silences why a song was skipped (too long, too large)
+      "--no-quiet",
+      "--no-progress",
       "--print",
       "before_dl:TITLE %(title)s",
       "--print",

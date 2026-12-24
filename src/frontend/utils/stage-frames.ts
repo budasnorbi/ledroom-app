@@ -136,8 +136,6 @@ export class LocalFest {
       timeMs = store.heardTimeMs?.() ?? store.ws.getCurrentTime() * 1000;
       regions = festOwners(timeMs, store.ledRegions);
     } else if (store.livePreview && store.previewClock) {
-      const r = store.ledRegions[store.previewClock.regionId];
-      if (!r || r.hidden) return null;
       // Paused preview: the still frame of that moment with every region on air
       // then, so overlapping layers show blended while editing.
       timeMs = store.previewClock.atMs;

@@ -1,0 +1,234 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-function -- a fake WaveSurfer */
+/** @vitest-environment jsdom */
+import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
+import { WavesurferPlayer } from "@render/components/WavesurferPlayer";
+import { useWavesurferStore } from "@render/store/wavesurfer.store";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => {
+  window.matchMedia ??= (() => ({ matches: false, addEventListener() {} })) as any;
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    disconnect() {}
+  } as any;
+  return {
+    ws: null as any,
+    saved: [] as any[],
+    duration: 60,
+    regions: [] as any[],
+    upserts: [] as any[],
+    song: null as any
+  };
+});
+
+vi.mock("@render/utils/trpc", async () =>
+  (await import("./trpc-mock")).trpcModule({
+    getSong: { useQuery: () => ({ data: h.song }) },
+    useUtils: () => ({
+      client: new Proxy(
+        {},
+        {
+          get: (_, proc: string) => ({
+            query: async () => (proc === "ledListRegions" ? h.regions : []),
+            mutate: async (input: unknown) => {
+              if (proc === "ledUpsertRegion") h.upserts.push(input);
+            }
+          })
+        }
+      )
+    })
+  })
+);
+vi.mock("@tanstack/react-query", async (actual) =>
+  (await import("./trpc-mock")).reactQueryModule(await actual())
+);
+vi.mock("@render/utils/use-song-main-color", () => ({ useSongMainColor: () => null }));
+vi.mock("@render/utils/show-device", () => ({
+  showCatalog: () => null,
+  fetchShowCatalog: () => new Promise(() => undefined)
+}));
+vi.mock("@render/components/waveform/minimap", () => ({
+  setupMinimap: () => ({ applyTheme: () => undefined, dispose: () => undefined })
+}));
+vi.mock("@render/utils/timeline-patched", () => ({
+  default: { create: () => ({ setOptions: () => undefined }) }
+}));
+vi.mock("wavesurfer.js/dist/plugins/minimap.js", () => ({ default: { create: () => ({}) } }));
+vi.mock("wavesurfer.js/dist/webaudio.js", () => ({
+  default: class {
+    paused = true;
+    currentTime = 0;
+    destroy() {}
+  }
+}));
+// the player around the real regions plugin: setTime tells seeking, then timeupdate, as wavesurfer does
+vi.mock("wavesurfer.js", () => ({
+  default: {
+    create: ({ container }: { container: HTMLElement }) => {
+      const on: Record<string, Set<(...a: any[]) => void>> = {};
+      const view = container.appendChild(document.createElement("div"));
+      const wrapper = view.appendChild(document.createElement("div"));
+      let time = 0;
+      const ws: any = {
+        options: {},
+        on: (e: string, f: any) => ((on[e] ??= new Set()).add(f), () => on[e].delete(f)),
+        once: (e: string, f: any) => ws.on(e, f),
+        emit: (e: string, ...a: any[]) => on[e]?.forEach((f) => f(...a)),
+        registerPlugin: (p: any) => p._init?.(ws),
+        getWrapper: () => wrapper,
+        getDuration: () => h.duration,
+        getDecodedData: () => null,
+        getCurrentTime: () => time,
+        getWidth: () => 1000,
+        getScroll: () => 0,
+        setScroll: () => undefined,
+        setOptions: () => undefined,
+        zoom: () => undefined,
+        isPlaying: () => false,
+        pause: () => undefined,
+        setMuted: () => undefined,
+        playPause: vi.fn(),
+        setTime: (t: number) => {
+          time = Math.max(0, Math.min(t, h.duration));
+          ws.emit("seeking", time);
+          ws.emit("timeupdate", time);
+        },
+        destroy: () => view.remove()
+      };
+      return (h.ws = ws);
+    }
+  }
+}));
+
+const region = (id: string, startMs: number, endMs: number, more = {}): LedRegion =>
+  ({
+    id,
+    songId: "s",
+    label: id,
+    startMs,
+    endMs,
+    effect: {
+      fx: 1,
+      sx: 128,
+      ix: 128,
+      pal: 0,
+      col: [
+        [255, 0, 0],
+        [0, 0, 0],
+        [0, 0, 0]
+      ]
+    },
+    ...more
+  }) as LedRegion;
+
+/** 120 BPM; the first beat (a downbeat) at 1 s, the last at 59.5 s. */
+const open = async (regions: LedRegion[], songId = "s", duration = 60) => {
+  h.regions = regions;
+  h.duration = duration;
+  const beats = [];
+  for (let ms = 1000, i = 0; ms < duration * 1000; ms += 500, i++)
+    beats.push({ offsetMs: ms, bpm: 120, beatWithinBar: (i % 4) + 1 });
+  h.song = { url: "x", encoderDelayMs: 0, beatGrid: { bpm: 120, startOffsetMs: 1000, beats } };
+  const ui = render(<WavesurferPlayer songId={songId} />);
+  await act(async () => {
+    h.ws.emit("ready", duration);
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  return ui;
+};
+const store = () => useWavesurferStore.getState();
+const shown = (id: string) =>
+  store()
+    .regionsPlugin!.getRegions()
+    .find((r) => r.id === id)!;
+const select = (id: string) => act(() => store().setSelectedRegion(shown(id)));
+
+beforeEach(() => {
+  h.upserts = [];
+  (window as any).electron = {};
+});
+afterEach(cleanup);
+
+it("control: the right arrow moves a region a beat later", async () => {
+  await open([region("a", 2000, 4000)]);
+  select("a");
+  fireEvent.keyDown(window, { code: "ArrowRight" });
+  expect(store().ledRegions.a.startMs).toBe(2500);
+});
+
+it("the left arrow never moves a region that starts before the first beat to the right", async () => {
+  await open([region("a", 0, 4000)]);
+  select("a");
+  fireEvent.keyDown(window, { code: "ArrowLeft" });
+  expect(store().ledRegions.a.startMs).toBeLessThanOrEqual(0);
+});
+
+it("Shift + right arrow in the song's last bar never moves a region to the left", async () => {
+  await open([region("a", 59500, 59900)]); // the last bar line is at 59 s
+  select("a");
+  fireEvent.keyDown(window, { code: "ArrowRight", shiftKey: true });
+  expect(store().ledRegions.a.startMs).toBeGreaterThanOrEqual(59500);
+});
+
+it("Space held down plays or pauses once", async () => {
+  await open([]);
+  fireEvent.keyDown(window, { code: "Space" });
+  for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { code: "Space", repeat: true });
+  expect(h.ws.playPause).toHaveBeenCalledTimes(1);
+});
+
+it("Alt + click selects the clicked region, not the one that ends where it starts", async () => {
+  // bad / 1000 * 1000 is a hair below bad, as for 1 % of all times
+  const bad = Array.from({ length: 50000 }, (_, i) => i + 2000).find((x) => (x / 1000) * 1000 < x)!;
+  await open([region("before", 1000, bad), region("clicked", bad, bad + 2000)]);
+  fireEvent.click(shown("clicked").element!, { altKey: true });
+  expect(store().selectedRegion?.id).toBe("clicked");
+});
+
+it("regions pasted into a shorter song stay inside it", async () => {
+  const ui = await open([region("a", 1000, 3000), region("b", 50000, 52000)]);
+  act(() => store().setSelection(shown("a"), ["a", "b"]));
+  fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+  ui.unmount();
+  await open([], "short", 30);
+  fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+  // the second one starts past the song's end: left out
+  expect(h.upserts).toHaveLength(1);
+  expect(h.upserts[0].endMs).toBeLessThanOrEqual(30000);
+});
+
+it("a region pasted across a shorter song's end is cut there", async () => {
+  const ui = await open([region("a", 1000, 3000), region("b", 25000, 52000)]);
+  act(() => store().setSelection(shown("a"), ["a", "b"]));
+  fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+  ui.unmount();
+  await open([], "short", 30);
+  fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+  expect(h.upserts).toHaveLength(2);
+  expect(Math.max(...h.upserts.map((r) => r.endMs))).toBe(30000);
+});
+
+it("the frame around a region group follows an undo of its move", async () => {
+  // layout: 1000 px for the song, regions placed by their left / right in percent
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement
+  ) {
+    const pct = this.style.left.endsWith("%") && this.style.right.endsWith("%");
+    const left = pct ? parseFloat(this.style.left) * 10 : 0;
+    const right = pct ? 1000 - parseFloat(this.style.right) * 10 : 1000;
+    return { left, right, top: 0, bottom: 200, width: right - left, height: 200 } as DOMRect;
+  });
+  await open([
+    region("a", 6000, 12000, { groupId: "g" }),
+    region("b", 12000, 18000, { groupId: "g" })
+  ]);
+  act(() => store().setSelection(shown("a"), ["a", "b"]));
+  const frame = h.ws.getWrapper().querySelector("[data-group-frame]") as HTMLElement;
+  const before = frame.style.left;
+  fireEvent.keyDown(window, { code: "ArrowRight" });
+  expect(frame.style.left).not.toBe(before);
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  expect(shown("a").start).toBe(6);
+  expect(frame.style.left).toBe(before);
+});

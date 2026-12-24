@@ -128,6 +128,7 @@ export const SongRequestsPage: FC = () => {
 
   // Requests that arrive while the page is open: a toast and a highlight for 15 seconds.
   const seen = useRef<Set<number> | null>(null);
+  const [ip, setIp] = useState<string | null>(null);
   const [fresh, setFresh] = useState<Set<number>>(() => new Set());
   useEffect(() => {
     if (!list.data) return;
@@ -208,7 +209,7 @@ export const SongRequestsPage: FC = () => {
           className="flex-1 min-h-80"
           actions={
             <>
-              {running && <QrFullscreen />}
+              {running && <QrFullscreen ip={ip} setIp={setIp} />}
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button size="sm" variant="ghost" disabled={rotate.isPending} title="New QR key">
@@ -235,7 +236,7 @@ export const SongRequestsPage: FC = () => {
           }
         >
           {running ? (
-            <QrPanel />
+            <QrPanel ip={ip} setIp={setIp} />
           ) : (
             <p className="p-4 text-sm text-muted-foreground">
               Start the server to show the QR code.
@@ -358,9 +359,14 @@ function ServerStatus({ s }: { s: Status }) {
   );
 }
 
+/** The address picked for the QR code, shared by the card and the full-screen view. */
+interface QrAddress {
+  ip: string | null;
+  setIp: (ip: string | null) => void;
+}
+
 /** The QR code with the address choices (public, or one WiFi card). */
-function QrPanel({ big = false }: { big?: boolean }) {
-  const [ip, setIp] = useState<string | null>(null);
+function QrPanel({ ip, setIp, big = false }: QrAddress & { big?: boolean }) {
   // picks up a new key without a reload
   const qr = useQuery(trpc.songRequestQr.queryOptions({ ip }, { refetchInterval: 10_000 }));
   if (qr.isPending) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>;
@@ -466,7 +472,7 @@ function SettingsDialog({ status, onSaved }: { status: Status; onSaved: () => vo
 }
 
 /** The QR code over the whole window, for a screen or projector. */
-function QrFullscreen() {
+function QrFullscreen(address: QrAddress) {
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -475,7 +481,7 @@ function QrFullscreen() {
         </Button>
       </DialogTrigger>
       <DialogContent className="flex items-center justify-center w-screen h-screen max-h-none max-w-none sm:max-w-none rounded-none bg-neutral-950 text-white">
-        <QrPanel big />
+        <QrPanel big {...address} />
       </DialogContent>
     </Dialog>
   );

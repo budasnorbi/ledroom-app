@@ -110,6 +110,8 @@ const ServersForm: FC<{ onDone: () => void }> = ({ onDone }) => {
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        // the setup card's folder form is this dialog's React parent: don't submit it too
+        e.stopPropagation();
         save.mutate({
           servers: (rows ?? []).map(({ id, url, username, password }) => ({
             id,

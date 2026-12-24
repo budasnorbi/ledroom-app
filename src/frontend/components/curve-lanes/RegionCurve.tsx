@@ -42,6 +42,8 @@ const BEND_DRAG_PX = 60;
 const MIN_BEND_SEGMENT_PX = 24;
 /** Sample spacing (px) when drawing a curve. */
 const CURVE_STEP_PX = 3;
+/** Gradient stops per eased color blend: a gradient itself only blends straight. */
+const BLEND_STOPS = 12;
 /** Left/Right with Alt moves a point by this much (ms) instead of to the next beat. */
 const FINE_NUDGE_MS = 10;
 /** Size (px) of the pattern repeat handle. */
@@ -174,7 +176,8 @@ export const RegionCurve: FC<{
         ? (part.beatTimes.find((t) => t > k.t + 0.5) ?? lengthMs)
         : (part.beatTimes.findLast((t) => t < k.t - 0.5) ?? 0);
       const t = e.altKey ? k.t + (later ? FINE_NUDGE_MS : -FINE_NUDGE_MS) : beat;
-      onChange(movePoint(keys, picked, t, k.v, lengthMs, stepped));
+      // the end points can't move sideways: no edit, which would unlink a linked copy
+      if (!isAnchor(keys, picked)) onChange(movePoint(keys, picked, t, k.v, lengthMs, stepped));
     } else if (e.code === "Delete" || e.code === "Backspace") {
       const next = removePoint(keys, picked, stepped);
       if (next) onChange(next);
@@ -287,6 +290,16 @@ export const RegionCurve: FC<{
       point(t, laneValue(keys, t, stepped) as number);
     }
   }
+  const bandStops = color
+    ? keys.flatMap((k, i) => {
+        const next = keys[i + 1];
+        if (!next || !k.bend) return [k];
+        return Array.from({ length: BLEND_STOPS }, (_, j) => {
+          const t = k.t + ((next.t - k.t) * j) / BLEND_STOPS;
+          return { t, v: laneValue(keys, t)!, bend: 0 };
+        });
+      })
+    : [];
   // a drawn pattern the rest of the region doesn't go on with: a handle where its repeats
   // end, dragged on to repeat it further (the pattern as it was when the drag began)
   // not while its handle is dragged (the drag's own pattern is kept): it scans the whole curve
@@ -338,7 +351,7 @@ export const RegionCurve: FC<{
         <>
           <defs>
             <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1={x0} x2={x1}>
-              {keys.map((k, i) => (
+              {bandStops.map((k, i) => (
                 <stop
                   key={i}
                   offset={x1 > x0 ? (keyX(k) - x0) / (x1 - x0) : 0}
@@ -482,6 +495,7 @@ export const RegionCurve: FC<{
                 onContextMenu={(e) => {
                   e.preventDefault();
                   const next = removePoint(keys, i, stepped);
+                  onSelectPoint(null); // its number would be the next point's
                   if (next) onChange(next);
                   else if (part.curved) part.onRemove();
                 }}

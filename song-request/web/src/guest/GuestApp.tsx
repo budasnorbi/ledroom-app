@@ -145,15 +145,15 @@ export function GuestApp() {
       typeof song === "string"
         ? guestApi.request(song)
         : guestApi.requestTrack(song.id),
-    onSuccess: (d, song) => {
-      if (typeof song === "string") {
-        finished(d, preview.data?.thumb ?? null)
-        reset() // the link is sent: back to the list
-      } else {
-        finished(d, coverUrl(song))
-        backToList()
-      }
-    },
+    // going back to the list is each send's own callback: a guest who already went on
+    // to another song (send.reset()) keeps that one
+    onSuccess: (d, song) =>
+      finished(
+        d,
+        typeof song === "string"
+          ? (preview.data?.thumb ?? null)
+          : coverUrl(song)
+      ),
     onError: (err) => {
       if (isPaused(err)) return void info.refetch() // the page shows the paused notice
       navigator.vibrate?.([40, 60, 40])
@@ -405,7 +405,9 @@ export function GuestApp() {
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && canSend)
-                          send.mutate(preview.data?.url ?? link!)
+                          send.mutate(preview.data?.url ?? link!, {
+                            onSuccess: reset,
+                          })
                       }}
                       type="text"
                       inputMode={hasLibrary ? "search" : "url"}
@@ -485,7 +487,9 @@ export function GuestApp() {
                     type="button"
                     disabled={send.isPending}
                     className={cn(primaryButton, "flex-1")}
-                    onClick={() => send.mutate(picked)}
+                    onClick={() =>
+                      send.mutate(picked, { onSuccess: backToList })
+                    }
                   >
                     {send.isPending && (
                       <Loader2 className="size-5 animate-spin" />
@@ -511,7 +515,11 @@ export function GuestApp() {
                       type="button"
                       disabled={!canSend}
                       className={cn(primaryButton, "flex-1")}
-                      onClick={() => send.mutate(preview.data?.url ?? link)}
+                      onClick={() =>
+                        send.mutate(preview.data?.url ?? link, {
+                          onSuccess: reset,
+                        })
+                      }
                     >
                       {send.isPending && (
                         <Loader2 className="size-5 animate-spin" />
@@ -591,7 +599,10 @@ function PreviewCard({ query }: { query: UseQueryResult<Preview> }) {
   return (
     <Glass className="flex min-h-0 flex-1 animate-in flex-col p-3 fade-in">
       {/* the picture takes the height the text and the Back / Send bar leave (cropped to fit) */}
-      <Artwork src={d.thumb} className="min-h-24 w-full flex-1 rounded-[14px]" />
+      <Artwork
+        src={d.thumb}
+        className="min-h-24 w-full flex-1 rounded-[14px]"
+      />
       <div className="shrink-0 px-1 pt-3 pb-1">
         <div className="line-clamp-2 text-[17px] leading-snug font-semibold">
           {d.title || t.sourceSong(SOURCE_LABELS[d.source])}

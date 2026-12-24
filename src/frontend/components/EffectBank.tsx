@@ -28,6 +28,7 @@ import { previewFrame } from "../utils/effect-preview";
 import { regionKind } from "../utils/learned-taste";
 import { fetchShowCatalog, useShowCatalog } from "../utils/show-device";
 import { focusPlayer } from "../utils/player-focus";
+import { asOwnStep } from "../utils/region-history";
 import { showColors } from "../utils/recolor";
 import { isTypingTarget } from "../utils/shortcut-target";
 import { useSongColors } from "../utils/use-song-main-color";
@@ -173,8 +174,10 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
     });
     if (edits.length) void trpcClient.recordEdits.mutate(edits).catch(() => undefined);
 
-    // one change of the store: one undo step
-    now.setLedRegions({ ...now.ledRegions, ...Object.fromEntries(changed.map((r) => [r.id, r])) });
+    // one undo step, also right after another edit
+    asOwnStep(() =>
+      now.setLedRegions({ ...now.ledRegions, ...Object.fromEntries(changed.map((r) => [r.id, r])) })
+    );
     for (const region of changed) trpcClient.ledUpsertRegion.mutate(region).catch(saveFailed);
     // the selected region shows its new look right away (paused, live preview on)
     const shown = changed.find((r) => r.id === now.selectedRegion?.id) ?? changed[0];

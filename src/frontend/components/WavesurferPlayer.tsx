@@ -66,6 +66,8 @@ const UNDO_TOAST_MS = 6000;
 /** Max time between the two right-clicks of a "double right-click" (region delete). */
 const DOUBLE_RIGHT_CLICK_MS = 400;
 
+/** A region's start in seconds and back in ms can lie a hair before it. */
+const TIME_ROUNDING_MS = 0.001;
 /** How often the renderer re-anchors the backend transport clock while playing. */
 const SYNC_INTERVAL_MS = 250;
 /** After undo/redo, its regions are saved once more after this delay (ms), past every edit debounce. */
@@ -244,7 +246,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
      * region on air then, every layer (strips + Stage view alike); outside every
      * region, stop the preview.
      */
-    const previewAt = (timeMs: number) => {
+    const previewAt = (atMs: number) => {
+      const timeMs = atMs + TIME_ROUNDING_MS;
       const { livePreview, ledRegions, setPreviewClock } = useWavesurferStore.getState();
       if (!livePreview) return;
       const hit = Object.values(ledRegions).find(
@@ -356,7 +359,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       // a name or number being typed belongs to the region it was started in
       if (isTextField(document.activeElement) || isPicking(document.activeElement)) return;
       if (curveDrag.active) return; // its lanes must stay under the pointer
-      const t = timeS * 1000;
+      const t = timeS * 1000 + TIME_ROUNDING_MS;
       let hit: LedRegion | null = null;
       for (const r of Object.values(useWavesurferStore.getState().ledRegions)) {
         if (t >= r.startMs && t < r.endMs && (!hit || r.startMs > hit.startMs)) hit = r;
@@ -625,6 +628,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const last = Math.max(...sources.map((r) => r.endMs));
       // the copies stay inside the song
       const offset = Math.max(-first, Math.min(durationMs - last, desiredMs - first));
+      // pasted into a shorter song: what doesn't fit is left out, or cut at the song's end
+      sources = sources.filter((r) => r.startMs + offset < durationMs);
       // copies of a group (two or more of it copied) form a new group of their own
       const newGroup = new Map<string, string>();
       for (const r of sources) {
@@ -636,6 +641,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const names = showCatalog()?.effects;
       const copies: LedRegion[] = sources.map((r) => {
         const startMs = r.startMs + offset;
+        const endMs = Math.min(durationMs, r.endMs + offset);
+        const cut = endMs < r.endMs + offset;
         return {
           ...r,
           id: crypto.randomUUID(),
@@ -645,12 +652,16 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           // or after its original was deleted, it is independent)
           parentId: r.songId === songId ? copyParent(r, store.ledRegions) : undefined,
           startMs,
-          endMs: r.endMs + offset,
+          endMs,
+          automation:
+            cut && r.automation
+              ? fitAutomation(r.automation, r, { startMs: r.startMs, endMs: endMs - offset })
+              : r.automation,
           effect: alignToBars(
             // fitted again: pasted into a song with another tempo
             fitPeriod(
               names ? withEffectName(r.effect, names) : r.effect,
-              r.endMs - r.startMs,
+              endMs - startMs,
               store.bpm
             ),
             startMs,
@@ -731,7 +742,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const lo = -Math.min(...moved.map((r) => r.start));
       const hi = ws.getDuration() - Math.max(...moved.map((r) => r.end));
       const delta = Math.max(lo, Math.min(hi, times[index] - region.start));
-      if (!delta) return;
+      // at the song's edges the nearest line may lie the other way
+      if (delta * steps <= 0) return;
       // from the front of the move: none meets a selected one that is still to be moved
       moved.sort((a, b) => (b.start - a.start) * Math.sign(delta));
       const before = moved.map((r) => ({ r, start: r.start, end: r.end }));
@@ -824,7 +836,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         case "Space":
           e.preventDefault();
           // DJ mode: rekordbox plays, this player follows it
-          if (!useDjStore.getState().enabled) ws.playPause();
+          if (!e.repeat && !useDjStore.getState().enabled) ws.playPause();
           break;
         case "Delete":
         case "Backspace":
@@ -842,12 +854,13 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         case "KeyL":
           if (e.ctrlKey || e.metaKey || e.altKey) return;
           e.preventDefault();
-          toggleLoop(selected);
+          if (!e.repeat) toggleLoop(selected);
           break;
         case "KeyM": {
           // "feels off": mark this moment with what is on air, for fixing the generator
           if (e.ctrlKey || e.metaKey || e.altKey) return;
           e.preventDefault();
+          if (e.repeat) return;
           const mark = async (songId: string, ms: number, title = "") => {
             await api.ledAddOffMark.mutate({ songId, ms });
             queryClient.invalidateQueries({ queryKey: trpc.ledOffMarks.queryKey({ songId }) });
@@ -1461,6 +1474,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           settle(region);
         }
       }
+      paintGroupFrame();
       // paused: the strips and the stage show the undone state
       if (!ws.isPlaying() && !useDjStore.getState().enabled) previewAt(ws.getCurrentTime() * 1000);
     });

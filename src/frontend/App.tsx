@@ -208,7 +208,8 @@ function App() {
     if (playlist) {
       // the whole playlist, in its own order
       const byId = new Map(songsList.data.map((song) => [song.ID, song]));
-      const songs = playlist.songIds.flatMap((id) => byId.get(id) ?? []);
+      // (a track in it twice shows once: the rows are keyed by song)
+      const songs = [...new Set(playlist.songIds)].flatMap((id) => byId.get(id) ?? []);
       return query ? songs.filter((song) => songMatches(song, query)) : songs;
     }
 

@@ -21,6 +21,9 @@ export function anchored(keys: Keyframe[], lengthMs: number, stepped = false): K
   // a step on the region's end never plays: the end anchor just closes the last step
   if (stepped) while (out.length > 1 && out[out.length - 1].t >= lengthMs) out.pop();
   const last = out[out.length - 1];
+  // moving a region changes its length by tiny fractions of a ms (fitAutomation leaves them):
+  // the point on its end is still the end anchor, not one under a second
+  if (!stepped && lengthMs - last.t < 0.5) last.t = lengthMs;
   if (stepped || last.t < lengthMs) out.push({ t: lengthMs, v: last.v, bend: 0 });
   return out;
 }

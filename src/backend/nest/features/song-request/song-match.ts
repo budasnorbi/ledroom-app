@@ -52,10 +52,13 @@ function overlap(a: string, b: string): number {
   return wa.filter((w) => wb.has(w)).length / wa.length;
 }
 
-/** The words naming a remix in a title, "(Skrillex Remix)" or "- Skrillex Remix"; "" for none. */
+const VERSION =
+  /\b(remix|bootleg|flip|rework|mashup|acapella|a cappella|instrumental|karaoke|live|acoustic)\b/i;
+
+/** The words naming a remix or another version in a title, "(Skrillex Remix)" or "- Acapella"; "" for none. */
 function remixOf(title: string): string {
   const parts = title.match(/[([][^)\]]*[)\]]|\s[-–—]\s.*$/g) ?? [];
-  const remix = parts.find((p) => /\b(remix|bootleg|flip|rework|mashup)\b/i.test(p));
+  const remix = parts.find((p) => VERSION.test(p));
   return remix ? simplify(remix.replace(/[()[\]]/g, " ")) : "";
 }
 

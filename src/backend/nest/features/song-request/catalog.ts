@@ -39,7 +39,15 @@ export function followScore(now: LibraryTrack, t: LibraryTrack): number {
 
 /** Lower case without accents and with plain apostrophes: "beyonce" finds "Beyoncé", "don't" "Don’t". */
 export const normalize = (s: string): string =>
-  s.normalize("NFD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'").toLowerCase();
+  s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[‘’]/g, "'")
+    .toLowerCase()
+    .replace(/[øłđæßı]/g, (c) => PLAIN_LETTERS[c]);
+
+/** Letters that Unicode doesn't split into a plain letter and an accent. */
+const PLAIN_LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d", æ: "ae", ß: "ss", ı: "i" };
 
 const haystacks = new WeakMap<LibraryTrack, string>();
 function haystack(t: LibraryTrack): string {
@@ -138,7 +146,10 @@ export function searchCatalog(
     limit: number;
   }
 ): CatalogPage {
-  const words = normalize(opts.q).split(/\s+/).filter(Boolean);
+  const typed = normalize(opts.q).split(/\s+/).filter(Boolean);
+  // "Artist - Title": the dash is no word to look for (unless symbols are all there is)
+  const named = typed.filter((w) => /[\p{L}\p{N}]/u.test(w));
+  const words = named.length ? named : typed;
   const now = opts.now;
   const browsing = !words.length;
   const hits: Hit[] = [];

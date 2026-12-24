@@ -30,6 +30,8 @@ const Card: FC<{ title: ReactNode; className?: string; children: ReactNode }> = 
   </section>
 );
 
+const NO_TRACKS: string[] = [];
+
 /** The active set as edited here: its tracks, saved as they change. */
 function useActiveSet() {
   const activeSetId = useSetBuilderStore((s) => s.activeSetId);
@@ -101,7 +103,20 @@ function useActiveSet() {
     })
   );
 
+  // the open set's tracks; null while a set just picked still loads (never the last set's)
+  const loaded =
+    loadedFor.current === activeSetId
+      ? trackIds
+      : current.data && current.data.id === activeSetId
+        ? current.data.trackIds
+        : null;
+
   const updateTracks = (id: string, next: string[]) => {
+    if (!loaded) {
+      toast.info("The set is still loading");
+      return;
+    }
+    loadedFor.current = id;
     setTrackIds(next);
     queryClient.setQueryData(trpc.setsGet.queryKey({ id }), (s) => s && { ...s, trackIds: next });
     saveTracks.mutate({ id, trackIds: next });
@@ -110,7 +125,7 @@ function useActiveSet() {
   return {
     sets: sets.data ?? [],
     activeSetId,
-    trackIds,
+    trackIds: loaded ?? NO_TRACKS,
     activate: (id: string | null) => setPrefs({ activeSetId: id }),
     async create(name: string, trackIds: string[] = []) {
       const set = await create.mutateAsync({ name });
@@ -125,9 +140,9 @@ function useActiveSet() {
     rename: (name: string) => activeSetId && rename.mutate({ id: activeSetId, name }),
     /** Copies the active set (tracks + energy target) and opens the copy. */
     async duplicate(name: string) {
-      if (!activeSetId) return;
+      if (!activeSetId || !loaded) return;
       // the copy is made from the stored set: let a pending track save land first
-      await saveTracks.mutateAsync({ id: activeSetId, trackIds });
+      await saveTracks.mutateAsync({ id: activeSetId, trackIds: loaded });
       const copy = await duplicate.mutateAsync({ id: activeSetId, name });
       // the list must know the copy first, or the "remembered set was deleted" effect switches away
       await queryClient.invalidateQueries(trpc.setsList.queryFilter());
@@ -185,6 +200,16 @@ export const SetBuilderPage: FC = () => {
     () => new Map((library.data ?? []).map((t) => [t.id, t] as const)),
     [library.data]
   );
+  // a track imported in rekordbox meanwhile and put in the set there: read the library
+  // again, once per track (one that is gone from rekordbox stays unknown)
+  const lookedUp = useRef(new Set<string>());
+  useEffect(() => {
+    if (!library.data) return;
+    const unknown = set.trackIds.filter((id) => !byId.has(id) && !lookedUp.current.has(id));
+    if (!unknown.length) return;
+    unknown.forEach((id) => lookedUp.current.add(id));
+    refresh.mutate();
+  }, [set.trackIds, byId]);
   const { rows: tracks, positions: rowPositions } = useMemo(
     () => visibleRows(set.trackIds, byId),
     [set.trackIds, byId]
