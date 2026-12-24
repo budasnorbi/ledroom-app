@@ -40,12 +40,17 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
     const close = (e: PointerEvent) => {
       if (!panel.current?.contains(e.target as Node)) setOpen(false);
     };
-    const escape = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    // capture: closes before the player's own Escape (clear selection) sees the key
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+    };
     window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", escape);
+    window.addEventListener("keydown", escape, true);
     return () => {
       window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", escape);
+      window.removeEventListener("keydown", escape, true);
     };
   }, [open]);
 

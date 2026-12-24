@@ -293,6 +293,12 @@ describe("DeckMixService", () => {
       expect(tick()[0].clock!.position).toBeCloseTo(1); // the slider moves no beat
     });
 
+    it("goes by the tempo slider, not the noisy measured speed, when it is known", async () => {
+      decks = [deck("songX", 1000, { bpm: 120, rate: 0.98, pitch: 1 }), null];
+      await settle();
+      expect(tick()[0].clock!.position).toBeCloseTo(1);
+    });
+
     it("takes the tempo only from a deck that plays at a settled speed", async () => {
       const at = (ms: number, over: Partial<DeckState>) => {
         vi.mocked(performance.now).mockImplementation(() => ms);

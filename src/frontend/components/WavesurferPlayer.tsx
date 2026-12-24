@@ -1346,7 +1346,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           unrecorded(() => {
             for (const data of fresh) {
               const now = useWavesurferStore.getState().ledRegions[data.id];
-              if (now && now.effect.fx !== data.effect.fx) renumbered = true;
+              if (!now) continue; // a show made in the background: onShowGenerated draws it
+              if (now.effect.fx !== data.effect.fx) renumbered = true;
               // unchanged ones stay the same object: a toast's Undo still knows its change
               if (canonical(now) !== canonical(data))
                 useWavesurferStore.getState().setLedRegion(data);

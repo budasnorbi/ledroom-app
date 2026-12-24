@@ -23,6 +23,7 @@
  *                                          what was on air and the generator's reasons, as JSON
  */
 import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
+import { roundAutomation } from "../../src/backend/nest/features/led/automation";
 import type { GeneratedShow } from "../../src/backend/nest/features/led/show-example";
 import { StoredRegionSchema } from "../../src/backend/nest/features/led/led.schemas";
 import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.constants";
@@ -58,7 +59,8 @@ const RECENT_SONGS = 12;
 
 /**
  * A show's regions in one comparable form: key order, float noise and empty fields left out,
- * and the number of a named effect (new firmware renumbers them, that is no edit).
+ * and what the app works out itself: the number of a named effect (new firmware renumbers
+ * them) and the period of one fitted to its region (from the song's beat grid).
  */
 const canonical = (regions: unknown[]) =>
   regions
@@ -68,7 +70,13 @@ const canonical = (regions: unknown[]) =>
         if (v && typeof v === "object" && !Array.isArray(v))
           return Object.fromEntries(
             Object.entries(v)
-              .filter(([k, x]) => x !== null && x !== undefined && !(k === "fx" && v.fxName))
+              .filter(
+                ([k, x]) =>
+                  x !== null &&
+                  x !== undefined &&
+                  !(k === "fx" && v.fxName) &&
+                  !(k === "period" && v.periodFit)
+              )
               .sort(([a], [b]) => a.localeCompare(b))
           );
         return v;
@@ -76,10 +84,15 @@ const canonical = (regions: unknown[]) =>
     )
     .sort()
     .join("\n");
-/** A generated region as the database gives it back: without fields the app no longer has. */
+/**
+ * A generated region as the database gives it back: without fields the app no longer has,
+ * its curves in whole values.
+ */
 const asStored = (region: unknown) => {
   const parsed = StoredRegionSchema.safeParse(region);
-  return parsed.success ? parsed.data : region;
+  if (!parsed.success) return region;
+  const { automation } = parsed.data;
+  return automation ? { ...parsed.data, automation: roundAutomation(automation) } : parsed.data;
 };
 /** On the layers the editor packs them to when the song is opened: that is no edit either. */
 function packed(regions: unknown[]): unknown[] {

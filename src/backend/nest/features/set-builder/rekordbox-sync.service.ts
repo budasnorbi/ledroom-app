@@ -302,8 +302,11 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       );
       // none of the set tracks found: a wrong or fresh master.db, not tracks deleted by hand
       if (inCollection.size || ![...tracks.values()].some((t) => t.length)) {
-        for (const [id, trackIds] of tracks) {
-          const kept = trackIds.filter((t) => inCollection.has(t));
+        for (const [id, asked] of tracks) {
+          // as it is now: edited or deleted while the collection was read
+          const trackIds = this.sets.get(id)?.trackIds;
+          if (!trackIds) continue;
+          const kept = trackIds.filter((t) => inCollection.has(t) || !asked.includes(t));
           if (kept.length !== trackIds.length) {
             this.sets.saveTracks(id, kept);
             changed = true;

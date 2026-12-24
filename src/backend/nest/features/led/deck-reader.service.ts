@@ -26,6 +26,8 @@ export interface DeckState {
   readAt: number;
   /** Playback speed measured between readings (1 = normal; follows pitch). */
   rate: number;
+  /** Speed the tempo slider sets (1 = normal), exact; missing while the reader doesn't report it. */
+  pitch?: number;
 }
 
 /** Decks the app follows (the reader publishes 4). */
@@ -37,6 +39,7 @@ const DECKS = 2;
 const VALID = {
   position: 1 << 0,
   bpm: 1 << 1,
+  pitch: 1 << 2,
   contentId: 1 << 3,
   playing: 1 << 4,
   fader: 1 << 5,
@@ -181,7 +184,8 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
       cfx: has(VALID.cfx) && Number.isFinite(d.cfx) ? Math.max(-1, Math.min(1, d.cfx * 2 - 1)) : 0,
       // keep extrapolating from the last change while the reported time stands still
       readAt: prev && prev.timeMs === timeMs && prev.playing === playing ? prev.readAt : now,
-      rate
+      rate,
+      ...(has(VALID.pitch) && d.pitchPercent > -100 && { pitch: 1 + d.pitchPercent / 100 })
     };
   }
 

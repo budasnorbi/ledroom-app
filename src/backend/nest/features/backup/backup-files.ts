@@ -118,17 +118,12 @@ export async function createBackup(userData: string, keep?: string): Promise<voi
     const db = new Database(copy);
     try {
       db.pragma("journal_mode = DELETE"); // one plain file, no -wal next to it
-      const check = db.pragma("quick_check", { simple: true });
-      if (check !== "ok") throw new Error(`${file} is damaged: ${String(check)}`);
-      const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
-      if (file === SHOWS_DB)
-        counts.songs = count("SELECT COUNT(DISTINCT songId) AS n FROM regions");
-      else counts.sets = count("SELECT COUNT(*) AS n FROM sets");
     } finally {
       db.close();
     }
   }
 
+  // before the check, which holds up the lights for a moment
   const [newest] = listBackups(userData);
   if (newest) {
     const same = await Promise.all(
@@ -141,6 +136,20 @@ export async function createBackup(userData: string, keep?: string): Promise<voi
       return;
     }
   }
+  for (const file of files) {
+    const db = new Database(path.join(partial, file));
+    try {
+      const check = db.pragma("quick_check", { simple: true });
+      if (check !== "ok") throw new Error(`${file} is damaged: ${String(check)}`);
+      const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
+      if (file === SHOWS_DB)
+        counts.songs = count("SELECT COUNT(DISTINCT songId) AS n FROM regions");
+      else counts.sets = count("SELECT COUNT(*) AS n FROM sets");
+    } finally {
+      db.close();
+    }
+  }
+
   await fs.promises.writeFile(path.join(partial, "info.json"), JSON.stringify(counts));
   const name = new Date().toISOString().replace(/[:.]/g, "-");
   await fs.promises.rename(partial, path.join(root, name));

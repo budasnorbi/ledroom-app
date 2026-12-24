@@ -426,13 +426,17 @@ export function LedStageEditor() {
   };
   const removeSelectedObject = () => {
     if (!selectedObject || stageSwitching()) return;
+    // back in its place: effects flow through a strip group in the objects' order
+    const index = objects.findIndex((o) => o.id === selectedObject.id);
     saveObjects(objects.filter((o) => o.id !== selectedObject.id));
     setSelectedObjectId(null);
     toast(`Object "${selectedObject.name}" removed`, {
       duration: UNDO_TOAST_MS,
       action: {
         label: "Undo",
-        onClick: onThisStage(() => saveObjects([...objectsRef.current, selectedObject]))
+        onClick: onThisStage(() =>
+          saveObjects(objectsRef.current.toSpliced(index, 0, selectedObject))
+        )
       }
     });
   };
@@ -679,13 +683,16 @@ export function LedStageEditor() {
       duration: UNDO_TOAST_MS,
       action: {
         label: "Undo",
-        onClick: onThisStage(() =>
-          upsert.mutate(removed, {
-            onSuccess: () => {
-              order.mutate({ ids });
-              queryClient.invalidateQueries(trpc.stripGroups.queryFilter());
-            }
-          })
+        onClick: onThisStage(
+          () =>
+            // not mutate's own onSuccess: it is dropped once another tab is open
+            upsert
+              .mutateAsync(removed)
+              .then(() => {
+                order.mutate({ ids });
+                return queryClient.invalidateQueries(trpc.stripGroups.queryFilter());
+              })
+              .catch(() => undefined) // upsert's onError shows it
         )
       }
     });
@@ -823,7 +830,10 @@ export function LedStageEditor() {
               size="sm"
               variant="outline"
               disabled={strips.length === 0}
-              onClick={() => setBuilding({ name: `Object ${objects.length + 1}`, lines: [] })}
+              onClick={() =>
+                !stageSwitching() &&
+                setBuilding({ name: `Object ${objects.length + 1}`, lines: [] })
+              }
               title="Build a shape from lines of strips, e.g. a room's 4 walls"
             >
               + Object
@@ -832,7 +842,7 @@ export function LedStageEditor() {
               size="sm"
               variant="outline"
               disabled={strips.length === 0}
-              onClick={() => setGrouping(true)}
+              onClick={() => !stageSwitching() && setGrouping(true)}
               title="Name groups of strips (left wall, DJ desk) that regions can play on"
             >
               Groups
@@ -987,7 +997,11 @@ export function LedStageEditor() {
         {selectedObject && !adding && (
           <>
             <span className="font-medium">{selectedObject.name}</span>
-            <Button size="sm" variant="outline" onClick={() => setBuilding(selectedObject)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => !stageSwitching() && setBuilding(selectedObject)}
+            >
               Edit lines
             </Button>
             {/* a strip in an object isn't drawn by itself: its settings open from here */}

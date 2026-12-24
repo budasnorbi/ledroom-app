@@ -69,10 +69,16 @@ interface WavesurferState {
 /**
  * `regions` with every linked child re-fitted to its parent (same object when
  * nothing changed). A child whose parent isn't there (yet, while loading) is kept.
+ * `changed`: the only region that did, so only it and its children are looked at.
  */
-function withLinks(regions: Record<string, LedRegion>, grid: SongGrid): Record<string, LedRegion> {
+function withLinks(
+  regions: Record<string, LedRegion>,
+  grid: SongGrid,
+  changed?: string
+): Record<string, LedRegion> {
   let out = regions;
   for (const r of Object.values(regions)) {
+    if (changed && r.id !== changed && r.parentId !== changed) continue;
     const parent = r.parentId ? regions[r.parentId] : undefined;
     if (!r.parentId || !parent || parent.parentId) continue;
     const next = resolveChild({ ...r, parentId: r.parentId }, parent, grid);
@@ -119,7 +125,9 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
       set({ selectedRegion, selectedIds: selectedRegion ? [selectedRegion.id] : [] }),
     setSelection: (selectedRegion, selectedIds) => set({ selectedRegion, selectedIds }),
     setLedRegion: (region) =>
-      set({ ledRegions: withLinks({ ...get().ledRegions, [region.id]: region }, grid()) }),
+      set({
+        ledRegions: withLinks({ ...get().ledRegions, [region.id]: region }, grid(), region.id)
+      }),
     setLedRegions: (ledRegions) =>
       set({
         ledRegions: withLinks(ledRegions, grid()),

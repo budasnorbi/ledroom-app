@@ -32,6 +32,8 @@
 static const auto READ_INTERVAL = std::chrono::milliseconds(2);
 // While no StemMixer publishes the mapping, retry the open once a second.
 static const auto RETRY_OPEN_INTERVAL = std::chrono::seconds(1);
+// Unreadable for this long after a good reading, the publisher counts as gone.
+static const auto GONE_AFTER = std::chrono::milliseconds(100);
 
 // One subscription. Owned jointly by its reader thread and the thread-safe
 // function's finalizer (refs = 2): the thread drops its ref when it leaves its
@@ -280,10 +282,22 @@ static void ReadLoop(Work *work, Tsfn tsfn)
     DeckStateBlock last{};
     bool haveData = false;
     bool reportedEmpty = false;
+    auto lastRead = std::chrono::steady_clock::now();
     for (;;)
     {
         DeckStateBlock blk{};
-        if (!ReadOnce(&blk))
+        const bool ok = ReadOnce(&blk);
+        const auto now = std::chrono::steady_clock::now();
+        if (ok)
+            lastRead = now;
+        else if (haveData && now - lastRead < GONE_AFTER)
+        {
+            // The writer may only be held up in the middle of a publish.
+            if (!Pause(work, READ_INTERVAL))
+                break;
+            continue;
+        }
+        if (!ok)
         {
             // No publisher: report it once, then look again once a second.
             if (haveData || !reportedEmpty)

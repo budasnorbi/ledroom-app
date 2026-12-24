@@ -53,6 +53,11 @@ export function sendCommand(
       sock.end();
       resolve(buf.slice(0, nl).trim());
     });
+    // rekordbox quit before its answer (after an answer or an error this changes nothing)
+    sock.on("close", () => {
+      clearTimeout(timer);
+      reject(new Error("StemMixer did not answer"));
+    });
     sock.on("error", (e: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       reject(

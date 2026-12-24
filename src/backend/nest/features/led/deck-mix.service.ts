@@ -116,6 +116,8 @@ export class DeckMixService implements OnModuleDestroy {
   >();
   /** Drop guesses per deck for songs without a show. */
   private readonly drops: { songId: string; guess: DropGuess }[] = [];
+  /** A show was built in this tick (it takes up to 0.4 s). */
+  private builtThisTick = false;
   /** Uploaded shows per "host#deck". */
   private readonly shows = new Map<string, DeckShow>();
   /**
@@ -228,7 +230,7 @@ export class DeckMixService implements OnModuleDestroy {
     known.seen = now;
     known.deckBpm = deck.bpm;
     const pitched = Math.abs(deck.rate - 1) > RATE_NOISE;
-    const bpm = pitched ? deck.bpm / deck.rate : deck.bpm;
+    const bpm = deck.bpm / (deck.pitch ?? (pitched ? deck.rate : 1));
     if (now - known.since >= RATE_SETTLE_MS) known.bpm = bpm;
     return bpm;
   }
@@ -256,6 +258,7 @@ export class DeckMixService implements OnModuleDestroy {
   }
 
   private tick(): void {
+    this.builtThisTick = false;
     // the top-bar switch on "Off": nothing is shown, in DJ mode either
     if (!this.show.isEnabled()) {
       this.switchAllOff();
@@ -440,8 +443,14 @@ export class DeckMixService implements OnModuleDestroy {
       // building samples every curve (up to 0.4 s for a long song on many segments) and
       // the regions are read again every 2 s: only when something in it changed
       const inputs = showInputs(regions, target);
-      const built =
-        entry.built && inputs === entry.inputs ? entry.built : buildShow(regions, target);
+      const same = entry.built && inputs === entry.inputs;
+      if (!same && this.builtThisTick) {
+        // one a tick, else the strips' lights stand still meanwhile; live until its turn
+        entry.ready = null;
+        return null;
+      }
+      this.builtThisTick ||= !same;
+      const built = same ? entry.built : buildShow(regions, target);
       entry.inputs = inputs;
       if (built) {
         if (built.hash !== entry.built?.hash) entry.retryAt = 0; // changed: a too big show may fit now

@@ -202,10 +202,12 @@ export class LedService implements OnModuleDestroy {
 
   /** Re-read regions from the store (call after edits). */
   refreshRegions(): void {
+    this.setRegions(this.songId ? this.resolved(this.songId) : []);
+  }
+
+  private setRegions(regions: Region[]): void {
     // by start (stable: the store's order among equal starts), so ownersAt() can stop early
-    this.regions = this.songId
-      ? this.resolved(this.songId).sort((a, b) => a.startMs - b.startMs)
-      : [];
+    this.regions = regions.sort((a, b) => a.startMs - b.startMs);
   }
 
   /**
@@ -527,9 +529,17 @@ export class LedService implements OnModuleDestroy {
 
   upsertRegion(input: RegionInput): Region {
     const stored = this.timeline.upsertRegion(isChild(input) ? input : this.namedEffect(input));
-    const region = this.resolved(stored.songId).find((r) => r.id === stored.id);
-    if (stored.songId === this.songId) {
-      this.refreshRegions();
+    const loaded = stored.songId === this.songId;
+    if (loaded) {
+      // without reading the whole song again: a selection is saved region by region
+      const others = this.regions.some((r) => r.id === stored.id)
+        ? this.regions.map((r) => (r.id === stored.id ? stored : r))
+        : [...this.regions, stored];
+      this.setRegions(resolveRegions(others, this.grid).regions);
+    }
+    const regions = loaded ? this.regions : this.resolved(stored.songId);
+    const region = regions.find((r) => r.id === stored.id);
+    if (loaded) {
       // Edits to the region currently on air must reach the strip, and to a parent its children.
       const changed = new Set([
         stored.id,

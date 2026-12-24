@@ -1148,6 +1148,25 @@ void FreeJuceString(void** s) {
   }
 }
 
+long long QueryInt(const std::wstring& sql, const char* column);
+
+// Message thread. A track already in the playlist must not reach the importer: rekordbox
+// then opens a modal "There are duplicates being added to the playlist - Add / Skip"
+// dialog, which blocks the message thread (and every later command) until someone clicks
+// it. master.db's FolderPath uses '/'.
+bool InPlaylist(const std::wstring& path, long long playlistId) {
+  std::wstring quotedPath;
+  for (wchar_t c : path) quotedPath += c == L'\x27' ? std::wstring(L"''") : std::wstring(1, c == L'\\' ? L'/' : c);
+  // collate nocase: Windows paths may come in another case than rekordbox stored them.
+  // shortcut: nocase folds ASCII only (Ü vs ü still differ), upgrade if such a path ever shows the dialog
+  long long content = QueryInt(
+      L"select ID from djmdContent where rb_local_deleted = 0 and FolderPath = '" + quotedPath + L"' collate nocase", "ID");
+  if (content <= 0) return false;
+  return QueryInt(L"select count(ID) as n from djmdSongPlaylist where rb_local_deleted = 0 and PlaylistID = '" +
+                      std::to_wstring(playlistId) + L"' and ContentID = '" + std::to_wstring(content) + L"'",
+                  "n") > 0;
+}
+
 // Message thread. Returns false when rekordbox refused (Library Protection on
 // or a crash in the call); the watcher then retries on its next poll.
 bool ImportFiles(const std::vector<std::wstring>& paths) {
@@ -1165,7 +1184,8 @@ bool ImportFiles(const std::vector<std::wstring>& paths) {
   std::vector<void*> strings(paths.size(), nullptr);
   int n = 0;
   for (const std::wstring& p : paths)
-    if (MakeJuceString(&strings[n], p.c_str())) ++n;
+    if (!(playlist && InPlaylist(p, playlist)) && MakeJuceString(&strings[n], p.c_str())) ++n;
+  if (!n) return true;
   int r = CallImport(strings.data(), n, playlist);
   for (int i = 0; i < n; ++i) FreeJuceString(&strings[i]);
   Log("watch folder: imported %d file(s) into %s %u, rekordbox returned %d", n, playlist ? "playlist" : "collection", playlist, r);
@@ -1329,6 +1349,17 @@ void HandleImportMessage() {
   g_importBusy = false;
 }
 
+// StemMixer.ini is UTF-8 without a BOM, which GetPrivateProfileStringW reads as the ANSI
+// code page: back to the file's bytes, then read as UTF-8. Anything else stays as it is.
+std::wstring FromUtf8Ini(const wchar_t* text) {
+  char bytes[1024];
+  wchar_t out[1024];
+  BOOL lossy = FALSE;
+  if (!WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, text, -1, bytes, sizeof(bytes), nullptr, &lossy) || lossy) return text;
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes, -1, out, 1024)) return text;
+  return out;
+}
+
 void StartWatchFolders() {
   for (int i = 1; i <= 9; ++i) {
     wchar_t key[16], dir[MAX_PATH];
@@ -1337,6 +1368,7 @@ void StartWatchFolders() {
     size_t n = wcslen(dir);
     while (n && (dir[n - 1] == L'\\' || dir[n - 1] == L'/' || dir[n - 1] == L' ')) dir[--n] = 0;
     if (!n) continue;
+    wcscpy_s(dir, FromUtf8Ini(dir).c_str());  // never longer than the bytes it was read from
     DWORD attr = GetFileAttributesW(dir);
     if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
       Log("watch folder %ls not found - skipped", dir);
@@ -1348,8 +1380,8 @@ void StartWatchFolders() {
   if (g_watchDirs.empty()) return;
   wchar_t pl[256];
   GetPrivateProfileStringW(L"Import", L"Playlist", L"", pl, 256, g_iniPath);
-  g_importPlaylist = pl;
-  if (!g_importPlaylist.empty()) Log("new tracks go to playlist '%ls'", pl);
+  g_importPlaylist = FromUtf8Ini(pl);
+  if (!g_importPlaylist.empty()) Log("new tracks go to playlist '%ls'", g_importPlaylist.c_str());
   if (!g_ownerProc) {
     Log("watch folders disabled: main window subclass missing");
     return;
@@ -1407,27 +1439,10 @@ std::string RunAddToPlaylist(const std::wstring& playlist, const std::wstring& r
   if (LibraryProtected()) return "ERR library protection is on";
   long long id = PlaylistIdByName(playlist);
   if (id < 0) return "ERR playlist not found";
-  // A track already in the playlist must not reach the importer: rekordbox then
-  // opens a modal "There are duplicates being added to the playlist - Add / Skip"
-  // dialog, which blocks the message thread (and every later command) until
-  // someone clicks it. master.db's FolderPath uses '/'.
-  std::wstring folderPath = path;
-  std::replace(folderPath.begin(), folderPath.end(), L'\\', L'/');
-  std::wstring quotedPath;
-  for (wchar_t c : folderPath) quotedPath += c == L'\x27' ? std::wstring(L"''") : std::wstring(1, c);
-  // collate nocase: Windows paths may come in another case than rekordbox stored them.
-  // shortcut: nocase folds ASCII only (Ü vs ü still differ), upgrade if such a path ever shows the dialog
-  long long content = QueryInt(
-      L"select ID from djmdContent where rb_local_deleted = 0 and FolderPath = '" + quotedPath + L"' collate nocase", "ID");
-  if (content > 0) {
-    long long inList = QueryInt(L"select count(ID) as n from djmdSongPlaylist where rb_local_deleted = 0 and PlaylistID = '" +
-                                    std::to_wstring(id) + L"' and ContentID = '" + std::to_wstring(content) + L"'",
-                                "n");
-    if (inList > 0) {
-      char out[80];
-      sprintf_s(out, "OK %lld already", id);
-      return out;
-    }
+  if (InPlaylist(path, id)) {
+    char out[80];
+    sprintf_s(out, "OK %lld already", id);
+    return out;
   }
   void* str = nullptr;
   if (!MakeJuceString(&str, path.c_str())) return "ERR string conversion failed";
