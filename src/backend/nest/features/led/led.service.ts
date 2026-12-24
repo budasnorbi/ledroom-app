@@ -73,6 +73,8 @@ const STALE = "";
 const MAX_LISTED_UNKNOWN_EFFECTS = 5;
 /** A strip the app stops sending to goes back to Home Assistant after this (firmware). */
 const HANDBACK_MS = 30000;
+/** While a song plays, a strip showing only a kept effect hears from the app this often. */
+const KEEP_ALIVE_MS = 10000;
 /** An edit of several regions is saved one by one: the held frame is sent once after them. */
 const STILL_DELAY_MS = 30;
 
@@ -1393,6 +1395,21 @@ export class LedService implements OnModuleDestroy {
     }
 
     this.streamState(owners, changed);
+    this.holdKept();
+  }
+
+  /** Strips with nothing but a kept effect in a gap of the song: they stay the app's. */
+  private holdKept(): void {
+    if (!this.transport.isPlaying()) return;
+    const wall = Date.now();
+    for (const key of this.kept) {
+      const [deviceId, segId] = this.splitKey(key);
+      const device = this.devices.get(deviceId);
+      if (!device || !this.wled.canStream(device.host)) continue;
+      if (Math.abs(wall - (this.streamSentAt.get(device.host) ?? 0)) < KEEP_ALIVE_MS) continue;
+      this.wled.releaseSegment(device, segId); // changes nothing on the strip
+      this.streamSentAt.set(device.host, wall);
+    }
   }
 
   /**

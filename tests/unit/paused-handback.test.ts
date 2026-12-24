@@ -90,6 +90,29 @@ it("control: a kept effect goes off with the pause", () => {
   expect(sent.at(-1)).toBe("off 0");
 });
 
+it("a kept effect stays through a long gap in the song, and the pause ends it", () => {
+  const { led, sent, run } = setUp("keep");
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  led.play(0);
+  run(1500);
+  sent.length = 0;
+  let quiet = 0;
+  let longest = 0;
+  for (let s = 0; s < 90; s++) {
+    const before = sent.length;
+    run(1000);
+    quiet = sent.length > before ? 0 : quiet + 1;
+    longest = Math.max(longest, quiet);
+  }
+  expect(longest).toBeLessThan(15); // the strip goes to Home Assistant after 30 s of silence
+  expect(new Set(sent)).toEqual(new Set(["release 0"])); // and nothing changes its look
+  led.pause();
+  expect(sent.at(-1)).toBe("off 0");
+  sent.length = 0;
+  run(60_000);
+  expect(sent).toEqual([]);
+});
+
 it("switched to 'keep last effect' while its region plays, a strip still goes off with the pause", () => {
   const { led, device, sent, run } = setUp("off");
   led.play(0);
