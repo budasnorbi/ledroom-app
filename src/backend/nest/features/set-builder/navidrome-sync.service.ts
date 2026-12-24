@@ -257,6 +257,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
           songId
         });
         server.playlists[set.id] = made.playlist.id;
+        this.save(); // now: after a quit mid-sync it would be made a second time
       }
     }
     const kept = new Set(sets.map((s) => s.id));

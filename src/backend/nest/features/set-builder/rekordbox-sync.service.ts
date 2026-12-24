@@ -79,6 +79,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   /** One backup before the first write after each app start. */
   private backedUp = false;
   private destroyed = false;
+  /** The syncs and start-ups under way. */
+  private readonly running = new Set<Promise<unknown>>();
   /** rekordbox was open at the last look (its quit triggers a sync). */
   private rekordboxOpen = false;
   /** A start-up passed: until then nothing is written, the folder may hold sets not yet imported. */
@@ -92,13 +94,23 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   ) {}
 
   onApplicationBootstrap() {
-    void this.startup();
+    void this.track(this.startup());
   }
 
-  onModuleDestroy() {
+  async onModuleDestroy() {
     this.destroyed = true;
     if (this.timer) clearTimeout(this.timer);
     if (this.startupTimer) clearTimeout(this.startupTimer);
+    // a write cut off before its playlist ids are saved would make those playlists again
+    await Promise.allSettled(this.running);
+  }
+
+  /** Has quitting wait for this work. */
+  private track<T>(work: Promise<T>): Promise<T> {
+    this.running.add(work);
+    const done = () => this.running.delete(work);
+    work.then(done, done);
+    return work;
   }
 
   /** Sets changed from rekordbox's side: the page reloads them, Navidrome gets them too. */
@@ -179,7 +191,11 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     return this.pending ? 0 : POLL_MS;
   }
 
-  private async sync(manual: boolean): Promise<number> {
+  private sync(manual: boolean): Promise<number> {
+    return this.track(this.syncNow(manual));
+  }
+
+  private async syncNow(manual: boolean): Promise<number> {
     if (manual || !this.backedUp) {
       await this.backup();
       this.backedUp = true;
@@ -237,12 +253,18 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     const root = backupRoot();
     const dir = path.join(root, new Date().toISOString().replace(/[:.]/g, "-"));
     await fs.promises.mkdir(dir, { recursive: true });
-    for (const suffix of ["", "-wal", "-shm"]) {
-      await fs.promises
-        .copyFile(source + suffix, path.join(dir, path.basename(source) + suffix))
-        .catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT" || !suffix) throw error; // no WAL is fine, no database is not
-        });
+    try {
+      for (const suffix of ["", "-wal", "-shm"]) {
+        await fs.promises
+          .copyFile(source + suffix, path.join(dir, path.basename(source) + suffix))
+          .catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT" || !suffix) throw error; // no WAL is fine, no database is not
+          });
+      }
+    } catch (error) {
+      // a failed copy must not count as one of the kept ones
+      await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
     }
     const old = (await fs.promises.readdir(root)).sort().slice(0, -KEEP_BACKUPS);
     for (const name of old)
@@ -296,7 +318,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       // rekordbox's quit is not watched until a start-up passes: a wrong master.db must not
       // be pulled from
       if (!this.destroyed)
-        this.startupTimer = setTimeout(() => void this.startup(), STARTUP_RETRY_MS);
+        this.startupTimer = setTimeout(() => void this.track(this.startup()), STARTUP_RETRY_MS);
       return;
     } finally {
       if (changed) this.setsChanged();

@@ -1344,6 +1344,10 @@ function randomZone(cycle: number, k: number, zones: number): number {
 /** Palette definition as served by WLED `/json/palx`: gradient stops or color-slot keywords. */
 export type PaletteDef = (number[] | string)[];
 
+const COLORS_ONLY = 5;
+/** Position of the device's last (16th) palette entry; from there it blends back to the first. */
+const LAST_ENTRY = 240;
+
 /**
  * Build a 256-entry lookup from a `/json/palx` definition. Palette 0 means
  * "use the effect color" in WLED's color_from_palette(), so it returns null.
@@ -1355,12 +1359,15 @@ export function paletteLut(
   colors: WledEffect["col"]
 ): PaletteLut {
   if (id === 0 || !def || def.length === 0) return null;
+  // "* Colors Only": the device leaves out a black color 3
+  if (id === COLORS_ONLY && !colors[2].some(Boolean))
+    def = [..."1111111122222222"].map((n) => `c${n}`);
   const stops: { pos: number; c: Rgb }[] = [];
   const keywords = def.every((d) => typeof d === "string");
   def.forEach((d, k) => {
-    if (Array.isArray(d)) stops.push({ pos: d[0], c: [d[1], d[2], d[3]] });
+    if (Array.isArray(d)) stops.push({ pos: Math.min(LAST_ENTRY, d[0]), c: [d[1], d[2], d[3]] });
     else {
-      const pos = keywords && def.length > 1 ? Math.round((k * 255) / (def.length - 1)) : 0;
+      const pos = keywords && def.length > 1 ? Math.round((k * LAST_ENTRY) / (def.length - 1)) : 0;
       const slot = d === "c2" ? 1 : d === "c3" ? 2 : 0;
       const c: Rgb =
         d === "r" ? hsvToRgb((k * 255) / def.length) : (colors[slot] as unknown as Rgb);
@@ -1368,6 +1375,7 @@ export function paletteLut(
     }
   });
   stops.sort((a, b) => a.pos - b.pos);
+  stops.push({ pos: 256, c: stops[0].c });
   const lut = new Uint8Array(256 * 3);
   for (let i = 0; i < 256; i++) {
     let j = 0;

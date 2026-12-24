@@ -147,6 +147,8 @@ export class RekordboxRepository implements OnModuleDestroy {
   private current: sqlite3.Database | null = null;
   /** Set on shutdown: no new connection opens after it. */
   private closed = false;
+  /** Work under way on connections of its own (withOwnConnection): closing waits for it. */
+  private readonly own = new Set<Promise<unknown>>();
 
   // the folder can change in Settings while the app runs: read on every open
   private openDB(): Promise<sqlite3.Database> {
@@ -200,6 +202,7 @@ export class RekordboxRepository implements OnModuleDestroy {
     this.connection = this.current = null;
     const db = await connection?.catch(() => null);
     if (db) await new Promise<void>((res) => db.close(() => res()));
+    await Promise.allSettled(this.own);
   }
 
   /**
@@ -208,11 +211,20 @@ export class RekordboxRepository implements OnModuleDestroy {
    */
   async withOwnConnection<T>(fn: (db: sqlite3.Database) => Promise<T>): Promise<T> {
     if (this.closed) throw new Error("The rekordbox database is closed");
-    const db = await this.openDB();
+    const run = async () => {
+      const db = await this.openDB();
+      try {
+        return await fn(db);
+      } finally {
+        await new Promise<void>((res) => db.close(() => res()));
+      }
+    };
+    const work = run();
+    this.own.add(work);
     try {
-      return await fn(db);
+      return await work;
     } finally {
-      await new Promise<void>((res) => db.close(() => res()));
+      this.own.delete(work);
     }
   }
 

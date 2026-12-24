@@ -35,7 +35,7 @@ import { NativeSelect } from "./ui/native-select";
 import { Switch } from "./ui/switch";
 import { StageObjectBuilder } from "./StageObjectBuilder";
 import { StripGroupsDialog } from "./StripGroupsDialog";
-import { StageSelector } from "./StageSelector";
+import { StageSelector, stageSwitching } from "./StageSelector";
 import { Stage3D } from "./Stage3D";
 import { Segmented } from "./ui/segmented";
 
@@ -366,7 +366,9 @@ export function LedStageEditor() {
     const active = () => queryClient.getQueryData(trpc.stageList.queryKey())?.activeId;
     const stage = active();
     return () =>
-      active() === stage ? undoIt() : toast.error("That was on another stage: undo it there");
+      active() === stage && !stageSwitching()
+        ? undoIt()
+        : toast.error("That was on another stage: undo it there");
   };
 
   // --- objects built from lines (StageObjectBuilder); saved as one list ---
@@ -386,6 +388,7 @@ export function LedStageEditor() {
     })
   );
   const saveObjects = (next: StageObject[]) => {
+    if (stageSwitching()) return;
     setObjects(next);
     storeObjects.mutate({ objects: next });
   };
@@ -422,7 +425,7 @@ export function LedStageEditor() {
     setBuilding(null);
   };
   const removeSelectedObject = () => {
-    if (!selectedObject) return;
+    if (!selectedObject || stageSwitching()) return;
     saveObjects(objects.filter((o) => o.id !== selectedObject.id));
     setSelectedObjectId(null);
     toast(`Object "${selectedObject.name}" removed`, {
@@ -574,6 +577,7 @@ export function LedStageEditor() {
   const selected = strips.find((s) => s.id === selectedId) ?? null;
 
   const save = (device: PlacedDevice) => {
+    if (stageSwitching()) return;
     setStrips((prev) => prev.map((s) => (s.id === device.id ? device : s)));
     upsert.mutate(device);
   };
@@ -664,6 +668,7 @@ export function LedStageEditor() {
 
   // --- remove strip = remove device (undo restores it with the same id) ---
   const removeSelected = () => {
+    if (stageSwitching()) return;
     if (!selected || inObjects.has(selected.id)) return; // its object's lines need it
     const removed: WledDevice = selected;
     const ids = strips.map((s) => s.id);
@@ -972,7 +977,7 @@ export function LedStageEditor() {
                 device={selected}
                 strips={strips.filter((s) => !inObjects.has(s.id))}
                 onChange={save}
-                onMove={(ids) => order.mutate({ ids })}
+                onMove={(ids) => !stageSwitching() && order.mutate({ ids })}
               />
             )}
             <StripVariationFields device={selected} onChange={save} />

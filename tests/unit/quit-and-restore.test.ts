@@ -1,0 +1,231 @@
+import sqlite3 from "@journeyapps/sqlcipher";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const env = vi.hoisted(() => ({ userData: "" }));
+vi.mock("electron", () => ({
+  app: { getPath: () => env.userData, isPackaged: false, quit: () => undefined },
+  safeStorage: {
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (s: string) => Buffer.from(s),
+    decryptStringAsync: async (b: Buffer) => ({ result: b.toString(), shouldReEncrypt: false })
+  }
+}));
+
+import {
+  applyRestore,
+  createBackup,
+  listBackups,
+  requestRestore,
+  SETS_DB
+} from "@backend/nest/features/backup/backup-files";
+import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
+import { RekordboxRepository } from "@backend/nest/features/rekordbox-db/rekordbox-db.repository";
+import { NavidromeSyncService } from "@backend/nest/features/set-builder/navidrome-sync.service";
+import { RekordboxSyncService } from "@backend/nest/features/set-builder/rekordbox-sync.service";
+import {
+  InMemorySetRepository,
+  SqliteSetRepository
+} from "@backend/nest/features/set-builder/set.repository";
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-quit-"));
+let n = 0;
+beforeEach(() => {
+  env.userData = path.join(root, String(n++));
+  fs.mkdirSync(env.userData);
+});
+afterAll(() => {
+  try {
+    fs.rmSync(root, { recursive: true, force: true });
+  } catch {
+    // still locked on Windows
+  }
+});
+const file = (name: string) => path.join(env.userData, name);
+const openSets = () => SqliteSetRepository.tryOpen(file(SETS_DB))!;
+const close = (repo: unknown) => (repo as { db: { close(): void } }).db.close();
+
+const SYNC = `rb_data_status INTEGER DEFAULT 0, rb_local_data_status INTEGER DEFAULT 0, rb_local_deleted TINYINT DEFAULT 0, rb_local_synced TINYINT DEFAULT 0, usn BIGINT, rb_local_usn BIGINT, created_at DATETIME, updated_at DATETIME`;
+const REKORDBOX = `
+CREATE TABLE agentRegistry (registry_id TEXT PRIMARY KEY, int_1 BIGINT, created_at DATETIME, updated_at DATETIME);
+CREATE TABLE djmdPlaylist (ID TEXT PRIMARY KEY, Seq INTEGER, Name TEXT, ImagePath TEXT, Attribute INTEGER, ParentID TEXT, SmartList TEXT, UUID TEXT, ${SYNC});
+CREATE TABLE djmdSongPlaylist (ID TEXT PRIMARY KEY, PlaylistID TEXT, ContentID TEXT, TrackNo INTEGER, UUID TEXT, ${SYNC});
+CREATE TABLE djmdCloudFilterPlaylist (ID TEXT PRIMARY KEY, PlaylistUUID TEXT, Seq INTEGER, ParentID TEXT, UUID TEXT, ${SYNC});
+CREATE TABLE djmdContent (ID TEXT PRIMARY KEY, rb_local_deleted TINYINT DEFAULT 0);
+INSERT INTO agentRegistry (registry_id, int_1) VALUES ('localUpdateCount', 1000);
+INSERT INTO djmdContent (ID) VALUES ('a'), ('b'), ('c');`;
+const exec = (db: sqlite3.Database, sql: string) =>
+  new Promise<void>((res, rej) => db.exec(sql, (e) => (e ? rej(e) : res())));
+
+const syncOf = (rekordbox: unknown, sets: unknown) =>
+  new RekordboxSyncService(rekordbox as never, sets as never) as unknown as {
+    sync(manual: boolean): Promise<number>;
+    onModuleDestroy(): void;
+  };
+
+async function rekordboxInMemory() {
+  const db = new sqlite3.Database(":memory:");
+  await exec(db, REKORDBOX);
+  fs.writeFileSync(file("master.db"), "");
+  return {
+    db,
+    rekordbox: {
+      databasePath: file("master.db"),
+      withOwnConnection: <T>(fn: (d: sqlite3.Database) => Promise<T>) => fn(db)
+    }
+  };
+}
+
+describe("quitting during a Navidrome sync", () => {
+  it("does not make the sets' playlists a second time after the restart", async () => {
+    const playlists = new Map<string, string>();
+    let hangAt = 3; // LEDroom quits while the third set's playlist is asked for
+    let creates = 0;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const url = new URL(input);
+      const ok = (body: object = {}) =>
+        Response.json({ "subsonic-response": { status: "ok", ...body } });
+      if (url.pathname === "/auth/login")
+        return Response.json({ token: "t", subsonicSalt: "s", subsonicToken: "t" });
+      if (url.pathname === "/api/song")
+        return Response.json(
+          Number(url.searchParams.get("_start")) ? [] : [{ id: "s1", path: "/music/House/A.mp3" }]
+        );
+      if (url.pathname === "/rest/getPlaylists")
+        return ok({ playlists: { playlist: [...playlists].map(([id, name]) => ({ id, name })) } });
+      if (url.pathname === "/rest/createPlaylist") {
+        if (++creates === hangAt) return new Promise<Response>(() => undefined);
+        const form = init?.body as URLSearchParams;
+        const id = form.get("playlistId") ?? `pl${playlists.size + 1}`;
+        playlists.set(id, playlists.get(id) ?? form.get("name")!);
+        return ok({ playlist: { id } });
+      }
+      return ok();
+    });
+    const library = {
+      getLibrary: async () => [{ ID: "a", FolderPath: "D:\\Music\\House\\A.mp3" }]
+    } as never;
+    // the app DB: what is in it when the process ends is all the next start has
+    const disk = new Map<string, string>();
+    const store = () =>
+      Object.assign(new InMemoryTimelineRepository(), {
+        getAppData: (k: string) => (disk.has(k) ? JSON.parse(disk.get(k)!) : null),
+        saveAppData: (k: string, v: unknown) => void disk.set(k, JSON.stringify(v))
+      });
+    const sets = new InMemorySetRepository();
+    for (const name of ["Friday", "Saturday", "Sunday"])
+      sets.saveTracks(sets.create(name).id, ["a"]);
+
+    const first = new NavidromeSyncService(library, sets, store());
+    await first.saveServers([{ url: "http://nas", username: "dj", password: "x" }]);
+    await vi.waitFor(() => expect(creates).toBe(3), 5000);
+    await first.onModuleDestroy(); // the app quits here
+
+    hangAt = -1;
+    const second = new NavidromeSyncService(library, sets, store());
+    second.request(true);
+    await vi.waitFor(() => expect(second.getStatus().state).toBe("synced"), 5000);
+    second.onModuleDestroy();
+    vi.unstubAllGlobals();
+    expect([...playlists.values()].sort()).toEqual([
+      "LedRoom Sets / Friday",
+      "LedRoom Sets / Saturday",
+      "LedRoom Sets / Sunday"
+    ]);
+  });
+});
+
+describe("quitting during a rekordbox sync", () => {
+  it("waits for the connection the sync writes on", async () => {
+    const key = "ab".repeat(32);
+    process.env.MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY = key;
+    process.env.LEDROOM_REKORDBOX_DB = file("master.db");
+    const made = new sqlite3.Database(file("master.db"));
+    await exec(made, `PRAGMA cipher_compatibility = 4; PRAGMA key = '${key}'; ${REKORDBOX}`);
+    await new Promise<void>((res) => made.close(() => res()));
+
+    const repo = new RekordboxRepository();
+    const sets = new InMemorySetRepository();
+    for (let i = 0; i < 40; i++) sets.saveTracks(sets.create(`Set ${i}`).id, ["a", "b", "c"]);
+    const sync = syncOf(
+      { databasePath: file("master.db"), withOwnConnection: repo.withOwnConnection.bind(repo) },
+      sets
+    );
+    let writing = false;
+    let done = false;
+    const own = repo.withOwnConnection.bind(repo);
+    (sync as unknown as { rekordbox: object }).rekordbox = {
+      databasePath: file("master.db"),
+      withOwnConnection: <T>(fn: (d: sqlite3.Database) => Promise<T>) =>
+        own((db) => {
+          writing = true;
+          return fn(db);
+        })
+    };
+    const running = sync.sync(false).then(() => (done = true));
+    await vi.waitFor(() => expect(writing).toBe(true), 5000);
+    // what app.close() does with the two services
+    await sync.onModuleDestroy();
+    await repo.onModuleDestroy();
+    const doneAtExit = done;
+    const idsAtExit = Object.keys(sets.playlistIds()).length;
+    await running;
+    delete process.env.MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY;
+    delete process.env.LEDROOM_REKORDBOX_DB;
+    expect({ doneAtExit, idsAtExit }).toEqual({ doneAtExit: true, idsAtExit: 40 });
+  });
+});
+
+describe("restoring a backup with the DJ sets", () => {
+  it("gives a set deleted while rekordbox was open the tracks it had in the backup", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    let sets = openSets();
+    const { id } = sets.create("Friday");
+    sets.saveTracks(id, ["a", "b", "c"]);
+    await syncOf(rekordbox, sets).sync(false);
+    await createBackup(env.userData);
+    sets.saveTracks(id, ["a"]); // emptied by mistake, synced
+    await syncOf(rekordbox, sets).sync(false);
+    sets.delete(id); // rekordbox is open now: its playlist stays until rekordbox quits
+    requestRestore(env.userData, listBackups(env.userData)[0].name, true);
+    close(sets);
+    applyRestore(env.userData);
+    sets = openSets();
+    expect(sets.get(id)?.trackIds).toEqual(["a", "b", "c"]);
+    await syncOf(rekordbox, sets).sync(false);
+    const after = sets.get(id)?.trackIds;
+    close(sets);
+    db.close();
+    expect(after).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("copies of master.db before a sync", () => {
+  it("failed ones do not push the good ones out", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const backups = file("rekordbox-backups");
+    for (let d = 10; d < 15; d++) {
+      const dir = path.join(backups, `2026-12-${d}T10-00-00-000Z`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "master.db"), "good");
+    }
+    const sync = syncOf(rekordbox, new InMemorySetRepository());
+    // the disk is full: every edit's sync tries, and fails, to make the first copy
+    const full = vi
+      .spyOn(fs.promises, "copyFile")
+      .mockRejectedValue(Object.assign(new Error("no space left"), { code: "ENOSPC" }));
+    for (let i = 0; i < 5; i++) {
+      await expect(sync.sync(false)).rejects.toThrow("no space left");
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    full.mockRestore();
+    await sync.sync(false); // space again
+    db.close();
+    const usable = fs
+      .readdirSync(backups)
+      .filter((d) => fs.existsSync(path.join(backups, d, "master.db")));
+    expect(usable).toHaveLength(5);
+  });
+});

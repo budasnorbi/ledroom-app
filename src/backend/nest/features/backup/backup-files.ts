@@ -194,6 +194,17 @@ function keepSyncState(userData: string, file: string): void {
         "UPDATE sets SET rekordboxPlaylistId = ?, rekordboxTracks = ? WHERE id = ?"
       );
       for (const s of sets) keep.run(s.rekordboxPlaylistId, s.rekordboxTracks, s.id);
+      // a set deleted since the backup gets a new playlist: its old one is still to be removed
+      // from rekordbox, or gone, and must not be read back into the set
+      const removed = now.prepare("SELECT id FROM removed_playlists").all() as { id: string }[];
+      const remove = restored.prepare("INSERT OR IGNORE INTO removed_playlists (id) VALUES (?)");
+      const unlink = restored.prepare(
+        "UPDATE sets SET rekordboxPlaylistId = NULL, rekordboxTracks = NULL WHERE rekordboxPlaylistId = ?"
+      );
+      for (const { id } of removed) {
+        remove.run(id);
+        unlink.run(id);
+      }
     }
   } catch {
     // the present database cannot be read (why it is replaced), or is of an older version

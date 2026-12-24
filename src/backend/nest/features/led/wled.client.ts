@@ -233,6 +233,8 @@ export class WledClient implements OnModuleDestroy {
    * from them per host (the scheduler asks for it many times a tick).
    */
   private readonly delays = new Map<string, { rtts: number[]; fps: number; delayMs: number }>();
+  /** When the strips were probed last. */
+  private pingedAt: number | null = null;
   private readonly pingTimer = setInterval(() => this.pingAll(), WLED_PING_INTERVAL_MS);
 
   // `tt: 0` = one-off transition time of 0 for this request (WLED json.cpp
@@ -455,6 +457,11 @@ export class WledClient implements OnModuleDestroy {
 
   /** Probe every device with the state stream (festival_fx answers "LRP1" pings). */
   private pingAll(): void {
+    // the computer slept: the strips gave up on the app meanwhile, but a socket can still look
+    // open. No probe went unanswered, so it is opened again by hand.
+    const now = performance.now();
+    const slept = this.pingedAt !== null && now - this.pingedAt > WLED_PING_INTERVAL_MS * 10;
+    this.pingedAt = now;
     for (const conn of this.connections.values()) {
       if (conn.streamPort == null) continue;
       const token = (this.pingSeq = (this.pingSeq + 1) >>> 0);
@@ -463,6 +470,7 @@ export class WledClient implements OnModuleDestroy {
       packet.writeUInt32LE(token, 4);
       this.pings.set(token, { host: conn.host, sentAt: performance.now() });
       this.getUdp().send(packet, conn.streamPort, conn.host);
+      if (slept) conn.unanswered = REOPEN_AFTER_PINGS - 1;
       // a strip that lost its power never closes its WebSocket: without this the app
       // would write into the dead one for minutes after the strip is back
       if (++conn.unanswered === REOPEN_AFTER_PINGS && this.delays.has(conn.host) && conn.ws) {

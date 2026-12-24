@@ -102,7 +102,7 @@ describe("paletteLut", () => {
   });
   it("interpolates gradient stops", () => {
     const lut = paletteLut(
-      5,
+      20,
       [
         [0, 0, 0, 0],
         [255, 255, 0, 0]
@@ -111,8 +111,10 @@ describe("paletteLut", () => {
     )!;
     expect(lut.length).toBe(256 * 3);
     expect([lut[0], lut[1], lut[2]]).toEqual([0, 0, 0]);
-    expect(lut[128 * 3]).toBeCloseTo(128, -1);
-    expect(lut[255 * 3]).toBe(255);
+    expect(lut[120 * 3]).toBeCloseTo(128, -1);
+    // the 16th entry is the last color; from there it runs back to the first, as on the device
+    expect(lut[240 * 3]).toBe(255);
+    expect(lut[248 * 3]).toBeCloseTo(128, -1);
   });
   it("uses the segment colors for color-slot keywords", () => {
     const col = [
@@ -122,7 +124,7 @@ describe("paletteLut", () => {
     ] as WledEffect["col"];
     const lut = paletteLut(3, ["c1", "c3"], col)!;
     expect([lut[0], lut[1], lut[2]]).toEqual([10, 0, 0]);
-    expect([lut[765], lut[766], lut[767]]).toEqual([0, 0, 30]);
+    expect([lut[720], lut[721], lut[722]]).toEqual([0, 0, 30]);
   });
 });
 

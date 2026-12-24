@@ -34,9 +34,12 @@ export const PARAM_RANGE: Record<(typeof NUMERIC_PARAMS)[number], { min: number;
 export const isColorParam = (p: AutomationParam): p is (typeof COLOR_PARAMS)[number] =>
   (COLOR_PARAMS as readonly string[]).includes(p);
 
-/** Beats per cycle for a period lane value (log2 beats), clamped to the lane range. */
+/** log2 of the longest cycle an effect can have: a fill over a long build passes the lane's range. */
+const MAX_PERIOD_LOG2 = 12;
+
+/** Beats per cycle for a period lane value (log2 beats). */
 const periodBeats = (log2Beats: number) =>
-  Math.pow(2, Math.max(PARAM_RANGE.period.min, Math.min(PARAM_RANGE.period.max, log2Beats)));
+  Math.pow(2, Math.max(PARAM_RANGE.period.min, Math.min(MAX_PERIOD_LOG2, log2Beats)));
 
 /**
  * An effect whose period follows its region (`periodFit`) with the period for a

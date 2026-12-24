@@ -91,7 +91,7 @@ export function resolveChild(child: ChildRegion, parent: ParentRegion, grid: Son
 }
 
 /**
- * Regions as readers see them: children resolved against their parent. A child
+ * Regions as readers see them: fitted to the beat grid, children resolved against their parent. A child
  * whose parent is gone (or is a child itself) has no look and is left out.
  */
 export function resolveRegions(
@@ -104,7 +104,11 @@ export function resolveRegions(
   const orphans: string[] = [];
   for (const r of stored) {
     if (!isChild(r)) {
-      regions.push(r as Region);
+      // fitted like its copies: the grid may have been corrected since it was made
+      const region = r as Region;
+      const fitted = fitPeriod(region.effect, region.endMs - region.startMs, grid.bpm);
+      const effect = alignToBars(fitted, region.startMs, grid.beatTimesMs, grid.firstBarMs);
+      regions.push(effect === region.effect ? region : { ...region, effect });
       continue;
     }
     const parent = parents.get(r.parentId);

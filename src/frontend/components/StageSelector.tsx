@@ -19,6 +19,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 /** Longest wait for the new stage's strip LED counts before showing it (an offline strip takes seconds). */
 const CATALOG_WAIT_MS = 1000;
 
+let switching = 0;
+/**
+ * Whether another stage was picked, made or deleted and is not shown yet: an edit of the
+ * strips or objects still drawn would be saved into that one.
+ */
+export const stageSwitching = () => switching > 0;
+const whileSwitching = {
+  onMutate: () => void switching++,
+  onSettled: () => void switching--
+};
+
 /** Counts the loads: a slow one must not overwrite the stage picked after it. */
 let loads = 0;
 
@@ -67,15 +78,21 @@ export function StageSelector({ editing }: { editing: boolean }) {
       toast.error(`Loading the stage failed: ${error.message}`)
     );
   const onError = (error: { message: string }) => toast.error(error.message);
-  const select = useMutation(trpc.stageSelect.mutationOptions({ onSuccess: reload, onError }));
-  const create = useMutation(trpc.stageCreate.mutationOptions({ onSuccess: reload, onError }));
+  const select = useMutation(
+    trpc.stageSelect.mutationOptions({ ...whileSwitching, onSuccess: reload, onError })
+  );
+  const create = useMutation(
+    trpc.stageCreate.mutationOptions({ ...whileSwitching, onSuccess: reload, onError })
+  );
   const rename = useMutation(
     trpc.stageRename.mutationOptions({
       onSuccess: () => queryClient.invalidateQueries(trpc.stageList.queryFilter()),
       onError
     })
   );
-  const remove = useMutation(trpc.stageDelete.mutationOptions({ onSuccess: reload, onError }));
+  const remove = useMutation(
+    trpc.stageDelete.mutationOptions({ ...whileSwitching, onSuccess: reload, onError })
+  );
 
   const stages = list.data?.stages ?? [];
   const active = stages.find((s) => s.id === list.data?.activeId);

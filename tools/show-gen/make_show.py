@@ -658,7 +658,7 @@ def spikes(a, b, slots, top, decay=0.5):
     for i, s in enumerate(slots):
         t = max(0, slot_ms(s) - s0)  # the kicks can sit a little before the grid
         nxt = slot_ms(slots[i + 1]) - s0 if i + 1 < len(slots) else L
-        end = min(nxt - 1, t + (beat_ms(s // 4 + 1) - beat_ms(s // 4)) * decay, L)
+        end = min(nxt - 2, t + (beat_ms(s // 4 + 1) - beat_ms(s // 4)) * decay, L)
         if len(keys) == 1 and t <= 1 < end:  # a note on the very start: lit from there
             keys = [kf(0, top(s) if callable(top) else top, -0.6), kf(end, 0)]
             continue

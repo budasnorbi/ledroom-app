@@ -680,7 +680,11 @@ export class LedService implements OnModuleDestroy {
     if (device.host !== found.host)
       this.logger.log(`WLED "${device.name}" moved ${device.host} -> ${found.host}`);
     // its light may be Home Assistant's by now: the paused frame stays away then
-    if (!this.holdsStill()) this.dropPreview();
+    if (!this.holdsStill()) {
+      const held = this.heldKeys(); // plain WLED strips are still to be switched off
+      this.dropPreview();
+      this.previewed = new Set(held);
+    }
     this.upsertDevice({ ...device, host: found.host, mac: found.mac });
     for (const listener of this.deviceListeners) listener();
   }
@@ -753,10 +757,11 @@ export class LedService implements OnModuleDestroy {
       this.segmentsOf(region, device).map((seg) => ({ device, seg }))
     );
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
+    const held = this.heldKeys(); // before the new frame counts as sent
     this.stillSentAt = performance.now();
     this.stillAt = null; // one region previewed (editing): no longer the song's still frame
     this.previewing = { region, anchor };
-    this.switchOff([...this.previewed].filter((k) => !keys.has(k)));
+    this.switchOff(held.filter((k) => !keys.has(k)));
     for (const { device, seg } of targets) this.applyStill(device, seg, region, anchor);
     this.previewed = keys;
   }
@@ -770,6 +775,7 @@ export class LedService implements OnModuleDestroy {
    */
   previewAt(atMs: number): void {
     if (!this.enabled) return;
+    const held = this.heldKeys(); // before the new frame counts as sent
     this.stillSentAt = performance.now();
     this.stillAt = atMs;
     this.previewing = null;
@@ -794,7 +800,7 @@ export class LedService implements OnModuleDestroy {
         if (!regions.some((region) => this.segmentsOf(region, device).length)) return;
         if (this.stillAt === atMs && !this.transport.isPlaying()) this.previewAt(atMs);
       });
-    this.switchOff([...this.previewed].filter((k) => !owners.has(k)));
+    this.switchOff(held.filter((k) => !owners.has(k)));
     for (const { device, seg, region } of owners.values()) {
       const anchor = { regionStartMs: region.startMs, atMs };
       this.applyStill(device, seg, region, anchor);
