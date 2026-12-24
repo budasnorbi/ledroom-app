@@ -1,0 +1,26 @@
+partdown 2
+part "Box collar" {
+  material "PETG"
+  color "#59636b"
+  made by print(walls: 6, infill: 60)
+  // Stands on the lid. The speakON socket sits on a shelf 30 mm up, so its body fits inside. Closed all round
+  sketch half on xz { outline = polygon([[12.3, 0], [36, 0], [36, 4], [28, 7], [28, 74], [24.2, 74], [23.3, 73], [23.3, 30], [12.3, 30]]) }
+  ring = revolve(half, axis: y)
+  sketch face_groove_plan on xy(1.9) { groove = circle(r: 32.4) - circle(r: 29.5) }
+  face_groove = cut(face_groove_plan, depth: 1.9)
+  screw_inserts = hole(ring.bottom, at: ring(center: [0, 0], d: 38, count: 4, start: 45 deg), d: 5.6, depth: 9)
+  sketch pilot_plan on xy(30) { pilots = repeat(circle(d: 2.5), at: [[-9.5, 12], [9.5, -12]]) }
+  pilots = cut(pilot_plan, depth: 14)
+  // Track for the two click bumps on the tube foot, 45 degrees long: way in, track, a ridge, then the locked pocket. The angle is a guess
+  sketch way_in_plan on xy(74) { way_in = (circle(r: 29) - circle(r: 27.4)) & (polygon([[0, 0], [30, 24.29], [24.29, 30]]) + polygon([[0, 0], [-30, -24.29], [-24.29, -30]])) }
+  way_in = cut(way_in_plan, depth: 18)
+  sketch track_plan on xy(61) { track = (circle(r: 29) - circle(r: 27.4)) & (polygon([[0, 0], [30, 4.75], [30, 24.29], [24.29, 30]]) + polygon([[0, 0], [-30, -4.75], [-30, -24.29], [-24.29, -30]])) }
+  track = cut(track_plan, depth: 5)
+  sketch pocket_plan on xy(61) { pocket = (circle(r: 29) - circle(r: 27.4)) & (polygon([[0, 0], [30, -2.62], [30, 2.62]]) + polygon([[0, 0], [-30, 2.62], [-30, -2.62]])) }
+  pocket = cut(pocket_plan, depth: 5)
+  // Marks for the way in and for locked
+  sketch marks_plan on xy(53) { marks = (circle(r: 29) - circle(r: 27.2)) & (polygon([[0, 0], [1.3, -30], [-1.3, -30]]) + polygon([[0, 0], [22.1, -20.3], [20.3, -22.1]])) }
+  marks = cut(marks_plan, depth: 12)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  frame outlet = place(origin: [0, 0, 30], z: [0, 0, 1], x: [1, 0, 0])
+}

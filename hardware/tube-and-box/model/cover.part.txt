@@ -1,0 +1,10 @@
+partdown 2
+part "Contact cover" {
+  material "PETG"
+  color "#e2703a"
+  made by print(walls: 4, infill: 40)
+  // Drops over the collar when the tube is off, and keeps drips off the socket
+  sketch half on xz { outline = polygon([[0, 74.2], [28.6, 74.2], [28.6, 60], [31.2, 60], [31.2, 75], [29.2, 77], [0, 77]]) }
+  cup = revolve(half, axis: y)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

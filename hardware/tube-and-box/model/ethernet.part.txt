@@ -1,0 +1,16 @@
+partdown 2
+part "Standard Ethernet socket, sealed M25" {
+  mass 30 g
+  color "#6b7278"
+  bought
+  // M25 thread and a wall up to 4 mm from the listing; the other sizes are rough. Has its own lead inside to the W5500
+  sketch plan on xy { outline = circle(d: 30) }
+  flange = extrude(plan, 3)
+  sketch rim_plan on flange.top { outline = circle(d: 24.6) }
+  rim = extrude(rim_plan, 9)
+  sketch mouth_plan on rim.top { outline = rect(12, 9) + rect(6, 4, center: [0, -5]) }
+  mouth = cut(mouth_plan, depth: 14)
+  sketch back_plan on flange.bottom { outline = circle(d: 24.8) }
+  barrel = extrude(back_plan, 26)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

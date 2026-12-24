@@ -1,0 +1,75 @@
+partdown 2
+part "Box shell" {
+  material "PETG V0" (density: 0.00129 g/mm3)
+  color "#5d656b"
+  // why: plain PETG is not flame rated, and mains is inside
+  made by print(walls: 5, infill: 40)
+  or made by injection_mold, material "PC/ABS V0" (density: 0.00118 g/mm3)
+
+  param width: length = 206 "Width"
+  param depth: length = 172 "Depth"
+  param top_z: length = 72 "Height of the lid above the floor"
+  param wall: length = 4 "Wall"
+  let skirt_z = 8
+  let seat_z = 16
+  let iw = width - 2 * wall
+  let id = depth - 2 * wall
+  let ow = iw - 28
+  let od = id - 28
+
+  // One piece without a seam on top, so rain can only run off it
+  sketch plan on xy(skirt_z) { outline = rect(width, depth, corner: 34) }
+  shell_block = extrude(plan, top_z - skirt_z)
+  // Rounded so that water sheds
+  top_edge = fillet(edges(shell_block.top, shell_block.sides), 5)
+  low_edge = fillet(edges(shell_block.bottom, shell_block.sides), 1.5)
+  // Room for the electronics
+  sketch room_plan on xy(top_z - wall) { outline = rect(iw, id, corner: 30) }
+  room = cut(room_plan, depth: top_z - wall - 38)
+  // The sealing flange slopes at 45 degrees so it prints without supports
+  sketch slope_top on xy(38) { outline = rect(iw, id, corner: 30) }
+  sketch slope_low on xy(24) { outline = rect(ow, od, corner: 1.5) }
+  slope = cut(loft: [slope_top, slope_low])
+  sketch mouth_plan on xy(24) { outline = rect(ow, od, corner: 1.5) }
+  mouth = cut(mouth_plan, depth: 24 - seat_z)
+  // The steel base sits up inside this skirt, which works as a drip edge
+  sketch seat_plan on xy(seat_z) { outline = rect(iw, id, corner: 30) }
+  seat = cut(seat_plan, depth: seat_z - skirt_z)
+  // Groove for the base gasket, inside the line of screws
+  sketch groove_plan on xy(seat_z + 2) { outline = rect(ow + 9, od + 9, corner: 5.5) - rect(ow + 3, od + 3, corner: 2.5) }
+  gasket_groove = cut(groove_plan, depth: 2)
+  // Heat-set inserts for the base screws
+  sketch insert_plan on xy(seat_z + 7) { dots = repeat(circle(d: 5.6), at: [[94, 50], [94, -50], [-94, 50], [-94, -50], [60, 77], [-60, 77], [60, -77], [-60, -77]]) }
+  insert_holes = cut(insert_plan, depth: 7)
+  // Keeps the mains side apart from the 5 V side
+  sketch guard_plan on xy(top_z - wall + 0.5) { outline = rect(3, 39, center: [15.5, 63.5]) }
+  mains_guard = extrude(guard_plan, top_z - wall - 23.5, down: true)
+  sketch guard_low_plan on xy(26) { outline = rect(3, 25, center: [15.5, 56.5]) }
+  mains_guard_low = extrude(guard_low_plan, 9, down: true)
+  // Cable way up into the socket, and its four screws
+  cable_way = hole(shell_block.top, at: [0, 0], d: 20)
+  socket_screws = hole(shell_block.top, at: ring(center: [0, 0], d: 38, count: 4, start: 45 deg), d: 4.5)
+  // Norbert's plain C14 socket goes in from outside: body 26.8 x 18.5 and screws 40 apart from its drawing, with room for printing. Bed its flange on sealant and use M3 screws with lock nuts inside
+  sketch inlet_plan on xz(-62) { outline = polygon([[-56.7, 37.45], [-29.3, 37.45], [-29.3, 53.55], [-32.3, 56.55], [-53.7, 56.55], [-56.7, 53.55]]) + repeat(circle(d: 3.4), at: [[-63, 47], [-23, 47]]) }
+  inlet_hole = cut(inlet_plan, depth: 24)
+  // Rocker switch KCD4-201, upright so up is on. It is on the mains side of the guard, because norbert chose to have it cut mains
+  sketch switch_plan on xz(-62) { outline = rect(22.2, 29.2, center: [-1.5, 47]) }
+  switch_hole = cut(switch_plan, depth: 24)
+  // Its clips need a thin panel, so the wall is 2.5 mm there
+  sketch switch_pocket_plan on xz(-62) { outline = rect(28, 37, center: [-1.5, 47], corner: 1) }
+  switch_pocket = cut(switch_pocket_plan, depth: 21.5)
+  // Standard Ethernet socket with an M25 thread
+  sketch ethernet_plan on xz(-62) { outline = circle(d: 25.3, center: [53, 50]) }
+  ethernet_hole = cut(ethernet_plan, depth: 24)
+  // Lets the box breathe through a membrane as it heats and cools
+  sketch vent_plan on xz(-62) { outline = circle(d: 12.2, center: [26, 50]) }
+  vent_hole = cut(vent_plan, depth: 24)
+
+  frame lid = place(origin: [0, 0, top_z], z: [0, 0, 1], x: [1, 0, 0])
+  frame base_seat = place(origin: [0, 0, seat_z], z: [0, 0, 1], x: [1, 0, 0])
+  frame inlet = place(origin: [-43, depth / 2, 47], z: [0, 1, 0], x: [-1, 0, 0])
+  frame switch = place(origin: [-1.5, depth / 2, 47], z: [0, 1, 0], x: [-1, 0, 0])
+  frame ethernet = place(origin: [53, depth / 2, 50], z: [0, 1, 0], x: [-1, 0, 0])
+  frame vent = place(origin: [26, depth / 2, 50], z: [0, 1, 0], x: [0, 0, 1])
+  frame print_bed = place(shell_block.top, at: [0, 0])
+}

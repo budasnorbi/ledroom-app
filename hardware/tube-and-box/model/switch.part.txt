@@ -1,0 +1,19 @@
+partdown 2
+part "Rocker switch KCD4-201, red light" {
+  mass 20 g
+  color "#33373a"
+  bought
+  // Face 35 x 25.5 from the listing norbert showed (16 A 250 V, 4 pins). The body and tab sizes are typical for a KCD4, not from its drawing. The I mark is at the top
+  sketch plan on xy { outline = rect(25.5, 35, corner: 1) }
+  bezel = extrude(plan, 2)
+  sketch back_plan on bezel.bottom { outline = rect(21.8, 28.8, corner: 0.5) }
+  body = extrude(back_plan, 20)
+  sketch rocker_plan on bezel.top { rocker = rect(19, 27, corner: 1) }
+  rocker = extrude(rocker_plan, 4)
+  color rocker.top "#d8362e"
+  color rocker.sides "#d8362e"
+  sketch tab_plan on xy(-20) { tabs = repeat(rect(6.3, 0.8), at: [[-5.5, 7], [5.5, 7], [-5.5, -7], [5.5, -7]]) }
+  tabs = extrude(tab_plan, 10, down: true)
+  color tabs.sides "#d5c27a"
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

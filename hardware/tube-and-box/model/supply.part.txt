@@ -1,0 +1,23 @@
+partdown 2
+part "Mean Well LRS-75-5" {
+  mass 320 g
+  color "#a9b0b5"
+  bought
+  // Case and screw holes from Mean Well drawing 240A. Slots are for looks only
+  // Terminals on the left, from the back: AC/L, AC/N, earth, -V, +V
+  sketch plan on xy { outline = rect(99, 97) }
+  case = extrude(plan, 30)
+  sketch ledge_plan on case.top { outline = rect(16.5, 52, center: [-41.25, 13]) }
+  ledge = cut(ledge_plan, depth: 14)
+  sketch block_plan on ledge.floor { outline = rect(14, 49, center: [-41.5, 13]) }
+  terminal_block = extrude(block_plan, 10)
+  // White cover over the terminals, about 3 mm proud, read off norbert's photos
+  sketch cover_plan on xy(16) { outline = rect(16, 53, center: [-44.5, 13.4]) }
+  cover = extrude(cover_plan, 9.5)
+  color cover.sides "#f2f2ee"
+  color cover.top "#f2f2ee"
+  sketch slot_plan on case.top { slots = repeat(slot(from: [-24, 0], to: [40, 0], width: 3), at: row(from: [0, -36], to: [0, 36], count: 10)) }
+  vents = cut(slot_plan, depth: 1)
+  mount_holes = hole(case.bottom, at: [[-29, 3], [26, 3]], d: 2.5, depth: 4.5)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

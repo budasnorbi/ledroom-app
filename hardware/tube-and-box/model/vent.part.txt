@@ -1,0 +1,11 @@
+partdown 2
+part "Breather vent M12" {
+  mass 4 g
+  color "#8b9298"
+  bought
+  sketch plan on xy { outline = ngon(6, across: 16) }
+  head = extrude(plan, 5)
+  sketch back_plan on head.bottom { outline = circle(d: 12) }
+  stem = extrude(back_plan, 10)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

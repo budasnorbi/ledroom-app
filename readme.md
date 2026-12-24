@@ -126,5 +126,6 @@ matching). Run `pnpm test` after changes.
 - `rekordbox/`: StemMixer (rekordbox stem faders, proxy `version.dll`) and its deck-state reader `rekordbox/node` (workspace package `rekordbox-reader`, which LEDroom's DJ mode reads). Merged from custom-rekordbox with history; see `rekordbox/README.md`, `rekordbox/AGENTS.md` and run its tools from `rekordbox/`.
 - `song-request/`: the party song request server (`song-request`) and its guest page (`song-request/web`, `song-request-web`), run by the Song Requests tab. Merged from request-song with history; see `song-request/README.md`.
 - `firmware/WLED/`: the receiver firmware: a local clone of a WLED fork with the `festival_fx` usermod (custom "Fest" effects and the UDP stream). Gitignored, its own repo; `tests/unit/firmware-parity.test.ts` keeps the app's effect tables in sync with it.
+- `hardware/tube-and-box/`: the LED tube and box: hardware plan and 3D model source files (copies, see its README).
 - `tools/`: helper scripts (icon build).
 - `tests/`: `unit/`, `ui/`, `integration/` (vitest) and `e2e/` (Playwright, with a fake WLED device that records what the app would send to the strips).

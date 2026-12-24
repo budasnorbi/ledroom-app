@@ -1,0 +1,17 @@
+partdown 2
+part "Aluminium back" {
+  material "6063-T5" (density: 0.0027 g/mm3)
+  color "#c4c9cd"
+  bought
+  // From the seller's drawing: 8.9 mm deep, 19.5 mm flat for the strip, open channel behind
+  sketch plan on xy(58) {
+    plate = polygon([[-9.75, 6.1], [9.75, 6.1], [11.4, 7.7], [11, 8.2], [9.3, 7.2], [-9.3, 7.2], [-11, 8.2], [-11.4, 7.7]])
+    leg_a = polygon([[4.7, 7], [6.25, 7], [10.2, 10.95], [9, 11.4], [8.4, 10.7]])
+    leg_b = polygon([[-4.7, 7], [-8.4, 10.7], [-9, 11.4], [-10.2, 10.95], [-6.25, 7]])
+    shell = (circle(r: 15) - circle(r: 13.9)) & (polygon([[2.6, 3.35], [21, 21.75], [2.6, 21.75]]) + polygon([[-2.6, 3.35], [-2.6, 21.75], [-21, 21.75]]))
+    screw_boss = circle(r: 1.9, center: [0, 8.4]) - circle(r: 0.95, center: [0, 8.4]) - rect(1.6, 3, center: [0, 10.3])
+    outline = plate + leg_a + leg_b + shell + screw_boss
+  }
+  back = extrude(plan, 1000)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -1,0 +1,18 @@
+partdown 2
+part "W5500 Ethernet board" {
+  mass 25 g
+  color "#1f5f9e"
+  bought
+  // 55 x 28 mm from shop listings. The holes and the jack overhang are read off norbert's photos, so within about 1 mm. Origin at the middle of its underside, jack towards +y
+  sketch plan on xy { outline = rect(28, 55) - repeat(circle(d: 3.2), at: [[-11.6, 24.8], [11.6, 24.8]]) }
+  board = extrude(plan, 1.6)
+  sketch jack_plan on board.top { outline = rect(16, 21.3, center: [0, 20.65]) }
+  jack = extrude(jack_plan, 13.4)
+  color jack.top "#c9ced3"
+  color jack.sides "#c9ced3"
+  sketch header_plan on board.top { outline = rect(13, 5, center: [7, -24]) }
+  wires = extrude(header_plan, 5)
+  sketch solder_plan on xy { pads = rect(15, 5.6, center: [6.4, -24]) + rect(18, 14, center: [0, 14]) }
+  solder = extrude(solder_plan, 2.5, down: true)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

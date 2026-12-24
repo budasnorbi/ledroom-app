@@ -1,0 +1,11 @@
+partdown 2
+part "Tube end cap" {
+  material "PETG"
+  color "#e2703a"
+  made by print(walls: 4, infill: 60)
+  or made by print(process: "SLS"), material "PA12"
+  // Bedded in silicone, and wider than the tube so water drips off it
+  sketch half on xz { outline = path([0, 1058.2], line([15.2, 1058.2]), line([15.2, 1050]), line([17.6, 1050]), line([17.6, 1061]), arc([0, 1066], radius: 40, way: ccw)) }
+  cap = revolve(half, axis: y)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

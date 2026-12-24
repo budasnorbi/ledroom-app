@@ -1,0 +1,13 @@
+partdown 2
+part "HD108 strip, 140 LEDs" {
+  material "Flexible PCB" (density: 0.0018 g/mm3)
+  color "#e6e6e0"
+  bought
+  // Four LEDs shorter than 1 m, because the plug and cap cover the ends of a 1 m profile
+  sketch plan on xz(-6.1) { tape = rect(12, 972, center: [0, 564]) }
+  tape = extrude(plan, 0.4)
+  sketch led_plan on tape.front { leds = repeat(rect(5, 5), at: row(from: [0, 81.5], to: [0, 1046.5], count: 140)) }
+  leds = extrude(led_plan, 1.4)
+  color leds.end "#fff3c4"
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

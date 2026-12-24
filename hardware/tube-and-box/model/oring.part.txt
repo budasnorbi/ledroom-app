@@ -1,0 +1,11 @@
+partdown 2
+part "O-ring" {
+  material "EPDM" (density: 0.0012 g/mm3)
+  color "#666666"
+  bought
+  param mid_r: length = 20.92 "Radius to the middle"
+  param cord: length = 2.6 "Thickness when squeezed"
+  sketch half on xz { outline = circle(d: cord, center: [mid_r, 0]) }
+  ring_body = revolve(half, axis: y)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -1,0 +1,28 @@
+partdown 2
+part "Tube foot" {
+  material "PETG"
+  color "#e9ebec"
+  made by print(walls: 6, infill: 60)
+  // Round, so it can turn in the collar. The speakON plug drops in from the tube end, and two M3 x 16 screws and glue hold it, so it turns with the tube
+  sketch half on xz {
+    outline = polygon([[13.2, 40.5], [22.2, 40.5], [23, 41.3], [23, 62], [20.6, 62], [20.6, 65.7], [23, 68.1], [23, 74.2], [28.6, 74.2], [28.6, 55], [31.6, 55], [31.6, 76], [18.8, 100], [18.8, 120], [15.2, 120], [15.2, 100], [13.2, 100]])
+  }
+  body = revolve(half, axis: y)
+  sketch screw_plan on yz(40) { pilots = circle(d: 2.5, center: [0, 83]) }
+  pilots = cut(screw_plan, depth: 80)
+  // Slot for the plug's metal slider. Its floor pushes the slider back and holds it open
+  sketch slider_plan on xy(120) { slot = rect(9.8, 6, center: [0, -13]) }
+  slider_slot = cut(slider_plan, depth: 72)
+  // Two springy fingers with a bump each. They click over the ridge on the collar
+  sketch slit_plan on xy(73) { slits = (circle(r: 33) - circle(r: 28.3)) & (polygon([[0, 0], [33, 6.4], [33, 7.8]]) + polygon([[0, 0], [33, -6.4], [33, -7.8]]) + polygon([[0, 0], [-33, 6.4], [-33, 7.8]]) + polygon([[0, 0], [-33, -6.4], [-33, -7.8]])) }
+  slits = cut(slit_plan, depth: 18)
+  sketch bump_plan on xy(57) { bumps = (circle(r: 29) - circle(r: 27.6)) & (polygon([[0, 0], [30, -1.5], [30, 1.5]]) + polygon([[0, 0], [-30, 1.5], [-30, -1.5]])) }
+  bumps = extrude(bump_plan, 3)
+  // Mark that lines up with the marks on the collar
+  sketch mark_plan on xy(69) { mark = (circle(r: 33) - circle(r: 30.8)) & polygon([[0, 0], [1.4, -33], [-1.4, -33]]) }
+  mark = cut(mark_plan, depth: 14)
+  sketch rib_plan on xy(120) { rib = rect(4.4, 2.2, center: [0, 14.9]) }
+  rib = extrude(rib_plan, 7, down: true)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  frame tube = place(origin: [0, 0, 42], z: [0, 0, 1], x: [1, 0, 0])
+}

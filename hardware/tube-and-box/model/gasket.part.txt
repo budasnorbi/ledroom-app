@@ -1,0 +1,10 @@
+partdown 2
+part "Base gasket" {
+  material "EPDM" (density: 0.0012 g/mm3)
+  color "#666666"
+  bought
+  // Drawn squeezed to the depth of its groove
+  sketch plan on xy { outline = rect(178.8, 144.8, corner: 5.4) - rect(173.2, 139.2, corner: 2.6) }
+  cord = extrude(plan, 1.9)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

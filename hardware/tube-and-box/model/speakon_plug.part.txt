@@ -1,0 +1,16 @@
+partdown 2
+part "speakON plug, 4 pole" {
+  mass 35 g
+  color "#c9ccd0"
+  bought
+  // NL4FC or NL4FXX type: 26 round and about 78 long. Its insertion depth and the metal slider's size and place are guesses
+  sketch body_plan on xy(7.2) { outline = circle(d: 26) }
+  body = extrude(body_plan, 58)
+  sketch nose_plan on xy(7.2) { nose = circle(d: 20) }
+  nose = extrude(nose_plan, 19.5, down: true)
+  // The slider, shown held back
+  sketch slider_plan on xy(18.2) { slider = rect(9, 4, center: [0, -13.6]) }
+  slider = extrude(slider_plan, 20)
+  color slider.front "#e2703a"
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

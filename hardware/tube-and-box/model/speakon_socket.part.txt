@@ -1,0 +1,18 @@
+partdown 2
+part "speakON socket, 4 pole" {
+  mass 15 g
+  color "#2b2d30"
+  bought
+  // Sizes from the NL4MP drawing norbert sent: 26 x 31 plate, 4.5 thick, holes 19 x 24 apart and countersunk, 21.2 deep behind the plate plus tabs. The bore is a guess
+  sketch plate_plan on xy { outline = rect(26, 31, corner: 3.5) - repeat(circle(d: 3.5), at: [[-9.5, 12], [9.5, -12]]) }
+  plate = extrude(plate_plan, 4.5)
+  sketch front_plan on xy(4.5) { front = circle(d: 23.8) }
+  front_ring = extrude(front_plan, 2.5)
+  sketch body_plan on xy { outline = circle(d: 23.8) }
+  body = extrude(body_plan, 21.2, down: true)
+  sketch tab_plan on xy(-21.2) { tabs = repeat(rect(4.8, 4.8), at: [[0, 7], [0, -7], [7, 0], [-7, 0]]) }
+  tabs = extrude(tab_plan, 4.9, down: true)
+  sketch bore_plan on xy(7) { bore = circle(d: 20.6) }
+  bore = cut(bore_plan, depth: 22)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

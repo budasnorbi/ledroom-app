@@ -7,6 +7,7 @@ files:
   - "!src/*"
   - "!firmware/**"
   - "!tools/**"
+  - "!hardware/**"
   # merged projects: the app only needs their packages (dependencies) and the built guest page (extraResources)
   - "!rekordbox/**"
   - "!song-request/**"

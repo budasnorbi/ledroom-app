@@ -1,0 +1,16 @@
+partdown 2
+part "Opal cover" {
+  material "Polycarbonate" (density: 0.0012 g/mm3)
+  color "#f4f5f2"
+  bought
+  param length: length = 1000 "Length"
+  // From the seller's drawing: 30 mm round, open at the back, with two lips that clip into the aluminium
+  sketch plan on xy(58) {
+    round = (circle(r: 15) - circle(r: 13.9)) - polygon([[0, 0], [30, 30], [-30, 30]])
+    lip_a = polygon([[10.4, 9.8], [9.8, 10.4], [7.6, 8.05], [8.2, 7.45]])
+    lip_b = polygon([[-10.4, 9.8], [-8.2, 7.45], [-7.6, 8.05], [-9.8, 10.4]])
+    outline = round + lip_a + lip_b
+  }
+  cover = extrude(plan, length)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

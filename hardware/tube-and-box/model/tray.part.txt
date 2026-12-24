@@ -1,0 +1,32 @@
+partdown 2
+part "Board tray" {
+  material "PETG V0" (density: 0.00129 g/mm3)
+  color "#e8743b"
+  made by print(walls: 4, infill: 40)
+  // Holds the two boards and screws to the base, so the boards can change without a new base. Drawn in the box's own x and y
+  sketch plan on xy { outline = rect(65, 80, center: [51.5, -27], corner: 3) }
+  plate = extrude(plan, 3)
+  // Two posts take M2.5 self-tapping screws through the W5500 board, and a rest carries its other end
+  sketch post_plan on plate.top { posts = repeat(circle(d: 7), at: [[24.4, -5.7], [47.6, -5.7]]) + rect(11, 6, center: [28.5, -55]) }
+  posts = extrude(post_plan, 5)
+  sketch lip_plan on plate.top { lip = rect(11, 1.6, center: [28.5, -59.1]) }
+  lip = extrude(lip_plan, 7)
+  pilots = hole(posts.top, at: [[24.4, -5.7], [47.6, -5.7]], d: 2.1, depth: 6)
+  // Takes ESP32-S3 boards up to 28 mm wide and about 63 mm long. The antenna end sits against the front fences, the other end is open.
+  // Foam tape on this block, and one cable tie through whichever slot lies under the board's USB sockets, so it presses no button
+  sketch block_plan on plate.top { outline = rect(14, 58, center: [68, -23]) }
+  block = extrude(block_plan, 5)
+  sketch tie_plan on yz(75) { slots = repeat(rect(5, 2.4), at: [[-14.5, 4.2], [-6, 4.2], [1.5, 4.2]]) }
+  tie_slot = cut(tie_plan, depth: 14)
+  sketch fence_plan on plate.top { fences = rect(5, 1.6, center: [56.5, -61.1]) + rect(5, 1.6, center: [79.5, -61.1]) + repeat(rect(1.2, 5), at: [[53.1, -50], [53.1, -26], [82.9, -50], [82.9, -26]]) }
+  fences = extrude(fence_plan, 6.3)
+  // Bosses for M3 heat-set inserts, put in from below
+  sketch boss_plan on plate.top { bosses = repeat(circle(d: 8), at: [[22.5, 8.5], [79.5, 8.5], [36, -62.5]]) }
+  bosses = extrude(boss_plan, 4.5)
+  sketch insert_plan on xy(6) { holes = repeat(circle(d: 4), at: [[22.5, 8.5], [79.5, 8.5], [36, -62.5]]) }
+  insert_holes = cut(insert_plan, depth: 6)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  frame w5500 = place(origin: [36, -30.5, 8], z: [0, 0, 1], x: [1, 0, 0])
+  frame esp32 = place(origin: [68, -35.75, 8], z: [0, 0, 1], x: [1, 0, 0])
+  frame print_bed = place(plate.bottom, at: [0, 0])
+}

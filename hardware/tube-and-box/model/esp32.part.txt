@@ -1,0 +1,14 @@
+partdown 2
+part "ESP32-S3 board (48.5 mm)" {
+  mass 9 g
+  color "#23262a"
+  bought
+  // Board size and pin rows from the seller drawing norbert sent. The heights are typical values. Origin at the middle of its underside, antenna towards -y
+  sketch plan on xy { outline = rect(28, 48.5) }
+  board = extrude(plan, 1.6)
+  sketch usb_plan on board.top { ports = repeat(rect(9, 8), at: [[-4.9, 21.75], [5.9, 21.75]]) }
+  usb = extrude(usb_plan, 3.2)
+  sketch solder_plan on xy { rows = repeat(rect(2, 47.7), at: [[-12.827, 0], [12.827, 0]]) }
+  solder = extrude(solder_plan, 2, down: true)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

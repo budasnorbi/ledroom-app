@@ -1,0 +1,22 @@
+partdown 2
+part "Mains socket C14, screw-in" {
+  mass 15 g
+  color "#33373a"
+  bought
+  // Sizes from norbert's drawing of the plain C14 socket (10 A 250 V). It has no fuse, seal or water rating of its own
+  sketch plan on xy { outline = polygon([[-12.2, 10.775], [12.2, 10.775], [22.6, 3.6], [24.85, 0], [22.6, -3.6], [12.2, -10.775], [-12.2, -10.775], [-22.6, -3.6], [-24.85, 0], [-22.6, 3.6]]) - repeat(circle(d: 3.3), at: [[-20, 0], [20, 0]]) }
+  flange = extrude(plan, 3.05)
+  sketch rim_plan on flange.top { outline = polygon([[-12.2, 10.775], [12.2, 10.775], [15, 8.8], [15, -8.8], [12.2, -10.775], [-12.2, -10.775], [-15, -8.8], [-15, 8.8]]) }
+  rim = extrude(rim_plan, 2.85)
+  sketch back_plan on xy { outline = polygon([[-13.4, -9.25], [13.4, -9.25], [13.4, 4.75], [8.9, 9.25], [-8.9, 9.25], [-13.4, 4.75]]) }
+  body = extrude(back_plan, 12.4, down: true)
+  sketch mouth_plan on rim.top { outline = polygon([[-12.2, -7.95], [12.2, -7.95], [12.2, 3.5], [7.8, 7.95], [-7.8, 7.95], [-12.2, 3.5]]) }
+  mouth = cut(mouth_plan, depth: 16)
+  sketch blade_plan on mouth.floor { blades = rect(2, 4, center: [-7, -2]) + rect(2, 4, center: [7, -2]) + rect(2, 4, center: [0, 2]) }
+  blades = extrude(blade_plan, 13)
+  color blades.sides "#d5c27a"
+  sketch tab_plan on xy(-12.4) { tabs = rect(0.8, 4.8, center: [-7, -2]) + rect(0.8, 4.8, center: [7, -2]) + rect(0.8, 4.8, center: [0, 2]) }
+  tabs = extrude(tab_plan, 7, down: true)
+  color tabs.sides "#d5c27a"
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

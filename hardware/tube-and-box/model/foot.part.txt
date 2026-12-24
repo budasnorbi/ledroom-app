@@ -1,0 +1,14 @@
+partdown 2
+part "Rubber foot with grip sticker" {
+  material "Rubber" (density: 0.00115 g/mm3)
+  color "#5a5a5a"
+  bought
+  // Lifts the box clear of standing water, and carries a sticky silicone disc against sliding
+  sketch half on xz { outline = polygon([[0, 1], [11.5, 1], [12.5, 12], [0, 12]]) }
+  foot = revolve(half, axis: y)
+  sketch grip_plan on foot.bottom { disc = circle(d: 20) }
+  grip_sticker = extrude(grip_plan, 1)
+  color grip_sticker.sides "#2fa7a0"
+  color grip_sticker.end "#2fa7a0"
+  frame seats = place(origin: [0, 0, 12], z: [0, 0, 1], x: [1, 0, 0])
+}

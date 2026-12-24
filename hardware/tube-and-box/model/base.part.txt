@@ -1,0 +1,25 @@
+partdown 2
+part "Printed base" {
+  material "PETG V0" (density: 0.00129 g/mm3)
+  color "#5d656b"
+  // First build only, light and without a heatsink. A steel plate of the same shape can replace it later. Flame rated because the supply sits on it
+  made by print(walls: 5, infill: 40)
+
+  param thick: length = 8 "Thickness"
+  sketch plan on xy { 
+    outline = rect(197.2, 163.2, corner: 29.6)
+  }
+  plate = extrude(plan, thick, down: true)
+  base_screws = hole(plate.bottom, at: [[94, -50], [94, 50], [-94, -50], [-94, 50], [60, -77], [-60, -77], [60, 77], [-60, 77]], d: 4.5, countersink_d: 8)
+  // Sealing screws from below (O-ring under the head) hold the board tray and the supply. The earth wire goes to the earth terminal of the supply, because this base is plastic
+  board_screws = hole(plate.bottom, at: [[22.5, -8.5], [79.5, -8.5], [36, 62.5]], d: 3.4, countersink_d: 6.5)
+  // Hole spacing from Mean Well drawing 240A. Use M3 x 12 countersunk: the case takes 4.5 mm at most
+  supply_screws = hole(plate.bottom, at: [[-32.5, 36.5], [-32.5, -18.5]], d: 3.4, countersink_d: 6.5)
+  frame o = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  // Printed inside face down, so the gasket meets the smooth side
+  frame print_bed = place(plate.top, at: [0, 0])
+  frame feet = place(plate.bottom, at: [[80, 62], [-80, 62], [80, -62], [-80, -62]])
+  frame tray = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  // Terminals face the front, L on the mains side and +V on the 5 V side
+  frame supply = place(origin: [-35.5, -7.5, 0], z: [0, 0, 1], x: [0, 1, 0])
+}

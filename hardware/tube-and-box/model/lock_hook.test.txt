@@ -1,0 +1,50 @@
+{
+ "title": "Lock hook pull (edited)",
+ "format": "2.123",
+ "target": 2,
+ "body": "socket",
+ "dependsOn": [
+  "lockring",
+  "plug"
+ ],
+ "partMaterial": "PETG",
+ "partMade": {
+  "formedBy": "",
+  "others": "d1mr1s3y2166136261:3cqma,99ngo,cie9w,fqvky,gr5ed,kqswl,msnhz,my38c,ojxsz,pqqrd,qls5a,qnuvs,qusya,s5nhg 8hxr5 szx3q 0.0632 242000 0 0 0 52.5,s91pj,u266d,uojy0,uzi12,ve4w3 8g48h 7h7yx 0.0648 181000 0 0 0 18.2,x6cjd"
+ },
+ "partBox": [
+  [-36,-36,0],
+  [36,36,46]
+ ],
+ "partUp": [0,0,1],
+ "down": [0,0,-1],
+ "seconds": 3600,
+ "allowances": [
+  {
+   "name": "summer heat",
+   "strength": 0.7,
+   "stiffness": 0.8
+  }
+ ],
+ "clamps": [
+  {
+   "name": "Lid",
+   "faces": [
+    "post flat [0,0,-1] from [-29.5,-29.5,0] to [29.5,29.5,0] 0t7z-m3x4-67-j0bz-@zlkw"
+   ]
+  }
+ ],
+ "forces": [
+  {
+   "faces": [
+    "post convex [0,0,-1] from [-36,-36,0] to [36,36,4] 0t7z-jq2y-17-z2m9-bulz-@c8tj"
+   ],
+   "spot": [10.63,34.37,2.81],
+   "newtons": [-56.0502182,44.7346872,69.6934775]
+  }
+ ],
+ "original": {
+  "mark": 3786098121,
+  "setup": "{\"title\":\"Lock hook pull\",\"target\":2,\"partBox\":[[-36,-36,0],[36,36,46]],\"partUp\":[0,0,1],\"down\":[0,0,-1],\"clamps\":[{\"name\":\"Lid\",\"faces\":[\"post flat [0,0,-1] from [-29.5,-29.5,0] to [29.5,29.5,0] 0t7z-m3x4-67-j0bz-@zlkw\"]}],\"forces\":[{\"name\":\"Ring lug\",\"faces\":[\"hooks flat [0,0,-1] from [28.28,-12.51,14.8] to [33.4,12.51,14.8] 0t7z-xghk-55-shh8-ntqb-@nb9h\"],\"newtons\":[0,0,75]}],\"others\":\"d1mr1s3y2166136261:3cqma,99ngo,cie9w,fqvky,gr5ed,kqswl,msnhz,my38c,ojxsz,pqqrd,qls5a,qnuvs,qusya,s5nhg 8hxr5 szx3q 0.0632 242000 0 0 0 52.5,s91pj,u266d,uojy0,uzi12,ve4w3 8g48h 7h7yx 0.0648 181000 0 0 0 18.2,x6cjd\",\"touchedWhenRun\":[0,1],\"format\":\"2.123\"}"
+ }
+}
