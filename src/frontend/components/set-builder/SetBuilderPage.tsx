@@ -190,6 +190,8 @@ export const SetBuilderPage: FC = () => {
   const previewPlaying = useSetBuilderStore((s) => s.previewPlaying);
   const anchorId = useSetBuilderStore((s) => s.anchorId);
   const setAnchor = useSetBuilderStore((s) => s.setAnchor);
+  /** Which row of the set was picked: a track can be in it twice. */
+  const [pickedRow, setPickedRow] = useState(-1);
   /** A set track picked: it is played and becomes the insert point. */
   const pickInSet = (id: string) => {
     setAnchor(id);
@@ -219,7 +221,9 @@ export const SetBuilderPage: FC = () => {
     [set.trackIds, library.data]
   );
   // Added tracks go in right after the picked set track (else the last one), so a track can be put between two others.
-  const anchorIndex = anchorId ? tracks.findIndex((t) => t.id === anchorId) : -1;
+  const rowOf = (id: string) =>
+    tracks[pickedRow]?.id === id ? pickedRow : tracks.findIndex((t) => t.id === id);
+  const anchorIndex = anchorId ? rowOf(anchorId) : -1;
   const picked = anchorIndex >= 0;
   const fromIndex = picked ? anchorIndex : tracks.length - 1;
   const from = tracks[fromIndex] ?? null;
@@ -228,7 +232,7 @@ export const SetBuilderPage: FC = () => {
   // the track in the player, and the set track after it (or after where it would go
   // in): its NEXT marker shows where that one comes in
   const previewTrack = previewId ? (byId.get(previewId) ?? null) : null;
-  const previewIndex = previewTrack ? tracks.findIndex((t) => t.id === previewTrack.id) : -1;
+  const previewIndex = previewTrack ? rowOf(previewTrack.id) : -1;
   const afterIndex = previewIndex >= 0 ? previewIndex + 1 : following ? fromIndex + 1 : -1;
 
   const add = async (id: string) => {
@@ -240,7 +244,7 @@ export const SetBuilderPage: FC = () => {
       await set.create(`Set ${new Date().toLocaleDateString()}`, [id]);
       return;
     }
-    set.setTracks(insertTrack(set.trackIds, picked ? anchorId : null, id));
+    set.setTracks(insertTrack(set.trackIds, picked ? rowPositions[anchorIndex] : null, id));
     // the added track is the new insert point: the next one goes after it
     if (picked) setAnchor(id);
   };
@@ -286,7 +290,9 @@ export const SetBuilderPage: FC = () => {
             tracks={tracks}
             previewId={previewId}
             onPreview={pickInSet}
-            insertAfterId={following ? (from?.id ?? null) : null}
+            pickedRow={pickedRow}
+            onPickRow={setPickedRow}
+            insertAfterRow={following ? fromIndex : null}
             onMove={(from, to) => {
               const next = [...set.trackIds];
               const [moved] = next.splice(rowPositions[from], 1);
@@ -331,7 +337,10 @@ export const SetBuilderPage: FC = () => {
           <div className="px-2 pt-1">
             <EnergyCurve
               tracks={tracks}
-              onSelect={(i) => pickInSet(tracks[i].id)}
+              onSelect={(i) => {
+                setPickedRow(i);
+                pickInSet(tracks[i].id);
+              }}
               preview={previewTrack}
               insertAt={fromIndex + 1}
               playing={previewPlaying}

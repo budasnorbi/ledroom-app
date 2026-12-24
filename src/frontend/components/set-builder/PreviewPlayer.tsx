@@ -88,6 +88,8 @@ export const PreviewPlayer: FC<{
    */
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const ready = !!track && readyFor === track.id;
+  /** The (track, output) the player is set to: nothing starts before, it would play elsewhere. */
+  const [outputFor, setOutputFor] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -151,6 +153,7 @@ export const PreviewPlayer: FC<{
    */
   useEffect(() => {
     setReadyFor(null);
+    setOutputFor(null); // the new player starts on the default output, also for the same track
     setPlaying(false);
     setDuration(0);
     setError(null);
@@ -205,8 +208,6 @@ export const PreviewPlayer: FC<{
     wsRef.current?.setVolume(volume);
   }, [volume, ready]);
 
-  /** The (track, output) the player is set to: nothing starts before, it would play elsewhere. */
-  const [outputFor, setOutputFor] = useState<string | null>(null);
   const outputKey = track ? `${track.id}|${outputDeviceId}` : null;
   /** The chosen output isn't there: nothing plays, the default one may be the PA. */
   const outputMissing = useRef(false);

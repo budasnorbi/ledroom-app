@@ -1024,7 +1024,19 @@ export class LedService implements OnModuleDestroy {
       if (!now) this.switchOffRemoved(device);
       if (!now || now.host !== device.host) this.wled.forget(device.host);
     }
-    for (const device of this.devices.values()) this.wled.connect(device);
+    for (const device of this.devices.values()) {
+      this.wled.connect(device);
+      const old = before.get(device.id);
+      // a new connection knows nothing of the live view asked for earlier
+      if (old?.host !== device.host && this.liveDeviceIds.has(device.id))
+        this.wled.setLive(device.host, true);
+      // a strip without the state stream gets a region once: again as it is set up now
+      const look = ({ host, flip, variation }: WledDevice) =>
+        JSON.stringify([host, !!flip, variation ?? null]);
+      if (!old || look(old) === look(device) || this.wled.canStream(device.host)) continue;
+      for (const [key, regionId] of this.applied)
+        if (regionId !== null && this.splitKey(key)[0] === device.id) this.applied.set(key, STALE);
+    }
     this.resendStill();
   }
 

@@ -355,7 +355,7 @@ describe("SetPanel", () => {
   it("marks where new tracks go in: after the picked track, mid-set only", () => {
     const { rerender } = render(<SetPanel {...props()} />);
     expect(screen.queryByTestId("insert-point")).toBeNull();
-    rerender(<SetPanel {...props()} insertAfterId="1" />);
+    rerender(<SetPanel {...props()} insertAfterRow={0} />);
     const marker = screen.getByTestId("insert-point");
     expect(marker).toHaveTextContent("new tracks go in here");
     expect(rows()[0].parentElement).toContainElement(marker);

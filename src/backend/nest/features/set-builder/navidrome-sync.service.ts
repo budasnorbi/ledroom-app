@@ -208,7 +208,8 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       this.status = { ...this.status, state: "error", error: (error as Error).message };
     } finally {
       this.busy = false;
-      if (this.pending) this.request(true);
+      // without servers (removed meanwhile) this shows the sync as off
+      if (this.pending || !this.servers.length) this.request(true);
     }
   }
 

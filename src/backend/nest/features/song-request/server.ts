@@ -5,7 +5,7 @@
 
 import { spawn, type ChildProcess } from "child_process";
 import crypto from "crypto";
-import express, { type Request, type Response } from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "fs";
 import type { Server } from "http";
 import type { Socket } from "net";
@@ -839,6 +839,8 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     });
   });
 
+  const restartedError = { error: "Try again in a moment." };
+
   guest.post("/api/request", async (req, res) => {
     const ip = clientIp(req);
     const who = guestId(req);
@@ -889,6 +891,8 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     // A song the DJ already has: a library pick instead of a download (played tonight applies).
     const owned = await ownedTrack(song, meta);
     if (owned) return requestFromLibrary(res, owned, ip, who, now);
+    // stopped during the awaits: the list belongs to the server started after this one
+    if (stopped) return res.status(503).json(restartedError);
     // checked again: the same link sent twice quickly passed the first check during the awaits
     if (activeRequest(song.tag))
       return res.json({ ok: true, duplicate: true, message: "Already on the list!" });
@@ -987,6 +991,16 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     });
   });
 
+  // last: without it express answers with a stack trace, which shows the laptop's file paths
+  // (also to someone without the QR key)
+  guest.use(
+    (err: Error & { status?: number }, _req: Request, res: Response, next: NextFunction) => {
+      if (res.headersSent) return next(err);
+      if (!err.status) log(`[warn] request failed: ${errorText(err)}`);
+      res.status(err.status ?? 500).json({ error: "That didn't work, try again." });
+    }
+  );
+
   /** A guest's songs this window, links and library picks together (skipped ones give the slot back). */
   function guestRequests(who: string, now: number): StoredRequest[] {
     return requests.filter(
@@ -1041,6 +1055,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       log(`[warn] catalog lookup failed: ${errorText(e)}`);
       return res.status(503).json({ error: "The DJ's library is not available right now." });
     }
+    if (stopped) return res.status(503).json(restartedError);
     if (!track) return res.status(404).json({ error: "That song isn't in the DJ's library." });
     if (track.played)
       return res.status(409).json({ error: "The DJ already played that one tonight!" });

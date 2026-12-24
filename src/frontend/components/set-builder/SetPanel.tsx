@@ -55,8 +55,11 @@ export const SetPanel: FC<{
   previewId: string | null;
   /** Picks a set track: it plays and new tracks go in after it. */
   onPreview: (id: string) => void;
-  /** The track new tracks go in after, when that is not the end of the set (marked). */
-  insertAfterId?: string | null;
+  /** The row picked last (a track can be in the set twice), and one being picked. */
+  pickedRow?: number;
+  onPickRow?: (row: number) => void;
+  /** The row new tracks go in after, when that is not the end of the set (marked). */
+  insertAfterRow?: number | null;
   onMove: (from: number, to: number) => void;
   onRemove: (index: number) => void;
 }> = ({
@@ -70,7 +73,9 @@ export const SetPanel: FC<{
   tracks,
   previewId,
   onPreview,
-  insertAfterId = null,
+  pickedRow = -1,
+  onPickRow,
+  insertAfterRow = null,
   onMove,
   onRemove
 }) => {
@@ -78,10 +83,8 @@ export const SetPanel: FC<{
   const [name, setName] = useState("");
   const [dropAt, setDropAt] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  // which row was picked: a track can be in the set twice
-  const [pickedRow, setPickedRow] = useState(-1);
   const pick = (id: string, row: number) => {
-    setPickedRow(row);
+    onPickRow?.(row);
     onPreview(id);
   };
   const active = sets.find((s) => s.id === activeSetId) ?? null;
@@ -250,7 +253,7 @@ export const SetPanel: FC<{
           selectedIndex: tracks[pickedRow]?.id === previewId ? pickedRow : undefined,
           onSelect: onPreview,
           scrollTo: (i) => {
-            setPickedRow(i);
+            onPickRow?.(i);
             listRef.current?.children[i]?.scrollIntoView({ block: "nearest" });
           }
         })}
@@ -318,7 +321,7 @@ export const SetPanel: FC<{
                   </button>
                 }
               />
-              {insertAfterId === t.id && (
+              {insertAfterRow === i && (
                 <div
                   data-testid="insert-point"
                   className="flex items-center gap-1.5 px-2 text-[10px] leading-4 text-primary"
