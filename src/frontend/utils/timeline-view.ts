@@ -6,8 +6,8 @@ import { useWavesurferStore } from "../store/wavesurfer.store";
 export const MAX_PX_PER_SEC = 150;
 /** Deepest zoom when fitting one region to the view (focus loop): short regions need more. */
 export const FOCUS_MAX_PX_PER_SEC = 2000;
-/** Zoom per wheel delta: one mouse-wheel notch (deltaY 100) zooms by 10 %. */
-const ZOOM_PER_DELTA = Math.log(1.1) / 100;
+/** Zoom per wheel delta: one mouse-wheel notch (deltaY 100) zooms by 25 %. */
+const ZOOM_PER_DELTA = Math.log(1.25) / 100;
 /** Pixels per line for wheels that report deltaMode = lines. */
 const LINE_DELTA_PX = 16;
 
