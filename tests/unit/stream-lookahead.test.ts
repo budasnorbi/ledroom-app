@@ -33,6 +33,7 @@ describe("stream lookahead", () => {
     onLive: () => () => {},
     onCatalogChanged: () => () => {},
     onSegments: () => () => {},
+    onOwnSegmentsChanged: () => () => {},
     cachedCatalog: () => undefined,
     savedLedCount: () => null
   } as unknown as WledClient;

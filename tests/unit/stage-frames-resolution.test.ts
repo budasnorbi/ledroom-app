@@ -168,3 +168,34 @@ describe("fullStrip", () => {
     expect(fullStrip(null, 2).length).toBe(6);
   });
 });
+
+describe("a stock WLED effect on an upper layer", () => {
+  afterEach(() => useWavesurferStore.setState({ ledRegions: {}, livePreview: true }));
+
+  it("shows from the live frame, which has it over the base", () => {
+    const stock = {
+      ...region,
+      id: "top",
+      layer: 1,
+      effect: { ...region.effect, fx: 2, clock: false }
+    };
+    useWavesurferStore.setState({
+      bpm: 120,
+      livePreview: true,
+      ledRegions: { r: region, top: stock as Region },
+      previewClock: { regionId: "r", atMs: 100 } as never
+    });
+    const frame: Frame = {
+      ...halfFrame,
+      width: LEDS,
+      rgb: new Uint8Array(LEDS * 3).fill(77)
+    };
+    const both = {
+      ...catalog,
+      effects: [...catalog.effects, "Android"],
+      fxdata: [...catalog.fxdata, ""]
+    };
+    const out = new LocalFest().compose("d", both, frame);
+    expect([...(out ?? frame).rgb].every((v) => v === 77)).toBe(true);
+  });
+});

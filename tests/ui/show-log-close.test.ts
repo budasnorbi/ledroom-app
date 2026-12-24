@@ -32,6 +32,7 @@ const open = {
     structure: { kind: flat("drop"), gap: flat(false), energy: flat(1), bass: flat(1) }
   }
 } as never;
+type Open = { songEnergy: object };
 const region = {
   id: "r",
   songId: "s",
@@ -62,6 +63,15 @@ describe("show log: closing a song", () => {
     expect(save).toHaveBeenCalledWith(
       expect.objectContaining({ songId: "s", regions: [expect.objectContaining({ beats: 8 })] })
     );
+  });
+
+  it("logs no empty show for a song closed before its regions were read", async () => {
+    const { unmount } = renderHook(() => useShowLog("s"));
+    useWavesurferStore.setState({ songEnergy: { ...(open as never as Open).songEnergy } as never });
+    useWavesurferStore.getState().destroy();
+    unmount();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("logs nothing when nothing changed since the last time", async () => {

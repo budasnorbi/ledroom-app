@@ -12,6 +12,7 @@ function service() {
   const client = {
     onCatalogChanged: () => () => {},
     onSegments: () => () => {},
+    onOwnSegmentsChanged: () => () => {},
     onLive: () => () => {}
   } as unknown as WledClient;
   const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;

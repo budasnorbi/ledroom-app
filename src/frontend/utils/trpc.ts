@@ -1,10 +1,23 @@
 import { AppRouter } from "@backend/trpc-server";
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
 import { createTRPCClient, httpLink } from "@trpc/client";
 import { createTRPCOptionsProxy } from "@trpc/tanstack-react-query";
+import { saveFailed } from "./save-failed";
+
+/** Mutations that save the show: a failure must be seen. */
+const SAVES = ["ledUpsertRegion", "updateSongSettings", "saveLooks"];
 
 /** The app's one query cache (main.tsx provides it to React). */
-export const queryClient = new QueryClient();
+export const queryClient = new QueryClient({
+  // calls go over IPC: without a network they must run too, not wait for it
+  defaultOptions: { queries: { networkMode: "always" }, mutations: { networkMode: "always" } },
+  mutationCache: new MutationCache({
+    onError: (error, _input, _context, { options }) => {
+      const [path] = (options.mutationKey ?? []) as string[][];
+      if (path?.some((name) => SAVES.includes(name))) saveFailed(error);
+    }
+  })
+});
 
 /**
  * tRPC over Electron IPC: httpLink builds the request, the fetch below hands it to

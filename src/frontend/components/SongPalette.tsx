@@ -12,6 +12,8 @@ import { Switch } from "./ui/switch";
 
 const PICK_DEBOUNCE_MS = 250;
 
+type Regions = Parameters<typeof replaceRegions>[0];
+
 const Swatch: FC<{ color: Rgb; className?: string }> = ({ color, className = "size-4" }) => (
   <span
     className={`inline-block rounded-sm border border-border ${className}`}
@@ -47,6 +49,9 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
     };
   }, [open]);
 
+  /** The show before the colors picked last, its colors then, and the show they made. */
+  const last = useRef<{ base: Regions; from: [Rgb, Rgb]; after: Regions } | null>(null);
+
   const picked = settings.data?.palette ?? null;
   const current = picked ?? showColors(Object.values(regions));
 
@@ -66,9 +71,15 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
     const show = useWavesurferStore.getState().ledRegions;
     // the colors picked last, while the show has them: counted, the main and the
     // accent can come out the other way round
-    const from =
+    let from =
       picked && usesColors(Object.values(show), picked) ? picked : showColors(Object.values(show));
-    if (recolor && palette && from) replaceRegions(recolorRegions(show, from, palette));
+    let base = show;
+    // nothing edited since the last pick: from the show before it, where its colors can still
+    // be told apart (after a white accent, from the show's own whites)
+    if (last.current?.after === show) ({ base, from } = last.current);
+    if (!recolor || !palette || !from) return;
+    replaceRegions(recolorRegions(base, from, palette));
+    last.current = { base, from, after: useWavesurferStore.getState().ledRegions };
   };
 
   // Dragging in the color picker fires a change per mouse move; each one would save,

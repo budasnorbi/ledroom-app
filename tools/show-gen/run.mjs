@@ -100,11 +100,17 @@ const song = path.join(work, "song.json");
 const deep = path.join(work, "deep.json");
 const show = path.join(work, "show.json");
 // --reuse: the last run's analysis, for trying generator changes in seconds
-if (args.includes("--reuse") && fs.existsSync(song) && fs.existsSync(deep)) {
+// not one from before the generator listened to the lead, the melody and the loudness
+const complete = () => {
+  if (!fs.existsSync(song) || !fs.existsSync(deep)) return false;
+  const { facts } = JSON.parse(fs.readFileSync(deep, "utf8"));
+  return !!(facts.melody && facts.sound && facts.hits.lead);
+};
+if (args.includes("--reuse") && complete()) {
   console.log(`1-2/4 the last analysis reused`);
 } else {
   console.log(`1/4 reading the song from rekordbox`);
-  asNode(path.join(work, "analyse.cjs"), [songId, song]);
+  asNode(path.join(work, "analyse.cjs"), [songId, song, timelineDb]);
   console.log(`2/4 allin1, stems, bands and hits (a minute or two)`);
   run(python, [path.join(here, "deep_analyse.py"), song, deep, work]);
 }

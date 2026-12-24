@@ -206,6 +206,10 @@ CUES = sorted(c["InMsec"] for c in SONG.get("cues") or [] if c["Kind"] > 0)
 DRUMS = STEMS.get("drums") or LOW
 OTHER = STEMS.get("other") or MID
 FACTS = DEEP["facts"]  # music_facts.py
+# an analysis from before these were measured would quietly give a poorer show (accents on the
+# kick for the bass and lead, nothing following the melody or the loudness)
+if missing := [k for k, x in (("melody", FACTS), ("sound", FACTS), ("lead", FACTS["hits"])) if k not in x]:
+    sys.exit(f"The analysis has no {', '.join(missing)}: analyse the song again (run.mjs without --reuse)")
 if FACTS["stemDb"]["vocals"] < -25:  # only what leaks in from the other stems: nobody sings
     VOX = [0.0] * N
 # the same for drums and bass: measured against their own loudest part, bleed reads as playing
@@ -1381,6 +1385,12 @@ for k, s in enumerate(sections):
         n = last[1] - last[0] if last and 4 <= last[1] - last[0] <= 8 else 4
         s["fills"] = [f for f in s["fills"] if f[1] <= s["b"] - n] + [(s["b"] - n, s["b"])]
         s["predrop"] = True
+    elif s["kind"] in ("up", "groove", "down") and k + 1 < len(sections) \
+            and sections[k + 1]["kind"] == "chorus" and s["b"] - s["a"] >= 4:
+        # every drop gets its one flash; the intro stays its base look alone
+        cut = s["b"] - 2
+        s["fills"] = [(fa, min(fb, cut)) for fa, fb in s["fills"] if fa < cut] + [(cut, s["b"])]
+        s["flash"] = True
 for s in sections:
     a, b, kind = s["a"], s["b"], s["kind"]
     parts = pieces(s)
@@ -1410,6 +1420,9 @@ for s in sections:
     for fa, fb in s["fills"]:
         if s.get("predrop") and fb == b:
             predrop(fa, fb, base)
+            continue
+        if s.get("flash") and fb == b:
+            flash(fa, fb, base + ": a short white strobe into the drop", col=W)
             continue
         fill(fa, fb, f"{base}: rekordbox fill-in at bar {fa // 4 + 1}", in_drop=kind == "chorus")
     prev_kind = kind

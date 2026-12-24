@@ -78,6 +78,7 @@ describe("DeckMixService", () => {
     getCatalog: vi.fn(async () => catalog),
     setLayerSegments: vi.fn(),
     onSegments: () => () => {},
+    onOwnSegmentsChanged: () => () => {},
     cachedCatalog: () => undefined,
     savedLedCount: () => null,
     takesWindows: () => false
@@ -213,7 +214,7 @@ describe("DeckMixService", () => {
     catalog.segments.push(segment(5, 0, 30, DJ_LAYER_SEGMENT_NAME));
     await priv().ensureLayers(device);
     const layers = wled.setLayerSegments.mock.calls[0][1] as { id: number }[];
-    expect(layers.map((l) => l.id)).toEqual([5, 3]);
+    expect(layers.map((l) => l.id)).toEqual([5, 2]); // 2: the free one, WLED fills it
   });
 
   it("gives up (and retries later) when the device has too few segments", async () => {
@@ -241,6 +242,24 @@ describe("DeckMixService", () => {
       [2, true],
       [3, true]
     ]);
+  });
+
+  it("follows a beat grid corrected in rekordbox once the song is loaded again", async () => {
+    grids["6"] = { bpm: 60, startOffsetMs: 0 };
+    regions["6"] = [region("6", 0, 10_000)];
+    const grid = () =>
+      (mix as unknown as { gridOf(id: string): { bpm: number } | null }).gridOf("6")?.bpm;
+    const load = async (d: DeckState | null) => {
+      decks = [d, null];
+      tick();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await load(deck("6", 1000));
+    expect(grid()).toBe(60);
+    grids["6"] = { bpm: 120, startOffsetMs: 0 };
+    await load(null);
+    await load(deck("6", 1000));
+    expect(grid()).toBe(120);
   });
 
   describe("songs without a show", () => {

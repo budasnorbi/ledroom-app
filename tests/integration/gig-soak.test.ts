@@ -101,6 +101,7 @@ describe("gig rehearsal (DJ mode soak)", () => {
       setLayerSegments: vi.fn(),
       ownSegmentIds: () => [0, 1],
       onSegments: () => () => {},
+      onOwnSegmentsChanged: () => () => {},
       cachedCatalog: () => undefined,
       savedLedCount: () => null,
       takesWindows: () => false
@@ -224,7 +225,8 @@ describe("gig rehearsal (DJ mode soak)", () => {
     // the effect list is asked for a few times (the failed boot answers, the
     // generic look and the overlay setup), not on every tick
     expect(catalogAsks).toBeLessThanOrEqual(6);
-    expect(Math.max(...gridReads.values())).toBe(1);
+    // the beat grid once per load of a song, not on every tick
+    expect(Math.max(...gridReads.values())).toBeLessThanOrEqual(2);
     // regions are cached (re-read every 2 s per deck at most)
     expect(listReads).toBeLessThan((SET_MS / 2000) * 2 * 1.2);
   }, 180_000);

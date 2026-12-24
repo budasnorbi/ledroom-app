@@ -47,6 +47,7 @@ describe("scheduler: region owners", () => {
     onLive: () => () => {},
     onCatalogChanged: () => () => {},
     onSegments: () => () => {},
+    onOwnSegmentsChanged: () => () => {},
     cachedCatalog: () => undefined,
     savedLedCount: () => null
   } as unknown as WledClient;
@@ -128,6 +129,7 @@ describe("scheduler: a strip with several segments", () => {
       onLive: () => () => {},
       onCatalogChanged: () => () => {},
       onSegments: () => () => {},
+      onOwnSegmentsChanged: () => () => {},
       cachedCatalog: () => undefined,
       savedLedCount: () => null
     } as unknown as WledClient;

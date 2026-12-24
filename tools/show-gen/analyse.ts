@@ -2,8 +2,10 @@
  * Step 1 of the show generator: a song's music as the app sees it, run under
  * Electron as Node (the rekordbox library needs Electron's native modules).
  * Writes beats, the app's structure detection, rekordbox's phrases and the cues.
- * Usage: analyse.cjs <songId> <out.json>
+ * Usage: analyse.cjs <songId> <out.json> <timeline.db>
  */
+import { FoldersSchema, setSavedFolders } from "../../src/backend/nest/features/app-config/folders";
+import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
 import { RekordboxRepository } from "../../src/backend/nest/features/rekordbox-db/rekordbox-db.repository";
 import { RekordboxDBService } from "../../src/backend/nest/features/rekordbox-db/rekordbox-db.service";
 import { beatFeatures, detectStructure } from "../../src/frontend/utils/song-structure";
@@ -14,7 +16,10 @@ import fs from "fs";
 const RATE = 22050;
 
 async function main() {
-  const [id, out] = process.argv.slice(2);
+  const [id, out, timelineDb] = process.argv.slice(2);
+  // the rekordbox folder picked in the app
+  const folders = SqliteTimelineRepository.tryOpen(timelineDb)?.getAppData("folders");
+  setSavedFolders(FoldersSchema.safeParse(folders).data ?? {});
   const repo = new RekordboxRepository();
   const song = await new RekordboxDBService(repo).getSongDetails(id);
   // every step after this cuts the song by them; said now, not after minutes of analysis

@@ -4,10 +4,13 @@ import { app } from "electron";
 import fs from "fs";
 import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
+import { rekordboxDir } from "../rekordbox-db/rekordbox-paths";
 import { TimelineRepository } from "./timeline.repository";
 
 /** appData: the analysed track IDs already handled (generated, given up, or there at the start). */
 const KNOWN_KEY = "autoShowKnown";
+/** appData: the rekordbox folder those tracks are in. */
+const LIBRARY_KEY = "autoShowLibrary";
 /** appData: each automatic run's outcome by song id, for checking what happened. */
 const RUNS_KEY = "autoShowRuns";
 const TICK_MS = 60_000;
@@ -101,9 +104,12 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     const analysed = await this.rekordbox.getAnalysedIds();
     const knownList = this.timeline.getAppData(KNOWN_KEY) as string[] | undefined;
-    if (!knownList) {
-      // first run: what is in the library now is not new
-      this.timeline.saveAppData(KNOWN_KEY, analysed);
+    const library = rekordboxDir();
+    const lastLibrary = this.timeline.getAppData(LIBRARY_KEY) as string | undefined;
+    if (lastLibrary !== library) this.timeline.saveAppData(LIBRARY_KEY, library);
+    if (!knownList || (lastLibrary && lastLibrary !== library)) {
+      // first run, or another library picked: what is in it now is not new
+      this.timeline.saveAppData(KNOWN_KEY, [...new Set([...(knownList ?? []), ...analysed])]);
       return;
     }
     const known = new Set(knownList);

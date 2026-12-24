@@ -50,6 +50,12 @@ const RATE_MIN_SPAN_MS = 40;
 /** Smoothing of the measured playback rate (share of a new measurement). */
 const RATE_SMOOTHING = 0.2;
 
+/**
+ * A playing deck's position moves every ~43 ms; standing still longer than this it is held
+ * (a hand on the platter), and the lights hold with it.
+ */
+const MAX_RUN_ON_MS = 500;
+
 type Reader = { trackState: (cb: (state: TrackState | null) => void) => () => void };
 
 /**
@@ -96,7 +102,7 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
   deckTimeMs(index: number, now = performance.now()): number | null {
     const d = this.decks[index];
     if (!d) return null;
-    return d.playing ? d.timeMs + (now - d.readAt) * d.rate : d.timeMs;
+    return d.playing ? d.timeMs + Math.min(now - d.readAt, MAX_RUN_ON_MS) * d.rate : d.timeMs;
   }
 
   /** Deck state for the renderer, with positions as of now (it moves them on by `rate`). */

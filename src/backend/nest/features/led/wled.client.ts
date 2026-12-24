@@ -203,6 +203,7 @@ export class WledClient implements OnModuleDestroy {
   /** Hosts whose last state POST failed: warned once per outage, not once per state change. */
   private readonly postFailing = new Set<string>();
   private readonly liveListeners = new Set<(host: string, leds: LiveLeds) => void>();
+  private readonly ownSegmentListeners = new Set<(host: string) => void>();
   private readonly segmentListeners = new Set<(host: string, segments: SeenSegment[]) => void>();
   /** The segments each device reported last (its state over the WebSocket). */
   private readonly seenSegments = new Map<string, SeenSegment[]>();
@@ -585,6 +586,12 @@ export class WledClient implements OnModuleDestroy {
   }
 
   /** The segments a device has, each time it reports its state (also right after it rebooted). */
+  /** Called when a strip's own segments were changed in WLED (the cached list has them already). */
+  onOwnSegmentsChanged(listener: (host: string) => void): () => void {
+    this.ownSegmentListeners.add(listener);
+    return () => this.ownSegmentListeners.delete(listener);
+  }
+
   onSegments(listener: (host: string, segments: SeenSegment[]) => void): () => void {
     this.segmentListeners.add(listener);
     return () => this.segmentListeners.delete(listener);
@@ -929,7 +936,7 @@ export class WledClient implements OnModuleDestroy {
         fahead?: unknown;
         fshow?: unknown;
         fwin?: unknown;
-        seg?: { id: number; n?: string }[];
+        seg?: { id: number; start?: number; stop?: number; n?: string }[];
       };
     };
     try {
@@ -952,8 +959,36 @@ export class WledClient implements OnModuleDestroy {
     if (Array.isArray(segments)) {
       const seen = segments.map((s) => ({ id: s.id, name: s.n ?? "" }));
       this.seenSegments.set(conn.host, seen);
+      this.followOwnSegments(conn.host, segments);
       for (const listener of this.segmentListeners) listener(conn.host, seen);
     }
+  }
+
+  /** The strip's own segments were cut anew in WLED (split, moved, deleted): the cached list follows. */
+  private followOwnSegments(
+    host: string,
+    reported: { id: number; start?: number; stop?: number; n?: string }[]
+  ): void {
+    const cached = this.catalogs.get(host);
+    if (!cached || reported.some((s) => s.start === undefined || s.stop === undefined)) return;
+    const segments = reported.map((s) => ({
+      id: s.id,
+      start: s.start!,
+      stop: s.stop!,
+      name: s.n ?? ""
+    }));
+    const own = (list: WledCatalog["segments"]) =>
+      list
+        .filter((s) => !isAppSegment(s.name))
+        .map((s) => `${s.id}:${s.start}-${s.stop}`)
+        .sort()
+        .join();
+    if (own(segments) === own(cached.segments)) return;
+    const catalog = { ...cached, segments };
+    this.catalogs.set(host, catalog);
+    this.logger.log(`WLED ${host}: its segments were changed`);
+    for (const listener of this.ownSegmentListeners) listener(host);
+    for (const listener of this.catalogListeners) listener(host, catalog);
   }
 
   /** All pages of `/json/palx` (palette colors); optional, so failures give an empty map. */

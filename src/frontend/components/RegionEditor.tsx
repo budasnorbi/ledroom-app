@@ -12,7 +12,7 @@ import { effectWithDefaults, parseEffectControls, sortedEffects } from "@render/
 import { alignToBars } from "@backend/nest/features/led/automation";
 import { defaultClockPeriod, isClockEffect } from "@render/utils/wled-timing";
 import { childrenOf } from "@backend/nest/features/led/region-links";
-import { asOwnStep, undo } from "../utils/region-history";
+import { asOwnStep, undoOfEdit } from "../utils/region-history";
 import {
   LucideGroup,
   LucideLink,
@@ -117,18 +117,22 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     const unlinks =
       !!region.parentId && Object.keys(patch).some((k) => LOOK_KEYS.includes(k as keyof LedRegion));
     const next = { ...region, ...patch, ...(unlinks && { parentId: undefined }) };
-    if (unlinks) {
-      const from = useWavesurferStore.getState().ledRegions[region.parentId!]?.label;
-      toast(`Unlinked from "${from ?? "its original"}": this copy has its own look now`, {
-        action: { label: "Undo", onClick: undo }
-      });
-    }
     // a new period needs a new phase to stay on the bars
     if (patch.effect) {
       const { beatTimesMs, barTimesMs } = useWavesurferStore.getState();
       next.effect = alignToBars(next.effect, next.startMs, beatTimesMs, barTimesMs[0]);
     }
     setLedRegion(next);
+    if (unlinks) {
+      const from = useWavesurferStore.getState().ledRegions[region.parentId!]?.label;
+      const undoIt = undoOfEdit();
+      toast(`Unlinked from "${from ?? "its original"}": this copy has its own look now`, {
+        action: {
+          label: "Undo",
+          onClick: () => void (undoIt() || toast("Other edits came after it: go back with Ctrl+Z"))
+        }
+      });
+    }
     // another region's edit is saved, this one's earlier one replaced
     if (waiting.current && waiting.current.id !== next.id) flush();
     if (waiting.current) clearTimeout(waiting.current.timer);

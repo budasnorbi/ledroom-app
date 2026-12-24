@@ -112,6 +112,8 @@ export class LedService implements OnModuleDestroy {
   private streamSentAt = new Map<string, number>();
   /** Segment keys the show lit on "keep last effect" strips: they stay lit after their region. */
   private readonly kept = new Set<string>();
+  /** Per host: its own segments' ids as last reported. */
+  private readonly ownSegments = new Map<string, string>();
   /** The region preview() showed last (what `previewed` holds while `stillAt` is null). */
   private previewing: { region: RegionLook; anchor?: PreviewAnchor } | null = null;
   /** Segment keys currently showing a live preview instead of the timeline. */
@@ -157,7 +159,14 @@ export class LedService implements OnModuleDestroy {
         if (device.host !== host) continue;
         if (device.id === this.showDevice()?.id) this.syncEffectNames(catalog.effects);
         for (const listener of this.catalogListeners) listener(device.id);
+        this.resendStill(); // its segments and place in the scene are known now, or changed
       }
+    });
+    this.wled.onSegments((host) => {
+      const own = this.wled.ownSegmentIds(host).join();
+      if (this.ownSegments.get(host) === own) return;
+      this.ownSegments.set(host, own);
+      if ([...this.devices.values()].some((d) => d.host === host)) this.resendStill();
     });
   }
 
@@ -647,7 +656,14 @@ export class LedService implements OnModuleDestroy {
     const device = [...this.devices.values()].find(
       (d) => d.mac === found.mac || (!d.mac && d.host === found.host)
     );
-    if (!device || (device.mac === found.mac && device.host === found.host)) return;
+    if (!device) {
+      // a strip of another stage: found again there under its new address
+      const other = this.timeline.listDevices().find((d) => d.mac === found.mac);
+      if (other && other.host !== found.host)
+        this.timeline.upsertDevice({ ...other, host: found.host });
+      return;
+    }
+    if (device.mac === found.mac && device.host === found.host) return;
     if (device.host !== found.host)
       this.logger.log(`WLED "${device.name}" moved ${device.host} -> ${found.host}`);
     this.upsertDevice({ ...device, host: found.host, mac: found.mac });
@@ -739,6 +755,7 @@ export class LedService implements OnModuleDestroy {
   previewAt(atMs: number): void {
     if (!this.enabled) return;
     this.stillAt = atMs;
+    this.previewing = null;
     const owners = new Map<string, { device: WledDevice; seg: number; region: Region }>();
     /** Strips whose overlay segments for a layer on air are still being set up. */
     const pending = new Map<WledDevice, Region[]>();
@@ -848,8 +865,7 @@ export class LedService implements OnModuleDestroy {
     if (!enabled) {
       this.switchOff(this.litKeys());
       this.applied.clear();
-      this.previewed.clear();
-      this.stillAt = null;
+      this.dropPreview();
       this.waiting.clear();
     } else if (this.transport.isPlaying()) {
       this.resync();
@@ -859,8 +875,14 @@ export class LedService implements OnModuleDestroy {
   /** End live preview: previewed segments switch off (playback re-applies the timeline). */
   endPreview(): void {
     this.switchOff(this.previewed);
+    this.dropPreview();
+  }
+
+  /** Forgets the preview (what it lit is switched off, or taken over, by the caller). */
+  private dropPreview(): void {
     this.previewed.clear();
     this.stillAt = null;
+    this.previewing = null;
   }
 
   // --- live LED view ---
@@ -890,15 +912,13 @@ export class LedService implements OnModuleDestroy {
     this.transport.play(fromMs);
     // The scheduler takes over every segment, previewed ones included.
     const previewed = [...this.previewed];
-    this.previewed.clear();
-    this.stillAt = null;
+    this.dropPreview();
     this.resync();
     // a previewed region deleted or moved since: its segments aren't in the timeline any more
-    this.switchOff(
-      previewed.filter(
-        (key) => !this.applied.has(key) && this.devices.get(this.splitKey(key)[0])?.idle !== "keep"
-      )
-    );
+    const left = previewed.filter((key) => !this.applied.has(key));
+    const keeps = (key: string) => this.devices.get(this.splitKey(key)[0])?.idle === "keep";
+    for (const key of left.filter(keeps)) this.kept.add(key);
+    this.switchOff(left.filter((key) => !keeps(key)));
     this.startLoop();
   }
 
@@ -906,7 +926,9 @@ export class LedService implements OnModuleDestroy {
   pause(): void {
     this.transport.pause();
     this.stopLoop();
-    this.switchOff(this.applied.keys());
+    // kept effects too: nothing is sent from here on, so after 30 s the strip is Home Assistant's
+    // again, and switching them off later would switch off its light
+    this.switchOff(new Set([...this.applied.keys(), ...this.kept]));
     this.applied.clear();
     this.waiting.clear();
   }
@@ -922,8 +944,7 @@ export class LedService implements OnModuleDestroy {
     this.stopLoop();
     this.switchOff(this.litKeys());
     this.applied.clear();
-    this.previewed.clear();
-    this.stillAt = null;
+    this.dropPreview();
     this.waiting.clear();
   }
 
@@ -988,8 +1009,7 @@ export class LedService implements OnModuleDestroy {
   private resendStill(): void {
     if (this.transport.isPlaying()) return;
     if (this.stillAt !== null) this.previewAt(this.stillAt);
-    else if (this.previewed.size && this.previewing)
-      this.preview(this.previewing.region, this.previewing.anchor);
+    else if (this.previewing) this.preview(this.previewing.region, this.previewing.anchor);
   }
 
   /** A strip that left the stage: what the app lit on it goes off, nothing would do so later. */
@@ -1478,9 +1498,8 @@ export class LedService implements OnModuleDestroy {
       if (device) perHost.set(device.host, [...(perHost.get(device.host) ?? []), segId]);
     }
     this.applied = new Map();
-    this.previewed.clear();
+    this.dropPreview();
     this.kept.clear();
-    this.stillAt = null;
     await Promise.all([...perHost].map(([host, ids]) => this.wled.segmentsOffNow(host, ids)));
   }
 

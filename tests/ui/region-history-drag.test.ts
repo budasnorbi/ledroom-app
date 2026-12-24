@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { Region } from "@backend/nest/features/led/led.types";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
-import { resetHistory, stopHistory, undo } from "@render/utils/region-history";
+import { resetHistory, stopHistory, undo, undoOfEdit } from "@render/utils/region-history";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const at = (startMs: number) =>
@@ -46,4 +46,20 @@ it("keeps a drag that pauses one undo step, and the edit after it another", () =
   expect(start()).toBe(200);
   undo();
   expect(start()).toBe(0);
+});
+
+it("a toast's undo takes back its own edit with the rest of that drag, never a later one", () => {
+  at(100);
+  const undoIt = undoOfEdit();
+  at(150); // the same slider drag
+  vi.advanceTimersByTime(500);
+  expect(undoIt()).toBe(true);
+  expect(start()).toBe(0);
+
+  at(200);
+  const late = undoOfEdit();
+  vi.advanceTimersByTime(500);
+  at(300);
+  expect(late()).toBe(false);
+  expect(start()).toBe(300);
 });

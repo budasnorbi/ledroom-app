@@ -17,7 +17,7 @@ export function showColors(regions: LedRegion[]): [Rgb, Rgb] | null {
   for (const r of regions)
     for (const c of r.effect.col) {
       const color = [c[0], c[1], c[2]] as Rgb;
-      if (hueOf(color).s < MIN_SAT || !Math.max(...color)) continue;
+      if (isNeutral(color)) continue;
       const entry = count.get(key(color)) ?? { color, n: 0 };
       entry.n++;
       count.set(key(color), entry);
@@ -26,6 +26,8 @@ export function showColors(regions: LedRegion[]): [Rgb, Rgb] | null {
   if (!top.length) return null;
   return [top[0].color, (top[1] ?? top[0]).color];
 }
+
+const isNeutral = (c: Rgb) => hueOf(c).s < MIN_SAT || !Math.max(...c);
 
 /** Color curves with the colors swapped (same object when nothing changed). */
 function recolorCurves(
@@ -53,17 +55,17 @@ export const usesColors = (regions: LedRegion[], colors: readonly Rgb[]): boolea
 /**
  * The regions with the show's colors swapped: every color slot holding `from`'s
  * main gets `to`'s main, the accent likewise; other colors (black, white, a
- * region colored by hand) stay. Unchanged regions keep their object.
+ * region colored by hand) stay, also when `from` has a black or white: which ones
+ * were the show's own whites can't be told. Unchanged regions keep their object.
  */
 export function recolorRegions(
   regions: Record<string, LedRegion>,
   from: [Rgb, Rgb],
   to: [Rgb, Rgb]
 ): Record<string, LedRegion> {
-  const swap = new Map([
-    [key(from[1]), to[1]],
-    [key(from[0]), to[0]]
-  ]);
+  const swap = new Map(
+    ([1, 0] as const).filter((i) => !isNeutral(from[i])).map((i) => [key(from[i]), to[i]])
+  );
   return Object.fromEntries(
     Object.entries(regions).map(([id, r]) => {
       const col = r.effect.col.map((c) => swap.get(key(c)) ?? c) as LedRegion["effect"]["col"];

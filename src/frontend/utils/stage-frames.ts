@@ -156,9 +156,16 @@ export class LocalFest {
     /** Segments whose picture below the layers is drawn here, not the live frame's. */
     const drawn = new Set<number>();
     const onSegments = regions.flatMap((r) => own.map((seg) => ({ r, seg })));
+    // an effect that runs on the device lies over the base there: only the live frame has it
+    const isLocal = ({ effect }: LedRegion) =>
+      effect.fx === SOLID_FX ||
+      (isClockEffect(catalog.effects[withEffectName(effect, catalog.effects).fx]) &&
+        !!effect.period);
+    const overlaid = onAir.filter((o) => o.layer && !isLocal(o));
     for (const { r, seg } of onSegments) {
       const place = placeOf?.(seg, r.stripGroup);
       if (place === null) continue; // not in the region's strip group
+      if (frame && overlaid.some((o) => placeOf?.(seg, o.stripGroup) !== null)) continue;
       // the effect as this strip numbers it
       const named = withEffectName(r.effect, catalog.effects);
       const name = catalog.effects[named.fx];

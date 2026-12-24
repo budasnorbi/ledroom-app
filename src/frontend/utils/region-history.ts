@@ -147,6 +147,20 @@ export function undoOfLast(): () => boolean {
   };
 }
 
+/**
+ * Undo of the edit in progress (the change just made and what still joins its step, e.g.
+ * the rest of a slider drag), for its toast: false, and nothing undone, once another came after it.
+ */
+export function undoOfEdit(): () => boolean {
+  const step = pending;
+  return () => {
+    commit();
+    if (!step || past.at(-1) !== step) return false;
+    undo();
+    return true;
+  };
+}
+
 export function redo(): void {
   commit();
   const to = future.pop();

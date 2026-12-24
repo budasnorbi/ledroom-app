@@ -105,6 +105,8 @@ export class DeckMixService implements OnModuleDestroy {
    * encoder delay), null while it is read or when it has none, a time to ask again after an error.
    */
   private readonly grids = new Map<string, DeckGrid | null | number>();
+  /** The song on each deck at the last tick (followLoads). */
+  private loaded: (string | null)[] = [];
   /** Effect lists of the devices, for the generic look (null while asked, or the time to ask again). */
   private readonly catalogs = new Map<string, WledCatalog | null | number>();
   /** Songs without a readable grid: since when each plays at `deckBpm`, and its tempo (songBpmOf). */
@@ -137,6 +139,7 @@ export class DeckMixService implements OnModuleDestroy {
     this.show.holdScans(enabled);
     if (enabled) {
       this.overlays.clear();
+      this.loaded = []; // the songs on the decks count as newly loaded
       this.timer = setInterval(() => this.tick(), MIX_TICK_MS);
       this.logger.log("DJ mode on: following rekordbox decks");
     } else {
@@ -169,21 +172,38 @@ export class DeckMixService implements OnModuleDestroy {
     const known = this.grids.get(songId);
     if (known === undefined || (typeof known === "number" && performance.now() >= known)) {
       this.grids.set(songId, null);
-      this.rekordbox
-        .getSongDetails(songId)
-        .then(({ beatGrid, encoderDelayMs }) => {
-          if (beatGrid.bpm > 0)
-            this.grids.set(songId, {
-              bpm: beatGrid.bpm,
-              firstBeatMs: beatGrid.startOffsetMs,
-              fit: songGrid({ ...beatGrid, encoderDelayMs }),
-              encoderDelayMs
-            });
-        })
-        .catch(() => this.grids.set(songId, performance.now() + CATALOG_RETRY_MS));
+      this.readGrid(songId);
       return undefined;
     }
     return typeof known === "number" ? undefined : known;
+  }
+
+  private readGrid(songId: string): void {
+    this.rekordbox
+      .getSongDetails(songId)
+      .then(({ beatGrid, encoderDelayMs }) => {
+        if (beatGrid.bpm > 0)
+          this.grids.set(songId, {
+            bpm: beatGrid.bpm,
+            firstBeatMs: beatGrid.startOffsetMs,
+            fit: songGrid({ ...beatGrid, encoderDelayMs }),
+            encoderDelayMs
+          });
+      })
+      .catch(() => {
+        // read again for a newly loaded song: the grid known so far stays
+        if (!this.grids.get(songId)) this.grids.set(songId, performance.now() + CATALOG_RETRY_MS);
+      });
+  }
+
+  /** A song just loaded on a deck: its grid may have been corrected in rekordbox since it was read. */
+  private followLoads(decks: (DeckState | null)[]): void {
+    decks.forEach((deck, i) => {
+      const songId = deck?.songId ?? null;
+      if (songId === (this.loaded[i] ?? null)) return;
+      this.loaded[i] = songId;
+      if (songId && this.grids.get(songId)) this.readGrid(songId);
+    });
   }
 
   /**
@@ -239,6 +259,7 @@ export class DeckMixService implements OnModuleDestroy {
     }
     const wall = Date.now();
     const decks = this.reader.getDecks();
+    this.followLoads(decks);
     const devices = this.show.listDevices();
     // strips that left the stage (another stage picked); they may restart until they are back
     for (const key of this.shows.keys())

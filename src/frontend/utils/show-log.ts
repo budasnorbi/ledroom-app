@@ -264,6 +264,8 @@ export function useShowLog(songId: string | null): void {
   useEffect(() => {
     if (!songId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // the music can be known before the saved regions are read: no empty show is logged then
+    let loaded = Object.keys(useWavesurferStore.getState().ledRegions).length > 0;
     const save = (state?: EditorState) => {
       clearTimeout(timer);
       timer = undefined;
@@ -273,10 +275,13 @@ export function useShowLog(songId: string | null): void {
       // the player closes and empties the store before this hook ends: log what it held
       if (prev.ws && !state.ws) {
         if (timer !== undefined) save(prev);
+        loaded = false;
         return;
       }
       // the music arrives after the regions while a song is analysed
       if (state.ledRegions === prev.ledRegions && state.songEnergy === prev.songEnergy) return;
+      loaded ||= state.ledRegions !== prev.ledRegions;
+      if (!loaded) return;
       clearTimeout(timer);
       timer = setTimeout(() => save(), LOG_DELAY_MS);
     });

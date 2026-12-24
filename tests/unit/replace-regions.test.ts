@@ -87,6 +87,7 @@ function fakeWled() {
     onLive: () => () => {},
     onCatalogChanged: () => () => {},
     onSegments: () => () => {},
+    onOwnSegmentsChanged: () => () => {},
     setLive: vi.fn(),
     setMuted: vi.fn(),
     isMuted: () => false
@@ -96,7 +97,13 @@ function fakeWled() {
 function service() {
   const timeline = new InMemoryTimelineRepository();
   const wled = fakeWled();
-  const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;
+  let found: (d: { host: string; mac: string }) => void = () => {};
+  const discovery = {
+    onFound: (listener: typeof found) => {
+      found = listener;
+      return () => {};
+    }
+  } as unknown as WledDiscovery;
   const client = wled as unknown as WledClient;
   const led = new LedService(
     new TransportService(),
@@ -105,7 +112,7 @@ function service() {
     discovery,
     new LayerSegments(client)
   );
-  return { led, timeline, wled };
+  return { led, timeline, wled, discover: (d: { host: string; mac: string }) => found(d) };
 }
 
 const strip = { name: "strip", host: "10.0.0.9", mac: null, latencyMs: 0, idle: "off" as const };
@@ -268,6 +275,30 @@ describe("LedService: the scene's strips", () => {
     wled.applySegment.mockClear();
     led.orderDevices([a.id, b.id]);
     expect(wled.applySegment).not.toHaveBeenCalled();
+  });
+
+  it("a region previewed while paused shows on the strips of a stage picked then", () => {
+    const { led, wled } = scene();
+    const [room] = led.listStages().stages;
+    led.createStage("Club");
+    const club = led.listStages().activeId;
+    led.upsertDevice({ ...strip, name: "club", host: "10.0.0.20", ...placed });
+    led.selectStage(room.id);
+    led.preview({ effect });
+    wled.applySegment.mockClear();
+    led.selectStage(club);
+    expect(wled.applySegment.mock.calls.map((c) => c[0].host)).toEqual(["10.0.0.20"]);
+  });
+
+  it("a strip of another stage is followed to its new address", () => {
+    const { led, discover } = service();
+    const a = led.upsertDevice({ ...strip, ...placed, mac: "aa" });
+    const [room] = led.listStages().stages;
+    led.createStage("Club");
+    discover({ host: "10.0.0.77", mac: "aa" });
+    expect(led.listDevices()).toEqual([]); // still not on this stage
+    led.selectStage(room.id);
+    expect(led.listDevices()).toMatchObject([{ id: a.id, host: "10.0.0.77" }]);
   });
 
   it("an old firmware plays the whole effect", () => {
@@ -552,6 +583,24 @@ describe("LayerSegments", () => {
     expect(setLayerSegments).not.toHaveBeenCalled();
     expect(overlays.get("10.0.0.9", "LEDroom layer 2", 0)).toBeUndefined();
   });
+
+  it("gives overlays free ids, not one of the strip's own after a segment was deleted", async () => {
+    const wled = {
+      ...fakeWled(),
+      getCatalog: async () => ({
+        segments: [
+          { id: 0, start: 0, stop: 100, name: "" },
+          { id: 2, start: 110, stop: 300, name: "" }
+        ],
+        maxSegments: 32
+      }),
+      setLayerSegments: vi.fn()
+    } as unknown as WledClient;
+    const overlays = new LayerSegments(wled);
+    overlays.ensure({ id: "d", host: "10.0.0.9" } as WledDevice, "LEDroom layer 2");
+    await overlays.idle("10.0.0.9");
+    expect([0, 2].map((id) => overlays.get("10.0.0.9", "LEDroom layer 2", id))).toEqual([1, 3]);
+  });
 });
 
 describe("LedService stages", () => {
@@ -663,6 +712,36 @@ describe("LedService with the show off (Off / Stage only)", () => {
     led.setEnabled(false);
     expect(wled.segmentOff).toHaveBeenCalledTimes(1);
     led.stop();
+  });
+
+  it("a kept effect goes off with the pause, not later when the strip may be lent again", async () => {
+    const { led, wled } = service();
+    led.upsertDevice({ ...strip, ...placed, idle: "keep" });
+    led.upsertRegion(region("r", 0));
+    led.loadSong("s", grid);
+    led.play(0);
+    led.seek(led.listRegions("s")[0].endMs + 100);
+    led.pause();
+    expect(wled.segmentOff).toHaveBeenCalledTimes(1);
+    await led.shutdown();
+    expect(wled.segmentsOffNow).not.toHaveBeenCalled();
+  });
+
+  it("a still frame left over at play goes off with the show on a strip that keeps effects", () => {
+    const { led, wled } = service();
+    led.upsertDevice({ ...strip, ...placed, idle: "keep" });
+    led.upsertRegion(region("r", 0));
+    led.loadSong("s", grid);
+    led.previewAt(500);
+    led.deleteRegion("r");
+    led.previewAt(500);
+    led.upsertRegion(region("r", 0));
+    led.previewAt(500);
+    led.upsertRegion({ ...region("r", 0), startMs: 5000, endMs: 6000 });
+    led.play(500);
+    wled.segmentOff.mockClear();
+    led.stop();
+    expect(wled.segmentOff).toHaveBeenCalledTimes(1);
   });
 
   it("with the show on, stop switches off what playback lit", () => {

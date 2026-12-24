@@ -13,7 +13,7 @@ import { trpc } from "@render/utils/trpc";
 import { FC, useEffect, useRef, useState } from "react";
 import type WaveSurfer from "wavesurfer.js";
 import { toast } from "sonner";
-import { undo } from "../../utils/region-history";
+import { undoOfEdit } from "../../utils/region-history";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
 import { useShowCatalog } from "../../utils/show-device";
 import { useTimelineView } from "../../utils/timeline-view";
@@ -88,19 +88,24 @@ export const AutomationLanes: FC = () => {
     // a linked copy's curves are its original's (region-links.ts): editing them here
     // unlinks the copy, with the look it shows; undo links it back (history keeps parentId)
     const base: LedRegion = current.parentId ? { ...current, parentId: undefined } : current;
-    if (current.parentId) {
-      const original = useWavesurferStore.getState().ledRegions[current.parentId];
-      toast(
-        `Unlinked from "${original?.label ?? "its original"}": this copy has its own curves now`,
-        {
-          action: { label: "Undo", onClick: undo }
-        }
-      );
-    }
     const next: LedRegion = { ...base, ...change(base) };
     if (next.automation && !Object.keys(next.automation).length) next.automation = undefined;
     if (next.automation) next.automation = roundAutomation(next.automation);
     setLedRegion(next);
+    if (current.parentId) {
+      const original = useWavesurferStore.getState().ledRegions[current.parentId];
+      const undoIt = undoOfEdit();
+      toast(
+        `Unlinked from "${original?.label ?? "its original"}": this copy has its own curves now`,
+        {
+          action: {
+            label: "Undo",
+            onClick: () =>
+              void (undoIt() || toast("Other edits came after it: go back with Ctrl+Z"))
+          }
+        }
+      );
+    }
     const timers = saveTimers.current;
     clearTimeout(timers.get(id));
     timers.set(

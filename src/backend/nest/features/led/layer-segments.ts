@@ -31,6 +31,10 @@ export class LayerSegments {
   private readonly setUpAt = new Map<string, number>();
 
   constructor(private readonly wled: WledClient) {
+    // the strip's own segments were cut anew in WLED: the overlays lie on the old ones
+    wled.onOwnSegmentsChanged((host) => {
+      for (const key of this.maps.keys()) if (key.split("|")[0] === host) this.maps.delete(key);
+    });
     wled.onSegments((host, segments) => this.check(host, segments));
   }
 
@@ -106,9 +110,14 @@ export class LayerSegments {
           `${missing.length} more segments needed, the device allows ${catalog.maxSegments} in all`
         );
       }
-      // WLED appends new segments in this order, so they get the next ids
-      let next = catalog.segments.length;
-      for (const s of missing) map.set(s.id, next++);
+      // the free ids in order: a segment deleted in WLED leaves a gap in the list, and WLED
+      // appends the ones after the last
+      const taken = new Set(catalog.segments.map((s) => s.id));
+      let next = 0;
+      for (const s of missing) {
+        while (taken.has(next)) next++;
+        map.set(s.id, next++);
+      }
       const sent = this.wled.setLayerSegments(
         device,
         [...map].map(([baseId, id]) => {

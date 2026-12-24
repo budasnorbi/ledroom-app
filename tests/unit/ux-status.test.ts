@@ -115,6 +115,7 @@ describe("LedService.deviceHealth", () => {
       onLive: () => () => {},
       onCatalogChanged: () => () => {},
       onSegments: () => () => {},
+      onOwnSegmentsChanged: () => () => {},
       status: () => ({ connected: true, streaming: true, delayMs: 21, fps: 40 }),
       cachedCatalog: () => ({
         effects: ["Solid", "Rainbow", "Fest Clouds Gate", "Fest Cloud In", "Fest Twin Clouds Fade"]

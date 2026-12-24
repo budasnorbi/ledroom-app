@@ -56,7 +56,7 @@ const canonical = (regions: unknown[]) =>
   regions
     .map((r) =>
       JSON.stringify(r, (_, v) => {
-        if (typeof v === "number") return Math.round(v);
+        if (typeof v === "number") return Math.round(v * 1000) / 1000;
         if (v && typeof v === "object" && !Array.isArray(v))
           return Object.fromEntries(
             Object.entries(v)

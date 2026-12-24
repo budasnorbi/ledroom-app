@@ -36,6 +36,7 @@ describe("scheduler: focus loop", () => {
     onLive: () => () => {},
     onCatalogChanged: () => () => {},
     onSegments: () => () => {},
+    onOwnSegmentsChanged: () => () => {},
     cachedCatalog: () => undefined,
     savedLedCount: () => null
   } as unknown as WledClient;

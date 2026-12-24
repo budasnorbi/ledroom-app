@@ -377,6 +377,19 @@ describe("WledClient", () => {
       effects: ["Solid"],
       segments: [{ id: 0 }, { id: 1, name: "over" }]
     });
+
+    // cut in two in WLED's own page: the list follows, and who asked is told
+    const changed = vi.fn();
+    client.onOwnSegmentsChanged(changed);
+    const report = (seg: object[]) =>
+      socketsOf(d.host)[0].emit("message", { data: JSON.stringify({ state: { seg } }) });
+    socketsOf(d.host)[0].open();
+    const over = { id: 1, start: 0, stop: 60, n: "LEDroom layer 2" };
+    report([{ id: 0, start: 0, stop: 60 }, over]);
+    changed.mockClear();
+    report([{ id: 0, start: 0, stop: 30 }, over, { id: 2, start: 30, stop: 60 }]);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(client.cachedCatalog(d.host)?.segments.map((s) => s.stop)).toEqual([30, 60, 60]);
   });
 
   it("reads the effect list of a strip that was dropped and is used again (stage switch)", async () => {

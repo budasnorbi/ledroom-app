@@ -60,6 +60,21 @@ describe("SongPalette", () => {
     expect(cols()[0]).toEqual([RED, [0, 0, 0], BLUE]);
   });
 
+  it("a white accent changed again leaves the show's own whites alone", async () => {
+    const WHITE: Rgb = [255, 255, 255];
+    const GREEN: Rgb = [0, 255, 0];
+    useWavesurferStore.setState({ ledRegions: { a: region("a", [RED, WHITE, BLUE]) } });
+    resetHistory();
+    const { rerender } = render(<SongPalette songId="1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
+    fireEvent.change(screen.getByLabelText("Accent"), { target: { value: "#ffffff" } });
+    await waitFor(() => expect(cols()[0]).toEqual([RED, WHITE, WHITE]));
+    backend.settings = { data: { songId: "1", palette: [RED, WHITE] } };
+    rerender(<SongPalette songId="1" />);
+    fireEvent.change(screen.getByLabelText("Accent"), { target: { value: "#00ff00" } });
+    await waitFor(() => expect(cols()[0]).toEqual([RED, WHITE, GREEN]));
+  });
+
   it("only saves the colors when recoloring is off", async () => {
     render(<SongPalette songId="1" />);
     await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
