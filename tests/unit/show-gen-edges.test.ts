@@ -1,0 +1,187 @@
+import { execFileSync } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterAll, describe, expect, it } from "vitest";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "show-gen-"));
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+type Key = { t: number; v: number };
+type Made = {
+  startMs: number;
+  endMs: number;
+  label?: string;
+  automation?: { bri?: Key[] };
+};
+
+const BEAT_MS = 500;
+const POOL = ["Meter", "Fill Up", "Ramp", "Comet", "Sparks", "Glitter", "Strobe"].map(
+  (n) => `Fest ${n}`
+);
+
+/** make_show.py's regions for a song of these phrases ([kind, bars]), kick and bass in every chorus. */
+function makeShow(phrases: [string, number][], gridOffsetMs: number): Made[] {
+  let beat = 1;
+  const cut = phrases.map(([kind, bars]) => {
+    const from = beat;
+    beat += 4 * bars;
+    return { kind, label: kind, beat: from, endBeat: beat, fillBeat: null };
+  });
+  const n = beat - 1;
+  const kindAt = (b: number) => cut.find((p) => b + 1 >= p.beat && b + 1 < p.endBeat)!.kind;
+  const per = (loud: number, quiet: number) =>
+    Array.from({ length: n }, (_, b) => (kindAt(b) === "chorus" ? loud : quiet));
+  const hits = (at: number[]) =>
+    Array.from({ length: 4 * n }, (_, s) => (at.includes(s % 16) ? 1 : 0));
+  const curve = { stepMs: 10, level: new Array(n * 50).fill(0.5) };
+  const file = (name: string, data?: unknown) => {
+    const f = path.join(dir, name);
+    if (data) fs.writeFileSync(f, JSON.stringify(data));
+    return f;
+  };
+  const out = file("show.json");
+  execFileSync("python", [
+    "tools/show-gen/make_show.py",
+    file("song.json", {
+      id: "1",
+      decodedS: (n * BEAT_MS) / 1000,
+      beats: Array.from({ length: n }, (_, b) => ({ ms: b * BEAT_MS, bar: (b % 4) + 1 })),
+      structure: { gap: new Array(n).fill(false) },
+      phrases: { mood: "high", phrases: cut },
+      cues: []
+    }),
+    file("deep.json", {
+      allin1: { segments: [] },
+      bands: { low: per(1, 0.3), mid: per(1, 0.5), high: per(1, 0.3) },
+      stems: {
+        vocals: per(0, 0),
+        drums: per(1, 0.2),
+        bass: per(1, 0.2),
+        other: per(0.5, 0.5)
+      },
+      facts: {
+        hits: {
+          kick: hits([0, 4, 8, 12]),
+          snare: hits([]),
+          hat: hits([]),
+          bass: hits([0, 6]),
+          lead: hits([])
+        },
+        gridOffsetMs,
+        melody: new Array(n).fill(null),
+        voice: curve,
+        sound: curve,
+        stemDb: { vocals: -60, drums: 0, bass: 0, other: -40 },
+        energy: { tempo: 120 }
+      }
+    }),
+    file("catalog.json", {
+      effects: ["Solid", ...POOL, "Fest Bars Run"],
+      fxdata: new Array(9).fill("")
+    }),
+    "strip",
+    out,
+    file("used.json", {}),
+    file("profiles.json", {
+      "Fest Bars Run": Object.fromEntries(
+        ["stock", "copies", "wide", "full", "tuned"].map((v) => [
+          v,
+          { light: 0.6, motion: 1, depth: 0, peak: 0 }
+        ])
+      )
+    })
+  ]);
+  return JSON.parse(fs.readFileSync(out, "utf8")).regions;
+}
+
+describe("show generator", () => {
+  // ms after the drop's start of its white hits
+  const hitsIn = (offset: number) => {
+    const drop = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      offset
+    );
+    const hit = drop.find((r) => r.label?.startsWith("Hit") && r.startMs === 64 * BEAT_MS)!;
+    return hit.automation!.bri!.filter((k) => k.v > 0).map((k) => k.t);
+  };
+
+  it("control: a drop's first note flashes when the kicks sit 10 ms after the grid", () => {
+    expect(hitsIn(10).slice(0, 2)).toEqual([10, 760]);
+  });
+  it("a drop's first note flashes when the kicks sit exactly on the grid", () => {
+    expect(hitsIn(0)[0]).toBeLessThan(50);
+  });
+  it("an intro phrase rekordbox names later in the song keeps valid brightness", () => {
+    const show = makeShow(
+      [
+        ["intro", 4],
+        ["down", 8],
+        ["chorus", 16],
+        ["intro", 8],
+        ["outro", 4]
+      ],
+      10
+    );
+    const values = show.flatMap((r) => (r.automation?.bri ?? []).map((k) => k.v));
+    expect(Math.max(...values)).toBeLessThanOrEqual(255);
+  });
+});
+
+describe("timing check", () => {
+  // one bar of a look dark on the beat and brightest halfway to the next, a kick on every beat,
+  // the region's edges rounded to 3 decimals as make_show.py's place() writes them
+  const offBeat = async (shiftMs: number) => {
+    const name = "Beat Breathe";
+    const file = path.join(dir, "look.json");
+    const catalog = { effects: ["Solid", name], fxdata: ["", ""], paletteDefs: {} };
+    fs.writeFileSync(file, JSON.stringify(catalog));
+    // light.ts runs its command when loaded
+    const argv = process.argv;
+    process.argv = [argv[0], "light", "profiles", file, path.join(dir, "look-out.json")];
+    const { timingCheck } = await import("../../tools/show-gen/light");
+    process.argv = argv;
+    const beats = Array.from({ length: 12 }, (_, b) => 1000 + shiftMs + b * BEAT_MS);
+    const ms = (b: number) => Math.round(beats[b] * 1000) / 1000;
+    const effect = { fx: 1, fxName: name, sx: 200, ix: 128, c1: 128, c2: 128, c3: 16, pal: 0 };
+    const region = {
+      id: "a",
+      songId: "1",
+      label: "Drop: Breathe",
+      startMs: ms(4),
+      endMs: ms(8),
+      effect: {
+        ...effect,
+        clock: true,
+        period: 1,
+        o1: false,
+        o2: false,
+        o3: false,
+        col: [
+          [255, 0, 0],
+          [0, 0, 0],
+          [0, 0, 0]
+        ]
+      }
+    };
+    const deep = {
+      stems: {},
+      bands: {},
+      facts: { hits: { kick: Array.from({ length: 48 }, (_, s) => (s % 4 ? 0 : 1)) } }
+    };
+    return timingCheck(catalog as never, beats, [region] as never, [], deep, BEAT_MS).summary
+      .offBeatLooks;
+  };
+
+  it("control: finds a one-bar look off the beat on a grid of whole ms", async () => {
+    expect(await offBeat(0)).toBe(1);
+  });
+  it("finds the same look when the region's start was rounded up past its beat", async () => {
+    expect(await offBeat(0.938775510204)).toBe(1);
+  });
+});

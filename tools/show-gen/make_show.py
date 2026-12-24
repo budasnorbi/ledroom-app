@@ -656,9 +656,12 @@ def spikes(a, b, slots, top, decay=0.5):
     s0, L = beat_ms(a), beat_ms(b) - beat_ms(a)
     keys = [kf(0, 0)]
     for i, s in enumerate(slots):
-        t = slot_ms(s) - s0
+        t = max(0, slot_ms(s) - s0)  # the kicks can sit a little before the grid
         nxt = slot_ms(slots[i + 1]) - s0 if i + 1 < len(slots) else L
         end = min(nxt - 1, t + (beat_ms(s // 4 + 1) - beat_ms(s // 4)) * decay, L)
+        if len(keys) == 1 and t <= 1 < end:  # a note on the very start: lit from there
+            keys = [kf(0, top(s) if callable(top) else top, -0.6), kf(end, 0)]
+            continue
         if t <= keys[-1]["t"] + 1 or end <= t + 1:
             continue
         keys += [kf(t - 1, 0), kf(t, top(s) if callable(top) else top, -0.6), kf(end, 0)]
@@ -1304,7 +1307,7 @@ def groove(s, base):
     pattern its own base look, alike units the same. On top, where the lead plays a riff, an
     accent look flashing softly on its notes; a shimmer where the hats run. The intro is its
     base look alone, coming up out of the dark (the DJ's edit)."""
-    intro = s["kind"] == "intro"
+    intro = any(s is x for x in INTRO)  # one rekordbox names later in the song is a groove
     spans = pieces(s)
     for pa, pb in spans:
         for x, y, lab in units(pa, pb):
@@ -1407,8 +1410,8 @@ for k, s in enumerate(sections):
     elif s["kind"] in ("up", "groove", "down") and k + 1 < len(sections) \
             and sections[k + 1]["kind"] == "chorus" and s["b"] - s["a"] >= 4:
         # every drop gets its one flash; the intro stays its base look alone
-        cut = s["b"] - 2
-        s["fills"] = [(fa, min(fb, cut)) for fa, fb in s["fills"] if fa < cut] + [(cut, s["b"])]
+        flash_at = s["b"] - 2
+        s["fills"] = [(fa, min(fb, flash_at)) for fa, fb in s["fills"] if fa < flash_at] + [(flash_at, s["b"])]
         s["flash"] = True
 for s in sections:
     a, b, kind = s["a"], s["b"], s["kind"]

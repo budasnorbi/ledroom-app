@@ -204,6 +204,8 @@ export function timingCheck(
   },
   beatMs = median(beats)
 ) {
+  // rounded like make_show.py writes the regions: else a region misses its own first beat
+  beats = beats.map((b) => Math.round(b * 1000) / 1000);
   const regions = resolved(beats, stored, beatMs);
   const at = (ms: number) => beats.findIndex((b, i) => ms < (beats[i + 1] ?? Infinity) && ms >= b);
   const findings: string[] = [];

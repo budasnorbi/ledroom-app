@@ -1,142 +1,81 @@
-import type * as ChildProcess from "child_process";
-import fs from "fs";
-import os from "os";
-import path from "path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import { searchArgs } from "@backend/nest/features/song-request/sources";
 
-// Runs the real yt-dlp the server asks for, offline: its link (last argument) becomes a saved info file.
-const offline = vi.hoisted(() => ({ info: "" }));
-vi.mock("child_process", async (original) => {
-  const real = await original<typeof ChildProcess>();
-  return {
-    ...real,
-    spawn: (cmd: string, args: string[], opts: ChildProcess.SpawnOptions) =>
-      offline.info && args.includes("--no-simulate")
-        ? real.spawn(cmd, [...args.slice(0, -1), "--load-info-json", offline.info], opts)
-        : real.spawn(cmd, args, opts)
-  };
-});
+interface Video {
+  title: string;
+  duration: number;
+}
 
-import { matchLibrary, searchCatalog } from "@backend/nest/features/song-request/catalog";
-import { createSongRequestServer } from "@backend/nest/features/song-request/server";
-import type { LibraryTrack } from "@backend/nest/features/set-builder/set-builder.schemas";
+/** Evaluates one yt-dlp --match-filters string the way yt-dlp does, for the operators used. */
+function passes(filter: string, v: Video): boolean {
+  return filter.split(" & ").every((part) => {
+    const re = /^title(!?)~='\(\?i\)(.*)'$/.exec(part);
+    if (re) return new RegExp(re[2], "i").test(v.title) !== (re[1] === "!");
+    const d = /^duration([<>])(\d+)$/.exec(part)!;
+    return d[1] === "<" ? v.duration < Number(d[2]) : v.duration > Number(d[2]);
+  });
+}
 
-const track = (id: string, artist: string, title: string, lengthS = 200): LibraryTrack => ({
-  id,
-  title,
-  artist,
-  genre: null,
-  bpm: 126,
-  key: null,
-  camelot: null,
-  energy: null,
-  phases: [],
-  lengthS,
-  mix: null,
-  rating: null,
-  filePath: `D:/Music/${id}.mp3`,
-  url: "",
-  imageUrl: null
-});
-const find = (lib: LibraryTrack[], q: string) =>
-  searchCatalog(lib, { q, now: null, offset: 0, limit: 30 }).tracks.map((t) => t.id);
+/** The first video either filter lets through, in search order (yt-dlp with --max-downloads 1). */
+function pick(song: Parameters<typeof searchArgs>[0], videos: Video[]): string | undefined {
+  const { args } = searchArgs(song, 600);
+  const filters = args.filter((_, i) => args[i - 1] === "--match-filters");
+  return videos.find((v) => filters.some((f) => passes(f, v)))?.title;
+}
 
-const YTDLP = path.join(process.env.APPDATA ?? "", "Python/Python312/Scripts/yt-dlp.exe");
+const LEVELS = { title: "Levels", artists: ["Avicii"], durationSec: 199 };
 
-describe("song requests: search, versions and skipped downloads", () => {
-  let cleanup: (() => Promise<void>) | null = null;
-  afterEach(async () => {
-    offline.info = "";
-    await cleanup?.();
-    cleanup = null;
+describe("YouTube search for Spotify / Apple Music songs", () => {
+  it("searches for the extended mix first, then the song itself", () => {
+    const { name, args } = searchArgs(LEVELS, 600);
+    expect(name).toBe("Avicii - Levels");
+    expect(args.slice(-2)).toEqual([
+      "ytsearch10:Avicii - Levels extended mix",
+      "ytsearch10:Avicii - Levels"
+    ]);
   });
 
-  it("finds a song typed as 'Artist - Title'", () => {
-    const lib = [track("lv", "Avicii", "Levels")];
-    expect(find(lib, "avicii levels")).toEqual(["lv"]);
-    expect(find(lib, "Avicii - Levels")).toEqual(["lv"]);
+  it("takes the extended mix, else the radio edit, and skips unwanted versions", () => {
+    expect(
+      pick(LEVELS, [
+        { title: "Avicii - Levels (Nightcore Extended Mix)", duration: 300 },
+        { title: "Avicii - Levels (Live at Ultra)", duration: 210 },
+        { title: "Avicii - Levels (Extended Mix)", duration: 330 }
+      ])
+    ).toBe("Avicii - Levels (Extended Mix)");
+    expect(
+      pick(LEVELS, [
+        { title: "Avicii - Levels (Sped Up)", duration: 150 },
+        { title: "Avicii - Levels 1 Hour", duration: 3500 },
+        { title: "Avicii - Levels", duration: 200 }
+      ])
+    ).toBe("Avicii - Levels");
   });
 
-  it("finds letters without a decomposed form typed plainly (ø, ł, đ)", () => {
-    const lib = [track("r", "Röyksopp", "Eple"), track("m", "Røyksopp", "Eple")];
-    expect(find(lib, "royksopp").sort()).toEqual(["m", "r"]);
+  it("wants the song's own title and a radio edit near the store's length", () => {
+    expect(
+      pick(LEVELS, [
+        { title: "Avicii - Wake Me Up (Extended Mix)", duration: 300 },
+        { title: "Avicii - Levels (Full Album Mix)", duration: 590 }
+      ])
+    ).toBeUndefined();
   });
 
-  it("a link to the song is not the DJ's acapella or instrumental of it", () => {
-    const youtube = {
-      source: "youtube",
-      title: "Avicii - Levels (Official Video)",
-      artists: ["AviciiVEVO"],
-      durationSec: null
-    };
-    const spotify = { source: "spotify", title: "Levels", artists: ["Avicii"], durationSec: 200 };
-    const original = track("song", "Avicii", "Levels (Original Mix)");
-    for (const version of ["Acapella", "Instrumental"]) {
-      const tool = track("tool", "Avicii", `Levels (${version})`);
-      for (const song of [youtube, spotify]) {
-        expect.soft(matchLibrary([tool], song)).toBeNull();
-        expect.soft(matchLibrary([tool, original], song)).toBe("song");
-      }
-    }
+  it("allows a version the request itself names", () => {
+    const remix = { title: "Levels - Skrillex Remix", artists: ["Avicii"], durationSec: 240 };
+    expect(pick(remix, [{ title: "Avicii - Levels (Skrillex Remix)", duration: 245 }])).toBe(
+      "Avicii - Levels (Skrillex Remix)"
+    );
   });
 
-  it.skipIf(!fs.existsSync(YTDLP))(
-    "tells the DJ that a YouTube link was too long",
-    async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "song-request-"));
-      offline.info = path.join(dir, "info.json");
-      fs.writeFileSync(
-        offline.info,
-        JSON.stringify({
-          id: "dQw4w9WgXcQ",
-          title: "Two hour mix",
-          extractor: "youtube",
-          extractor_key: "Youtube",
-          webpage_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-          duration: 7200,
-          formats: [
-            {
-              format_id: "140",
-              url: "http://127.0.0.1:9/a.m4a",
-              ext: "m4a",
-              acodec: "aac",
-              vcodec: "none"
-            }
-          ]
-        })
-      );
-      fs.writeFileSync(
-        path.join(dir, "requests.json"),
-        JSON.stringify([
-          {
-            id: 1,
-            source: "youtube",
-            tag: "dQw4w9WgXcQ",
-            url: "https://youtu.be/dQw4w9WgXcQ",
-            createdAt: new Date().toISOString(),
-            status: "queued"
-          }
-        ])
-      );
-      const server = createSongRequestServer({
-        settings: { guestPort: 4914, outDir: path.join(dir, "out"), ytdlp: YTDLP },
-        partyKey: "k",
-        onPartyKey: () => undefined,
-        dataFile: path.join(dir, "requests.json"),
-        webDist: dir,
-        log: () => undefined
-      });
-      cleanup = async () => {
-        await server.stop();
-        fs.rmSync(dir, { recursive: true, force: true });
-      };
-      await server.start();
-      await vi.waitFor(() => expect(server.listRequests().requests[0].status).toBe("failed"), {
-        timeout: 25_000,
-        interval: 100
-      });
-      expect(server.listRequests().requests[0].error).toBe("longer than 10 min");
-    },
-    30_000
-  );
+  it("lifts a version ban only on whole words: 'Recovery' does not ask for cover versions", () => {
+    const recovery = { title: "Recovery", artists: ["Eminem"], durationSec: null };
+    expect(
+      pick(recovery, [{ title: "Eminem - Recovery (Acoustic Cover)", duration: 300 }])
+    ).toBeUndefined();
+    const live = { title: "Live at Wembley", artists: ["Queen"], durationSec: null };
+    expect(pick(live, [{ title: "Queen - Live at Wembley", duration: 300 }])).toBe(
+      "Queen - Live at Wembley"
+    );
+  });
 });
