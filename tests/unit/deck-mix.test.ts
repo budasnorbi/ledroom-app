@@ -79,6 +79,7 @@ describe("DeckMixService", () => {
     setLayerSegments: vi.fn(),
     onSegments: () => () => {},
     cachedCatalog: () => undefined,
+    savedLedCount: () => null,
     takesWindows: () => false
   };
   const regions: Record<string, Region[]> = {
@@ -264,10 +265,27 @@ describe("DeckMixService", () => {
       await settle();
       expect(tick()[0].clock!.position).toBeCloseTo(1); // 1000 ms at its own 120 BPM
       expect(tick()[0].clock!.periodMs).toBeCloseTo(120000 / 126); // as heard
-      vi.mocked(performance.now).mockImplementation(() => 3000);
-      tick();
+      for (let ms = 400; ms <= 2400; ms += 400) {
+        vi.mocked(performance.now).mockImplementation(() => ms);
+        tick();
+      }
       decks = [deck("songX", 1000, { bpm: 132, rate: 1.06 }), null];
       expect(tick()[0].clock!.position).toBeCloseTo(1); // the slider moves no beat
+    });
+
+    it("takes the tempo only from a deck that plays at a settled speed", async () => {
+      const at = (ms: number, over: Partial<DeckState>) => {
+        vi.mocked(performance.now).mockImplementation(() => ms);
+        decks = [deck("songX", 1000, { bpm: 126, ...over }), null];
+        return tick()[0]?.clock?.position;
+      };
+      // a short play, a pause, then on: the measured speed still says 1
+      at(0, { rate: 1 });
+      await settle();
+      at(100, { playing: false });
+      at(3000, { rate: 1 });
+      for (let ms = 3400; ms <= 6000; ms += 400) at(ms, { rate: 1.05 });
+      expect(at(6100, { rate: 1.06 })).toBeCloseTo(1); // kept: its own 120 BPM, not 126
     });
 
     it("guesses a drop when the bass comes back after a build-up, not after a quick swipe", async () => {

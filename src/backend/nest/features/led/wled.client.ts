@@ -191,6 +191,8 @@ export class WledClient implements OnModuleDestroy {
   private readonly logger = new Logger(WledClient.name);
   private readonly connections = new Map<string, Connection>();
   private readonly catalogs = new Map<string, WledCatalog>();
+  /** Per device id: savedLedCount(), null when nothing is saved. */
+  private readonly savedLedCounts = new Map<string, number | null>();
   /** The device each cached catalog was fetched for (to fetch it again on a reconnect). */
   private readonly catalogDevices = new Map<string, WledDevice>();
   /** Catalog reads under way per host. */
@@ -627,6 +629,16 @@ export class WledClient implements OnModuleDestroy {
     return this.catalogs.get(host);
   }
 
+  /** LED count of a strip not read since the app started, from its saved effect list. */
+  savedLedCount(device: WledDevice): number | null {
+    let count = this.savedLedCounts.get(device.id);
+    if (count === undefined) {
+      count = this.savedCatalog(device)?.ledCount ?? null;
+      this.savedLedCounts.set(device.id, count); // asked for on every tick: the file is read once
+    }
+    return count;
+  }
+
   async getCatalog(device: WledDevice, refresh = false): Promise<WledCatalog> {
     const cached = this.catalogs.get(device.host);
     if (cached && !refresh) return cached;
@@ -712,6 +724,7 @@ export class WledClient implements OnModuleDestroy {
 
   /** Keeps a strip's effect list on disk, so editing works while the strip is off. */
   private saveCatalog(device: WledDevice, catalog: WledCatalog): void {
+    this.savedLedCounts.set(device.id, catalog.ledCount);
     const file = this.catalogFile(device);
     if (!file) return;
     try {

@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { trpc } from "@render/utils/trpc";
-import { FC, useEffect } from "react";
+import { FC } from "react";
 import { LucideLightbulb, LucideMonitor, LucidePowerOff, type LucideIcon } from "lucide-react";
 import { SHOW_LIGHTS_KEY, useWavesurferStore } from "../store/wavesurfer.store";
 import { Segmented } from "./ui/segmented";
@@ -52,12 +52,6 @@ export const PreviewModeSwitch: FC = () => {
   const setEnabled = useMutation(trpc.ledSetEnabled.mutationOptions());
 
   const mode: PreviewMode = !livePreview ? "off" : stripsOn ? "strip" : "app";
-
-  // The backend starts with the show on: tell it the remembered mode once.
-  useEffect(() => {
-    setEnabled.mutate({ enabled: mode === "strip" });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const setMode = (next: PreviewMode) => {
     if (next === mode) return;

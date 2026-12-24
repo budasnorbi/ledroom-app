@@ -110,6 +110,10 @@ export class LedService implements OnModuleDestroy {
   private automationSent = new Map<string, { values: string; at: number }>();
   /** Wall time of the last UDP state packet per device host. */
   private streamSentAt = new Map<string, number>();
+  /** Segment keys the show lit on "keep last effect" strips: they stay lit after their region. */
+  private readonly kept = new Set<string>();
+  /** The region preview() showed last (what `previewed` holds while `stillAt` is null). */
+  private previewing: { region: RegionLook; anchor?: PreviewAnchor } | null = null;
   /** Segment keys currently showing a live preview instead of the timeline. */
   private previewed = new Set<string>();
   /** Off = nothing is sent to the devices (no playback effects, no previews). */
@@ -523,7 +527,7 @@ export class LedService implements OnModuleDestroy {
     return region ?? (stored as Region);
   }
 
-  /** Deletes a region; a parent's children stay, its earliest child takes over as the parent. */
+  /** Deletes a region; a parent's children stay, its longest child takes over as the parent. */
   deleteRegion(id: string): void {
     const gone = this.timeline.getRegion(id);
     this.timeline.deleteRegion(id);
@@ -719,6 +723,7 @@ export class LedService implements OnModuleDestroy {
     );
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
     this.stillAt = null; // one region previewed (editing): no longer the song's still frame
+    this.previewing = { region, anchor };
     this.switchOff([...this.previewed].filter((k) => !keys.has(k)));
     for (const { device, seg } of targets) this.applyStill(device, seg, region, anchor);
     this.previewed = keys;
@@ -841,7 +846,7 @@ export class LedService implements OnModuleDestroy {
     if (enabled === this.enabled) return;
     this.enabled = enabled;
     if (!enabled) {
-      this.switchOff(new Set([...this.applied.keys(), ...this.previewed]));
+      this.switchOff(this.litKeys());
       this.applied.clear();
       this.previewed.clear();
       this.stillAt = null;
@@ -915,7 +920,7 @@ export class LedService implements OnModuleDestroy {
   stop(): void {
     this.transport.stop();
     this.stopLoop();
-    this.switchOff(new Set([...this.applied.keys(), ...this.previewed]));
+    this.switchOff(this.litKeys());
     this.applied.clear();
     this.previewed.clear();
     this.stillAt = null;
@@ -976,13 +981,20 @@ export class LedService implements OnModuleDestroy {
       if (!now || now.host !== device.host) this.wled.forget(device.host);
     }
     for (const device of this.devices.values()) this.wled.connect(device);
+    this.resendStill();
+  }
+
+  /** Paused: the held frame again, on the strips and places as they are now. */
+  private resendStill(): void {
+    if (this.transport.isPlaying()) return;
+    if (this.stillAt !== null) this.previewAt(this.stillAt);
+    else if (this.previewed.size && this.previewing)
+      this.preview(this.previewing.region, this.previewing.anchor);
   }
 
   /** A strip that left the stage: what the app lit on it goes off, nothing would do so later. */
   private switchOffRemoved(device: WledDevice): void {
-    const keys = [...new Set([...this.applied.keys(), ...this.previewed])].filter(
-      (key) => this.splitKey(key)[0] === device.id
-    );
+    const keys = [...this.litKeys()].filter((key) => this.splitKey(key)[0] === device.id);
     // over HTTP: its connection closes now
     void this.wled.segmentsOffNow(
       device.host,
@@ -991,6 +1003,7 @@ export class LedService implements OnModuleDestroy {
     for (const key of keys) {
       this.applied.delete(key);
       this.previewed.delete(key);
+      this.kept.delete(key);
       this.waiting.delete(key);
       this.automationSent.delete(key);
     }
@@ -1066,8 +1079,14 @@ export class LedService implements OnModuleDestroy {
     return device;
   }
 
+  /** Every segment the app may have left lit. */
+  private litKeys(): Set<string> {
+    return new Set([...this.applied.keys(), ...this.previewed, ...this.kept]);
+  }
+
   private switchOff(keys: Iterable<string>): void {
     for (const key of keys) {
+      this.kept.delete(key);
       const [deviceId, segId] = this.splitKey(key);
       const device = this.devices.get(deviceId);
       if (device) this.wled.segmentOff(device, segId);
@@ -1143,7 +1162,10 @@ export class LedService implements OnModuleDestroy {
           id: d.id,
           flip: d.flip,
           groups: d.groups,
-          ledCount: this.wled.cachedCatalog(d.host)?.ledCount ?? DEFAULT_LED_COUNT
+          ledCount:
+            this.wled.cachedCatalog(d.host)?.ledCount ??
+            this.wled.savedLedCount(d) ??
+            DEFAULT_LED_COUNT
         }))
       },
       device.id,
@@ -1222,6 +1244,7 @@ export class LedService implements OnModuleDestroy {
       const [deviceId, segId] = this.splitKey(key);
       const device = this.devices.get(deviceId)!;
       this.applied.set(key, region.id);
+      if (device.idle === "keep") this.kept.add(key);
       this.automationSent.delete(key);
       if (this.wled.canStream(device.host)) {
         changed.add(device.host);
@@ -1449,13 +1472,14 @@ export class LedService implements OnModuleDestroy {
   async shutdown(): Promise<void> {
     this.stopLoop();
     const perHost = new Map<string, number[]>();
-    for (const key of new Set([...this.applied.keys(), ...this.previewed])) {
+    for (const key of this.litKeys()) {
       const [deviceId, segId] = this.splitKey(key);
       const device = this.devices.get(deviceId);
       if (device) perHost.set(device.host, [...(perHost.get(device.host) ?? []), segId]);
     }
     this.applied = new Map();
     this.previewed.clear();
+    this.kept.clear();
     this.stillAt = null;
     await Promise.all([...perHost].map(([host, ids]) => this.wled.segmentsOffNow(host, ids)));
   }

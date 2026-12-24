@@ -36,7 +36,8 @@ describe("scheduler: focus loop", () => {
     onLive: () => () => {},
     onCatalogChanged: () => () => {},
     onSegments: () => () => {},
-    cachedCatalog: () => undefined
+    cachedCatalog: () => undefined,
+    savedLedCount: () => null
   } as unknown as WledClient;
   const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;
   const region = (id: string, startMs: number, endMs: number) =>

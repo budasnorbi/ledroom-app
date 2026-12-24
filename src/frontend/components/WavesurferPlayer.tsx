@@ -14,7 +14,7 @@ import WebAudioPlayer from "wavesurfer.js/dist/webaudio.js";
 import { useThemeStore } from "../store/theme.store";
 import { formatSongTime } from "../utils/region-span";
 import { useWavesurferStore } from "../store/wavesurfer.store";
-import { useDjStore } from "../store/dj.store";
+import { heardDecks, useDjStore } from "../store/dj.store";
 import { curveDrag } from "../utils/timeline-view";
 import { lastPointerArea } from "../utils/pointer-area";
 import { isTextField, isTypingTarget } from "../utils/shortcut-target";
@@ -550,7 +550,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const lowered = repack();
       if (promoted) {
         api.ledDeleteRegion.mutate({ id }).catch(logError);
-        toast("Original deleted: its first linked copy is the original now", {
+        toast("Original deleted: its longest linked copy is the original now", {
           duration: UNDO_TOAST_MS,
           action: { label: "Undo", onClick: undoAction() }
         });
@@ -833,14 +833,24 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           // "feels off": mark this moment with what is on air, for fixing the generator
           if (e.ctrlKey || e.metaKey || e.altKey) return;
           e.preventDefault();
-          const ms = ws.isPlaying() ? heardTimeMs() : ws.getCurrentTime() * 1000;
-          api.ledAddOffMark
-            .mutate({ songId, ms })
-            .then(() => {
-              queryClient.invalidateQueries({ queryKey: trpc.ledOffMarks.queryKey({ songId }) });
-              toast(`Marked ${formatSongTime(ms)} as off`);
-            })
-            .catch(logError);
+          const mark = async (songId: string, ms: number, title = "") => {
+            await api.ledAddOffMark.mutate({ songId, ms });
+            queryClient.invalidateQueries({ queryKey: trpc.ledOffMarks.queryKey({ songId }) });
+            toast(`Marked ${formatSongTime(ms)} ${title && `of ${title} `}as off`);
+          };
+          // DJ mode: the strips show the decks heard, not only the song open here (deck 1)
+          const heard = heardDecks();
+          for (const deck of heard)
+            queryClient
+              .fetchQuery(trpc.getSong.queryOptions({ ID: deck.songId }, { staleTime: Infinity }))
+              .then((s) =>
+                mark(deck.songId, Math.max(0, deck.timeMs - s.encoderDelayMs), s.Title ?? "")
+              )
+              .catch(logError);
+          if (!heard.length)
+            mark(songId, ws.isPlaying() ? heardTimeMs() : ws.getCurrentTime() * 1000).catch(
+              logError
+            );
           break;
         }
         case "ArrowLeft":

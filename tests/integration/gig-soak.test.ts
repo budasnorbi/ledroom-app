@@ -102,6 +102,7 @@ describe("gig rehearsal (DJ mode soak)", () => {
       ownSegmentIds: () => [0, 1],
       onSegments: () => () => {},
       cachedCatalog: () => undefined,
+      savedLedCount: () => null,
       takesWindows: () => false
     };
     const overlays = new LayerSegments(wled as never);

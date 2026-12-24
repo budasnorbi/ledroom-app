@@ -32,6 +32,8 @@ const CATALOG_RETRY_MS = 5000;
 const RATE_NOISE = 0.005;
 /** How long the measured speed of a deck needs to settle after a song starts (ms). */
 const RATE_SETTLE_MS = 2000;
+/** A song not played for this long starts measuring its tempo again. */
+const TEMPO_GAP_MS = 500;
 /** Regions of a song are re-read from the store at most this often (edits show up). */
 const REGIONS_TTL_MS = 2000;
 /** Off packets a layer gets once it is no longer lit. */
@@ -105,8 +107,11 @@ export class DeckMixService implements OnModuleDestroy {
   private readonly grids = new Map<string, DeckGrid | null | number>();
   /** Effect lists of the devices, for the generic look (null while asked, or the time to ask again). */
   private readonly catalogs = new Map<string, WledCatalog | null | number>();
-  /** Songs without a readable grid: when each first played, and its tempo (songBpmOf). */
-  private readonly tempos = new Map<string, { since: number; bpm?: number }>();
+  /** Songs without a readable grid: since when each plays at `deckBpm`, and its tempo (songBpmOf). */
+  private readonly tempos = new Map<
+    string,
+    { since: number; seen: number; deckBpm: number; bpm?: number }
+  >();
   /** Drop guesses per deck for songs without a show. */
   private readonly drops: { songId: string; guess: DropGuess }[] = [];
   /** Uploaded shows per "host#deck". */
@@ -190,9 +195,14 @@ export class DeckMixService implements OnModuleDestroy {
     const grid = deck.songId ? this.gridOf(deck.songId) : null;
     if (grid || !deck.songId) return grid?.bpm ?? deck.bpm;
     const now = performance.now();
-    const known = this.tempos.get(deck.songId) ?? { since: now };
+    const known = this.tempos.get(deck.songId) ?? { since: now, seen: now, deckBpm: deck.bpm };
     this.tempos.set(deck.songId, known);
     if (known.bpm) return known.bpm;
+    // the measured speed takes a while after the deck started (only asked for while it
+    // plays: a gap was a pause) and after the pitch moved
+    if (now - known.seen > TEMPO_GAP_MS || deck.bpm !== known.deckBpm) known.since = now;
+    known.seen = now;
+    known.deckBpm = deck.bpm;
     const pitched = Math.abs(deck.rate - 1) > RATE_NOISE;
     const bpm = pitched ? deck.bpm / deck.rate : deck.bpm;
     if (now - known.since >= RATE_SETTLE_MS) known.bpm = bpm;

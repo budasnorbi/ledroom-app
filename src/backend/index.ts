@@ -246,6 +246,7 @@ async function init() {
 
     // A song got its show in the background: the editor shows it if that song is open.
     autoGen.onGenerated((songId) => {
+      led.refreshRegions(); // written by the generator's own process: playback re-reads them
       if (!mainWindow.isDestroyed()) mainWindow.webContents.send("show:generated", songId);
     });
 

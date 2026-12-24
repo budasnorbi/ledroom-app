@@ -47,7 +47,8 @@ describe("scheduler: region owners", () => {
     onLive: () => () => {},
     onCatalogChanged: () => () => {},
     onSegments: () => () => {},
-    cachedCatalog: () => undefined
+    cachedCatalog: () => undefined,
+    savedLedCount: () => null
   } as unknown as WledClient;
   const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;
 
@@ -127,7 +128,8 @@ describe("scheduler: a strip with several segments", () => {
       onLive: () => () => {},
       onCatalogChanged: () => () => {},
       onSegments: () => () => {},
-      cachedCatalog: () => undefined
+      cachedCatalog: () => undefined,
+      savedLedCount: () => null
     } as unknown as WledClient;
     const region = (id: string, startMs: number, more: Partial<Region>) =>
       timeline.upsertRegion({

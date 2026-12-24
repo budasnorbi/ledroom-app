@@ -31,3 +31,17 @@ export function deckTimeMs(index: number, now = performance.now()): number | nul
   if (!d) return null;
   return d.playing ? d.timeMs + (now - receivedAt) * d.rate : d.timeMs;
 }
+
+/** A channel fader below this counts as down (its deck isn't heard). */
+const FADER_DOWN = 0.05;
+
+/** DJ mode: the decks playing with their fader up, each at its current position. */
+export function heardDecks(now = performance.now()): { songId: string; timeMs: number }[] {
+  const { enabled, decks } = useDjStore.getState();
+  if (!enabled) return [];
+  return (decks?.decks ?? []).flatMap((d, i) =>
+    d?.songId && d.playing && !(d.fader < FADER_DOWN)
+      ? [{ songId: d.songId, timeMs: deckTimeMs(i, now) ?? d.timeMs }]
+      : []
+  );
+}

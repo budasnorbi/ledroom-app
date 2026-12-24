@@ -82,6 +82,7 @@ describe("region layers on the strip (scheduler)", () => {
       setMuted: () => {},
       isMuted: () => false,
       cachedCatalog: () => undefined,
+      savedLedCount: () => null,
       takesWindows: () => false
     } as unknown as WledClient;
     const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;
@@ -181,6 +182,7 @@ describe("region layers held still (paused preview)", () => {
       setMuted: () => {},
       isMuted: () => false,
       cachedCatalog: () => undefined,
+      savedLedCount: () => null,
       takesWindows: () => false
     } as unknown as WledClient;
     const discovery = { onFound: () => () => {} } as unknown as WledDiscovery;

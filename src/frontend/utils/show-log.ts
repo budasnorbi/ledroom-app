@@ -65,9 +65,12 @@ export interface ShowMusic {
   phrases?: MusicPhrase[];
 }
 
+type EditorState = ReturnType<typeof useWavesurferStore.getState>;
+
 /** The open song's music, or null while it is still analysed. */
-export function currentMusic(): ShowMusic | null {
-  const { songEnergy } = useWavesurferStore.getState();
+export function currentMusic(
+  { songEnergy }: Pick<EditorState, "songEnergy"> = useWavesurferStore.getState()
+): ShowMusic | null {
   if (!songEnergy) return null;
   const { beatMs, structure } = songEnergy;
   const beats = Math.min(beatMs.length, structure.kind.length);
@@ -228,10 +231,13 @@ export function examplesOf(show: ShowRegion[]): ExampleRegion[] {
 }
 
 /** Logs the open song's regions with the music under them. */
-export async function saveShowExample(songId: string): Promise<void> {
-  const music = currentMusic();
+export async function saveShowExample(
+  songId: string,
+  state: Pick<EditorState, "songEnergy" | "ledRegions"> = useWavesurferStore.getState()
+): Promise<void> {
+  const music = currentMusic(state);
   const song = queryClient.getQueryData(trpc.getSong.queryKey({ ID: songId }));
-  const regions = baseRegions(useWavesurferStore.getState().ledRegions);
+  const regions = baseRegions(state.ledRegions);
   // the store may hold another song's regions while songs switch
   if (!music || !song || regions.some((r) => r.songId !== songId)) return;
   music.phrases = song.phrases?.phrases;
@@ -258,22 +264,25 @@ export function useShowLog(songId: string | null): void {
   useEffect(() => {
     if (!songId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const save = () => {
+    const save = (state?: EditorState) => {
+      clearTimeout(timer);
       timer = undefined;
-      void saveShowExample(songId).catch(() => undefined);
+      void saveShowExample(songId, state).catch(() => undefined);
     };
     const unsubscribe = useWavesurferStore.subscribe((state, prev) => {
+      // the player closes and empties the store before this hook ends: log what it held
+      if (prev.ws && !state.ws) {
+        if (timer !== undefined) save(prev);
+        return;
+      }
       // the music arrives after the regions while a song is analysed
       if (state.ledRegions === prev.ledRegions && state.songEnergy === prev.songEnergy) return;
       clearTimeout(timer);
-      timer = setTimeout(save, LOG_DELAY_MS);
+      timer = setTimeout(() => save(), LOG_DELAY_MS);
     });
     return () => {
       unsubscribe();
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        save();
-      }
+      if (timer !== undefined) save();
     };
   }, [songId]);
 }

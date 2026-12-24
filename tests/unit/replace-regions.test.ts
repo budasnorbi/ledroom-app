@@ -77,6 +77,7 @@ function fakeWled() {
     canStream: () => false,
     canStreamAhead: () => false,
     cachedCatalog: () => undefined,
+    savedLedCount: () => null,
     takesWindows: () => false,
     segmentOff: vi.fn(),
     segmentsOffNow: vi.fn(async () => {}),
@@ -240,6 +241,33 @@ describe("LedService: the scene's strips", () => {
       [undefined, false],
       [undefined, true]
     ]);
+  });
+
+  it("a strip that is off keeps the canvas as long as it was when last read", () => {
+    const { led, wled, a, b } = scene();
+    Object.assign(wled, {
+      cachedCatalog: (host: string) => (host === b.host ? catalogOf(60) : undefined),
+      savedLedCount: () => 100
+    });
+    led.preview({ effect, spread: "flow" });
+    expect(windowsSent(wled)[b.host]).toEqual({ from: 100, to: 160, total: 160 });
+    expect(windowsSent(wled)[a.host]).toBeUndefined();
+  });
+
+  it("a stage edited while paused shows on the strips right away", () => {
+    const { led, wled, a, b } = scene();
+    led.preview({ effect, spread: "flow" });
+    wled.applySegment.mockClear();
+    led.orderDevices([b.id, a.id]);
+    expect(windowsSent(wled)).toEqual({
+      [b.host]: { from: 0, to: 60, total: 120 },
+      [a.host]: { from: 60, to: 120, total: 120 }
+    });
+    // nothing previewed any more: an edit sends nothing
+    led.endPreview();
+    wled.applySegment.mockClear();
+    led.orderDevices([a.id, b.id]);
+    expect(wled.applySegment).not.toHaveBeenCalled();
   });
 
   it("an old firmware plays the whole effect", () => {
@@ -617,6 +645,24 @@ describe("LedService with the show off (Off / Stage only)", () => {
     const wled = playAndStop(false);
     expect(wled.applySegment).not.toHaveBeenCalled();
     expect(wled.segmentOff).not.toHaveBeenCalled();
+  });
+
+  it("switches off an effect kept after its region, but nothing the show never lit", () => {
+    const { led, wled } = service();
+    led.upsertDevice({ ...strip, ...placed, idle: "keep" });
+    led.upsertRegion(region("r", 0));
+    led.loadSong("s", grid);
+    const after = led.listRegions("s")[0].endMs + 100;
+    led.play(after); // nothing on air, nothing lit
+    led.setEnabled(false);
+    expect(wled.segmentOff).not.toHaveBeenCalled();
+    led.setEnabled(true);
+    led.seek(0);
+    led.seek(after); // the region is over: its effect is kept
+    expect(wled.segmentOff).not.toHaveBeenCalled();
+    led.setEnabled(false);
+    expect(wled.segmentOff).toHaveBeenCalledTimes(1);
+    led.stop();
   });
 
   it("with the show on, stop switches off what playback lit", () => {

@@ -118,6 +118,14 @@ function App() {
     })
   );
 
+  // The backend starts with the show on: tell it the remembered "Show lights" mode once,
+  // whichever page the app opens on.
+  const setShowEnabled = useMutation(trpc.ledSetEnabled.mutationOptions());
+  useEffect(() => {
+    const { livePreview, stripsOn } = useWavesurferStore.getState();
+    setShowEnabled.mutate({ enabled: livePreview && stripsOn });
+  }, []);
+
   // Devices changed by the backend (a strip found under a new IP): refetch, so no
   // panel saves its stale copy back over the change.
   // optional: after a hot reload the preload may still be the one from before this channel
