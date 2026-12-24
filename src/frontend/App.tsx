@@ -434,7 +434,7 @@ function App() {
                     </div>
                   )}
                   <div className="relative shrink-0">
-                    <WavesurferPlayer songId={selectedSong.ID} />
+                    <WavesurferPlayer key={selectedSong.ID} songId={selectedSong.ID} />
                     <LoopBand />
                   </div>
                   {/* only the lanes scroll; the thin scrollbar sits in the right padding so the lanes keep the waveform's width.

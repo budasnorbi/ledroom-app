@@ -49,6 +49,7 @@ export const PreviewModeSwitch: FC = () => {
     setPreviewClock
   } = useWavesurferStore();
   const preview = useMutation(trpc.wledPreview.mutationOptions());
+  const previewAt = useMutation(trpc.ledPreviewAt.mutationOptions());
   const setEnabled = useMutation(trpc.ledSetEnabled.mutationOptions());
 
   const mode: PreviewMode = !livePreview ? "off" : stripsOn ? "strip" : "app";
@@ -64,9 +65,12 @@ export const PreviewModeSwitch: FC = () => {
     if (next === "off") {
       setPreviewClock(null);
     } else if (next === "strip") {
-      // Show the selected region right away.
+      const { ws, previewClock } = useWavesurferStore.getState();
       const region = selectedRegion ? ledRegions[selectedRegion.id] : undefined;
-      if (region && !useWavesurferStore.getState().ws?.isPlaying()) {
+      if (ws?.isPlaying()) return;
+      // the moment the stage shows, else the selected region
+      if (previewClock) previewAt.mutate({ timeMs: previewClock.atMs });
+      else if (region) {
         preview.mutate({
           effect: region.effect,
           anchor: previewAnchor(region),

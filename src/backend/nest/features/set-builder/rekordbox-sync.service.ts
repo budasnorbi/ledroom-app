@@ -12,6 +12,7 @@ import {
   type SyncSet,
   writeSyncFolder
 } from "./rekordbox-playlists";
+import { NavidromeSyncService } from "./navidrome-sync.service";
 import type { DjSet } from "./set-builder.schemas";
 import { SetRepository } from "./set.repository";
 
@@ -80,11 +81,19 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   private destroyed = false;
   /** rekordbox was open at the last look (its quit triggers a sync). */
   private rekordboxOpen = false;
+  /** A start-up passed: until then nothing is written, the folder may hold sets not yet imported. */
+  private started = false;
+  /** The app began without ever having had sets: they come from the rekordbox folder, once. */
+  private fresh: boolean;
 
+  /** `navidrome` optional: tests run without it. */
   constructor(
     private readonly rekordbox: RekordboxDBService,
-    private readonly sets: SetRepository
-  ) {}
+    private readonly sets: SetRepository,
+    private readonly navidrome?: NavidromeSyncService
+  ) {
+    this.fresh = !sets.hadSets();
+  }
 
   onApplicationBootstrap() {
     void this.startup();
@@ -96,6 +105,12 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     if (this.startupTimer) clearTimeout(this.startupTimer);
   }
 
+  /** Sets changed from rekordbox's side: the page reloads them, Navidrome gets them too. */
+  private setsChanged() {
+    this.status = { ...this.status, setsVersion: this.status.setsVersion + 1 };
+    this.navidrome?.request();
+  }
+
   getStatus(): SyncStatus {
     return { ...this.status };
   }
@@ -104,7 +119,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   request(manual = false) {
     this.pending = true;
     this.manual ||= manual;
-    if (this.status.state !== "waiting" && !this.busy) this.status.state = "pending";
+    if (this.started && this.status.state !== "waiting" && !this.busy)
+      this.status.state = "pending";
     this.schedule(manual ? 0 : DEBOUNCE_MS);
   }
 
@@ -130,6 +146,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
 
   /** One look at rekordbox, and a sync when one is due; returns the delay to the next look. */
   private async step(): Promise<number> {
+    if (!this.started) return POLL_MS; // `pending` stays
     const running = await rekordboxRunning();
     // rekordbox just quit: playlists edited there come into the sets now, before an app
     // edit could meet them (rekordbox has priority, it would undo that edit)
@@ -139,7 +156,9 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     if (running) {
       // nothing to write: no need to wait for rekordbox to quit
       const matches = await this.rekordbox
-        .withOwnConnection((db) => syncFolderMatches(db, this.syncSets()))
+        .withOwnConnection((db) =>
+          syncFolderMatches(db, this.syncSets(), this.sets.removedPlaylistIds())
+        )
         .catch(() => false);
       if (matches) {
         this.pending = false;
@@ -186,7 +205,10 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         set.trackIds = edits[set.id];
         this.sets.saveTracks(set.id, set.trackIds);
       }
-      return { result: await writeSyncFolder(db, sets), pulled: Object.keys(edits).length };
+      return {
+        result: await writeSyncFolder(db, sets, this.sets.removedPlaylistIds()),
+        pulled: Object.keys(edits).length
+      };
     });
     this.sets.savePlaylistIds(result.playlistIds);
     const skipped = new Set(result.skipped);
@@ -195,7 +217,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     );
     if (pulled) {
       this.logger.log(`Took ${pulled} playlist(s) edited in rekordbox into the sets`);
-      this.status = { ...this.status, setsVersion: this.status.setsVersion + 1 }; // the page reloads them
+      this.setsChanged();
     }
     if (result.changed) this.logger.log(`Synced ${sets.length} sets to rekordbox`);
     return result.skipped.length;
@@ -241,7 +263,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   private async startup() {
     let changed = false;
     try {
-      if (!this.sets.hadSets()) {
+      if (this.fresh) {
         const playlists = await this.rekordbox.withOwnConnection(readSyncFolder);
         // list() is newest first: the folder's first playlist gets the newest time
         const now = Date.now();
@@ -251,6 +273,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
           this.sets.savePlaylistIds({ [set.id]: p.id });
           changed = true;
         }
+        this.fresh = false;
       }
       const tracks = new Map(
         this.sets.list().map(({ id }) => [id, this.sets.get(id)?.trackIds ?? []])
@@ -280,8 +303,9 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         this.startupTimer = setTimeout(() => void this.startup(), STARTUP_RETRY_MS);
       return;
     } finally {
-      if (changed) this.status = { ...this.status, setsVersion: this.status.setsVersion + 1 };
+      if (changed) this.setsChanged();
     }
+    this.started = true;
     this.request();
   }
 }

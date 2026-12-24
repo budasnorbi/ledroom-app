@@ -1,4 +1,5 @@
 import type { Region as LedRegion, WledCatalog } from "@backend/nest/features/led/led.types";
+import { useDjStore } from "../store/dj.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { paletteLut, PaletteLut, renderFest } from "./fest-render";
 import { isClockEffect } from "./wled-timing";
@@ -129,6 +130,7 @@ export class LocalFest {
     let regions: LedRegion[];
     let held = false;
     if (!store.livePreview) return null; // show switched off
+    if (useDjStore.getState().enabled) return null; // the decks play, not the editor's song
     if (store.ws?.isPlaying()) {
       // what is heard now (smooth, latency-corrected), like the strip shows it
       timeMs = store.heardTimeMs?.() ?? store.ws.getCurrentTime() * 1000;

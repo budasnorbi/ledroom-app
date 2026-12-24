@@ -1,0 +1,116 @@
+/** @vitest-environment jsdom */
+import { InMemorySetRepository } from "@backend/nest/features/set-builder/set.repository";
+import { SetBuilderPage } from "@render/components/set-builder/SetBuilderPage";
+import { useSetBuilderStore } from "@render/store/set-builder.store";
+import { queryClient } from "@render/utils/trpc";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+/** The real page, query cache and tRPC client against a set store in memory. */
+vi.mock("wavesurfer.js", () => ({
+  default: {
+    create: () => ({
+      on: () => () => undefined,
+      destroy: () => undefined,
+      setVolume: () => undefined,
+      setSinkId: async () => undefined,
+      loadBlob: async () => undefined,
+      getDuration: () => 0
+    })
+  }
+}));
+vi.mock("@render/utils/theme", () => ({
+  readThemeColors: () => new Proxy({}, { get: () => "#000" })
+}));
+globalThis.ResizeObserver ??= class {
+  observe = () => undefined;
+  unobserve = () => undefined;
+  disconnect = () => undefined;
+};
+Element.prototype.scrollIntoView ??= () => undefined;
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.releasePointerCapture ??= () => undefined;
+
+const library = ["1", "2", "3", "4", "5"].map((id) => ({
+  ...{ id, title: `Track ${id}`, artist: `Artist ${id}`, genre: null, bpm: 128, key: "8A" },
+  ...{ camelot: "8A", energy: 5, phases: [], lengthS: 300, mix: null, rating: 0 },
+  ...{ filePath: "x", url: "audio:///x", imageUrl: null }
+}));
+let sets: InMemorySetRepository;
+let friday: string;
+const api: Record<string, (input: never) => unknown> = {
+  setsLibrary: () => library,
+  setsList: () => sets.list(),
+  setsGet: ({ id }: { id: string }) => sets.get(id),
+  setsSyncStatus: () => ({ state: "synced", error: null, skipped: 0, setsVersion: 0 }),
+  navidromeSyncStatus: () => ({ state: "off", error: null, skipped: 0, servers: 0 }),
+  setsCreate: ({ name }: { name: string }) => sets.create(name),
+  setsSaveTracks: ({ id, trackIds }: { id: string; trackIds: string[] }) =>
+    sets.saveTracks(id, trackIds),
+  setsHotCues: () => []
+};
+
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+const open = async () => {
+  const page = render(
+    <QueryClientProvider client={queryClient}>
+      <SetBuilderPage />
+    </QueryClientProvider>
+  );
+  await settle();
+  return page;
+};
+const add = async (id: string) => {
+  const list = screen.getByRole("listbox", { name: /library/i });
+  await userEvent.dblClick(within(list).getByText(`Track ${id}`));
+  await settle();
+};
+const pick = async (name: RegExp) => {
+  await userEvent.click(screen.getByRole("combobox", { name: "Set" }));
+  await userEvent.click(await screen.findByRole("option", { name }));
+  await settle();
+};
+
+beforeEach(() => {
+  // rows are drawn by the list's height
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  queryClient.clear();
+  sets = new InMemorySetRepository();
+  friday = sets.create("Friday", 2000).id;
+  sets.saveTracks(friday, ["1", "2"]);
+  sets.create("Saturday", 1000);
+  useSetBuilderStore.setState({ activeSetId: friday });
+  window.electron = {
+    sendTrpcEvent: async ({ procedureName, data }: { procedureName: string; data: string }) => {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      return structuredClone(api[procedureName]?.(JSON.parse(data) as never) ?? null);
+    }
+  } as never;
+});
+afterEach(cleanup);
+
+it("keeps an added track after another set or tab was open", async () => {
+  const page = await open();
+  await add("3");
+  await pick(/Saturday/);
+  await pick(/Friday/);
+  await add("4");
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "2", "3", "4"]);
+  page.unmount();
+  await open();
+  await add("5");
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "2", "3", "4", "5"]);
+});
+
+it("stays on a new set, which takes the next track", async () => {
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "New set" }));
+  await userEvent.type(screen.getByPlaceholderText("Set name"), "Festival{Enter}");
+  await settle();
+  await add("4");
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "2"]);
+  const made = sets.list().find((s) => s.name === "Festival")!;
+  expect(sets.get(made.id)!.trackIds).toEqual(["4"]);
+});

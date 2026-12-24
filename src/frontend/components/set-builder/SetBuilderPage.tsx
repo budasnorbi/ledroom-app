@@ -38,7 +38,8 @@ function useActiveSet() {
   const current = useQuery(
     trpc.setsGet.queryOptions(
       { id: activeSetId ?? "" },
-      { enabled: !!activeSetId, refetchOnWindowFocus: false }
+      // not kept once another set or tab is open: coming back takes the stored tracks
+      { enabled: !!activeSetId, refetchOnWindowFocus: false, gcTime: 0 }
     )
   );
   const [trackIds, setTrackIds] = useState<string[]>([]);
@@ -102,6 +103,7 @@ function useActiveSet() {
 
   const updateTracks = (id: string, next: string[]) => {
     setTrackIds(next);
+    queryClient.setQueryData(trpc.setsGet.queryKey({ id }), (s) => s && { ...s, trackIds: next });
     saveTracks.mutate({ id, trackIds: next });
   };
 
@@ -113,10 +115,11 @@ function useActiveSet() {
     async create(name: string, trackIds: string[] = []) {
       const set = await create.mutateAsync({ name });
       if (trackIds.length) await saveTracks.mutateAsync({ id: set.id, trackIds });
+      // the list must know the set first, or the "remembered set was deleted" effect switches away
+      await queryClient.invalidateQueries(trpc.setsList.queryFilter());
       loadedFor.current = set.id;
       setTrackIds(trackIds);
       setPrefs({ activeSetId: set.id });
-      await queryClient.invalidateQueries(trpc.setsList.queryFilter());
       return set.id;
     },
     rename: (name: string) => activeSetId && rename.mutate({ id: activeSetId, name }),

@@ -22,6 +22,8 @@ export abstract class SetRepository {
   /** Set id → the rekordbox playlist it is synced to. */
   abstract playlistIds(): Record<string, string>;
   abstract savePlaylistIds(ids: Record<string, string>): void;
+  /** The rekordbox playlists of deleted sets: the only ones a sync may remove there. */
+  abstract removedPlaylistIds(): string[];
   /** Set id → the tracks its rekordbox playlist held after the last sync (to spot hand edits there). */
   abstract syncedTracks(): Record<string, string[]>;
   abstract saveSyncedTracks(tracks: Record<string, string[]>): void;
@@ -42,6 +44,7 @@ export class InMemorySetRepository extends SetRepository {
   private sets = new Map<string, DjSet>();
   private playlists: Record<string, string> = {};
   private synced: Record<string, string[]> = {};
+  private removed = new Set<string>();
   private created = false;
 
   list(): DjSetSummary[] {
@@ -73,6 +76,7 @@ export class InMemorySetRepository extends SetRepository {
   }
   delete(id: string): void {
     this.sets.delete(id);
+    if (this.playlists[id]) this.removed.add(this.playlists[id]);
   }
   saveTracks(id: string, trackIds: string[]): void {
     const s = this.sets.get(id);
@@ -87,6 +91,12 @@ export class InMemorySetRepository extends SetRepository {
   }
   savePlaylistIds(ids: Record<string, string>): void {
     Object.assign(this.playlists, ids);
+    // deleted while the sync ran
+    for (const [id, playlist] of Object.entries(ids))
+      if (!this.sets.has(id)) this.removed.add(playlist);
+  }
+  removedPlaylistIds(): string[] {
+    return [...this.removed];
   }
   syncedTracks(): Record<string, string[]> {
     return Object.fromEntries(Object.entries(this.synced).filter(([id]) => this.sets.has(id)));
@@ -135,6 +145,7 @@ export class SqliteSetRepository extends SetRepository {
         contentId TEXT NOT NULL,
         PRIMARY KEY (setId, position)
       );
+      CREATE TABLE IF NOT EXISTS removed_playlists (id TEXT PRIMARY KEY);
     `);
     const columns = this.db.prepare("PRAGMA table_info(sets)").all() as { name: string }[];
     if (!columns.some((c) => c.name === "rekordboxPlaylistId"))
@@ -217,7 +228,15 @@ export class SqliteSetRepository extends SetRepository {
   }
 
   delete(id: string): void {
-    this.db.prepare("DELETE FROM sets WHERE id = ?").run(id);
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO removed_playlists (id)
+           SELECT rekordboxPlaylistId FROM sets WHERE id = ? AND rekordboxPlaylistId IS NOT NULL`
+        )
+        .run(id);
+      this.db.prepare("DELETE FROM sets WHERE id = ?").run(id);
+    })();
   }
 
   saveTracks(id: string, trackIds: string[]): void {
@@ -244,9 +263,18 @@ export class SqliteSetRepository extends SetRepository {
 
   savePlaylistIds(ids: Record<string, string>): void {
     const update = this.db.prepare("UPDATE sets SET rekordboxPlaylistId = ? WHERE id = ?");
+    const removed = this.db.prepare("INSERT OR IGNORE INTO removed_playlists (id) VALUES (?)");
     this.db.transaction(() => {
-      for (const [id, playlistId] of Object.entries(ids)) update.run(playlistId, id);
+      for (const [id, playlistId] of Object.entries(ids)) {
+        const { changes } = update.run(playlistId, id) as { changes: number };
+        if (!changes) removed.run(playlistId); // deleted while the sync ran
+      }
     })();
+  }
+
+  removedPlaylistIds(): string[] {
+    const rows = this.db.prepare("SELECT id FROM removed_playlists").all() as { id: string }[];
+    return rows.map((r) => r.id);
   }
 
   syncedTracks(): Record<string, string[]> {

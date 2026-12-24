@@ -21,6 +21,9 @@ export const useDjStore = create<DjState>((set) => ({
   setDecks: (decks) => set({ decks, receivedAt: performance.now() })
 }));
 
+/** As the backend's MAX_RUN_ON_MS (deck-reader.service.ts). */
+const HELD_MS = 250;
+
 /**
  * A deck's current position (ms): the pushed position moved on by the time since
  * it arrived, at the deck's playback speed. Null without a reading.
@@ -29,7 +32,9 @@ export function deckTimeMs(index: number, now = performance.now()): number | nul
   const { decks, receivedAt } = useDjStore.getState();
   const d = decks?.decks[index];
   if (!d) return null;
-  return d.playing ? d.timeMs + (now - receivedAt) * d.rate : d.timeMs;
+  // a playing deck is pushed all the time: silence means it is held by its platter
+  const held = now - receivedAt > HELD_MS;
+  return d.playing && !held ? d.timeMs + (now - receivedAt) * d.rate : d.timeMs;
 }
 
 /** A channel fader below this counts as down (its deck isn't heard). */

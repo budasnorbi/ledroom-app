@@ -99,7 +99,8 @@ describe("DeckReaderService", () => {
 
   it("holds a deck whose position stands still though it plays (a hand on the platter)", () => {
     update(reading(deck(10), deck(0)));
-    expect(reader.deckTimeMs(0, now + 3000)).toBe(10_500);
+    expect(reader.deckTimeMs(0, now + 200)).toBe(10_200);
+    expect(reader.deckTimeMs(0, now + 3000)).toBe(10_000); // where the platter is
   });
 
   it("measures the playback rate (pitch), smoothed", () => {

@@ -167,6 +167,22 @@ export function clampToPlan(
 export const ledSlot = (line: { flip?: boolean }, count: number, i: number): number =>
   line.flip ? count - 1 - i : i;
 
+/** The strips' ids by their angle around the stage's middle, each at the middle of its LEDs. */
+export function aroundStage(
+  strips: Parameters<typeof ledPositions>[0],
+  objects: Parameters<typeof ledPositions>[1]
+): string[] {
+  const mean = (of: readonly { x: number; y: number }[]) => ({
+    x: of.reduce((sum, p) => sum + p.x, 0) / of.length,
+    y: of.reduce((sum, p) => sum + p.y, 0) / of.length
+  });
+  const leds = Map.groupBy(ledPositions(strips, objects), (led) => led.deviceId);
+  const places = strips.map((s) => ({ id: s.id, ...mean(leds.get(s.id) ?? [s]) }));
+  const middle = mean(places);
+  const angle = (p: { x: number; y: number }) => Math.atan2(p.y - middle.y, p.x - middle.x);
+  return places.sort((a, b) => angle(a) - angle(b)).map((p) => p.id);
+}
+
 /** One LED's center on the stage plan (world px). */
 export type LedPosition = { deviceId: string; led: number; x: number; y: number };
 

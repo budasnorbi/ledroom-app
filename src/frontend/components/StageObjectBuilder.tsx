@@ -82,6 +82,13 @@ export const StageObjectBuilder: FC<{
   // every edit re-chains the starts, so only a strip's first line needs one
   const set = (i: number, patch: Partial<Line>) =>
     setLines((ls) => chainLines(ls.map((l, j) => (j === i ? { ...l, ...patch } : l))));
+  /** Line `i` on another strip: all of it, from its first LED (chained if it has a line already). */
+  const stripFor = (i: number, deviceId: string): Partial<Line> => ({
+    deviceId,
+    start: 0,
+    ...(deviceId &&
+      !lines.some((l, j) => j !== i && l.deviceId === deviceId) && { count: ledCountOf(deviceId) })
+  });
   const addLine = () =>
     setLines((ls) => {
       // after a gap, go on with the last line with LEDs
@@ -175,7 +182,7 @@ export const StageObjectBuilder: FC<{
                       aria-label={`Line ${i + 1} strip`}
                       value={line.deviceId}
                       onChange={(e) =>
-                        set(i, { deviceId: e.target.value, ...setupOf(e.target.value) })
+                        set(i, { ...stripFor(i, e.target.value), ...setupOf(e.target.value) })
                       }
                     >
                       {devices.map((d) => (

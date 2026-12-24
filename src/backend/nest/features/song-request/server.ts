@@ -510,7 +510,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
 
   function processQueue(): void {
     if (busy || stopped) return;
-    const job = requests.find((r) => r.status === "queued");
+    const job = requests.find((r) => r.status === "queued" && !r.hidden);
     if (!job) return;
 
     // The file may have appeared since the request was queued (e.g. restart after a crash).
@@ -729,7 +729,11 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
   const gzipped = new Map<string, Buffer>();
   guest.get("/assets/:file", (req, res, next) => {
     const name = path.basename(String(req.params.file)); // no ../ out of the folder
-    const type = name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : null;
+    const type = name.endsWith(".js")
+      ? "text/javascript"
+      : name.endsWith(".css")
+        ? "text/css"
+        : null;
     if (!type || !req.acceptsEncodings("gzip")) return next();
     const file = path.join(webDist, "assets", name);
     let gz = gzipped.get(file);
@@ -789,8 +793,15 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
   }, RATE_WINDOW_MS);
   pruneTimer.unref();
 
+  /** The request a link counts as a repeat of: one on the list, a done one for this night only. */
   function activeRequest(tag: string): StoredRequest | undefined {
-    return requests.find((r) => r.tag === tag && r.status !== "failed");
+    return requests.find(
+      (r) =>
+        r.tag === tag &&
+        !r.hidden &&
+        r.status !== "failed" &&
+        (r.status !== "done" || Date.now() - Date.parse(r.createdAt) < NIGHT_MS)
+    );
   }
 
   // Preview (title + thumbnail) before sending, via oEmbed / Spotify embed data / iTunes lookup. Cached, no download.
@@ -878,6 +889,9 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     // checked again: the same link sent twice quickly passed the first check during the awaits
     if (activeRequest(song.tag))
       return res.json({ ok: true, duplicate: true, message: "Already on the list!" });
+    // and so did other links of the same guest
+    if (ipCapped(ip, now)) return res.status(429).json(ipCappedError);
+    if (guestRequests(who, now).length >= RATE.max) return res.status(429).json(guestCappedError());
 
     // Party-wide limits (protect bandwidth / disk even if many guests spam at once).
     globalHits = prune(globalHits, now, RATE_WINDOW_MS);
@@ -886,7 +900,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
         .status(429)
         .json({ error: "The DJ is swamped right now, try again in a few minutes." });
     }
-    if (requests.filter((r) => r.status === "queued").length >= MAX_QUEUED) {
+    if (requests.filter((r) => r.status === "queued" && !r.hidden).length >= MAX_QUEUED) {
       return res
         .status(503)
         .json({ error: "The request queue is full, try again in a few minutes." });

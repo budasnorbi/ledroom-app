@@ -54,7 +54,7 @@ const RATE_SMOOTHING = 0.2;
  * A playing deck's position moves every ~43 ms; standing still longer than this it is held
  * (a hand on the platter), and the lights hold with it.
  */
-const MAX_RUN_ON_MS = 500;
+const MAX_RUN_ON_MS = 250;
 
 /** Whether a playing deck's position stands still. */
 export const deckHeld = (d: DeckState, now = performance.now()): boolean =>
@@ -106,7 +106,7 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
   deckTimeMs(index: number, now = performance.now()): number | null {
     const d = this.decks[index];
     if (!d) return null;
-    return d.playing ? d.timeMs + Math.min(now - d.readAt, MAX_RUN_ON_MS) * d.rate : d.timeMs;
+    return d.playing && !deckHeld(d, now) ? d.timeMs + (now - d.readAt) * d.rate : d.timeMs;
   }
 
   /** Deck state for the renderer, with positions as of now (it moves them on by `rate`). */
@@ -122,7 +122,7 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
               bpm: d.bpm,
               playing: d.playing,
               fader: d.fader,
-              rate: d.rate
+              rate: deckHeld(d, now) ? 0 : d.rate
             }
           : null
       )

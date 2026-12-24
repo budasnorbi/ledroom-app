@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aroundStage,
   GRID_SIZE,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -154,6 +155,20 @@ describe("stage objects", () => {
   it("bounds an object by its size plus the line thickness", () => {
     const b = stripsBounds([{ x: 0, y: 0, rotation: 0, length: 600, height: 1200 }])!;
     expect(b).toEqual({ minX: -307, minY: -607, maxX: 307, maxY: 607 });
+  });
+});
+
+describe("aroundStage", () => {
+  it("goes by where the LEDs are, not by a strip's own hidden place", () => {
+    // a square room as one object, its strips stacked elsewhere on the plan
+    const ids = ["right", "top", "left", "bottom"];
+    const strips = ids.map((id, i) => ({ id, x: 500, y: 40 * i, rotation: 0, ledCount: 100 }));
+    const line = (deviceId: string, turn: number) => ({ deviceId, start: 0, count: 100, turn });
+    const lines = [line("top", 0), line("right", 90), line("bottom", 90), line("left", 90)];
+    const around = aroundStage(strips, [{ x: 0, y: 0, rotation: 0, lines }]);
+    const from = around.indexOf("top");
+    const order = [0, 1, 2, 3].map((i) => around[(from + i) % 4]);
+    expect(order).toEqual(["top", "right", "bottom", "left"]);
   });
 });
 

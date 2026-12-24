@@ -186,6 +186,28 @@ describe("song request server", () => {
     }
   });
 
+  it("holds the per-guest limit for links sent at the same time", async () => {
+    const slow = {
+      ...library(),
+      match: () => new Promise<null>((r) => setTimeout(() => r(null), 100))
+    };
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string | URL, init?: RequestInit) =>
+      String(url).startsWith("http://127.0.0.1")
+        ? realFetch(url, init)
+        : Promise.resolve(new Response(JSON.stringify({ title: "Song", author_name: "Artist" })))
+    );
+    try {
+      await make({ ytdlp: process.execPath, rateMax: 1 }, "", slow).start();
+      const c = await cookie();
+      const links = [1, 2, 3, 4].map((i) => `https://youtu.be/aaaaaaaaaa${i}`);
+      const answers = await Promise.all(links.map((link) => request(c, link)));
+      expect(answers.map((a) => a.status).sort()).toEqual([200, 429, 429, 429]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("marks a failed download, retries it, and hides it", async () => {
     // node rejects yt-dlp's options and exits at once: a failed download
     await make({ ytdlp: process.execPath }).start();
@@ -212,6 +234,24 @@ describe("song request server", () => {
     await waitFor(() => server!.listRequests().requests[0]?.status === "failed");
     await waitFor(() => fs.readdirSync(out).length === 1);
     expect(fs.readdirSync(out)).toEqual(["Other [keep-me].m4a"]);
+  });
+
+  it("takes a link from an earlier party again, and one the DJ took off the list", async () => {
+    const old = { source: "youtube", status: "done", title: "Old", file: "gone.m4a" };
+    const now = new Date().toISOString();
+    const saved = [
+      { id: 1, tag: "aaaaaaaaaaa", createdAt: "2026-11-20T21:00:00.000Z" },
+      { id: 2, tag: "bbbbbbbbbbb", createdAt: now, hidden: true },
+      { id: 3, tag: "ccccccccccc", createdAt: now }
+    ].map((r) => ({ ...old, ...r, url: `https://youtu.be/${r.tag}` }));
+    fs.writeFileSync(path.join(dir, "requests.json"), JSON.stringify(saved));
+    await make({ ytdlp: process.execPath, rateMax: 5 }).start();
+    const c = await cookie();
+    const repeat = async (tag: string) =>
+      !!(await (await request(c, `https://youtu.be/${tag}`)).json()).duplicate;
+    expect(await repeat("aaaaaaaaaaa")).toBe(false);
+    expect(await repeat("bbbbbbbbbbb")).toBe(false);
+    expect(await repeat("ccccccccccc")).toBe(true); // tonight's
   });
 
   it("limits the requests per guest", async () => {

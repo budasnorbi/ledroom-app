@@ -110,7 +110,8 @@ describe("deckTimeMs (renderer)", () => {
     useDjStore.setState({
       decks: { connected: true, decks: [{ ...push().decks[0]!, playing: true, rate: 1.02 }, null] }
     });
-    expect(deckTimeMs(0, 1500)).toBeCloseTo(65_400 + 500 * 1.02);
+    expect(deckTimeMs(0, 1200)).toBeCloseTo(65_400 + 200 * 1.02);
+    expect(deckTimeMs(0, 1500)).toBe(65_400); // no pushes: held by its platter
     expect(deckTimeMs(1, 1500)).toBeNull();
   });
 

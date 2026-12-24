@@ -3,6 +3,7 @@ import type { StageObject, WledCatalog, WledDevice } from "@backend/nest/feature
 import { useLiveDevices } from "@render/utils/live-devices";
 import {
   GRID_SIZE,
+  aroundStage,
   LED_PITCH,
   nextStripY,
   objectLines,
@@ -583,12 +584,10 @@ export function LedStageEditor() {
    */
   const varyStrips = () => {
     const before = strips;
-    const cx = strips.reduce((sum, s) => sum + (s.x ?? 0), 0) / strips.length;
-    const cy = strips.reduce((sum, s) => sum + (s.y ?? 0), 0) / strips.length;
-    const around = [...strips].sort(
-      (a, b) =>
-        Math.atan2((a.y ?? 0) - cy, (a.x ?? 0) - cx) - Math.atan2((b.y ?? 0) - cy, (b.x ?? 0) - cx)
-    );
+    const around = aroundStage(
+      strips.map((s) => ({ ...s, ledCount: stripLedCount(catalogs.get(s.id)) })),
+      objects
+    ).map((id) => strips.find((s) => s.id === id)!);
     const variations = spreadVariations(around.length);
     around.forEach((s, i) => save({ ...s, variation: variations[i] }));
     toast("Strips vary the show: shifted around the booth, every other one mirrored", {

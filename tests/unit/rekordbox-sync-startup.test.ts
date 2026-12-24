@@ -74,16 +74,53 @@ describe("RekordboxSyncService start-up", () => {
   });
 });
 
+describe("RekordboxSyncService before a start-up passed", () => {
+  it("writes nothing, and still imports the folder after a set was made meanwhile", async () => {
+    const sets = new InMemorySetRepository();
+    let locked = true;
+    const rekordbox = {
+      withOwnConnection: async (fn: unknown) => {
+        if (locked) throw new Error("database is locked");
+        return fn === readSyncFolder ? folder : new Set(["a", "b", "c"]);
+      }
+    } as never;
+    const navidrome = { request: vi.fn() };
+    const service = new RekordboxSyncService(rekordbox, sets, navidrome as never);
+    services.push(service);
+    const s = service as unknown as {
+      startup(): Promise<void>;
+      tick(): Promise<void>;
+      sync(): Promise<number>;
+    };
+    const sync = vi.spyOn(s, "sync").mockResolvedValue(0);
+    await s.startup();
+    sets.create("New");
+    service.request();
+    expect(service.getStatus().state).toBe("error"); // still said
+    await s.tick();
+    expect(sync).not.toHaveBeenCalled();
+    locked = false;
+    await s.startup();
+    const names = sets.list().map((x) => x.name);
+    expect(names.sort()).toEqual(["Friday", "New", "Saturday", "Sunday"]);
+    expect(navidrome.request).toHaveBeenCalled();
+    await s.tick();
+    expect(sync).toHaveBeenCalledOnce();
+  });
+});
+
 describe("RekordboxSyncService watching rekordbox", () => {
   it("syncs when rekordbox quits, to take in playlists edited there", async () => {
     const service = new RekordboxSyncService({} as never, new InMemorySetRepository());
     services.push(service);
     const s = service as unknown as {
+      started: boolean;
       rekordboxOpen: boolean;
       tick(): Promise<void>;
       sync(): Promise<number>;
     };
     const sync = vi.spyOn(s, "sync").mockResolvedValue(0);
+    s.started = true;
     await s.tick(); // closed, nothing pending: no sync
     expect(sync).not.toHaveBeenCalled();
     s.rekordboxOpen = true; // seen open at the last look, closed now
@@ -95,11 +132,13 @@ describe("RekordboxSyncService watching rekordbox", () => {
     const service = new RekordboxSyncService({} as never, new InMemorySetRepository());
     services.push(service);
     const s = service as unknown as {
+      started: boolean;
       pending: boolean;
       tick(): Promise<void>;
       sync(): Promise<number>;
     };
     const sync = vi.spyOn(s, "sync").mockResolvedValue(0);
+    s.started = true;
     s.pending = true;
     await Promise.all([s.tick(), s.tick()]);
     expect(sync).toHaveBeenCalledOnce();

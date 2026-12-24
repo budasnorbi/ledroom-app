@@ -118,6 +118,16 @@ function contract(name: string, make: () => SetRepository) {
       expect(repo.hadSets()).toBe(true);
     });
 
+    it("knows the rekordbox playlists of deleted sets, also of one deleted during a sync", () => {
+      const repo = make();
+      const [a, b, c] = ["A", "B", "C"].map((name) => repo.create(name).id);
+      repo.savePlaylistIds({ [a]: "p1", [c]: "p3" });
+      repo.delete(a);
+      repo.delete(b); // its playlist is being written
+      repo.savePlaylistIds({ [b]: "p2", [c]: "p3" });
+      expect(repo.removedPlaylistIds().sort()).toEqual(["p1", "p2"]);
+    });
+
     it("orders by a given creation time, newest first", () => {
       const repo = make();
       const t = Date.now();

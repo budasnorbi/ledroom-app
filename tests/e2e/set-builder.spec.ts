@@ -85,7 +85,12 @@ test.describe.serial("Set Builder", () => {
           e ? rej(e) : res()
         )
       );
-      await writeSyncFolder(db, []);
+      const real = await readSyncFolder(db);
+      await writeSyncFolder(
+        db,
+        [],
+        real.map((p) => p.id)
+      );
     } finally {
       await new Promise((res) => db.close(res));
     }

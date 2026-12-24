@@ -86,6 +86,11 @@ async function init() {
       mainWindow.show();
     });
 
+    // the hidden song request card is a window too: "window-all-closed" would wait for it
+    mainWindow.on("closed", () => {
+      if (process.platform !== "darwin") app.quit();
+    });
+
     mainWindow.webContents.setWindowOpenHandler((details) => {
       // never hand file:, ms-*: etc. to the OS
       if (/^https?:\/\//i.test(details.url)) void shell.openExternal(details.url);
@@ -283,6 +288,7 @@ async function init() {
 
     // LEDroom opened a second time: that one quits (see the lock below), this one comes forward
     app.on("second-instance", () => {
+      if (quitting) return app.relaunch(); // still closing: opened again right after
       if (mainWindow.isDestroyed()) return;
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();

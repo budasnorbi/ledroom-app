@@ -301,6 +301,18 @@ describe("LedService: the scene's strips", () => {
     expect(led.listDevices()).toMatchObject([{ id: a.id, host: "10.0.0.77" }]);
   });
 
+  it("asks for every live picture again when the addresses shift by one", () => {
+    const { led, wled, discover } = service();
+    const a = led.upsertDevice({ ...strip, ...placed, host: "10.0.0.10", mac: "aa" });
+    const b = led.upsertDevice({ ...strip, ...placed, host: "10.0.0.11", mac: "bb" });
+    led.setLiveDevices([a.id, b.id]);
+    discover({ host: "10.0.0.11", mac: "aa" });
+    wled.setLive.mockClear();
+    discover({ host: "10.0.0.12", mac: "bb" }); // closes 10.0.0.11, which is a's now
+    expect(wled.setLive).toHaveBeenCalledWith("10.0.0.11", true);
+    expect(wled.setLive).toHaveBeenCalledWith("10.0.0.12", true);
+  });
+
   it("an old firmware plays the whole effect", () => {
     const { led, wled, a, b } = scene(false);
     led.preview({ effect, spread: "flow" });

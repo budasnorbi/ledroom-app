@@ -67,10 +67,16 @@ export async function readSyncFolder(db: sqlite3.Database): Promise<FolderPlayli
 
 /**
  * Whether the folder already mirrors `sets` (same playlists, names, order and the
- * tracks still in the collection): a read-only check, safe while rekordbox is open.
+ * tracks still in the collection) and none of the `removed` playlists is left: a read-only
+ * check, safe while rekordbox is open. The DJ's own playlists in the folder don't count.
  */
-export async function syncFolderMatches(db: sqlite3.Database, sets: SyncSet[]): Promise<boolean> {
-  const folder = await readSyncFolder(db);
+export async function syncFolderMatches(
+  db: sqlite3.Database,
+  sets: SyncSet[],
+  removed: string[]
+): Promise<boolean> {
+  const ours = new Set([...removed, ...sets.map((s) => s.playlistId)]);
+  const folder = (await readSyncFolder(db)).filter((p) => ours.has(p.id));
   if (folder.length !== sets.length) return false;
   const inCollection = await collectionIds(
     db,
@@ -138,12 +144,17 @@ async function newId(db: sqlite3.Database, table: string): Promise<string> {
 /**
  * Makes the LedRoom Sets folder mirror `sets`, in their order: one playlist per set,
  * its tracks cleared and added again when they differ (so no duplicates, nothing left
- * over), playlists of deleted sets removed. One transaction: all or nothing. Rows are
+ * over), the `removed` playlists (of deleted sets) deleted. Playlists the DJ put into the
+ * folder stay, after the sets. One transaction: all or nothing. Rows are
  * written the way rekordbox writes them (checked against its own on 2026-12-08): every
  * changed row takes the next value of agentRegistry's localUpdateCount as rb_local_usn,
  * deletes are real DELETEs that bump the counter once per playlist.
  */
-export async function writeSyncFolder(db: sqlite3.Database, sets: SyncSet[]): Promise<SyncResult> {
+export async function writeSyncFolder(
+  db: sqlite3.Database,
+  sets: SyncSet[],
+  removed: string[]
+): Promise<SyncResult> {
   await run(db, "BEGIN IMMEDIATE");
   try {
     const counter = await get<{ int_1: number }>(
@@ -243,10 +254,22 @@ export async function writeSyncFolder(db: sqlite3.Database, sets: SyncSet[]): Pr
       }
 
       // playlists of sets deleted in the app (rekordbox leaves the cloud filter row too)
-      for (const gone of children.keys()) {
-        await run(db, "DELETE FROM djmdSongPlaylist WHERE PlaylistID = ?", [gone]);
-        await run(db, "DELETE FROM djmdPlaylist WHERE ID = ?", [gone]);
+      const gone = removed.filter((id) => children.delete(id));
+      for (const id of gone) {
+        await run(db, "DELETE FROM djmdSongPlaylist WHERE PlaylistID = ?", [id]);
+        await run(db, "DELETE FROM djmdPlaylist WHERE ID = ?", [id]);
         nextUsn();
+      }
+      // what is left is the DJ's own: only its place moves, behind the sets
+      let place = sets.length;
+      for (const own of children.values()) {
+        place++;
+        if (own.Seq === place) continue;
+        await run(
+          db,
+          "UPDATE djmdPlaylist SET Seq = ?, rb_local_usn = ?, updated_at = ? WHERE ID = ?",
+          [place, nextUsn(), t, own.ID]
+        );
       }
     }
 

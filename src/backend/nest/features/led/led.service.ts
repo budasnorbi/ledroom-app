@@ -606,8 +606,13 @@ export class LedService implements OnModuleDestroy {
         input.groups?.filter((id) => stages.groups.some((g) => g.id === id));
       stage.placements[stored.id] = { x, y, rotation, flip, groups };
     });
-    // the live view was requested on the old host's connection
-    if (moved && this.liveDeviceIds.has(stored.id)) this.wled.setLive(stored.host, true);
+    // the live view was requested on the old host's connection, which another strip that
+    // got its address may have been using already
+    if (moved)
+      for (const id of this.liveDeviceIds) {
+        const device = this.devices.get(id);
+        if (device) this.wled.setLive(device.host, true);
+      }
     return { ...stored, x, y, rotation, flip, groups };
   }
 

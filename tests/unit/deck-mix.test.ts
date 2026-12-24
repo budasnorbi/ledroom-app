@@ -373,7 +373,7 @@ describe("DeckMixService", () => {
     grids["6"] = { bpm: 120, startOffsetMs: 0 };
     decks = [deck("6", 1000), null];
     expect(tick()[0].hold).toBeFalsy();
-    vi.mocked(performance.now).mockReturnValue(400);
+    vi.mocked(performance.now).mockReturnValue(200);
     expect(tick()[0].hold).toBeFalsy();
     vi.mocked(performance.now).mockReturnValue(600);
     expect(tick()[0].hold).toBe(true);

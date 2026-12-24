@@ -47,10 +47,15 @@ beforeEach(async () => {
 afterEach(() => db.close());
 
 /** Syncs and feeds the playlist ids back, like the service does. */
-async function sync(sets: Omit<SyncSet, "playlistId">[], ids: Record<string, string> = {}) {
+async function sync(
+  sets: Omit<SyncSet, "playlistId">[],
+  ids: Record<string, string> = {},
+  removed: string[] = []
+) {
   const result = await writeSyncFolder(
     db,
-    sets.map((s) => ({ ...s, playlistId: ids[s.id] ?? null }))
+    sets.map((s) => ({ ...s, playlistId: ids[s.id] ?? null })),
+    removed
   );
   return { ...result, ids: { ...ids, ...result.playlistIds } };
 }
@@ -129,12 +134,12 @@ describe("writeSyncFolder", () => {
     const sets = [{ id: "s1", name: "Friday", trackIds: ["a", "gone", "b"] }];
     const { ids } = await sync(sets);
     const withIds = (xs: typeof sets) => xs.map((s) => ({ ...s, playlistId: ids[s.id] ?? null }));
-    expect(await syncFolderMatches(db, withIds(sets))).toBe(true);
-    expect(await syncFolderMatches(db, withIds([{ ...sets[0], trackIds: ["b", "a"] }]))).toBe(
+    expect(await syncFolderMatches(db, withIds(sets), [])).toBe(true);
+    expect(await syncFolderMatches(db, withIds([{ ...sets[0], trackIds: ["b", "a"] }]), [])).toBe(
       false
     );
-    expect(await syncFolderMatches(db, withIds([{ ...sets[0], name: "Sat" }]))).toBe(false);
-    expect(await syncFolderMatches(db, [])).toBe(false);
+    expect(await syncFolderMatches(db, withIds([{ ...sets[0], name: "Sat" }]), [])).toBe(false);
+    expect(await syncFolderMatches(db, [], [ids.s1])).toBe(false);
   });
 
   it("renames, reorders and removes playlists to match the sets", async () => {
@@ -142,7 +147,7 @@ describe("writeSyncFolder", () => {
       { id: "s1", name: "Friday", trackIds: ["a"] },
       { id: "s2", name: "Saturday", trackIds: ["b"] }
     ]);
-    await sync([{ id: "s2", name: "Saturday late", trackIds: ["b"] }], first.ids);
+    await sync([{ id: "s2", name: "Saturday late", trackIds: ["b"] }], first.ids, [first.ids.s1]);
     expect(await readSyncFolder(db)).toEqual([
       { id: first.ids.s2, name: "Saturday late", trackIds: ["b"] }
     ]);
@@ -150,6 +155,28 @@ describe("writeSyncFolder", () => {
     expect(
       await all("SELECT 1 FROM djmdSongPlaylist WHERE PlaylistID = ?", [first.ids.s1])
     ).toEqual([]);
+  });
+
+  it("keeps a playlist the DJ moved into the folder, after the sets", async () => {
+    const first = await sync([{ id: "s1", name: "Friday", trackIds: ["a"] }]);
+    await new Promise<void>((res, rej) =>
+      db.run(
+        "UPDATE djmdPlaylist SET ParentID = (SELECT ID FROM djmdPlaylist WHERE Name = ?) WHERE ID = 'mine'",
+        [SYNC_FOLDER],
+        (e) => (e ? rej(e) : res())
+      )
+    );
+    const sets = [
+      { id: "s1", name: "Friday", trackIds: ["a"] },
+      { id: "s2", name: "Saturday", trackIds: ["b"] }
+    ];
+    const { ids } = await sync(sets, first.ids);
+    const folder = await readSyncFolder(db);
+    expect(folder.map((p) => p.name)).toEqual(["Friday", "Saturday", "Warmup"]);
+    expect(folder[2]).toEqual({ id: "mine", name: "Warmup", trackIds: ["a"] });
+    const synced = sets.map((s) => ({ ...s, playlistId: ids[s.id] }));
+    expect(await syncFolderMatches(db, synced, [])).toBe(true);
+    expect((await sync(sets, ids)).changed).toBe(false);
   });
 
   it("overwrites hand edits made in rekordbox", async () => {
