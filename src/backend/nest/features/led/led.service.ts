@@ -146,6 +146,8 @@ export class LedService implements OnModuleDestroy {
   private stage: Stage | null = null;
   /** The effect list the regions were last synced to (syncEffectNames). */
   private syncedNames: string | null = null;
+  /** The effect list a syncEffectNames walk is on its songs for right now. */
+  private syncingNames: string | null = null;
 
   constructor(
     private readonly transport: TransportService,
@@ -733,7 +735,7 @@ export class LedService implements OnModuleDestroy {
     const device = this.showDevice();
     const names = device && this.wled.cachedCatalog(device.host)?.effects;
     // saved without its name (effect list not loaded): the next sync names it
-    if (!names) this.syncedNames = null;
+    if (!names) this.syncedNames = this.syncingNames = null;
     // a name wins over the number: an undone or pasted region may have the number of an
     // earlier effect list (picking an effect in the editor sets its name)
     const effect = normalizeEffect(names ? withEffectName(region.effect, names) : region.effect);
@@ -746,16 +748,33 @@ export class LedService implements OnModuleDestroy {
    * without one learn it. Saved right away.
    */
   private syncEffectNames(names: readonly string[]): void {
-    // The same list as last time: the regions follow it already (new and edited ones
-    // are named when saved, see namedEffect()). Spares reading every song's regions.
+    // The same list as last time or one already being walked: the regions follow it
+    // already (new and edited ones are named when saved, see namedEffect()).
+    // Spares reading every song's regions.
     const list = names.join("\n");
-    if (this.syncedNames === list) return;
+    if ((this.syncingNames ?? this.syncedNames) === list) return;
+    this.syncingNames = list;
+    // the open song first: it may be playing
+    const songIds = Object.keys(this.timeline.countRegionsBySong()).sort(
+      (a, b) => Number(b === this.songId) - Number(a === this.songId)
+    );
+    let next = 0;
     let moved = 0;
     let lost = 0;
-    // one commit for all of them, not one per region
-    this.timeline.inTransaction(() => {
-      for (const songId of Object.keys(this.timeline.countRegionsBySong())) {
-        for (const region of this.timeline.listRegions(songId)) {
+    const walk = () => {
+      // a newer list arrived meanwhile: its own walk owns the result now
+      if (this.syncingNames !== list) return;
+      if (next >= songIds.length) {
+        this.syncingNames = null;
+        this.syncedNames = list;
+        if (moved) this.logger.log(`${moved} regions moved to their effect's new number`);
+        if (lost) this.logger.warn(`${lost} regions have an effect the strip no longer has`);
+        this.refreshRegions();
+        return;
+      }
+      // one song per turn, each in one commit: reading every song at once blocks the app
+      this.timeline.inTransaction(() => {
+        for (const region of this.timeline.listRegions(songIds[next])) {
           if (isChild(region)) continue;
           const effect = withEffectName(region.effect, names);
           // neither its name nor its number is on the device: the region shows no effect
@@ -765,12 +784,20 @@ export class LedService implements OnModuleDestroy {
           this.timeline.upsertRegion({ ...region, effect });
           if (effect.fx !== region.effect.fx) moved++;
         }
+      });
+      next++;
+      setImmediate(step); // not setTimeout: Windows rounds it up, thousands of songs add up
+    };
+    const step = () => {
+      try {
+        walk();
+      } catch (error) {
+        // e.g. a locked database: the next catalog tries again
+        this.syncingNames = null;
+        this.logger.error(`Following the strip's effect list failed: ${(error as Error).message}`);
       }
-    });
-    this.syncedNames = list;
-    if (moved) this.logger.log(`${moved} regions moved to their effect's new number`);
-    if (lost) this.logger.warn(`${lost} regions have an effect the strip no longer has`);
-    this.refreshRegions();
+    };
+    step();
   }
 
   /**
@@ -1637,6 +1664,7 @@ export class LedService implements OnModuleDestroy {
 
   onModuleDestroy(): void {
     this.stopLoop();
+    this.syncingNames = null; // ends the walk before the database closes
     if (this.stillTimer) clearTimeout(this.stillTimer);
   }
 }
