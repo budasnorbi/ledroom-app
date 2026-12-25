@@ -128,7 +128,12 @@ export const PreviewPlayer: FC<{
   const song = useQuery(
     trpc.getSong.queryOptions(
       { ID: track?.id ?? "" },
-      { enabled: !!track, staleTime: Infinity, refetchOnWindowFocus: false, retry: false }
+      // no staleTime: a grid corrected in rekordbox is read again whenever a track is opened
+      {
+        enabled: !!track,
+        refetchOnWindowFocus: false,
+        retry: false
+      }
     )
   );
   const nextIn = useMemo(() => {

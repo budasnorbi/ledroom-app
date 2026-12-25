@@ -7,10 +7,11 @@ import z from "zod";
 import { TimelineRepository } from "../led/timeline.repository";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { writeFileAtomic } from "../song-analysis/data-dir";
-import { login, allSongs, playlists, scanLibrary, songMatcher, subsonic } from "./navidrome";
+import { base, login, allSongs, playlists, scanLibrary, songMatcher, subsonic } from "./navidrome";
 import { SYNC_FOLDER } from "./rekordbox-playlists";
 import type { DjSet } from "./set-builder.schemas";
 import { SetRepository } from "./set.repository";
+import { isTestCopy } from "./test-copy";
 
 const DEBOUNCE_MS = 2000;
 /** Key of the server list in the app DB (app_settings); navidrome.json before. */
@@ -137,7 +138,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     this.servers = input.map((s, i) => {
       const old = this.servers.find((o) => o.id === s.id);
       // another server or account: the old playlist ids mean nothing there
-      const same = old && old.url === s.url && old.username === s.username;
+      const same = old && base(old.url) === base(s.url) && old.username === s.username;
       return {
         id: old?.id ?? randomUUID(),
         url: s.url,
@@ -154,7 +155,13 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
 
   /** A sync after the edits stop, or right away. */
   request(now = false) {
-    if (!this.servers.length) {
+    if (!this.servers.length || isTestCopy()) {
+      // a sync queued before the last server went must not run over the "off" state
+      this.pending = false;
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
       this.status = { state: "off", error: null, skipped: 0, servers: 0 };
       return;
     }
@@ -237,7 +244,8 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     const tracks = sets.flatMap((s) => s.trackIds);
     if (tracks.length && !tracks.some((t) => paths.has(t) && match(paths.get(t)!)))
       throw new Error("none of the set tracks are on this server");
-    const existing = new Map((await playlists(session)).map((p) => [p.id, p.name]));
+    const found = await playlists(session);
+    const existing = new Map(found.map((p) => [p.id, p.name]));
     let skipped = 0;
     for (const set of sets) {
       const songId = set.trackIds.flatMap((t) => {
@@ -246,8 +254,19 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
         return id ? [id] : [];
       });
       const name = `${SYNC_FOLDER} / ${set.name}`;
-      const playlistId = server.playlists[set.id];
-      if (playlistId && existing.has(playlistId)) {
+      let playlistId: string | undefined = server.playlists[set.id];
+      if (!playlistId || !existing.has(playlistId)) {
+        // its id was lost (older app data, a backup): take the playlist of that name, not a second one
+        const linked = new Set(Object.values(server.playlists));
+        playlistId = found.find(
+          (p) =>
+            p.name === name &&
+            !linked.has(p.id) &&
+            (!p.owner || p.owner.toLowerCase() === server.username.toLowerCase())
+        )?.id;
+        if (playlistId) server.playlists[set.id] = playlistId;
+      }
+      if (playlistId) {
         // with a playlistId, createPlaylist replaces the songs
         await subsonic(session, "createPlaylist", { playlistId, songId });
         if (existing.get(playlistId) !== name)

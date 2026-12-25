@@ -427,8 +427,10 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         height: `${Math.min(wrap.height, Math.max(...rects.map((b) => b.bottom)) - wrap.top + pad) - Math.max(0, top)}px`
       });
     };
-    // after a zoom the regions are laid out again in the next frame
+    // after a zoom or a window resize (fully zoomed out: regions refit to the new width)
+    // the regions are laid out again in the next frame
     ws.on("zoom", () => requestAnimationFrame(paintGroupFrame));
+    ws.on("resize", () => requestAnimationFrame(paintGroupFrame));
     const refreshLinks = () => {
       paintLinks(regionsPlugin.getRegions(), shownGroup);
       paintGroupFrame();

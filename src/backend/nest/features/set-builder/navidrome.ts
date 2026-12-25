@@ -12,12 +12,15 @@ export interface NavidromeSession {
 export interface NavidromePlaylist {
   id: string;
   name: string;
+  /** The list holds other users' public playlists too. */
+  owner?: string;
 }
 
 const TIMEOUT_MS = 30_000;
 const SONG_PAGE = 5000;
 
-const base = (url: string) => url.trim().replace(/\/+$/, "");
+/** The server address without spaces or trailing slashes, as one address can be written. */
+export const base = (url: string) => url.trim().replace(/\/+$/, "");
 
 async function json<T>(res: Response, what: string): Promise<T> {
   if (!res.ok) throw new Error(`${what}: HTTP ${res.status}`);
