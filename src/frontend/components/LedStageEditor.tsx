@@ -67,55 +67,17 @@ function clampStagePos(x: number, y: number, scale: number, viewW: number, viewH
 type LiveFrames = { current: Map<string, Frame> };
 
 const STAGE_VIEW_KEY = "ledroom.stage.view";
-type StageView = "plan" | "realistic" | "3d";
+type StageView = "plan" | "3d";
 const STAGE_VIEWS: { value: StageView; label: string; title: string }[] = [
   { value: "plan", label: "Plan", title: "Grid and strip outlines, for laying out the stage" },
-  {
-    value: "realistic",
-    label: "Realistic",
-    title: "Dark room, LEDs glowing as on the real strips"
-  },
   { value: "3d", label: "3D", title: "The strips as glowing lights in 3D: drag to look around" }
 ];
-/** Realistic view: the room is dark, an unlit strip barely shows. */
-const DARK_ROOM = { bg: "#000", body: "#050505", edge: "#0e0e0e", label: "#3a3a3a" };
-/** Bloom blur radii (world px): a tight halo and a wide spill of light. */
-const BLOOM_NEAR = 3;
-const BLOOM_FAR = 14;
-
-/**
- * One lit LED at `x` of a strip whose top edge is `top`. Flat: a colored cell.
- * Realistic: light spilling over the strip, and a core that burns towards white
- * when bright, as a lit LED looks to the eye (the bloom pass adds the glow).
- */
-function drawLed(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  top: number,
-  r: number,
-  g: number,
-  b: number,
-  realistic: boolean
-) {
-  if (!realistic) {
-    ctx.fillStyle = `rgb(${r},${g},${b})`;
-    ctx.fillRect(x, top + 2, LED_PITCH, STRIP_THICKNESS - 4);
-    return;
-  }
-  ctx.fillStyle = `rgba(${r},${g},${b},0.5)`;
-  ctx.fillRect(x, top, LED_PITCH, STRIP_THICKNESS);
-  const hot = (Math.max(r, g, b) / 255) ** 2 * 0.3;
-  ctx.fillStyle = `rgb(${r + (255 - r) * hot},${g + (255 - g) * hot},${b + (255 - b) * hot})`;
-  ctx.fillRect(x + 0.5, top + STRIP_THICKNESS / 2 - 2, LED_PITCH - 1, 4);
-}
-
 function LedStripShape({
   device,
   catalog,
   live,
   isSelected,
   colors,
-  realistic,
   onSelect,
   onDragEnd
 }: {
@@ -124,7 +86,6 @@ function LedStripShape({
   live: LiveFrames;
   isSelected: boolean;
   colors: ThemeColors;
-  realistic: boolean;
   onSelect: () => void;
   onDragEnd: (x: number, y: number) => void;
 }) {
@@ -154,8 +115,8 @@ function LedStripShape({
       <Rect
         width={length}
         height={STRIP_THICKNESS}
-        fill={realistic ? DARK_ROOM.body : colors.ledOff}
-        stroke={isSelected ? colors.primary : realistic ? DARK_ROOM.edge : colors.mutedForeground}
+        fill={colors.ledOff}
+        stroke={isSelected ? colors.primary : colors.mutedForeground}
         strokeWidth={isSelected ? 2 : 1}
         cornerRadius={3}
         shadowColor={isSelected ? colors.primary : "transparent"}
@@ -177,7 +138,13 @@ function LedStripShape({
             const g = rgb[p * 3 + 1] ?? 0;
             const b = rgb[p * 3 + 2] ?? 0;
             if (r + g + b === 0) continue;
-            drawLed(ctx, ledSlot(device, ledCount, i) * LED_PITCH, 0, r, g, b, realistic);
+            ctx.fillStyle = `rgb(${r},${g},${b})`;
+            ctx.fillRect(
+              ledSlot(device, ledCount, i) * LED_PITCH,
+              2,
+              LED_PITCH,
+              STRIP_THICKNESS - 4
+            );
           }
         }}
       />
@@ -186,7 +153,7 @@ function LedStripShape({
         y={STRIP_THICKNESS + 4}
         text={`${device.name} · ${catalog ? `${ledCount} LEDs` : "offline"}`}
         fontSize={12}
-        fill={isSelected ? colors.primary : realistic ? DARK_ROOM.label : colors.mutedForeground}
+        fill={isSelected ? colors.primary : colors.mutedForeground}
         fontFamily="monospace"
         listening={false}
       />
@@ -201,7 +168,6 @@ function StageObjectShape({
   live,
   isSelected,
   colors,
-  realistic,
   onSelect,
   onDragEnd
 }: {
@@ -210,7 +176,6 @@ function StageObjectShape({
   live: LiveFrames;
   isSelected: boolean;
   colors: ThemeColors;
-  realistic: boolean;
   onSelect: () => void;
   onDragEnd: (x: number, y: number) => void;
 }) {
@@ -243,7 +208,7 @@ function StageObjectShape({
         <Line
           key={`o${i}`}
           points={points}
-          stroke={isSelected ? colors.primary : realistic ? DARK_ROOM.edge : colors.mutedForeground}
+          stroke={isSelected ? colors.primary : colors.mutedForeground}
           strokeWidth={STRIP_THICKNESS + (isSelected ? 4 : 2)}
           lineCap="square"
           shadowColor={isSelected ? colors.primary : "transparent"}
@@ -255,7 +220,7 @@ function StageObjectShape({
         <Line
           key={`b${i}`}
           points={points}
-          stroke={realistic ? DARK_ROOM.body : colors.ledOff}
+          stroke={colors.ledOff}
           strokeWidth={STRIP_THICKNESS}
           lineCap="square"
           listening={false}
@@ -282,14 +247,12 @@ function StageObjectShape({
               const g = rgb[p * 3 + 1] ?? 0;
               const b = rgb[p * 3 + 2] ?? 0;
               if (r + g + b === 0) continue;
-              drawLed(
-                ctx,
+              ctx.fillStyle = `rgb(${r},${g},${b})`;
+              ctx.fillRect(
                 ledSlot(line, line.count, j) * LED_PITCH,
-                -STRIP_THICKNESS / 2,
-                r,
-                g,
-                b,
-                realistic
+                2 - STRIP_THICKNESS / 2,
+                LED_PITCH,
+                STRIP_THICKNESS - 4
               );
             }
             ctx.restore();
@@ -301,7 +264,7 @@ function StageObjectShape({
         y={shape.height / 2 + STRIP_THICKNESS / 2 + 4}
         text={object.name}
         fontSize={12}
-        fill={isSelected ? colors.primary : realistic ? DARK_ROOM.label : colors.mutedForeground}
+        fill={isSelected ? colors.primary : colors.mutedForeground}
         fontFamily="monospace"
         listening={false}
       />
@@ -463,18 +426,14 @@ export function LedStageEditor() {
   const liveLayerRef = useRef<Konva.Layer>(null);
   const [stageView, setStageViewState] = useState<StageView>(() => {
     const stored = localStorage.getItem(STAGE_VIEW_KEY);
-    return STAGE_VIEWS.some((v) => v.value === stored) ? (stored as StageView) : "realistic";
+    return STAGE_VIEWS.some((v) => v.value === stored) ? (stored as StageView) : "plan";
   });
   const setStageView = (next: StageView) => {
     localStorage.setItem(STAGE_VIEW_KEY, next);
     setStageViewState(next);
   };
-  const realistic = stageView !== "plan";
   /** Bumped by Fit: the 3D view aims its camera at the strips again. */
   const [fitCount, setFitCount] = useState(0);
-  /** Bloom overlay: the live layer, blurred, screened over the stage (realistic view only). */
-  const glowRef = useRef<HTMLCanvasElement>(null);
-  const scaleRef = useRef(1);
   useEffect(() => {
     const received = new Map<string, Frame>();
     const unsubscribe = window.electron.onWledLive((frame) => received.set(frame.deviceId, frame));
@@ -494,28 +453,7 @@ export function LedStageEditor() {
         if (composed) next.set(id, composed);
       }
       live.current = next;
-      const layer = liveLayerRef.current;
-      if (!layer) return;
-      // drawn now (not batched), so the bloom below copies this frame
-      layer.draw();
-      const glow = glowRef.current;
-      const g = glow?.getContext("2d");
-      if (!glow || !g) return;
-      // half resolution: the blur hides it and costs a quarter
-      const src = layer.getNativeCanvasElement();
-      const w = Math.ceil(src.width / 2);
-      const h = Math.ceil(src.height / 2);
-      if (glow.width !== w || glow.height !== h) {
-        glow.width = w;
-        glow.height = h;
-      }
-      const px = (scaleRef.current * src.width) / 2 / Math.max(1, layer.getStage().width());
-      g.clearRect(0, 0, w, h);
-      g.globalCompositeOperation = "lighter";
-      g.filter = `blur(${BLOOM_NEAR * px}px)`;
-      g.drawImage(src, 0, 0, w, h);
-      g.filter = `blur(${BLOOM_FAR * px}px)`;
-      g.drawImage(src, 0, 0, w, h);
+      liveLayerRef.current?.draw();
     };
     raf = requestAnimationFrame(tick);
     return () => {
@@ -559,7 +497,6 @@ export function LedStageEditor() {
   const [scale, setScale] = useState<number | null>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const currentScale = Math.max(minScale, scale ?? fitted.scale);
-  scaleRef.current = currentScale;
   const shownPos = clampStagePos(
     scale === null ? fitted.x : pos.x,
     scale === null ? fitted.y : pos.y,
@@ -1059,7 +996,7 @@ export function LedStageEditor() {
       <div
         ref={containerRef}
         className="relative flex-1 min-h-0 overflow-hidden rounded-lg"
-        style={{ background: realistic ? DARK_ROOM.bg : colors.stageBg }}
+        style={{ background: stageView === "3d" ? "#000" : colors.stageBg }}
       >
         {stageView === "3d" && (
           <Stage3D
@@ -1097,7 +1034,7 @@ export function LedStageEditor() {
               setPos({ x: stage.x(), y: stage.y() });
             }}
           >
-            {!realistic && <Layer listening={false}>{gridLines}</Layer>}
+            <Layer listening={false}>{gridLines}</Layer>
             <Layer ref={liveLayerRef}>
               {objects.map((object) => (
                 <StageObjectShape
@@ -1106,7 +1043,6 @@ export function LedStageEditor() {
                   catalogs={catalogs}
                   live={live}
                   colors={colors}
-                  realistic={realistic}
                   isSelected={object.id === selectedObjectId}
                   onSelect={() => {
                     setSelectedId(null);
@@ -1131,7 +1067,6 @@ export function LedStageEditor() {
                     catalog={catalogs.get(device.id)}
                     live={live}
                     colors={colors}
-                    realistic={realistic}
                     isSelected={device.id === selectedId}
                     onSelect={() => {
                       setSelectedObjectId(null);
@@ -1149,13 +1084,6 @@ export function LedStageEditor() {
                 ))}
             </Layer>
           </Stage>
-        )}
-        {stageView === "realistic" && (
-          <canvas
-            ref={glowRef}
-            className="pointer-events-none absolute inset-0 h-full w-full"
-            style={{ mixBlendMode: "screen" }}
-          />
         )}
         <span className="pointer-events-none absolute bottom-2 left-3 text-xs text-muted-foreground/70">
           {strips.length === 0
