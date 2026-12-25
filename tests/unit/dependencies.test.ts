@@ -71,7 +71,7 @@ describe("stemMixerStatus (Windows)", () => {
   });
 
   it("finds 7.2.20 wherever Windows says it is, and which one is open", async () => {
-    vi.stubEnv("REKORDBOX_DIR", "");
+    vi.stubEnv("REKORDBOX_DIR", path.join(tmp, "gone")); // over the one in .env
     vi.stubEnv("ProgramFiles", tmp); // the usual place holds only a leftover
     const old = path.join(tmp, "rekordbox", "rekordbox 7.1.4");
     fs.mkdirSync(old, { recursive: true });
