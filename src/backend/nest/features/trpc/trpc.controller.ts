@@ -38,6 +38,7 @@ import {
   SongRequestService,
   SongRequestSettingsSchema
 } from "../song-request/song-request.service";
+import { WavToFlacService } from "../wav-to-flac/wav-to-flac.service";
 
 @Injectable()
 export class TrpcControllerService {
@@ -55,7 +56,8 @@ export class TrpcControllerService {
     private navidromeSync: NavidromeSyncService,
     private songRequests: SongRequestService,
     private appConfig: AppConfigService,
-    private backup: BackupService
+    private backup: BackupService,
+    private wavToFlac: WavToFlacService
   ) {}
 
   /** A set change: the rekordbox and Navidrome playlists follow it. */
@@ -88,6 +90,29 @@ export class TrpcControllerService {
     restoreBackup: this.trpc.procedure
       .input(z.object({ name: z.string().max(40), sets: z.boolean() }))
       .mutation(({ input }) => this.backup.restore(input.name, input.sets)),
+    // --- WAV songs to FLAC (Settings) ---
+    wavSongs: this.trpc.procedure.query(() => this.wavToFlac.list()),
+    pickWavs: this.trpc.procedure.mutation(() => this.wavToFlac.pick()),
+    convertWavs: this.trpc.procedure
+      .input(
+        z.object({
+          paths: z
+            .array(
+              z
+                .string()
+                .max(1000)
+                .regex(/\.wav$/i)
+            )
+            .min(1)
+            .max(1000)
+        })
+      )
+      .mutation(async ({ input }) => {
+        const results = await this.wavToFlac.convert(input.paths);
+        // the Set Builder and Navidrome know the songs by file; a failed read is logged there
+        await this.setBuilder.refresh().catch(() => undefined);
+        return results;
+      }),
     // --- Dependencies: tools and StemMixer the user installs by hand (Settings, Song Requests) ---
     dependenciesStatus: this.trpc.procedure.query(() => dependenciesStatus()),
     openStemMixerKit: this.trpc.procedure.mutation(() => openStemMixerKit()),

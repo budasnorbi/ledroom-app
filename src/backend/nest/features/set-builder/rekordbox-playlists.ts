@@ -27,17 +27,17 @@ export interface FolderPlaylist {
   trackIds: string[];
 }
 
-const run = (db: sqlite3.Database, sql: string, params: unknown[] = []) =>
+export const run = (db: sqlite3.Database, sql: string, params: unknown[] = []) =>
   new Promise<void>((res, rej) => db.run(sql, params, (e) => (e ? rej(e) : res())));
-const get = <T>(db: sqlite3.Database, sql: string, params: unknown[] = []) =>
+export const get = <T>(db: sqlite3.Database, sql: string, params: unknown[] = []) =>
   new Promise<T | undefined>((res, rej) =>
     db.get(sql, params, (e, row) => (e ? rej(e) : res(row as T | undefined)))
   );
-const all = <T>(db: sqlite3.Database, sql: string, params: unknown[] = []) =>
+export const all = <T>(db: sqlite3.Database, sql: string, params: unknown[] = []) =>
   new Promise<T[]>((res, rej) => db.all(sql, params, (e, rows) => (e ? rej(e) : res(rows as T[]))));
 
 /** rekordbox's own timestamp format: UTC with milliseconds and an explicit offset. */
-const now = () => new Date().toISOString().replace("T", " ").replace("Z", " +00:00");
+export const now = () => new Date().toISOString().replace("T", " ").replace("Z", " +00:00");
 
 const FOLDER_SQL = `SELECT ID FROM djmdPlaylist
   WHERE ParentID = 'root' AND Attribute = 1 AND Name = ? AND rb_local_deleted = 0

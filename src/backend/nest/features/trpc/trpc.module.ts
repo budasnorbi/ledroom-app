@@ -6,6 +6,7 @@ import { LedModule } from "../led/led.module";
 import { RekordboxDbModule } from "../rekordbox-db/rekordbox-db.module";
 import { SetBuilderModule } from "../set-builder/set-builder.module";
 import { SongRequestModule } from "../song-request/song-request.module";
+import { WavToFlacModule } from "../wav-to-flac/wav-to-flac.module";
 import { TrpcControllerService } from "./trpc.controller";
 
 @Module({
@@ -17,7 +18,8 @@ import { TrpcControllerService } from "./trpc.controller";
     SetBuilderModule,
     SongRequestModule,
     AppConfigModule,
-    BackupModule
+    BackupModule,
+    WavToFlacModule
   ]
 })
 export class TrpcModule {}

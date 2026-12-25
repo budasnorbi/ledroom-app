@@ -9,6 +9,7 @@ import { Button } from "./ui/button";
 import { DependencyList, StemMixerCheck } from "./setup/Dependencies";
 import { FoldersForm } from "./setup/Setup";
 import { Segmented } from "./ui/segmented";
+import { WavToFlac } from "./WavToFlac";
 
 /** App settings. WLED devices are managed on the Stage (one strip per device). */
 export const SettingsDialog: FC = () => {
@@ -64,6 +65,7 @@ export const SettingsDialog: FC = () => {
         <StemMixerCheck />
         <DependencyList />
       </div>
+      <WavToFlac />
       <Backups />
       <LearnedTasteList />
       <p className="text-muted-foreground">

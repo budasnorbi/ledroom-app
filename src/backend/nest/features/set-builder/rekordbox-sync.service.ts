@@ -60,6 +60,30 @@ function backupRoot(): string {
   return path.join(dir, "rekordbox-backups");
 }
 
+/** A copy of master.db (with its WAL) under the app's data, the newest few kept; returns its folder. */
+export async function backupRekordbox(source: string): Promise<string> {
+  const root = backupRoot();
+  const dir = path.join(root, new Date().toISOString().replace(/[:.]/g, "-"));
+  await fs.promises.mkdir(dir, { recursive: true });
+  try {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      await fs.promises
+        .copyFile(source + suffix, path.join(dir, path.basename(source) + suffix))
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT" || !suffix) throw error; // no WAL is fine, no database is not
+        });
+    }
+  } catch (error) {
+    // a failed copy must not count as one of the kept ones
+    await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+  const old = (await fs.promises.readdir(root)).sort().slice(0, -KEEP_BACKUPS);
+  for (const name of old)
+    await fs.promises.rm(path.join(root, name), { recursive: true, force: true });
+  return dir;
+}
+
 /**
  * Keeps rekordbox's "LedRoom Sets" folder a mirror of the app's sets: one playlist
  * per set. Edits sync a moment after they stop; while rekordbox is open they wait
@@ -197,7 +221,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
 
   private async syncNow(manual: boolean): Promise<number> {
     if (manual || !this.backedUp) {
-      await this.backup();
+      await backupRekordbox(this.rekordbox.databasePath);
       this.backedUp = true;
     }
     const sets = this.syncSets();
@@ -245,30 +269,6 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         trackIds: s.trackIds,
         playlistId: ids[s.id] ?? null
       }));
-  }
-
-  /** A copy of master.db (with its WAL) under the app's data, the newest few kept. */
-  private async backup() {
-    const source = this.rekordbox.databasePath;
-    const root = backupRoot();
-    const dir = path.join(root, new Date().toISOString().replace(/[:.]/g, "-"));
-    await fs.promises.mkdir(dir, { recursive: true });
-    try {
-      for (const suffix of ["", "-wal", "-shm"]) {
-        await fs.promises
-          .copyFile(source + suffix, path.join(dir, path.basename(source) + suffix))
-          .catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== "ENOENT" || !suffix) throw error; // no WAL is fine, no database is not
-          });
-      }
-    } catch (error) {
-      // a failed copy must not count as one of the kept ones
-      await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-      throw error;
-    }
-    const old = (await fs.promises.readdir(root)).sort().slice(0, -KEEP_BACKUPS);
-    for (const name of old)
-      await fs.promises.rm(path.join(root, name), { recursive: true, force: true });
   }
 
   /**
