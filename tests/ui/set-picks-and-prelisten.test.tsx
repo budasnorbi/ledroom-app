@@ -151,7 +151,10 @@ it("Navidrome is off after its last server was removed during a sync", async () 
     await new Promise<void>((r) => (answer = r));
     return new Response("", { status: 500 });
   });
-  const store = { getAppData: () => ({ servers: [] }), saveAppData: () => undefined };
+  const store = {
+    getAppData: (key: string) => (key === "plugins" ? null : { servers: [] }),
+    saveAppData: () => undefined
+  };
   const service = new NavidromeSyncService(
     { getLibrary: async () => [] } as never,
     sets,

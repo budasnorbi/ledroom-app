@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { rekordboxDir } from "../rekordbox-db/rekordbox-paths";
+import { pluginEnabled } from "../plugins/plugins";
 import { TimelineRepository } from "./timeline.repository";
 
 /** appData: the analysed track IDs already handled (generated, given up, or there at the start). */
@@ -53,11 +54,23 @@ export function songsToGenerate(
   });
 }
 
+/** The generator, null where it can't run: an installed LEDroom, or its Python not set up. */
+export function showGenScript(): string | null {
+  if (app.isPackaged) return null;
+  const repo = app.getAppPath();
+  const script = path.join(repo, "tools", "show-gen", "run.mjs");
+  const venv = path.join(repo, ".venv-showgen");
+  return fs.existsSync(script) && (fs.existsSync(venv) || process.env.SHOW_GEN_PYTHON)
+    ? script
+    : null;
+}
+
 /**
  * Generates a show in the background for every track rekordbox analyses after this
  * started (song requests, new set tracks), one at a time, with tools/show-gen. Only
  * while developing: the generator, its Python venv and GPU models live in the repo.
- * The library already there on the first run is left alone.
+ * The library already there on the first run is left alone, and so are the songs that come
+ * while the plugin is off.
  */
 @Injectable()
 export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
@@ -78,18 +91,8 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     this.listeners.add(listener);
   }
 
-  private get runScript(): string | null {
-    if (app.isPackaged) return null;
-    const repo = app.getAppPath();
-    const script = path.join(repo, "tools", "show-gen", "run.mjs");
-    const venv = path.join(repo, ".venv-showgen");
-    return fs.existsSync(script) && (fs.existsSync(venv) || process.env.SHOW_GEN_PYTHON)
-      ? script
-      : null;
-  }
-
   onModuleInit() {
-    if (!this.runScript) return;
+    if (!showGenScript()) return;
     this.timer = setInterval(() => this.tick().catch((e) => this.logger.warn(String(e))), TICK_MS);
     this.timer.unref();
   }
@@ -107,9 +110,11 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     const library = rekordboxDir();
     const lastLibrary = this.timeline.getAppData(LIBRARY_KEY) as string | undefined;
     if (lastLibrary !== library) this.timeline.saveAppData(LIBRARY_KEY, library);
-    if (!knownList || (lastLibrary && lastLibrary !== library)) {
-      // first run, or another library picked: what is in it now is not new
-      this.timeline.saveAppData(KNOWN_KEY, [...new Set([...(knownList ?? []), ...analysed])]);
+    const enabled = pluginEnabled(this.timeline, "show-generator");
+    if (!enabled || !knownList || (lastLibrary && lastLibrary !== library)) {
+      // first run, another library picked or the plugin off: what is in it now is not new
+      const all = new Set([...(knownList ?? []), ...analysed]);
+      if (all.size !== knownList?.length) this.timeline.saveAppData(KNOWN_KEY, [...all]);
       return;
     }
     const known = new Set(knownList);
@@ -129,7 +134,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     let output = "";
     return new Promise((resolve) => {
       // Electron as Node: run.mjs runs the analysis and writes the show into LEDroom's DB
-      const child = spawn(process.execPath, [this.runScript!, songId, "--write", "--if-empty"], {
+      const child = spawn(process.execPath, [showGenScript()!, songId, "--write", "--if-empty"], {
         cwd: app.getAppPath(),
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         stdio: ["ignore", "pipe", "pipe"],

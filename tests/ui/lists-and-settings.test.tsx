@@ -1,7 +1,6 @@
 /** @vitest-environment jsdom */
 import { InMemorySetRepository } from "@backend/nest/features/set-builder/set.repository";
 import { SetBuilderPage } from "@render/components/set-builder/SetBuilderPage";
-import { SetupCard } from "@render/components/setup/Setup";
 import { SongRequestsPage } from "@render/components/song-requests/SongRequestsPage";
 import { useSetBuilderStore } from "@render/store/set-builder.store";
 import { queryClient } from "@render/utils/trpc";
@@ -155,27 +154,6 @@ it("arrow down gets past a track that is in the set twice", async () => {
   setList().focus();
   await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
   expect(useSetBuilderStore.getState().previewId).toBe("4");
-});
-
-it("saving Navidrome servers on the setup card doesn't submit the rekordbox folder", async () => {
-  api.appConfigStatus = () => ({
-    ...{ rekordbox: false, requests: false, firstLaunch: false, preview: false },
-    folders: { rekordboxDir: "C:\\rb" }
-  });
-  api.appConfigSave = () => {
-    throw new Error("No rekordbox library in C:\\rb");
-  };
-  await show(<SetupCard tab="sets" />);
-  await userEvent.click(screen.getByRole("button", { name: "Navidrome" }));
-  await settle();
-  await userEvent.click(screen.getByRole("button", { name: "Add server" }));
-  await userEvent.type(screen.getByLabelText("Server address"), "https://music.example.com");
-  await userEvent.type(screen.getByLabelText("Username"), "dj");
-  await userEvent.type(screen.getByLabelText("Password"), "pw");
-  await userEvent.click(screen.getByRole("button", { name: "Save and sync" }));
-  await settle();
-  expect(calls.map((c) => c.name)).toContain("navidromeSaveServers");
-  expect(calls.map((c) => c.name)).not.toContain("appConfigSave");
 });
 
 it("the full-screen QR code is the one picked on the card", async () => {

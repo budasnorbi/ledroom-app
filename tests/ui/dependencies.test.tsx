@@ -20,11 +20,13 @@ vi.mock("@tanstack/react-query", async (actual) =>
   (await import("./trpc-mock")).reactQueryModule(await actual())
 );
 
+import { RekordboxVersion } from "@render/components/RekordboxVersion";
 import { StemMixerCheck } from "@render/components/setup/Dependencies";
 
 const status = (over: Record<string, unknown>) => ({
   available: true,
   rekordbox: { path: "C:\\rekordbox 7.2.20", version: "7.2.20" },
+  running: null,
   supported: true,
   requiredVersion: "7.2.20",
   installed: false,
@@ -32,6 +34,28 @@ const status = (over: Record<string, unknown>) => ({
   installPath: "C:\\rekordbox 7.2.20",
   kit: null,
   ...over
+});
+
+describe("RekordboxVersion", () => {
+  const alert = (over: Record<string, unknown>) => {
+    backend.stemMixer = status(over);
+    const { unmount } = render(<RekordboxVersion />);
+    const text = screen.queryByRole("alert")?.textContent ?? null;
+    unmount();
+    return text;
+  };
+
+  it("is quiet with 7.2.20 installed or open", () => {
+    expect(alert({})).toBeNull();
+    expect(alert({ running: "7.2.20" })).toBeNull();
+  });
+
+  it("warns while another version is open, or when 7.2.20 isn't there", () => {
+    expect(alert({ running: "7.2.19" })).toMatch(/7\.2\.19 is open.*open rekordbox 7\.2\.20/);
+    const old = { path: "C:\\rekordbox 7.1.4", version: "7.1.4" };
+    expect(alert({ rekordbox: old, supported: false })).toMatch(/Only rekordbox 7\.1\.4 was found/);
+    expect(alert({ rekordbox: null, supported: false })).toMatch(/was not found/);
+  });
 });
 
 describe("StemMixerCheck", () => {

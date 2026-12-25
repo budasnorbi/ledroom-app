@@ -1,8 +1,6 @@
 import z from "zod";
 import {
   AutomationParamSchema,
-  EditStatsSchema,
-  SectionKindSchema,
   AutomationSchema,
   KeyframeSchema,
   ChildRegionSchema,
@@ -42,8 +40,6 @@ export type StoredRegion = z.infer<typeof StoredRegionSchema>;
 export type RegionInput = z.infer<typeof RegionInputSchema>;
 
 export type SongSettings = z.infer<typeof SongSettingsSchema>;
-export type EditStats = z.infer<typeof EditStatsSchema>;
-export type SectionKindName = z.infer<typeof SectionKindSchema>;
 
 export type WledDevice = z.infer<typeof WledDeviceSchema>;
 export type StageObject = z.infer<typeof StageObjectSchema>;

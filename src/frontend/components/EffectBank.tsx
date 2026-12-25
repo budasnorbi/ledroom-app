@@ -25,7 +25,7 @@ import {
   shortEffect
 } from "../utils/effect-bank";
 import { previewFrame } from "../utils/effect-preview";
-import { regionKind } from "../utils/learned-taste";
+import { regionKind } from "../utils/song-structure";
 import { fetchShowCatalog, useShowCatalog } from "../utils/show-device";
 import { focusPlayer } from "../utils/player-focus";
 import { asOwnStep } from "../utils/region-history";
@@ -161,19 +161,6 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
       toast.error(`The strip has no effect "${look.effectName}": the look can't be used here.`);
       return;
     }
-    // what the app learns from swapped effects (learned-taste.ts)
-    const edits = changed.flatMap((next) => {
-      const from = effects?.[now.ledRegions[next.id].effect.fx];
-      const music = kindOf(next);
-      return music && from && from !== look.effectName
-        ? [
-            { kind: music, as: "replaced" as const, effect: from },
-            { kind: music, as: "chosen" as const, effect: look.effectName }
-          ]
-        : [];
-    });
-    if (edits.length) void trpcClient.recordEdits.mutate(edits).catch(() => undefined);
-
     // one undo step, also right after another edit
     asOwnStep(() =>
       now.setLedRegions({ ...now.ledRegions, ...Object.fromEntries(changed.map((r) => [r.id, r])) })

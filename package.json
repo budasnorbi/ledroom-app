@@ -23,10 +23,11 @@
     "build": "rimraf dist && pnpm run typecheck && pnpm --filter song-request-web build && electron-vite build",
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "pnpm run build && electron-builder --dir",
-    "build:win": "cmd /c rekordbox\\src\\build.bat && pnpm run build && electron-builder --win",
-    "build:mac": "sh rekordbox/mac/build.sh && rimraf dist && pnpm --filter song-request-web build && electron-vite build && electron-builder --mac",
-    "release:win": "cmd /c rekordbox\\src\\build.bat && pnpm run build && electron-builder --win --publish always",
+    "build:win": "pnpm run firmware && cmd /c rekordbox\\src\\build.bat && pnpm run build && electron-builder --win",
+    "build:mac": "pnpm run firmware && sh rekordbox/mac/build.sh && rimraf dist && pnpm --filter song-request-web build && electron-vite build && electron-builder --mac",
+    "release:win": "pnpm run firmware && cmd /c rekordbox\\src\\build.bat && pnpm run build && electron-builder --win --publish always",
     "build:linux": "electron-vite build && electron-builder --linux",
+    "firmware": "node firmware/build.mjs",
     "icon": "electron tools/make-icon.cjs"
   },
   "dependencies": {

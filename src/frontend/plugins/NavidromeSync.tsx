@@ -10,9 +10,9 @@ import {
 } from "lucide-react";
 import { FC, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { cn } from "../../utils/cn";
-import { queryClient, trpc } from "../../utils/trpc";
-import { Button } from "../ui/button";
+import { cn } from "../utils/cn";
+import { queryClient, trpc } from "../utils/trpc";
+import { Button } from "../components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -21,8 +21,8 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger
-} from "../ui/dialog";
-import { Input } from "../ui/input";
+} from "../components/ui/dialog";
+import { Input } from "../components/ui/input";
 
 const LABEL = {
   off: "Navidrome",

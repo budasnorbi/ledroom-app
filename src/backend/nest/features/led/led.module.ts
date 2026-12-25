@@ -9,6 +9,7 @@ import { LedService } from "./led.service";
 import { ShowAutoGenService } from "./show-auto-gen.service";
 import { InMemoryTimelineRepository, TimelineRepository } from "./timeline.repository";
 import { SqliteTimelineRepository } from "./timeline.sqlite";
+import { initPlugins } from "../plugins/plugins";
 import { TransportService } from "./transport.service";
 import { WledClient } from "./wled.client";
 import { WledDiscovery } from "./wled.discovery";
@@ -29,6 +30,7 @@ const timelineProvider = {
     const sqlite = SqliteTimelineRepository.tryOpen(dbPath);
     if (sqlite) {
       logger.log(`SQLite timeline store at ${dbPath}`);
+      initPlugins(sqlite);
       return sqlite;
     }
 
@@ -36,7 +38,9 @@ const timelineProvider = {
       "better-sqlite3 unavailable — using in-memory timeline store (edits are NOT persisted). " +
         "Run a Node-22 `pnpm install` + Electron rebuild to enable persistence."
     );
-    return new InMemoryTimelineRepository();
+    const memory = new InMemoryTimelineRepository();
+    initPlugins(memory);
+    return memory;
   }
 };
 

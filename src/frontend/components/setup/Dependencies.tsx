@@ -138,3 +138,27 @@ export const StemMixerCheck: FC = () => {
     </div>
   );
 };
+
+/** LEDroom's own firmware for the strips' controllers: the files and how to put them on. */
+export const StripFirmware: FC = () => {
+  const open = useMutation(trpc.openFirmwareFolder.mutationOptions());
+  return (
+    <div className="flex flex-col items-start gap-1.5" data-firmware>
+      <span>
+        <span className="font-medium">Strip firmware</span>{" "}
+        <span className="text-muted-foreground">
+          (optional: WLED with LEDroom&apos;s effects and exact timing) · the README in the folder
+          says how to put it on a controller.
+        </span>
+      </span>
+      <Button type="button" size="xs" variant="outline" onClick={() => open.mutate()}>
+        <LucideFolderOpen /> Open firmware folder
+      </Button>
+      {open.error && (
+        <p role="alert" className="text-xs text-destructive">
+          {open.error.message}
+        </p>
+      )}
+    </div>
+  );
+};

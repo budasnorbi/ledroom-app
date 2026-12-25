@@ -22,7 +22,9 @@ import { useDjStore } from "./store/dj.store";
 import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
 import { SongPalette } from "./components/SongPalette";
 import { ApproveButton } from "./components/ApproveButton";
-import { OffMarks } from "./components/OffMarks";
+import { RekordboxVersion } from "./components/RekordboxVersion";
+import { PluginSlot } from "./plugins";
+import { usePlugin } from "./plugins/use-plugin";
 import { PlayerTransport } from "./components/PlayerTransport";
 import { StripHealth } from "./components/StripHealth";
 import { LoopBand } from "./components/LoopBand";
@@ -116,6 +118,8 @@ function App() {
     const reread = () => {
       void queryClient.invalidateQueries(trpc.getSongsList.queryFilter());
       void queryClient.invalidateQueries(trpc.getPlaylists.queryFilter());
+      // another rekordbox may have been opened
+      void queryClient.invalidateQueries(trpc.dependenciesStatus.queryFilter());
     };
     window.addEventListener("focus", reread);
     return () => window.removeEventListener("focus", reread);
@@ -183,7 +187,8 @@ function App() {
 
   const [selectedSong, setSelectedSong] = useState<SongsList[number] | null>(readLastSong);
   // the open song's regions are logged as training data (show-log.ts)
-  useShowLog(selectedSong?.ID ?? null);
+  const logsShows = usePlugin("show-log");
+  useShowLog(logsShows ? (selectedSong?.ID ?? null) : null);
   const selectSong = (song: SongsList[number]) => {
     setSelectedSong(song);
     try {
@@ -372,6 +377,7 @@ function App() {
           </Dialog>
         </div>
       </header>
+      <RekordboxVersion />
 
       {/*
         DAW-style layout: the timeline (waveform, curves) with the selected region's
@@ -437,7 +443,10 @@ function App() {
                   <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
                     <SongStructure songId={selectedSong.ID} />
                     <ApproveButton songId={selectedSong.ID} />
-                    <OffMarks songId={selectedSong.ID} title={selectedSong.Title ?? ""} />
+                    <PluginSlot
+                      slot="song"
+                      props={{ songId: selectedSong.ID, title: selectedSong.Title ?? "" }}
+                    />
                     <SongPalette songId={selectedSong.ID} />
                     <EffectBank songId={selectedSong.ID} />
                     <CurveHelp />

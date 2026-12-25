@@ -42,6 +42,7 @@ describe("rekordbox folders", () => {
 });
 
 describe("stemMixerStatus (Windows)", () => {
+  const none = async () => [];
   const rekordbox = (version: string) => {
     const dir = path.join(tmp, `rekordbox ${version}`);
     fs.mkdirSync(dir);
@@ -52,7 +53,7 @@ describe("stemMixerStatus (Windows)", () => {
 
   it.each(["7.1.4", "7.2.19"])("flags another rekordbox version (%s)", async (version) => {
     rekordbox(version);
-    expect(await stemMixerStatus("win32")).toMatchObject({
+    expect(await stemMixerStatus("win32", none)).toMatchObject({
       rekordbox: { version },
       supported: false,
       installed: false
@@ -61,9 +62,34 @@ describe("stemMixerStatus (Windows)", () => {
 
   it("sees the proxy version.dll next to rekordbox.exe", async () => {
     const dir = rekordbox("7.2.20");
-    expect((await stemMixerStatus("win32")).installed).toBe(false);
+    expect((await stemMixerStatus("win32", none)).installed).toBe(false);
     fs.writeFileSync(path.join(dir, "version.dll"), "");
-    expect(await stemMixerStatus("win32")).toMatchObject({ supported: true, installed: true });
+    expect(await stemMixerStatus("win32", none)).toMatchObject({
+      supported: true,
+      installed: true
+    });
+  });
+
+  it("finds 7.2.20 wherever Windows says it is, and which one is open", async () => {
+    vi.stubEnv("REKORDBOX_DIR", "");
+    vi.stubEnv("ProgramFiles", tmp); // the usual place holds only a leftover
+    const old = path.join(tmp, "rekordbox", "rekordbox 7.1.4");
+    fs.mkdirSync(old, { recursive: true });
+    fs.writeFileSync(path.join(old, "rekordbox.exe"), "");
+    const known = async () => [
+      { path: "D:\\Apps\\rb19", version: "7.2.19", running: true },
+      { path: "D:\\Apps\\rb", version: "7.2.20", running: false }
+    ];
+    expect(await stemMixerStatus("win32", known)).toMatchObject({
+      rekordbox: { path: "D:\\Apps\\rb", version: "7.2.20" },
+      supported: true,
+      running: "7.2.19"
+    });
+    expect(await stemMixerStatus("win32", none)).toMatchObject({
+      rekordbox: { version: "7.1.4" },
+      supported: false,
+      running: null
+    });
   });
 
   it("is not available on Linux", async () => {

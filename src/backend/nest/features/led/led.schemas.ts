@@ -298,25 +298,11 @@ export const SongSettingsSchema = z.object({
   colors: z.array(RgbSchema).optional(),
   /** Review of the song's show: approved (kept by batch runs), redo (with a note), edited by hand. */
   review: z.enum(["approved", "redo", "edited"]).nullable().optional(),
-  note: z.string().optional(),
-  /** The approved show's effects were counted as kept (EditStats), once per show. */
-  counted: z.boolean().optional()
+  note: z.string().optional()
 });
 
 /** Calm, build or drop: the music under a region, as the generator sees it. */
 export const SectionKindSchema = z.enum(["calm", "build", "drop"]);
-const EffectCounts = z.record(z.string(), z.number());
-
-/**
- * What the app learned from the user's edits, per section kind and effect name:
- * effects kept in approved shows, effects the user replaced, and effects the
- * user chose instead.
- */
-export const EditStatsSchema = z.object({
-  kept: z.partialRecord(SectionKindSchema, EffectCounts),
-  replaced: z.partialRecord(SectionKindSchema, EffectCounts),
-  chosen: z.partialRecord(SectionKindSchema, EffectCounts)
-});
 
 const PhraseKindSchema = z.enum(["intro", "calm", "build", "drop", "break", "outro"]);
 const PlanParamSchema = z.enum(["ix", "c1", "c2", "c3"]);

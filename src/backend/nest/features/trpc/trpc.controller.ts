@@ -6,22 +6,21 @@ import { AppConfigService } from "../app-config/app-config.service";
 import { FoldersSchema } from "../app-config/folders";
 import { BackupService } from "../backup/backup.service";
 import { dependenciesStatus } from "../dependencies/dependencies";
-import { openStemMixerKit } from "../dependencies/stemmixer";
+import { openFirmwareFolder, openStemMixerKit } from "../dependencies/stemmixer";
 import { DeckMixService } from "../led/deck-mix.service";
 import { DeckReaderService } from "../led/deck-reader.service";
 import { LedService } from "../led/led.service";
+import { showGenScript } from "../led/show-auto-gen.service";
+import { TimelineRepository } from "../led/timeline.repository";
+import { PLUGIN_IDS, PLUGINS, pluginEnabled, setPlugin } from "../plugins/plugins";
 import {
-  AutomationSchema,
   ExampleRegionSchema,
-  SectionKindSchema,
   RegionInputSchema,
   SongSettingsSchema,
   WledDeviceInputSchema,
-  SpreadSchema,
   StageObjectSchema,
   StageSchema,
-  StripGroupSchema,
-  WledEffectSchema
+  StripGroupSchema
 } from "../led/led.schemas";
 import { SavedLooksSchema } from "../led/look-library";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
@@ -33,7 +32,6 @@ import {
   NavidromeServerInputSchema,
   NavidromeSyncService
 } from "../set-builder/navidrome-sync.service";
-import { TargetCurveSchema } from "../set-builder/set-builder.schemas";
 import {
   SongRequestService,
   SongRequestSettingsSchema
@@ -57,7 +55,8 @@ export class TrpcControllerService {
     private songRequests: SongRequestService,
     private appConfig: AppConfigService,
     private backup: BackupService,
-    private wavToFlac: WavToFlacService
+    private wavToFlac: WavToFlacService,
+    private store: TimelineRepository
   ) {}
 
   /** A set change: the rekordbox and Navidrome playlists follow it. */
@@ -65,6 +64,19 @@ export class TrpcControllerService {
     this.rekordboxSync.request();
     this.navidromeSync.request();
     return result;
+  }
+
+  /** The plugins as Settings shows them. */
+  private pluginList() {
+    return PLUGINS.map((p) => ({
+      ...p,
+      enabled: pluginEnabled(this.store, p.id),
+      /** What it lacks to work on this computer, null when nothing. */
+      missing:
+        p.id === "show-generator" && !showGenScript()
+          ? "Not possible on this computer: it needs LEDroom's project folder with the generator set up (tools/show-gen)."
+          : null
+    }));
   }
 
   trpc = initTRPC.create();
@@ -90,7 +102,18 @@ export class TrpcControllerService {
     restoreBackup: this.trpc.procedure
       .input(z.object({ name: z.string().max(40), sets: z.boolean() }))
       .mutation(({ input }) => this.backup.restore(input.name, input.sets)),
-    // --- WAV songs to FLAC (Settings) ---
+    // --- Plugins (Settings) ---
+    plugins: this.trpc.procedure.query(() => this.pluginList()),
+    setPlugin: this.trpc.procedure
+      .input(z.object({ id: z.enum(PLUGIN_IDS), enabled: z.boolean() }))
+      .mutation(async ({ input }) => {
+        setPlugin(this.store, input.id, input.enabled);
+        if (input.id === "navidrome") this.navidromeSync.request(true); // syncs, or stops
+        // a failed read is logged there, and tried again when the Set Builder opens
+        if (input.id === "set-phases") await this.setBuilder.refresh().catch(() => undefined);
+        return this.pluginList();
+      }),
+    // --- WAV songs to FLAC (plugin) ---
     wavSongs: this.trpc.procedure.query(() => this.wavToFlac.list()),
     pickWavs: this.trpc.procedure.mutation(() => this.wavToFlac.pick()),
     convertWavs: this.trpc.procedure
@@ -115,6 +138,7 @@ export class TrpcControllerService {
       }),
     // --- Dependencies: tools and StemMixer the user installs by hand (Settings, Song Requests) ---
     dependenciesStatus: this.trpc.procedure.query(() => dependenciesStatus()),
+    openFirmwareFolder: this.trpc.procedure.mutation(() => openFirmwareFolder()),
     openStemMixerKit: this.trpc.procedure.mutation(() => openStemMixerKit()),
     getSong: this.trpc.procedure
       .input(DjmdContentSchema.pick({ ID: true }))
@@ -210,20 +234,6 @@ export class TrpcControllerService {
     ledReplaceSongRegions: this.trpc.procedure
       .input(z.object({ songId: z.string(), regions: z.array(RegionInputSchema) }))
       .mutation(({ input }) => this.ledService.replaceSongRegions(input.songId, input.regions)),
-    /** What the app learned from the user's edits (training data, like the show log). */
-    editStats: this.trpc.procedure.query(() => this.ledService.getEditStats()),
-    recordEdits: this.trpc.procedure
-      .input(
-        z.array(
-          z.object({
-            kind: SectionKindSchema,
-            as: z.enum(["kept", "replaced", "chosen"]),
-            effect: z.string()
-          })
-        )
-      )
-      .mutation(({ input }) => this.ledService.recordEdits(input)),
-    resetEditStats: this.trpc.procedure.mutation(() => this.ledService.resetEditStats()),
     ledListRegions: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .query(({ input }) => this.ledService.listRegions(input.songId)),
@@ -287,22 +297,6 @@ export class TrpcControllerService {
     wledGetCatalog: this.trpc.procedure
       .input(z.object({ deviceId: z.string(), refresh: z.boolean().optional() }))
       .query(({ input }) => this.ledService.getCatalog(input.deviceId, input.refresh)),
-    wledPreview: this.trpc.procedure
-      .input(
-        z.object({
-          effect: WledEffectSchema,
-          anchor: z.object({ regionStartMs: z.number(), atMs: z.number() }).optional(),
-          automation: AutomationSchema.optional(),
-          layer: z.number().int().min(0).optional(),
-          spread: SpreadSchema.optional(),
-          stripGroup: z.string().optional()
-        })
-      )
-      .mutation(({ input: { anchor, ...region } }) => {
-        // in DJ mode the strips follow rekordbox; editing must not show previews on them
-        if (this.deckMix.isEnabled()) return;
-        this.ledService.preview(region, anchor);
-      }),
     wledEndPreview: this.trpc.procedure.mutation(() => {
       this.ledService.endPreview();
     }),
@@ -394,9 +388,6 @@ export class TrpcControllerService {
     setsSaveTracks: this.trpc.procedure
       .input(z.object({ id: z.string(), trackIds: z.array(z.string()).max(1000) }))
       .mutation(({ input }) => this.synced(this.sets.saveTracks(input.id, input.trackIds))),
-    setsSaveTarget: this.trpc.procedure
-      .input(z.object({ id: z.string(), target: TargetCurveSchema }))
-      .mutation(({ input }) => this.sets.saveTarget(input.id, input.target)),
     wledSetLiveDevices: this.trpc.procedure
       .input(z.object({ deviceIds: z.array(z.string()) }))
       .mutation(({ input }) => {

@@ -15,7 +15,6 @@ const FXDATA = [
 const backend = vi.hoisted(() => ({
   upsert: vi.fn(),
   preview: vi.fn(async () => undefined),
-  recordEdits: vi.fn(),
   structure: null as unknown,
   health: [] as unknown[],
   groups: [{ id: "left", name: "Left wall", onStage: true }],
@@ -48,7 +47,6 @@ vi.mock("@render/utils/trpc", async () =>
       })
     },
     ledUpsertRegion: { useMutation: () => ({ mutate: backend.upsert }) },
-    recordEdits: { useMutation: () => ({ mutate: backend.recordEdits }) },
     useUtils: () => ({ client: { ledPreviewAt: { mutate: backend.preview } } })
   })
 );
@@ -197,24 +195,5 @@ describe("RegionEditor", () => {
     await userEvent.type(name, "Big drop");
     await userEvent.tab();
     expect(current().label).toBe("Big drop");
-  });
-
-  it("counts an effect swap as replaced and chosen for the music under the region", async () => {
-    // 16 beats at 120 BPM, all drop
-    backend.structure = { kind: new Array(16).fill("drop") };
-    useWavesurferStore.setState({
-      songEnergy: {
-        beatMs: Array.from({ length: 16 }, (_, i) => i * 500),
-        energy: [],
-        structure: backend.structure as never
-      }
-    });
-    show(region());
-    await userEvent.click(screen.getByPlaceholderText("Search effects…"));
-    await userEvent.click(await screen.findByRole("option", { name: /^Laser/ }));
-    expect(backend.recordEdits).toHaveBeenCalledWith([
-      { kind: "drop", as: "replaced", effect: "Fest Strobe" },
-      { kind: "drop", as: "chosen", effect: "Fest Laser" }
-    ]);
   });
 });

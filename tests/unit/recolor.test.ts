@@ -83,20 +83,3 @@ describe("song settings (repository)", () => {
     expect(repo.listSongSettings()).toHaveLength(1);
   });
 });
-
-describe("edit stats (LedService)", () => {
-  it("counts kept, replaced and chosen effects per section kind, and forgets on reset", async () => {
-    const { LedService } = await import("@backend/nest/features/led/led.service");
-    const service = Object.create(LedService.prototype) as InstanceType<typeof LedService>;
-    (service as unknown as { timeline: InMemoryTimelineRepository }).timeline =
-      new InMemoryTimelineRepository();
-    service.recordEdits([
-      { kind: "drop", as: "replaced", effect: "Fest Bars" },
-      { kind: "drop", as: "chosen", effect: "Fest Laser" },
-      { kind: "drop", as: "chosen", effect: "Fest Laser" }
-    ]);
-    expect(service.getEditStats().chosen.drop).toEqual({ "Fest Laser": 2 });
-    expect(service.getEditStats().replaced.drop).toEqual({ "Fest Bars": 1 });
-    expect(service.resetEditStats()).toEqual({ kept: {}, replaced: {}, chosen: {} });
-  });
-});

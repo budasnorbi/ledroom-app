@@ -33,7 +33,7 @@ import {
 } from "../ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { fmtLength, TrackLine } from "./TrackBits";
-import { NavidromeSyncButton } from "./NavidromeSync";
+import { PluginSlot } from "../../plugins";
 
 const DRAG_TYPE = "application/x-ledroom-set-index";
 
@@ -234,7 +234,7 @@ export const SetPanel: FC<{
           )}
         </span>
         <span className="flex-1" />
-        <NavidromeSyncButton />
+        <PluginSlot slot="set" props={{}} />
         <RekordboxSyncButton />
       </div>
 

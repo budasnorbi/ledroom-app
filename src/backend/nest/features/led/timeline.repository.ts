@@ -37,7 +37,7 @@ export abstract class TimelineRepository {
   abstract listSongSettings(): SongSettings[];
   abstract saveSongSettings(settings: SongSettings): SongSettings;
 
-  /** App-wide data by key (the user's effect taste, what the app learned from edits); null: none. */
+  /** App-wide data by key (saved looks, stages, the show log); null: none. */
   abstract getAppData(key: string): unknown;
   abstract saveAppData(key: string, data: unknown): void;
 

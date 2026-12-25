@@ -7,9 +7,8 @@ import {
   LucideQrCode,
   LucideSparkles
 } from "lucide-react";
-import { FC, ReactNode, useId, useState } from "react";
+import { FC, useId, useState } from "react";
 import { queryClient, trpc } from "../../utils/trpc";
-import { NavidromeSyncButton } from "../set-builder/NavidromeSync";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { EqualizerLoader, LoadError } from "../ui/loading";
@@ -76,10 +75,7 @@ export function refetchAfterSetup() {
 const REKORDBOX_HINT = "The folder with master.db (rekordbox's own data folder).";
 
 /** The rekordbox folder (setup card of LED Show / Set Builder, Settings). */
-export const FoldersForm: FC<{
-  submitLabel: string;
-  extra?: ReactNode;
-}> = ({ submitLabel, extra }) => {
+export const FoldersForm: FC<{ submitLabel: string }> = ({ submitLabel }) => {
   const status = useQuery(trpc.appConfigStatus.queryOptions());
   // null: not edited, the saved folder shows
   const [rekordboxDir, setRekordboxDir] = useState<string | null>(null);
@@ -111,7 +107,6 @@ export const FoldersForm: FC<{
         value={rekordbox}
         onChange={setRekordboxDir}
       />
-      {extra}
       {save.error && (
         <p role="alert" className="text-sm text-destructive">
           {save.error.message}
@@ -203,19 +198,7 @@ export const SetupCard: FC<{ tab: SetupTab }> = ({ tab }) => {
         {tab === "requests" ? (
           <RequestsForm />
         ) : (
-          <FoldersForm
-            submitLabel={`Save and open ${title}`}
-            extra={
-              tab === "sets" && (
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-muted-foreground">
-                    Optional: mirror your sets to a Navidrome server.
-                  </span>
-                  <NavidromeSyncButton />
-                </div>
-              )
-            }
-          />
+          <FoldersForm submitLabel={`Save and open ${title}`} />
         )}
       </div>
     </div>

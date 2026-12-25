@@ -12,7 +12,6 @@ const backend = vi.hoisted(() => ({
   saveLooks: vi.fn(),
   upsert: vi.fn(async () => undefined),
   preview: vi.fn(async () => undefined),
-  recordEdits: vi.fn(async () => undefined),
   setData: vi.fn()
 }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
@@ -34,8 +33,7 @@ vi.mock("@render/utils/trpc", async () =>
       wledGetCatalog: { fetch: async () => ({ effects: NAMES }) },
       client: {
         ledUpsertRegion: { mutate: backend.upsert },
-        ledPreviewAt: { mutate: backend.preview },
-        recordEdits: { mutate: backend.recordEdits }
+        ledPreviewAt: { mutate: backend.preview }
       }
     })
   })

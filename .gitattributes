@@ -1,3 +1,6 @@
 # Windows batch files need CRLF
 *.cmd text eol=crlf
 *.bat text eol=crlf
+
+# applied byte for byte (firmware/build.mjs)
+firmware/ledroom.patch -text

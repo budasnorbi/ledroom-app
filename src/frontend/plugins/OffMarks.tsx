@@ -4,7 +4,7 @@ import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { FC } from "react";
 import { LucideFlag } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "./ui/button";
+import { Button } from "../components/ui/button";
 
 /**
  * The moments marked as feeling off (M while the song plays): copies them as a note for

@@ -14,8 +14,14 @@
  * queryClient.setQueryData(trpc.x.queryKey(input), v) calls `useUtils().x.setData(input, v)`, and so on.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { PLUGIN_IDS } from "@backend/nest/features/plugins/plugins";
+
 type Api = Record<string, any>;
 
+/** What tests leave out: every plugin is on. */
+const DEFAULTS: Api = {
+  plugins: { useQuery: () => ({ data: PLUGIN_IDS.map((id) => ({ id, enabled: true })) }) }
+};
 let api: Api = {};
 const utils = (): Api => api.useUtils?.() ?? {};
 
@@ -30,7 +36,7 @@ const procOf = (k: unknown[]) => (k[0] as string[])[0];
 const inputOf = (k: unknown[]) => (k[1] as { input: unknown } | undefined)?.input;
 
 export function trpcModule(backend: Api) {
-  api = backend;
+  api = { ...DEFAULTS, ...backend };
   const trpc = new Proxy(
     {},
     {
@@ -52,7 +58,8 @@ export function trpcModule(backend: Api) {
   const queryClient = {
     invalidateQueries: async (filter: { queryKey: unknown[] }) => op(filter.queryKey, "invalidate"),
     setQueryData: (k: unknown[], value: unknown) => op(k, "setData", value),
-    getQueryData: (k: unknown[]) => op(k, "getData"),
+    getQueryData: (k: unknown[]) =>
+      op(k, "getData") ?? (procOf(k) === "plugins" ? api.plugins.useQuery().data : undefined),
     fetchQuery: async (o: Options) => utils()[o.__proc]?.fetch?.(o.__input, o),
     prefetchQuery: async (o: Options) => utils()[o.__proc]?.prefetch?.(o.__input, o)
   };

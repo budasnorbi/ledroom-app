@@ -13,6 +13,7 @@ import Regions, { Region } from "wavesurfer.js/dist/plugins/regions.js";
 import WebAudioPlayer from "wavesurfer.js/dist/webaudio.js";
 import { useThemeStore } from "../store/theme.store";
 import { formatSongTime } from "../utils/region-span";
+import { pluginOn } from "../plugins/use-plugin";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { heardDecks, useDjStore } from "../store/dj.store";
 import { curveDrag } from "../utils/timeline-view";
@@ -860,7 +861,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           break;
         case "KeyM": {
           // "feels off": mark this moment with what is on air, for fixing the generator
-          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          if (e.ctrlKey || e.metaKey || e.altKey || !pluginOn("show-feedback")) return;
           e.preventDefault();
           if (e.repeat) return;
           const mark = async (songId: string, ms: number, title = "") => {

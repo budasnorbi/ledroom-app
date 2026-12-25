@@ -257,3 +257,18 @@ export function detectStructure(features: BeatFeatures, firstBar = 0): SongStruc
   }
   return { loud, bass, energy, kind, gap, boundaries, firstBar };
 }
+
+/** The music under a region: the section kind of most of its beats (null: no beats under it). */
+export function regionKind(
+  region: { startMs: number; endMs: number },
+  structure: Pick<SongStructure, "kind">,
+  beatMs: number[]
+): SectionKind | null {
+  const counts = new Map<SectionKind, number>();
+  beatMs.forEach((t, i) => {
+    if (t < region.startMs || t >= region.endMs || i >= structure.kind.length) return;
+    counts.set(structure.kind[i], (counts.get(structure.kind[i]) ?? 0) + 1);
+  });
+  const top = [...counts].sort((a, b) => b[1] - a[1])[0];
+  return top ? top[0] : null;
+}
