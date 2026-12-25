@@ -560,14 +560,31 @@ export class LedService implements OnModuleDestroy {
   deleteRegion(id: string): void {
     const gone = this.timeline.getRegion(id);
     this.timeline.deleteRegion(id);
+    const loaded = gone?.songId === this.songId;
+    if (!gone) this.refreshRegions(); // removed by another process: memory may still have it
     if (gone && !isChild(gone)) {
-      const rest = resolveRegions(
-        this.timeline.listRegions(gone.songId).concat(gone),
-        gone.songId === this.songId ? this.grid : NO_GRID
-      ).regions.filter((r) => r.id !== id);
-      for (const r of promoteChildren(rest, id)) this.timeline.upsertRegion(r);
+      // the loaded song's regions are already resolved in memory: a batch delete stays off the database
+      const rest = loaded
+        ? this.regions.filter((r) => r.id !== id)
+        : resolveRegions(
+            this.timeline.listRegions(gone.songId).concat(gone),
+            NO_GRID
+          ).regions.filter((r) => r.id !== id);
+      const promoted = promoteChildren(rest, id);
+      for (const r of promoted) this.timeline.upsertRegion(r);
+      if (loaded) {
+        const byId = new Map(promoted.map((r) => [r.id, r]));
+        const others = this.regions.filter((r) => r.id !== id).map((r) => byId.get(r.id) ?? r);
+        this.setRegions(resolveRegions(others, this.grid).regions);
+      }
+    } else if (loaded) {
+      this.setRegions(
+        resolveRegions(
+          this.regions.filter((r) => r.id !== id),
+          this.grid
+        ).regions
+      );
     }
-    this.refreshRegions();
     for (const [key, regionId] of this.applied) {
       if (regionId === id) this.applied.set(key, STALE);
     }

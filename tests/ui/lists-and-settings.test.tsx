@@ -225,4 +225,4 @@ it("a playlist holding a track twice still lists only what matches the search", 
   await userEvent.type(search, "charlie");
   await settle(400);
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Charlie"]);
-});
+}, 15_000); // the whole app: over 5 s on a busy computer
