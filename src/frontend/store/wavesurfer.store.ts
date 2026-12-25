@@ -1,5 +1,6 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import { resolveChild, type SongGrid } from "@backend/nest/features/led/region-links";
+import type { Tempo } from "@backend/nest/features/led/tempo";
 import type WaveSurfer from "wavesurfer.js";
 import type { SongStructure } from "../utils/song-structure";
 import type RegionsPluginDef from "wavesurfer.js/dist/plugins/regions.js";
@@ -25,6 +26,8 @@ interface WavesurferState {
   ledRegions: Record<string, LedRegion>;
   /** BPM of the loaded song (beat grid); effect periods are given in its beats. */
   bpm: number | null;
+  /** The song's tempo, where it may change (null: `bpm` throughout). */
+  tempo: Tempo | null;
   /** Beat-grid times of the loaded song (ms, audio domain), for snapping. */
   beatTimesMs: number[];
   /** Subset of beatTimesMs that start a bar (first beat of a bar). */
@@ -55,7 +58,7 @@ interface WavesurferState {
   /** Replace all regions at once (undo / redo). */
   setLedRegions: (regions: Record<string, LedRegion>) => void;
   removeLedRegion: (id: string) => void;
-  setBpm: (bpm: number | null) => void;
+  setBpm: (bpm: number | null, tempo?: Tempo | null) => void;
   setBeatTimesMs: (beats: number[], bars: number[]) => void;
   setPreviewClock: (clock: WavesurferState["previewClock"]) => void;
   setLivePreview: (on: boolean) => void;
@@ -100,8 +103,8 @@ const stillThere = (ids: string[], regions: Record<string, LedRegion>): string[]
 
 export const useWavesurferStore = create<WavesurferState>((set, get) => {
   const grid = (): SongGrid => {
-    const { bpm, beatTimesMs, barTimesMs } = get();
-    return { bpm, beatTimesMs, firstBarMs: barTimesMs[0] };
+    const { bpm, tempo, beatTimesMs, barTimesMs } = get();
+    return { bpm, tempo: tempo ?? undefined, beatTimesMs, firstBarMs: barTimesMs[0] };
   };
   return {
     ws: null,
@@ -110,6 +113,7 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     selectedIds: [],
     ledRegions: {},
     bpm: null,
+    tempo: null,
     beatTimesMs: [],
     barTimesMs: [],
     previewClock: null,
@@ -138,8 +142,8 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     setLoopRegionId: (loopRegionId) => set({ loopRegionId }),
     setHeardTimeMs: (heardTimeMs) => set({ heardTimeMs }),
     setSongEnergy: (songEnergy) => set({ songEnergy }),
-    setBpm: (bpm) => {
-      set({ bpm });
+    setBpm: (bpm, tempo = null) => {
+      set({ bpm, tempo });
       set({ ledRegions: withLinks(get().ledRegions, grid()) });
     },
     setBeatTimesMs: (beatTimesMs, barTimesMs) => {
@@ -161,6 +165,7 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
         selectedIds: [],
         ledRegions: {},
         bpm: null,
+        tempo: null,
         previewClock: null,
         loopRegionId: null,
         heardTimeMs: null,

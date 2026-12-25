@@ -1,5 +1,6 @@
 import z from "zod";
 import { alignToBars, fitPeriod, isSteppedParam } from "./automation";
+import { bpmOver } from "./tempo";
 import { AutomationSchema, RgbSchema, SectionKindSchema, WledEffectSchema } from "./led.schemas";
 import type { Automation, AutomationParam, Keyframe, Region, Rgb, WledEffect } from "./led.types";
 import type { SongGrid } from "./region-links";
@@ -147,7 +148,8 @@ export function applyLook(look: SavedLook, region: Region, target: LookTarget): 
   const fx = target.effects.indexOf(look.effectName);
   if (fx < 0) return null;
   const lengthMs = region.endMs - region.startMs;
-  const beatMs = target.grid.bpm ? 60000 / target.grid.bpm : undefined;
+  const bpm = bpmOver(target.grid, region);
+  const beatMs = bpm ? 60000 / bpm : undefined;
   const col = look.effect.col.map((c) =>
     recolor(c, look.palette, target.palette)
   ) as WledEffect["col"];
@@ -164,7 +166,7 @@ export function applyLook(look: SavedLook, region: Region, target: LookTarget): 
         blend: region.layer ? look.effect.blend : undefined
       },
       lengthMs,
-      target.grid.bpm
+      bpm
     ),
     region.startMs,
     target.grid.beatTimesMs,

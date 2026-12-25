@@ -1,3 +1,4 @@
+import { steadyTempo } from "@backend/nest/features/led/tempo";
 import type { Region } from "@backend/nest/features/led/led.types";
 import { buildShow, ShowTarget } from "@backend/nest/features/led/show-upload";
 import { decodeGlideShow, glideBlock, holdBlock } from "@backend/nest/features/led/wled.stream";
@@ -20,7 +21,7 @@ const target = (over: Partial<ShowTarget> = {}): ShowTarget => ({
   ownSegIds: [0],
   placeOf: () => ({ flip: false }) as never,
   windows: true,
-  songBpm: 120,
+  tempo: steadyTempo(500),
   layerId: (segId, layer) => segId + layer * 4,
   ...over
 });

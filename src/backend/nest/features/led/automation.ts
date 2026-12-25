@@ -1,4 +1,5 @@
 import { directionMode, restartCycles } from "./effect-catalog";
+import { beatMsAt, beatsBetween, steadyTempo, type Tempo } from "./tempo";
 import type { Automation, AutomationParam, Keyframe, Rgb, WledEffect } from "./led.types";
 
 /**
@@ -217,24 +218,27 @@ const DIR_STEPS = 8;
  * stays a fade, a build keeps building) and the sign mirrors the strip instead
  * (see regionClockAt()); a reversing one runs backwards where the direction is
  * below 0, turning around without a jump. This is also what the device does with
- * phase-continuous clock updates.
+ * phase-continuous clock updates. `beat`: the song's tempo (or the length of its beats in
+ * ms), needed with the region's `startMs` where it changes.
  */
 export function cyclePosition(
   effect: WledEffect,
   automation: Automation | undefined,
-  beatMs: number,
-  t: number
+  beat: Tempo | number,
+  t: number,
+  startMs = 0
 ): number {
+  const tempo = typeof beat === "number" ? steadyTempo(beat) : beat;
   const periodLane = automation?.period?.length ? automation.period : undefined;
   const dirLane = automation?.dir?.length ? automation.dir : undefined;
   const start = effect.phase ?? 0;
   const reverses = directionMode(effect.fxName, effect) === "reverse";
   const speed = (dir: number) => (reverses ? dir : Math.abs(dir));
   const baseDir = speed(effect.dir ?? 1);
-  const periodMsAt = (u: number) =>
-    beatMs *
-    (periodLane ? periodBeats(laneValue(periodLane, u, true) as number) : (effect.period ?? 1));
-  if (!periodLane && !dirLane) return start + (baseDir * t) / periodMsAt(0);
+  const periodAt = (u: number) =>
+    periodLane ? periodBeats(laneValue(periodLane, u, true) as number) : (effect.period ?? 1);
+  const beats = (a: number, b: number) => beatsBetween(tempo, startMs + a, startMs + b);
+  if (!periodLane && !dirLane) return start + (baseDir * beats(0, t)) / periodAt(0);
   // stretches between the points of both lanes: the period is constant in each (a
   // staircase), the direction a smooth curve (Simpson's rule)
   const cuts = [0, t];
@@ -247,16 +251,15 @@ export function cyclePosition(
     const a = cuts[i];
     const b = cuts[i + 1];
     if (b <= a) continue;
-    let integral: number;
-    if (!dirLane) integral = baseDir * (b - a);
-    else {
-      const h = (b - a) / DIR_STEPS;
+    let mean = baseDir;
+    if (dirLane) {
       // just before b: with two points there (a hard step) b itself is past the step
       let sum = dirAt(a) + dirAt(b - 1e-6);
-      for (let k = 1; k < DIR_STEPS; k++) sum += (k % 2 ? 4 : 2) * dirAt(a + k * h);
-      integral = (sum * h) / 3;
+      for (let k = 1; k < DIR_STEPS; k++)
+        sum += (k % 2 ? 4 : 2) * dirAt(a + (k * (b - a)) / DIR_STEPS);
+      mean = sum / (3 * DIR_STEPS);
     }
-    pos += integral / periodMsAt(a);
+    pos += (mean * beats(a, b)) / periodAt(a);
   }
   return pos;
 }
@@ -288,7 +291,8 @@ const RESTART_SEARCH_STEPS = 20;
 function mirroredAt(
   effect: WledEffect,
   automation: Automation | undefined,
-  beatMs: number,
+  tempo: Tempo,
+  startMs: number,
   t: number,
   position: number
 ): boolean {
@@ -298,13 +302,14 @@ function mirroredAt(
   const span = restartCycles(effectAt(effect, automation, t));
   const restart = Math.floor(position / span + 1e-9) * span;
   // the region started inside this restart: its direction at the start
-  if (restart <= cyclePosition(effect, automation, beatMs, 0) || t <= 0) return dirAt(0) < 0;
+  if (restart <= cyclePosition(effect, automation, tempo, 0, startMs) || t <= 0)
+    return dirAt(0) < 0;
   // the position only grows: find when it reached the restart
   let lo = 0;
   let hi = t;
   for (let i = 0; i < RESTART_SEARCH_STEPS; i++) {
     const mid = (lo + hi) / 2;
-    if (cyclePosition(effect, automation, beatMs, mid) < restart) lo = mid;
+    if (cyclePosition(effect, automation, tempo, mid, startMs) < restart) lo = mid;
     else hi = mid;
   }
   // the clock stood still there (direction near 0): the side it moved off to
@@ -312,22 +317,26 @@ function mirroredAt(
   return dirAt(at) < 0;
 }
 
-/** Cycle clock of a region's clock effect at `t` ms into the region, from its period and direction curves. */
+/**
+ * Cycle clock of a region's clock effect at `t` ms into the region, from its period and
+ * direction curves and the song's tempo (or the length of its beats in ms).
+ */
 export function regionClockAt(
   region: { startMs: number; effect: WledEffect; automation?: Automation },
-  beatMs: number,
+  beat: Tempo | number,
   t: number
 ): ClockState {
+  const tempo = typeof beat === "number" ? steadyTempo(beat) : beat;
   const current = effectAt(region.effect, region.automation, t);
-  const position = cyclePosition(region.effect, region.automation, beatMs, t);
-  const periodMs = beatMs * (current.period ?? 1);
+  const position = cyclePosition(region.effect, region.automation, tempo, t, region.startMs);
+  const periodMs = beatMsAt(tempo, region.startMs + t) * (current.period ?? 1);
   const dir = current.dir ?? 1;
   if (directionMode(region.effect.fxName, region.effect) === "reverse") {
     // plays backwards below 0: a negative period
     if (Math.abs(dir) < MIN_DIR) return { position, periodMs, hold: true };
     return { position, periodMs: periodMs / dir, hold: false };
   }
-  const mirrored = mirroredAt(region.effect, region.automation, beatMs, t, position);
+  const mirrored = mirroredAt(region.effect, region.automation, tempo, region.startMs, t, position);
   if (Math.abs(dir) < MIN_DIR) return { position, periodMs, hold: true, mirrored };
   return { position, periodMs: periodMs / Math.abs(dir), hold: false, mirrored };
 }

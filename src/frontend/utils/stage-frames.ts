@@ -4,6 +4,7 @@ import { useWavesurferStore } from "../store/wavesurfer.store";
 import { paletteLut, PaletteLut, renderFest } from "./fest-render";
 import { isClockEffect } from "./wled-timing";
 import { effectAt, regionClockAt } from "@backend/nest/features/led/automation";
+import { steadyTempo, type Tempo } from "@backend/nest/features/led/tempo";
 import {
   canvasPixel,
   mirrorWindow,
@@ -148,7 +149,7 @@ export class LocalFest {
     // a fine pattern drawn into it would come out n times coarser (and segments cut off)
     const rgb = fullStrip(frame, catalog.ledCount);
     const ledCount = rgb.length / 3;
-    const beatMs = 60000 / store.bpm;
+    const tempo = store.tempo ?? steadyTempo(60000 / store.bpm);
 
     // every region plays on each of the strip's own segments (in its strip group), as on the device
     const own = catalog.segments.filter((sg) => !isAppSegment(sg.name));
@@ -190,7 +191,7 @@ export class LocalFest {
             name,
             effect,
             catalog,
-            beatMs,
+            tempo,
             tRel,
             stop - start,
             held,
@@ -245,14 +246,14 @@ export class LocalFest {
     name: string,
     effect: LedRegion["effect"],
     catalog: WledCatalog,
-    beatMs: number,
+    tempo: Tempo,
     tRel: number,
     len: number,
     held: boolean,
     offset: number,
     window?: StripWindow
   ): Uint8Array | null {
-    const clock = regionClockAt(r, beatMs, tRel);
+    const clock = regionClockAt(r, tempo, tRel);
     const pos = clock.position + offset;
     const cycle = Math.floor(pos);
     // per segment: every one shows the first frame of a cycle

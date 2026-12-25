@@ -249,7 +249,8 @@ describe("DeckMixService", () => {
     grids["6"] = { bpm: 60, startOffsetMs: 0 };
     regions["6"] = [region("6", 0, 10_000)];
     const grid = () =>
-      (mix as unknown as { gridOf(id: string): { bpm: number } | null }).gridOf("6")?.bpm;
+      (mix as unknown as { gridOf(id: string): { fit: { bpm: number } } | null }).gridOf("6")?.fit
+        .bpm;
     const load = async (d: DeckState | null) => {
       decks = [d, null];
       tick();
@@ -445,6 +446,23 @@ describe("DeckMixService", () => {
       tick();
       expect(times.at(-1)).toHaveLength(1);
       expect(uploads).toHaveLength(1);
+
+      // a song slowing down to 60 BPM: the deck still plays it at its own speed
+      const slowing = [120, 120, 60, 60].map((bpm, i) => ({ bpm, offsetMs: i * 500 }));
+      grids["7"] = { bpm: 120, startOffsetMs: 0, beats: slowing } as never;
+      regions["7"] = [region("7", 0, 10_000)];
+      decks = [deck("7", 3000, { bpm: 60 }), null];
+      for (let i = 0; i < 3; i++) {
+        tick();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(times.at(-1)).toEqual([expect.objectContaining({ songMs: 3000, rate: 1 })]);
+      decks = [deck("5", 1000, { bpm: 126, fader: 0.5 }), null];
+      for (let i = 0; i < 3; i++) {
+        tick();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      uploads.splice(1);
 
       // a hand on the platter: live, as the device's own clock would run on
       vi.mocked(performance.now).mockReturnValue(600);

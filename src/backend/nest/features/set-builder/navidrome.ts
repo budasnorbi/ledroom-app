@@ -12,6 +12,7 @@ export interface NavidromeSession {
 export interface NavidromePlaylist {
   id: string;
   name: string;
+  songCount?: number;
   /** The list holds other users' public playlists too. */
   owner?: string;
 }

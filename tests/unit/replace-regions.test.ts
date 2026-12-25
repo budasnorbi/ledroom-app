@@ -398,6 +398,42 @@ describe("LedService: strips removed, moved and added again", () => {
     expect(effect.col[0]).toEqual([0, 0, 3]);
     expect(opts.reverse).toBe(true);
   });
+
+  it("a strip without the state stream turns around at once when its object's line is flipped", () => {
+    const { led, wled } = service();
+    const catalog = { effects: ["Solid"], ledCount: 60, segments: [{ id: 0, start: 0, stop: 60 }] };
+    Object.assign(wled, { cachedCatalog: () => catalog, takesWindows: () => false });
+    const { id } = led.upsertDevice({ ...strip, ...placed });
+    const object = (flip: boolean) =>
+      [
+        {
+          id: "o",
+          name: "O",
+          x: 0,
+          y: 0,
+          rotation: 0,
+          lines: [{ deviceId: id, start: 0, count: 60, turn: 0, flip }]
+        }
+      ] as never;
+    led.saveStageObjects(object(false));
+    led.upsertRegion(region("a", 0));
+    led.loadSong("s", grid);
+    const reversed = () => wled.applySegment.mock.calls.map(([, , , opts]) => !!opts.reverse);
+    vi.useFakeTimers();
+    try {
+      led.play(100);
+      vi.advanceTimersByTime(50);
+      led.saveStageObjects(object(false)); // nothing changed: not sent again
+      vi.advanceTimersByTime(50);
+      expect(reversed()).toEqual([false]);
+      led.saveStageObjects(object(true));
+      vi.advanceTimersByTime(50);
+      expect(reversed()).toEqual([false, true]);
+      led.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("LedService: strip groups", () => {
@@ -559,7 +595,9 @@ describe("LedService: regions follow their effect by name", () => {
       "10.0.0.10": ["Solid", "Fest Bump", "Fest Strobe"]
     };
     const { led, wled } = service();
-    Object.assign(wled, { cachedCatalog: (host: string) => ({ effects: lists[host] }) });
+    Object.assign(wled, {
+      cachedCatalog: (host: string) => ({ effects: lists[host], segments: [] })
+    });
     const a = led.upsertDevice({ ...strip, ...placed });
     const b = led.upsertDevice({ ...strip, ...placed, name: "b", host: "10.0.0.10" });
     led.upsertRegion(region("a", 0));

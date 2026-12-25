@@ -56,7 +56,12 @@ class FakeNavidrome {
       case "getPlaylists":
         return ok({
           playlists: {
-            playlist: [...this.playlists].map(([id, p]) => ({ id, name: p.name, owner: p.owner }))
+            playlist: [...this.playlists].map(([id, p]) => ({
+              id,
+              name: p.name,
+              owner: p.owner,
+              songCount: p.songs.length
+            }))
           }
         });
       case "createPlaylist": {
@@ -64,15 +69,20 @@ class FakeNavidrome {
         while (!id || (!form.has("playlistId") && this.playlists.has(id)))
           id = `pl${this.nextId++}`;
         const old = this.playlists.get(id);
+        const songs = form.getAll("songId");
         this.playlists.set(id, {
           name: old?.name ?? form.get("name")!,
-          songs: form.getAll("songId")
+          songs: songs.length || !old ? songs : old.songs // as Navidrome 0.66 does
         });
         return ok({ playlist: { id } });
       }
-      case "updatePlaylist":
-        this.playlists.get(form.get("playlistId")!)!.name = form.get("name")!;
+      case "updatePlaylist": {
+        const list = this.playlists.get(form.get("playlistId")!)!;
+        list.name = form.get("name") ?? list.name;
+        const gone = form.getAll("songIndexToRemove");
+        list.songs = list.songs.filter((_, i) => !gone.includes(String(i)));
         return ok();
+      }
       case "deletePlaylist":
         this.playlists.delete(form.get("id")!);
         return ok();
@@ -186,6 +196,19 @@ describe("NavidromeSyncService", () => {
       [fridayId]: { name: "LedRoom Sets / Friday late", songs: ["s0", "s1"] },
       mine: { name: "My own", songs: ["s0"] }
     });
+  });
+
+  it("empties the playlist of an emptied set", async () => {
+    const nd = server("http://nd1");
+    const friday = sets.create("Friday");
+    sets.saveTracks(friday.id, ["a", "b"]);
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await settled(service);
+    sets.saveTracks(friday.id, []);
+    service.request(true);
+    await settled(service);
+    expect([...nd.playlists.values()]).toEqual([{ name: "LedRoom Sets / Friday", songs: [] }]);
   });
 
   it("makes the playlist again when it was deleted on the server", async () => {

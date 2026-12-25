@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { alignToBars, fitAutomation, fitPeriod } from "@backend/nest/features/led/automation";
+import { bpmOver, tempoOf } from "@backend/nest/features/led/tempo";
 import { withEffectName } from "@backend/nest/features/led/effect-names";
 import { MAX_REGION_LAYER } from "@backend/nest/features/led/led.constants";
 import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
@@ -195,7 +196,12 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
     setWs(ws);
     setRegionsPlugin(regionsPlugin);
-    useWavesurferStore.getState().setBpm(song.data.beatGrid.bpm || null);
+    useWavesurferStore
+      .getState()
+      .setBpm(
+        song.data.beatGrid.bpm || null,
+        tempoOf({ ...song.data.beatGrid, encoderDelayMs: song.data.encoderDelayMs })
+      );
     useWavesurferStore.getState().setBeatTimesMs(
       song.data.beatGrid.beats.map((b) => b.offsetMs - song.data.encoderDelayMs),
       song.data.beatGrid.beats
@@ -312,7 +318,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       if (existing?.automation) {
         data.automation = fitAutomation(existing.automation, existing, data);
       }
-      data.effect = fitPeriod(data.effect, data.endMs - data.startMs, store.bpm);
+      data.effect = fitPeriod(data.effect, data.endMs - data.startMs, bpmOver(store, data));
       data.effect = alignToBars(data.effect, data.startMs, store.beatTimesMs, store.barTimesMs[0]);
       const layer = freeLayer(store.ledRegions, data);
       if (layer === null) {
@@ -665,7 +671,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
             fitPeriod(
               names ? withEffectName(r.effect, names) : r.effect,
               endMs - startMs,
-              store.bpm
+              bpmOver(store, { startMs, endMs })
             ),
             startMs,
             store.beatTimesMs,
@@ -992,7 +998,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           next.automation = fitAutomation(data.automation, data, next);
         }
         const store = useWavesurferStore.getState();
-        next.effect = fitPeriod(next.effect, next.endMs - next.startMs, store.bpm);
+        next.effect = fitPeriod(next.effect, next.endMs - next.startMs, bpmOver(store, next));
         next.effect = alignToBars(
           next.effect,
           next.startMs,

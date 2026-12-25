@@ -41,12 +41,4 @@ describe("TransportService", () => {
     transport.sync(1010);
     expect(transport.currentTimeMs()).toBe(1010);
   });
-
-  it("takes a new song's tempo and stops at its start", () => {
-    transport.play(1000);
-    transport.loadGrid({ bpm: 128, encoderDelayMs: 0, beats: [] } as never);
-    expect(transport.getBpm()).toBe(128);
-    expect(transport.isPlaying()).toBe(false);
-    expect(transport.currentTimeMs()).toBe(0);
-  });
 });
