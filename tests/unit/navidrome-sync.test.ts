@@ -138,6 +138,7 @@ beforeEach(() => {
 afterEach(() => {
   services.splice(0).forEach((s) => s.onModuleDestroy());
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   fs.rmSync(env.userData, { recursive: true, force: true });
 });
 
@@ -277,6 +278,40 @@ describe("NavidromeSyncService", () => {
     await service.saveServers([{ ...input(nd, ""), id: saved.id }]);
     expect(await settled(service)).toMatchObject({ state: "synced" });
     expect(makeService().listServers()).toEqual([saved]);
+  });
+
+  it("counts the same server with or without a trailing slash", async () => {
+    const nd = server("http://nd1");
+    sets.saveTracks(sets.create("Friday").id, ["a"]);
+    const service = makeService();
+    const [saved] = await service.saveServers([input(nd)]);
+    await settled(service);
+    const [playlistId] = [...nd.playlists.keys()];
+
+    await service.saveServers([{ ...input(nd), id: saved.id, url: `${nd.url}/` }]);
+    expect(await settled(service)).toMatchObject({ state: "synced" });
+    expect([...nd.playlists.keys()]).toEqual([playlistId]);
+
+    // and the other way round: saved with a slash, typed without one
+    await service.saveServers([{ ...input(nd), id: saved.id, url: nd.url }]);
+    expect(await settled(service)).toMatchObject({ state: "synced" });
+    expect([...nd.playlists.keys()]).toEqual([playlistId]);
+  });
+
+  it("stays off when the last server is removed while a sync is queued", async () => {
+    vi.useFakeTimers();
+    const nd = server("http://nd1");
+    sets.create("Friday");
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await vi.advanceTimersByTimeAsync(0); // request(true): the first sync runs at once
+    expect(service.getStatus().state).toBe("synced");
+
+    service.request(); // an edit queues a sync in 2 s
+    await service.saveServers([]); // the last server is removed meanwhile
+    expect(service.getStatus()).toMatchObject({ state: "off", servers: 0 });
+    vi.advanceTimersByTime(3000);
+    expect(service.getStatus()).toMatchObject({ state: "off" });
   });
 
   it("forgets the playlist ids when the server address changes", async () => {

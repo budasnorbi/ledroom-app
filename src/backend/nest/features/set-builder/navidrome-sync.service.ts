@@ -7,7 +7,7 @@ import z from "zod";
 import { TimelineRepository } from "../led/timeline.repository";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { writeFileAtomic } from "../song-analysis/data-dir";
-import { login, allSongs, playlists, scanLibrary, songMatcher, subsonic } from "./navidrome";
+import { base, login, allSongs, playlists, scanLibrary, songMatcher, subsonic } from "./navidrome";
 import { SYNC_FOLDER } from "./rekordbox-playlists";
 import type { DjSet } from "./set-builder.schemas";
 import { SetRepository } from "./set.repository";
@@ -137,7 +137,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     this.servers = input.map((s, i) => {
       const old = this.servers.find((o) => o.id === s.id);
       // another server or account: the old playlist ids mean nothing there
-      const same = old && old.url === s.url && old.username === s.username;
+      const same = old && base(old.url) === base(s.url) && old.username === s.username;
       return {
         id: old?.id ?? randomUUID(),
         url: s.url,
@@ -155,6 +155,12 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
   /** A sync after the edits stop, or right away. */
   request(now = false) {
     if (!this.servers.length) {
+      // a sync queued before the last server went must not run over the "off" state
+      this.pending = false;
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
       this.status = { state: "off", error: null, skipped: 0, servers: 0 };
       return;
     }
