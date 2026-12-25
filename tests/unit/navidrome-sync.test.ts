@@ -3,10 +3,10 @@ import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const env = vi.hoisted(() => ({ userData: "", encryption: true, key: "enc" }));
+const env = vi.hoisted(() => ({ userData: "", encryption: true, key: "enc", testCopy: false }));
 
 vi.mock("electron", () => ({
-  app: { getPath: () => env.userData },
+  app: { getPath: () => env.userData, commandLine: { hasSwitch: () => env.testCopy } },
   // a stand-in for the OS key store: reversible, but never the plain text; `key` rotates it
   safeStorage: {
     isAsyncEncryptionAvailable: async () => env.encryption,
@@ -27,7 +27,7 @@ class FakeNavidrome {
   songs: { id: string; path: string }[] = [];
   /** Songs that appear only once a scan runs. */
   unscanned: { id: string; path: string }[] = [];
-  playlists = new Map<string, { name: string; songs: string[] }>();
+  playlists = new Map<string, { name: string; songs: string[]; owner?: string }>();
   calls: string[] = [];
   admin = true;
   private nextId = 1;
@@ -55,7 +55,9 @@ class FakeNavidrome {
     switch (method) {
       case "getPlaylists":
         return ok({
-          playlists: { playlist: [...this.playlists].map(([id, p]) => ({ id, name: p.name })) }
+          playlists: {
+            playlist: [...this.playlists].map(([id, p]) => ({ id, name: p.name, owner: p.owner }))
+          }
         });
       case "createPlaylist": {
         let id = form.get("playlistId");
@@ -125,6 +127,7 @@ beforeEach(() => {
   env.userData = fs.mkdtempSync(path.join(os.tmpdir(), "navidrome-"));
   env.encryption = true;
   env.key = "enc";
+  env.testCopy = false;
   servers = [];
   sets = new InMemorySetRepository();
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -278,6 +281,31 @@ describe("NavidromeSyncService", () => {
     await service.saveServers([{ ...input(nd, ""), id: saved.id }]);
     expect(await settled(service)).toMatchObject({ state: "synced" });
     expect(makeService().listServers()).toEqual([saved]);
+  });
+
+  it("takes over its playlist when the saved id is lost, never one of another user", async () => {
+    const nd = server("http://nd1");
+    nd.playlists.set("other", { name: "LedRoom Sets / Friday", songs: ["x"], owner: "someone" });
+    nd.playlists.set("lost", { name: "LedRoom Sets / Friday", songs: ["x"], owner: "dj" });
+    sets.saveTracks(sets.create("Friday").id, ["a"]);
+    sets.saveTracks(sets.create("Friday").id, ["b"]); // same name: it gets a playlist of its own
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    expect(await settled(service)).toMatchObject({ state: "synced" });
+    expect(nd.playlists.size).toBe(3);
+    expect(nd.playlists.get("other")!.songs).toEqual(["x"]);
+    expect(nd.playlists.get("lost")!.songs).not.toEqual(["x"]);
+  });
+
+  it("a test copy of the app data never syncs", async () => {
+    const nd = server("http://nd1");
+    sets.saveTracks(sets.create("Friday").id, ["a"]);
+    env.testCopy = true;
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await new Promise((res) => setTimeout(res, 50));
+    expect(service.getStatus().state).toBe("off");
+    expect(nd.calls).toEqual([]);
   });
 
   it("counts the same server with or without a trailing slash", async () => {

@@ -15,6 +15,7 @@ import {
 import { NavidromeSyncService } from "./navidrome-sync.service";
 import type { DjSet } from "./set-builder.schemas";
 import { SetRepository } from "./set.repository";
+import { isTestCopy } from "./test-copy";
 
 /** Edits this close together become one write. */
 const DEBOUNCE_MS = 2000;
@@ -94,6 +95,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   ) {}
 
   onApplicationBootstrap() {
+    // without a start-up nothing is ever written; a test with a library copy of its own may
+    if (isTestCopy() && !process.env.LEDROOM_REKORDBOX_DB) return;
     void this.track(this.startup());
   }
 

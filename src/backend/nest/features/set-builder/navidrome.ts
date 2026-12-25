@@ -12,6 +12,8 @@ export interface NavidromeSession {
 export interface NavidromePlaylist {
   id: string;
   name: string;
+  /** The list holds other users' public playlists too. */
+  owner?: string;
 }
 
 const TIMEOUT_MS = 30_000;
