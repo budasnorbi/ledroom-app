@@ -15,6 +15,7 @@ import { Toggle } from "../ui/toggle";
 import { ToggleGroup } from "../ui/toggle-group";
 import { CamelotPicker, expandKeys } from "./CamelotPicker";
 import { SortBar } from "./SortBar";
+import { usePlugin } from "../../plugins/use-plugin";
 import { phaseItems } from "./PhaseItems";
 import { KeyBadge, TrackLine } from "./TrackBits";
 
@@ -94,7 +95,9 @@ export const LibraryPanel: FC<{
 }) => {
   const [search, setSearch] = useState("");
   const [query] = useDebounce(search, 120);
-  const [phase, setPhase] = useState<Phase | null>(null);
+  const phasesOn = usePlugin("set-phases");
+  const [pickedPhase, setPhase] = useState<Phase | null>(null);
+  const phase = phasesOn ? pickedPhase : null;
   const [keysOpen, setKeysOpen] = useState(false);
   const sort = useSetBuilderStore((s) => s.librarySort);
   const keys = useSetBuilderStore((s) => s.libraryKeys);
@@ -206,16 +209,18 @@ export const LibraryPanel: FC<{
         </Button>
       </div>
       <div className="flex items-center gap-1 px-2 py-1.5 border-b">
-        <ToggleGroup
-          type="single"
-          variant="pill"
-          size="xs"
-          aria-label="Phase"
-          value={phase ?? ""}
-          onValueChange={(v) => setPhase((v || null) as Phase | null)}
-        >
-          {phaseItems((label) => `Only the ${label} playlist`)}
-        </ToggleGroup>
+        {phasesOn && (
+          <ToggleGroup
+            type="single"
+            variant="pill"
+            size="xs"
+            aria-label="Phase"
+            value={phase ?? ""}
+            onValueChange={(v) => setPhase((v || null) as Phase | null)}
+          >
+            {phaseItems((label) => `Only the ${label} playlist`)}
+          </ToggleGroup>
+        )}
         <span className="flex-1" />
         <Toggle
           variant="pill"

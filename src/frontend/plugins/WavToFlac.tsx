@@ -1,8 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FC, useState } from "react";
 import { queryClient, trpc } from "../utils/trpc";
-import { Button } from "./ui/button";
-import { Checkbox } from "./ui/checkbox";
+import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
 
 const fileName = (path: string) => path.split("/").pop()!;
 

@@ -24,6 +24,9 @@ asarUnpack:
 extraResources:
   - from: song-request/web/dist
     to: song-request-web
+  # the strips' firmware with its README, licence and source patch (firmware/build.mjs)
+  - from: firmware/dist
+    to: firmware
 win:
   executableName: LEDroom
   # StemMixer kit (Settings > Dependencies opens it): version.dll from build:win, and scripts

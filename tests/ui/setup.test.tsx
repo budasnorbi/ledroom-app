@@ -94,9 +94,8 @@ describe("SetupCard", () => {
     );
   });
 
-  it("Set Builder: only the rekordbox folder, Navidrome optional", async () => {
+  it("Set Builder: only the rekordbox folder", async () => {
     render(<SetupCard tab="sets" />);
-    expect(screen.getByText(/Optional: mirror your sets/)).toBeInTheDocument();
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Save and open Set Builder" }));

@@ -22,7 +22,7 @@ vi.mock("@tanstack/react-query", async (actual) =>
   (await import("./trpc-mock")).reactQueryModule(await actual())
 );
 
-import { NavidromeSyncButton } from "@render/components/set-builder/NavidromeSync";
+import { NavidromeSyncButton } from "@render/plugins/NavidromeSync";
 
 beforeEach(() => {
   backend.status = { state: "off", error: null, skipped: 0, servers: 0 };

@@ -38,12 +38,10 @@ import { Spinner } from "./ui/spinner";
 import { Switch } from "./ui/switch";
 import { InfoTip } from "./ui/info-tip";
 import { paramHelp, paramLabel } from "../utils/param-help";
-import { regionKind } from "../utils/learned-taste";
-import { cachedSongStructure } from "../utils/use-song-structure";
 import { useSongColors } from "../utils/use-song-main-color";
 import { effectParams } from "./curve-lanes/lane-params";
 import { WledEffectSelect } from "./WledEffectSelect";
-import { RegionNote } from "./RegionNote";
+import { PluginSlot } from "../plugins";
 
 /** Delay before an edit is saved (and previewed), so slider drags don't flood the device. */
 const SEND_DEBOUNCE_MS = 100;
@@ -76,7 +74,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     [songColors]
   );
   const upsert = useMutation(trpc.ledUpsertRegion.mutationOptions());
-  const recordEdits = useMutation(trpc.recordEdits.mutationOptions());
 
   /** The edit waiting to be saved. */
   const waiting = useRef<{ id: string; timer: ReturnType<typeof setTimeout>; save: () => void }>(
@@ -99,18 +96,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
         : [],
     [catalog.data]
   );
-
-  /** The user swapped the region's effect: counted for what the app learns (learned-taste.ts). */
-  const learnFromSwap = (from: string | undefined, to: string | undefined) => {
-    const structure = cachedSongStructure(region.songId);
-    const beatMs = useWavesurferStore.getState().songEnergy?.beatMs;
-    const kind = structure && beatMs ? regionKind(region, structure, beatMs) : null;
-    if (!kind || !from || !to || from === to) return;
-    recordEdits.mutate([
-      { kind, as: "replaced", effect: from },
-      { kind, as: "chosen", effect: to }
-    ]);
-  };
 
   /** The last key changed a closed dropdown (arrows, letters): the next one is for it too. */
   const stepping = useRef(false);
@@ -285,7 +270,6 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
               previewColors={previewColors}
               value={fx}
               onChange={(id) => {
-                learnFromSwap(catalog.data.effects[fx], catalog.data.effects[id]);
                 const effect = {
                   ...withPeriod(effectWithDefaults(catalog.data.fxdata[id], id, region.effect), id),
                   // the one picked, also with the strip off or a name it doesn't have before
@@ -492,7 +476,7 @@ export const SelectedRegionEditor: FC = () => {
   return region ? (
     <div ref={editor} className="flex flex-col gap-2">
       <RegionEditor region={region} />
-      <RegionNote key={region.id} region={region} />
+      <PluginSlot key={region.id} slot="region" props={{ region }} />
     </div>
   ) : (
     <div

@@ -8,6 +8,7 @@ import { TimelineRepository } from "../led/timeline.repository";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { writeFileAtomic } from "../song-analysis/data-dir";
 import { base, login, allSongs, playlists, scanLibrary, songMatcher, subsonic } from "./navidrome";
+import { pluginEnabled } from "../plugins/plugins";
 import { SYNC_FOLDER } from "./rekordbox-playlists";
 import type { DjSet } from "./set-builder.schemas";
 import { SetRepository } from "./set.repository";
@@ -155,7 +156,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
 
   /** A sync after the edits stop, or right away. */
   request(now = false) {
-    if (!this.servers.length || isTestCopy()) {
+    if (!this.servers.length || isTestCopy() || !pluginEnabled(this.store, "navidrome")) {
       // a sync queued before the last server went must not run over the "off" state
       this.pending = false;
       if (this.timer) {

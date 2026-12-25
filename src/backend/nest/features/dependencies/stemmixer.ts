@@ -15,6 +15,8 @@ export interface StemMixerStatus {
   available: boolean;
   /** The rekordbox found (Windows: its folder, macOS: rekordbox.app), null when none. */
   rekordbox: { path: string; version: string | null } | null;
+  /** The version of the rekordbox that is open now (Windows), null when none is. */
+  running: string | null;
   /** It is the version LEDroom works with. */
   supported: boolean;
   requiredVersion: string;
@@ -59,6 +61,45 @@ export function findRekordboxDir(root: string): { path: string; version: string 
   return found.find((d) => d.version === REKORDBOX_VERSION) ?? found[0] ?? null;
 }
 
+/**
+ * Every rekordbox Windows knows of, wherever it was installed (the uninstall list), and
+ * the one that is open; versions from the exe itself, a folder can have any name.
+ */
+export async function windowsRekordboxes(): Promise<
+  { path: string; version: string | null; running: boolean }[]
+> {
+  const script = `
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    $open = @(Get-Process rekordbox -ErrorAction SilentlyContinue | ForEach-Object Path | Where-Object { $_ })
+    $known = @('HKLM:\\SOFTWARE\\Microsoft', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft', 'HKCU:\\SOFTWARE\\Microsoft' |
+      ForEach-Object { Get-ItemProperty "$_\\Windows\\CurrentVersion\\Uninstall\\*" -ErrorAction SilentlyContinue } |
+      Where-Object { $_.DisplayName -like 'rekordbox*' -and $_.DisplayIcon } |
+      ForEach-Object { ($_.DisplayIcon -replace ',-?\\d+$', '').Trim('"') })
+    $open + $known | Where-Object { (Split-Path $_ -Leaf) -eq 'rekordbox.exe' -and (Test-Path -LiteralPath $_) } |
+      Sort-Object -Unique | ForEach-Object {
+        "$($open -contains $_)|$((Get-Item -LiteralPath $_).VersionInfo.FileVersion)|$_" }`;
+  try {
+    const { stdout } = await exec(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, timeout: 15_000, encoding: "utf8" }
+    );
+    return stdout
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => {
+        const [running, version, ...exe] = line.split("|");
+        return {
+          path: path.dirname(exe.join("|")),
+          version: versionIn(version),
+          running: running === "True"
+        };
+      });
+  } catch {
+    return []; // PowerShell blocked or slow: the usual folder is still looked at
+  }
+}
+
 async function plistVersion(appPath: string): Promise<string | null> {
   try {
     const { stdout } = await exec("/usr/libexec/PlistBuddy", [
@@ -87,22 +128,48 @@ export async function openStemMixerKit(): Promise<void> {
   if (err) throw new Error(err);
 }
 
+/** Opens the strip firmware's folder: shipped with an installed LEDroom, else the repo's build. */
+export async function openFirmwareFolder(): Promise<void> {
+  const { app, shell } = require("electron") as typeof import("electron");
+  const dir = app.isPackaged
+    ? path.join(process.resourcesPath, "firmware")
+    : path.join(app.getAppPath(), "firmware", "dist");
+  if (!fs.existsSync(dir))
+    throw new Error("The firmware is not built yet: run node firmware/build.mjs");
+  const err = await shell.openPath(dir);
+  if (err) throw new Error(err);
+}
+
 /**
  * Whether StemMixer is in rekordbox (installed by hand with rekordbox/install.ps1
  * or mac/install.sh). Uses REKORDBOX_DIR / REKORDBOX_APP / STEMMIXER_APP like those scripts.
  */
 export async function stemMixerStatus(
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  lookUp = windowsRekordboxes
 ): Promise<StemMixerStatus> {
   if (platform === "win32") {
     const configured = setting("REKORDBOX_DIR");
+    const known = await lookUp();
+    const usual = findRekordboxDir(
+      path.join(process.env.ProgramFiles ?? "C:\\Program Files", "rekordbox")
+    );
+    const all = [...known, ...(usual ? [usual] : [])].sort((a, b) =>
+      compareVersions(a.version ?? "0", b.version ?? "0")
+    );
     const rb =
       configured && fs.existsSync(path.join(configured, "rekordbox.exe"))
-        ? { path: configured, version: versionIn(path.basename(configured)) }
-        : findRekordboxDir(path.join(process.env.ProgramFiles ?? "C:\\Program Files", "rekordbox"));
+        ? {
+            path: configured,
+            version:
+              known.find((k) => path.relative(k.path, configured) === "")?.version ??
+              versionIn(path.basename(configured))
+          }
+        : (all.find((d) => d.version === REKORDBOX_VERSION) ?? all[0] ?? null);
     return {
       available: true,
-      rekordbox: rb,
+      rekordbox: rb && { path: rb.path, version: rb.version },
+      running: known.find((k) => k.running)?.version ?? null,
       supported: rb?.version === REKORDBOX_VERSION,
       requiredVersion: REKORDBOX_VERSION,
       installed: !!rb && fs.existsSync(path.join(rb.path, "version.dll")),
@@ -122,6 +189,7 @@ export async function stemMixerStatus(
     return {
       available: true,
       rekordbox: found ? { path: app, version } : null,
+      running: null,
       supported: version === REKORDBOX_VERSION,
       requiredVersion: REKORDBOX_VERSION,
       installed,
@@ -133,6 +201,7 @@ export async function stemMixerStatus(
   return {
     available: false,
     rekordbox: null,
+    running: null,
     supported: false,
     requiredVersion: REKORDBOX_VERSION,
     installed: false,

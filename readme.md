@@ -28,10 +28,12 @@ show get a generic look.
 - **rekordbox 7.2.20**, this version only, installed for this user: the app opens its
   `master.db` (SQLCipher) read-only. `rekordbox/README.md` covers StemMixer, the
   `version.dll` proxy that adds per-stem faders and exposes deck state to LEDroom
-  (required for DJ mode and for library picks in Song Requests).
-- **WLED** on ESP32 strips, ideally with the custom firmware in `firmware/WLED`
-  (a gitignored clone of a WLED fork with the `festival_fx` usermod and a UDP state
-  stream; standard WLED also works over HTTP/WebSocket with less precision).
+  (required for DJ mode and for library picks in Song Requests). LEDroom warns at the top
+  of its window when 7.2.20 is not installed or another version is open (Windows).
+- **WLED** on ESP32 strips, ideally with LEDroom's own firmware (the `festival_fx` usermod
+  and a UDP state stream; standard WLED also works over HTTP/WebSocket with less
+  precision). It ships with the app: Settings > Dependencies > Open firmware folder. How to
+  put it on a controller: `firmware/README.md`.
 - Song Requests needs `yt-dlp` and `ffmpeg` on PATH; Tailscale is optional (public
   guest page over mobile data through Tailscale Funnel).
 - **Laptop** for playing shows with rekordbox open beside it: Windows 10/11 64-bit, 4 cores,
@@ -67,6 +69,7 @@ On Windows, native modules (sqlcipher, the deck reader addon) build with MSVC; i
 | `pnpm build`                                   | web guest page + typecheck + app bundles (`out/`)                                                                                                     |
 | `pnpm build:win` / `build:mac` / `build:linux` | installers via electron-builder                                                                                                                       |
 | `pnpm release:win`                             | builds the Windows installer and publishes it as a GitHub release (see Releases)                                                                      |
+| `pnpm firmware`                                | builds the strip firmware into `firmware/dist/` (needs git and PlatformIO)                                                                            |
 | `pnpm test`                                    | vitest: `tests/unit`, `tests/ui` (jsdom), `tests/integration`                                                                                         |
 | `pnpm test:watch`                              | vitest watch mode                                                                                                                                     |
 | `pnpm typecheck`                               | node + web tsconfigs                                                                                                                                  |
@@ -94,6 +97,25 @@ matching). Run `pnpm test` after changes.
 - Each install carries a StemMixer folder (Settings > Dependencies > Open StemMixer
   folder): Windows "Install StemMixer.cmd" (asks for admin rights for Program Files),
   macOS `sh mac/install.sh` in Terminal (needs Apple's command line tools).
+
+## Plugins
+
+Features not every DJ needs, each with its own switch in Settings > Plugins: off on a new
+install, on where LEDroom was already in use. They are part of the app; LEDroom loads no
+plugins from elsewhere.
+
+| Plugin         | What it does                                                                          |
+| -------------- | ------------------------------------------------------------------------------------- |
+| Show generator | a show for every newly analysed song; only from the project folder (`tools/show-gen`) |
+| Show feedback  | `M` marks moments that feel off, notes about a region to copy                         |
+| Show log       | keeps finished shows as training data                                                 |
+| WAV to FLAC    | converts WAV songs, keeping their rekordbox entry                                     |
+| Navidrome sync | mirrors the DJ sets as playlists on a Navidrome server                                |
+| Set phases     | songs in the rekordbox playlists Warmup, Building, Peak and Hard                      |
+
+To add one: list it in `src/backend/nest/features/plugins/plugins.ts`, put its UI in
+`src/frontend/plugins/` and name its place in the `VIEWS` there; backend work it does by
+itself asks `pluginEnabled()` first.
 
 ## Architecture
 
@@ -127,7 +149,8 @@ matching). Run `pnpm test` after changes.
 - `src/`: LEDroom (Electron + NestJS backend + React frontend): LED Show, Set Builder and Song Requests tabs.
 - `rekordbox/`: StemMixer (rekordbox stem faders, proxy `version.dll`) and its deck-state reader `rekordbox/node` (workspace package `rekordbox-reader`, which LEDroom's DJ mode reads). Merged from custom-rekordbox with history; see `rekordbox/README.md`, `rekordbox/AGENTS.md` and run its tools from `rekordbox/`.
 - `song-request/`: the party song request server (`song-request`) and its guest page (`song-request/web`, `song-request-web`), run by the Song Requests tab. Merged from request-song with history; see `song-request/README.md`.
-- `firmware/WLED/`: the receiver firmware: a local clone of a WLED fork with the `festival_fx` usermod (custom "Fest" effects and the UDP stream). Gitignored, its own repo; `tests/unit/firmware-parity.test.ts` keeps the app's effect tables in sync with it.
+- `firmware/`: the strip firmware as it ships: `ledroom.patch` on top of official WLED, built by `build.mjs` (`pnpm firmware`, needs PlatformIO; the installer builds run it).
+- `firmware/WLED/`: where the firmware is developed: a local clone of a WLED fork with the `festival_fx` usermod (custom "Fest" effects and the UDP stream). Gitignored, its own repo; `tests/unit/firmware-parity.test.ts` keeps the app's effect tables in sync with it.
 - `hardware/tube-and-box/`: the LED tube and box: hardware plan and 3D model source files (copies, see its README).
 - `tools/`: helper scripts (icon build).
 - `tests/`: `unit/`, `ui/`, `integration/` (vitest) and `e2e/` (Playwright, with a fake WLED device that records what the app would send to the strips).

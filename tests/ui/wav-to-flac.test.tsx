@@ -34,7 +34,7 @@ vi.mock("@tanstack/react-query", async (actual) =>
   (await import("./trpc-mock")).reactQueryModule(await actual())
 );
 
-import { WavToFlac } from "@render/components/WavToFlac";
+import { WavToFlac } from "@render/plugins/WavToFlac";
 
 it("converts only the ticked songs, picked files included once", async () => {
   render(<WavToFlac />);

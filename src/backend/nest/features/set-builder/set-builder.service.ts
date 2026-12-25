@@ -1,6 +1,8 @@
 import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import { TRPCError } from "@trpc/server";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
+import { TimelineRepository } from "../led/timeline.repository";
+import { pluginEnabled } from "../plugins/plugins";
 import { toCamelot } from "./camelot";
 import { trackEnergy } from "./energy";
 import { mixPoints } from "./mix-points";
@@ -18,7 +20,11 @@ export class SetBuilderService implements OnApplicationBootstrap {
   /** The master.db `library` was read from. */
   private readFrom: string | null = null;
 
-  constructor(private readonly rekordbox: RekordboxDBService) {}
+  /** `store` optional: tests run without the app DB. */
+  constructor(
+    private readonly rekordbox: RekordboxDBService,
+    private readonly store?: TimelineRepository
+  ) {}
 
   /** Read the library in the background at start, so the Set Builder opens without waiting. */
   onApplicationBootstrap() {
@@ -52,7 +58,9 @@ export class SetBuilderService implements OnApplicationBootstrap {
   private async load(): Promise<LibraryTrack[]> {
     const [rows, members, cues] = await Promise.all([
       this.rekordbox.getLibrary(),
-      this.rekordbox.getPlaylistMembers(Object.values(PHASE_PLAYLISTS)),
+      pluginEnabled(this.store, "set-phases")
+        ? this.rekordbox.getPlaylistMembers(Object.values(PHASE_PLAYLISTS))
+        : [],
       this.rekordbox.getAllHotCueTimes()
     ]);
     const phaseByName = new Map(

@@ -188,6 +188,7 @@ test.describe.serial("LEDroom", () => {
       }
     }));
     await call(win, "ledReplaceSongRegions", { songId, regions });
+    await call(win, "setPlugin", { id: "show-log", enabled: true }); // off on a new install
     // the open song comes back after a reload, with its regions
     await win.reload();
     await expect(regionEls(win).first()).toBeAttached({ timeout: 60_000 });

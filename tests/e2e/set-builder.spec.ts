@@ -112,6 +112,12 @@ test.describe.serial("Set Builder", () => {
   });
 
   test("opens the page and reads the collection with keys, energy and phases", async () => {
+    // off on a new install
+    await win.getByRole("button", { name: "Settings" }).click();
+    const phases = win.getByRole("switch", { name: /Set phases/ });
+    await phases.click();
+    await expect(phases).toBeChecked();
+    await win.keyboard.press("Escape");
     await win.getByRole("radio", { name: "Set Builder" }).click();
     await expect(list(win, "Library")).toBeVisible({ timeout: 60_000 });
     library = await call<LibraryTrack[]>(win, "setsLibrary");

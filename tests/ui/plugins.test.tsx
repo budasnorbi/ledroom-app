@@ -1,0 +1,50 @@
+/** @vitest-environment jsdom */
+import { PLUGINS } from "@backend/nest/features/plugins/plugins";
+import { PluginList } from "@render/components/PluginList";
+import { PluginSlot } from "@render/plugins";
+import { queryClient } from "@render/utils/trpc";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it } from "vitest";
+
+/** Real query cache and tRPC client, fake backend. */
+let on: Set<string>;
+const list = () => PLUGINS.map((p) => ({ ...p, enabled: on.has(p.id), missing: null }));
+
+beforeEach(() => {
+  queryClient.clear();
+  on = new Set();
+  window.electron = {
+    sendTrpcEvent: async ({ procedureName, data }: { procedureName: string; data: string }) => {
+      if (procedureName === "plugins") return list();
+      if (procedureName === "setPlugin") {
+        const { id, enabled } = JSON.parse(data);
+        if (enabled) on.add(id);
+        else on.delete(id);
+        return list();
+      }
+      return procedureName === "wavSongs" ? [] : null;
+    }
+  } as never;
+});
+afterEach(cleanup);
+
+it("a plugin's part of the app shows only while it is switched on", async () => {
+  render(
+    <QueryClientProvider client={queryClient}>
+      <PluginList />
+      <div data-testid="slot">
+        <PluginSlot slot="settings" props={{}} />
+      </div>
+    </QueryClientProvider>
+  );
+  const flac = await screen.findByRole("switch", { name: /WAV to FLAC/ });
+  const slot = screen.getByTestId("slot");
+  expect(screen.getAllByRole("switch")).toHaveLength(PLUGINS.length);
+  expect(slot).toBeEmptyDOMElement();
+  await userEvent.click(flac);
+  await expect.poll(() => slot.childElementCount).toBe(1);
+  await userEvent.click(flac);
+  await expect.poll(() => slot.childElementCount).toBe(0);
+});

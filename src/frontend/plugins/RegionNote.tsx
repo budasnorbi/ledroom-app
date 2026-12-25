@@ -8,8 +8,8 @@ import { regionNoteMessage } from "../utils/region-note";
 import { regionSpanText } from "../utils/region-span";
 import { useShowCatalog } from "../utils/show-device";
 import { trpc } from "@render/utils/trpc";
-import { Button } from "./ui/button";
-import { Textarea } from "./ui/textarea";
+import { Button } from "../components/ui/button";
+import { Textarea } from "../components/ui/textarea";
 
 /**
  * A note about the selected region for Claude: Send copies it with the region's

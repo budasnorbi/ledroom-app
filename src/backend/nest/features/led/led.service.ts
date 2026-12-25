@@ -20,8 +20,6 @@ import {
   DiscoveredWled,
   LiveFrameListener,
   Region,
-  EditStats,
-  SectionKindName,
   RegionInput,
   SongSettings,
   Stage,
@@ -409,40 +407,6 @@ export class LedService implements OnModuleDestroy {
         for (const item of [...objects.flatMap((o) => o.lines), ...Object.values(placements)])
           item.groups = item.groups?.filter((id) => known.has(id));
     });
-  }
-
-  /** What the app learned from the user's edits (see EditStats). */
-  getEditStats(): EditStats {
-    return (
-      (this.timeline.getAppData("editStats") as EditStats | null) ?? {
-        kept: {},
-        replaced: {},
-        chosen: {}
-      }
-    );
-  }
-
-  /**
-   * Counts edits: `replaced` / `chosen` when the user swaps a region's effect,
-   * `kept` for the effects of a show the user approves.
-   */
-  recordEdits(
-    edits: { kind: SectionKindName; as: "kept" | "replaced" | "chosen"; effect: string }[]
-  ): EditStats {
-    const stats = this.getEditStats();
-    for (const e of edits) {
-      const counts = (stats[e.as][e.kind] ??= {});
-      counts[e.effect] = (counts[e.effect] ?? 0) + 1;
-    }
-    this.timeline.saveAppData("editStats", stats);
-    return stats;
-  }
-
-  /** Forgets what the edits taught: the counts and the example shows. */
-  resetEditStats(): EditStats {
-    this.timeline.saveAppData("editStats", null);
-    this.timeline.saveAppData("showExamples", null);
-    return this.getEditStats();
   }
 
   /** Songs with the regions the DJ made, logged as training data (newest last). */
