@@ -1,3 +1,4 @@
+import { FOLDERS_KEY } from "../app-config/folders";
 import type { TimelineRepository } from "../led/timeline.repository";
 
 /**
@@ -53,7 +54,11 @@ export function initPlugins(
   store: Store & Pick<TimelineRepository, "countRegionsBySong" | "listDevices">
 ): void {
   if (store.getAppData(KEY)) return;
-  const used = Object.keys(store.countRegionsBySong()).length > 0 || store.listDevices().length > 0;
+  const used =
+    Object.keys(store.countRegionsBySong()).length > 0 ||
+    store.listDevices().length > 0 ||
+    // used without strips, for the Set Builder: every start with rekordbox there saves its folder
+    !!store.getAppData(FOLDERS_KEY);
   store.saveAppData(KEY, Object.fromEntries(PLUGIN_IDS.map((id) => [id, used])));
 }
 

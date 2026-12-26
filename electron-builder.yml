@@ -42,7 +42,7 @@ mac:
       to: stemmixer/StemMixer.ini
     - from: rekordbox/mac
       to: stemmixer/mac
-      filter: ["install.sh", "uninstall.sh", "env.sh"]
+      filter: ["install.sh", "uninstall.sh", "env.sh", "make-signing-cert.sh"]
   extendInfo:
     - NSCameraUsageDescription: Application requests access to the device's camera.
     - NSMicrophoneUsageDescription: Application requests access to the device's microphone.

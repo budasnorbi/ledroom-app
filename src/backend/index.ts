@@ -15,7 +15,7 @@ import path, { join } from "path";
 import { pathToFileURL } from "url";
 import icon from "../../resources/icon.png?asset";
 import { aiffToWav } from "./aiff-to-wav";
-import { startAutoUpdate } from "./auto-update";
+import { relaunch, startAutoUpdate } from "./auto-update";
 import { applyRestore, listBackups, requestRestore } from "./nest/features/backup/backup-files";
 import { moveLegacyUserData } from "./user-data-migration";
 
@@ -299,7 +299,7 @@ async function init() {
 
     // LEDroom opened a second time: that one quits (see the lock below), this one comes forward
     app.on("second-instance", () => {
-      if (quitting) return app.relaunch(); // still closing: opened again right after
+      if (quitting) return relaunch(); // still closing: opened again right after
       if (mainWindow.isDestroyed()) return;
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -355,7 +355,7 @@ async function offerRestore(message: string): Promise<boolean> {
   });
   if (response === 0) {
     requestRestore(userData, newest.name, sets, !sets); // only the one that does not open
-    app.relaunch();
+    relaunch();
   }
   return true;
 }

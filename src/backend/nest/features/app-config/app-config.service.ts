@@ -7,9 +7,8 @@ import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { defaultRekordboxDir, masterDbPath, rekordboxDir } from "../rekordbox-db/rekordbox-paths";
 import { setting } from "../song-analysis/data-dir";
 import { SongRequestService } from "../song-request/song-request.service";
-import { Folders, FoldersSchema, savedFolders, setSavedFolders } from "./folders";
+import { Folders, FOLDERS_KEY, FoldersSchema, savedFolders, setSavedFolders } from "./folders";
 
-const FOLDERS_KEY = "folders";
 const WELCOME_KEY = "welcomeSeen";
 
 /** What the tabs need before they open (setup cards) and the welcome screen. */
