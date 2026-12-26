@@ -127,13 +127,22 @@ function useActiveSet() {
     activeSetId,
     trackIds: loaded ?? NO_TRACKS,
     activate: (id: string | null) => setPrefs({ activeSetId: id }),
+    /** `trackIds` may still grow while the set is made: what came in is saved too. */
     async create(name: string, trackIds: string[] = []) {
       const set = await create.mutateAsync({ name });
-      if (trackIds.length) await saveTracks.mutateAsync({ id: set.id, trackIds });
+      let saved = 0;
+      const save = async () => {
+        while (saved < trackIds.length) {
+          saved = trackIds.length;
+          await saveTracks.mutateAsync({ id: set.id, trackIds: [...trackIds] });
+        }
+      };
+      await save();
       // the list must know the set first, or the "remembered set was deleted" effect switches away
       await queryClient.invalidateQueries(trpc.setsList.queryFilter());
+      await save();
       loadedFor.current = set.id;
-      setTrackIds(trackIds);
+      setTrackIds([...trackIds]);
       setPrefs({ activeSetId: set.id });
       return set.id;
     },
@@ -235,13 +244,24 @@ export const SetBuilderPage: FC = () => {
   const previewIndex = previewTrack ? rowOf(previewTrack.id) : -1;
   const afterIndex = previewIndex >= 0 ? previewIndex + 1 : following ? fromIndex + 1 : -1;
 
+  /** The tracks of a first set while it is being made. */
+  const firstSet = useRef<string[] | null>(null);
   const add = async (id: string) => {
     if (inSet.has(id)) {
       toast.info("Already in the set");
       return;
     }
     if (!set.activeSetId) {
-      await set.create(`Set ${new Date().toLocaleDateString()}`, [id]);
+      if (firstSet.current) {
+        if (!firstSet.current.includes(id)) firstSet.current.push(id);
+        return;
+      }
+      firstSet.current = [id];
+      try {
+        await set.create(`Set ${new Date().toLocaleDateString()}`, firstSet.current);
+      } finally {
+        firstSet.current = null;
+      }
       return;
     }
     set.setTracks(insertTrack(set.trackIds, picked ? rowPositions[anchorIndex] : null, id));

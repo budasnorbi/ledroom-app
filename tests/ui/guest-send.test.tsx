@@ -88,3 +88,31 @@ it("keeps the link pasted while the one before is still being sent", async () =>
   expect(http.post).toHaveBeenCalledTimes(1); // only the first song was sent
   expect(box.value).toBe("https://youtu.be/aaaaaaaaaa2");
 }, 30_000);
+
+it.each([
+  [429, true], // too many previews asked for: says nothing about the song
+  [400, false] // a playlist
+])(
+  "a preview refused with %i: can be sent %s",
+  async (status, sendable) => {
+    const GuestApp = await guestPage();
+    http.get.mockImplementation(async (url: string) => {
+      if (url === "/api/info") return { data: { paused: false, perGuest: 1, windowMin: 15 } };
+      if (url === "/api/catalog") throw { response: { status: 404 } };
+      throw { response: { status, data: { error: "No preview" } } };
+    });
+    render(
+      <query.QueryClientProvider
+        client={new query.QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <GuestApp />
+      </query.QueryClientProvider>
+    );
+    const box = await screen.findByRole<HTMLInputElement>("textbox");
+    fireEvent.change(box, { target: { value: "https://youtu.be/aaaaaaaaaa3" } });
+    await screen.findByText("No preview");
+    const send = screen.queryByRole<HTMLButtonElement>("button", { name: "Send request" });
+    expect(!!send && !send.disabled).toBe(sendable);
+  },
+  30_000
+);

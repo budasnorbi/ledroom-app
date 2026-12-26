@@ -170,14 +170,19 @@ export function GuestApp() {
   })
 
   const previewStatus = errorStatus(preview.error)
-  // Offline preview (no answer at all): let the server decide when sending.
-  const previewUnreachable = preview.isError && previewStatus === undefined
+  // No preview to be had (no answer, too many asked for, server trouble): says nothing about
+  // the song, so let the server decide when sending.
+  const previewUnreachable =
+    preview.isError &&
+    (previewStatus === undefined ||
+      previewStatus === 429 ||
+      previewStatus >= 500)
   // too long, already on the list, or refused (a playlist, an album): the preview says so,
   // and there is nothing to send
   const nothingToSend =
     (preview.isSuccess &&
       (preview.data.tooLong || preview.data.alreadyRequested)) ||
-    (preview.isError && previewStatus !== undefined)
+    (preview.isError && !previewUnreachable)
   const canSend =
     !!link &&
     !send.isPending &&

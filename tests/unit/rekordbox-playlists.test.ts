@@ -179,6 +179,36 @@ describe("writeSyncFolder", () => {
     expect((await sync(sets, ids)).changed).toBe(false);
   });
 
+  it("puts the DJ's subfolder and smart playlist after the sets too, each at its own place", async () => {
+    const first = await sync([{ id: "s1", name: "Friday", trackIds: ["a"] }]);
+    await all(
+      `INSERT INTO djmdPlaylist (ID, Seq, Name, Attribute, ParentID, UUID, created_at, updated_at)
+       SELECT v.column1, v.column2, v.column1, v.column3, f.ID, v.column1, 'x', 'x'
+         FROM (VALUES ('sub', 2, 1), ('smart', 3, 4)) v, djmdPlaylist f WHERE f.Name = ?`,
+      [SYNC_FOLDER]
+    );
+    const sets = [
+      { id: "s1", name: "Friday", trackIds: ["a"] },
+      { id: "s2", name: "Saturday", trackIds: ["b"] }
+    ];
+    const { ids } = await sync(sets, first.ids);
+    expect(
+      await all(
+        `SELECT Name, Seq, Attribute FROM djmdPlaylist
+          WHERE ParentID = (SELECT ID FROM djmdPlaylist WHERE Name = ?) ORDER BY Seq`,
+        [SYNC_FOLDER]
+      )
+    ).toEqual([
+      { Name: "Friday", Seq: 1, Attribute: 0 },
+      { Name: "Saturday", Seq: 2, Attribute: 0 },
+      { Name: "sub", Seq: 3, Attribute: 1 },
+      { Name: "smart", Seq: 4, Attribute: 4 }
+    ]);
+    // neither is a set
+    expect((await readSyncFolder(db)).map((p) => p.name)).toEqual(["Friday", "Saturday"]);
+    expect((await sync(sets, ids)).changed).toBe(false);
+  });
+
   it("overwrites hand edits made in rekordbox", async () => {
     const first = await sync([{ id: "s1", name: "Friday", trackIds: ["a", "b"] }]);
     await new Promise<void>((res, rej) =>

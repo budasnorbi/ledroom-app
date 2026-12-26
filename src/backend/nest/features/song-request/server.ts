@@ -4,6 +4,7 @@
 // app: LEDroom calls the functions returned by createSongRequestServer.
 
 import { spawn, type ChildProcess } from "child_process";
+import { killTree } from "../dependencies/kill-tree";
 import crypto from "crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "fs";
@@ -292,24 +293,6 @@ function safeFileName(text: string): string {
 
 function titleFromFile(file: string): string {
   return path.basename(file).replace(/ \[[A-Za-z0-9_-]+\]\.[^.]+$/, "");
-}
-
-// Kills a download and what it started: yt-dlp runs ffmpeg for the m4a conversion, and killing
-// only yt-dlp leaves ffmpeg writing into the download folder.
-function killTree(proc: ChildProcess): void {
-  if (!proc.pid || proc.exitCode !== null) return;
-  if (process.platform === "win32") {
-    spawn("taskkill", ["/PID", String(proc.pid), "/T", "/F"], {
-      windowsHide: true,
-      stdio: "ignore"
-    }).on("error", () => proc.kill());
-  } else {
-    try {
-      process.kill(-proc.pid, "SIGKILL"); // its own process group (spawned detached)
-    } catch {
-      proc.kill("SIGKILL");
-    }
-  }
 }
 
 function lanIps(): string[] {
@@ -1001,10 +984,14 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     }
   );
 
-  /** A guest's songs this window, links and library picks together (skipped ones give the slot back). */
+  /** A guest's songs this window, links and library picks together (skipped and failed ones give the slot back). */
   function guestRequests(who: string, now: number): StoredRequest[] {
     return requests.filter(
-      (r) => guestOf(r) === who && !r.skipped && now - Date.parse(r.createdAt) < RATE_WINDOW_MS
+      (r) =>
+        guestOf(r) === who &&
+        !r.skipped &&
+        r.status !== "failed" &&
+        now - Date.parse(r.createdAt) < RATE_WINDOW_MS
     );
   }
   const songs = (n: number) => (n === 1 ? "1 song" : `${n} songs`);

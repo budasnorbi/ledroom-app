@@ -229,17 +229,17 @@ if (command === "devices") {
     if (ifEmpty && before.length) return null;
     const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
     const last = generated[show.songId];
-    if (last && !ifEmpty && edited(last, before)) {
+    if (before.length && !ifEmpty && (!last || edited(last, before))) {
       // the DJ's edits are what the generator learns from: kept before they are replaced
       const corrections = (repo.getAppData("showCorrections") ?? []) as Correction[];
       corrections.push({
         songId: show.songId,
         at: new Date().toISOString(),
-        generated: last.regions,
+        generated: last?.regions ?? [], // none: the DJ made the show by hand
         edited: before
       });
       repo.saveAppData("showCorrections", corrections);
-      console.log(`${show.songId}: the DJ's edited show kept in showCorrections`);
+      console.log(`${show.songId}: the DJ's show kept in showCorrections`);
     }
     const settings = repo.getSongSettings(show.songId);
     // colors the DJ picked before the show came: it is made in them

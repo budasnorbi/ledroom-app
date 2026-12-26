@@ -1,6 +1,6 @@
 import z from "zod";
 import { alignToBars, fitPeriod, isSteppedParam } from "./automation";
-import { bpmOver } from "./tempo";
+import { bpmOver, tempoChanges } from "./tempo";
 import { AutomationSchema, RgbSchema, SectionKindSchema, WledEffectSchema } from "./led.schemas";
 import type { Automation, AutomationParam, Keyframe, Region, Rgb, WledEffect } from "./led.types";
 import type { SongGrid } from "./region-links";
@@ -102,13 +102,15 @@ function recolor(color: Rgb, from: [Rgb, Rgb] | null, to: [Rgb, Rgb] | null): Rg
  * A look's curves on a region of another length: stretched, so a ramp over the
  * whole region stays one (a build still builds to its end). The steps of a
  * staircase lane (speed, counts) land on whole beats inside the region; steps that
- * end up on the same beat: the later one wins.
+ * end up on the same beat: the later one wins. `beats` are the region's own (ms from its
+ * start) where the song's tempo changes in it, else they are `beatMs` apart.
  */
 export function stretchAutomation(
   automation: Automation,
   fromMs: number,
   toMs: number,
-  beatMs?: number
+  beatMs?: number,
+  beats?: number[]
 ): Automation {
   if (fromMs === toMs || !(fromMs > 0) || !(toMs > 0)) return automation;
   const scale = toMs / fromMs;
@@ -120,8 +122,11 @@ export function stretchAutomation(
     const sameLength = Math.abs(toMs - fromMs) < 5;
     if (isSteppedParam(param) && !sameLength && beatMs && beatMs > 0) {
       // a step on the region's end would never play: it goes on the last beat before it
-      const lastBeat = Math.max(0, Math.floor((toMs - 1) / beatMs) * beatMs);
-      lane = lane.map((k) => ({ ...k, t: Math.min(lastBeat, Math.round(k.t / beatMs) * beatMs) }));
+      const lastBeat = beats?.at(-1) ?? Math.max(0, Math.floor((toMs - 1) / beatMs) * beatMs);
+      const onBeat = (t: number) =>
+        beats?.reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a)) ??
+        Math.round(t / beatMs) * beatMs;
+      lane = lane.map((k) => ({ ...k, t: Math.min(lastBeat, onBeat(k.t)) }));
       lane = lane.filter((k, i) => lane[i + 1]?.t !== k.t);
     }
     out[param] = lane;
@@ -150,6 +155,17 @@ export function applyLook(look: SavedLook, region: Region, target: LookTarget): 
   const lengthMs = region.endMs - region.startMs;
   const bpm = bpmOver(target.grid, region);
   const beatMs = bpm ? 60000 / bpm : undefined;
+  const { tempo, beatTimesMs } = target.grid;
+  // the region's start counts as a beat, as it does with one tempo
+  const beats =
+    beatMs && tempo && tempoChanges(tempo, region.startMs, region.endMs).length
+      ? [
+          0,
+          ...beatTimesMs
+            .map((b) => b - region.startMs)
+            .filter((t) => t > beatMs / 4 && t <= lengthMs - 1)
+        ]
+      : undefined;
   const col = look.effect.col.map((c) =>
     recolor(c, look.palette, target.palette)
   ) as WledEffect["col"];
@@ -175,14 +191,14 @@ export function applyLook(look: SavedLook, region: Region, target: LookTarget): 
   const automation =
     look.automation &&
     (Object.fromEntries(
-      Object.entries(stretchAutomation(look.automation, look.lengthMs, lengthMs, beatMs)).map(
-        ([param, keys]) => [
-          param,
-          keys.map((k) =>
-            Array.isArray(k.v) ? { ...k, v: recolor(k.v, look.palette, target.palette) } : k
-          )
-        ]
-      )
+      Object.entries(
+        stretchAutomation(look.automation, look.lengthMs, lengthMs, beatMs, beats)
+      ).map(([param, keys]) => [
+        param,
+        keys.map((k) =>
+          Array.isArray(k.v) ? { ...k, v: recolor(k.v, look.palette, target.palette) } : k
+        )
+      ])
     ) as Automation);
   // undefined fields left out: the region is compared and stored as plain data
   const effect = Object.fromEntries(

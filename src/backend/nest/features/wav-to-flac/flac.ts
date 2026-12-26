@@ -24,9 +24,30 @@ interface Probe {
   format?: { tags?: Record<string, string> };
 }
 
-/** The checksum of the decoded audio at this sample format. */
-const audioMd5 = (file: string, codec: string) =>
-  tool("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-c:a", codec, "-f", "md5", "-"]);
+/** The checksum of the decoded audio at this sample format, after the `filter` arguments. */
+const audioMd5 = (file: string, codec: string, filter: string[] = []) =>
+  tool("ffmpeg", [
+    ...["-v", "error", "-i", file, "-map", "0:a:0", ...filter],
+    ...["-c:a", codec, "-f", "md5", "-"]
+  ]);
+
+/**
+ * How many dB a float WAV goes over full scale, rounded up to 0.01; 0 when it does not.
+ * One reading per 10 s of audio, each the loudest so far.
+ */
+async function overFullScale(wav: string): Promise<number> {
+  const key = "lavfi.astats.Overall.Peak_level";
+  const stats =
+    "asetnsamples=441000,astats=metadata=1:measure_perchannel=none:measure_overall=Peak_level";
+  const said = await tool("ffmpeg", [
+    ...["-v", "error", "-i", wav, "-map", "0:a:0"],
+    ...["-af", `${stats},ametadata=print:key=${key}:file=-`, "-f", "null", "-"]
+  ]);
+  const last = said.trim().split("=").pop();
+  const peak = last === "-inf" ? -Infinity : Number(last || NaN); // -inf: silence
+  if (Number.isNaN(peak)) throw new Error("Could not read how loud this WAV is");
+  return peak > 0 ? Math.ceil(peak * 100) / 100 : 0;
+}
 
 /**
  * Adds a tag to a FLAC file's bytes. ffmpeg writes a comment as DESCRIPTION only;
@@ -57,13 +78,15 @@ export interface Converted {
   bitDepth: 16 | 24;
   /** Mixed In Key's energy from the WAV's own tags, null when it has none. */
   energy: number | null;
+  /** How many dB the FLAC is quieter: only for a float WAV over full scale, which FLAC cannot hold. */
+  loweredDb: number;
 }
 
 /**
  * Converts a WAV into a FLAC at `target` (written over), with its tags and cover, and
  * checks that both decode to the same audio. FLAC holds up to 24 bits here: a 32-bit WAV
- * is compared at 24. `tags` win over the WAV's own.
- * shortcut: a 32-bit float WAV louder than full scale is cut there, turn it down first if one shows up.
+ * is compared at 24. A float WAV over full scale is turned down until its peak fits, as
+ * its peaks would be cut otherwise. `tags` win over the WAV's own.
  */
 export async function convertToFlac(
   wav: string,
@@ -76,6 +99,8 @@ export async function convertToFlac(
   const audio = probe.streams?.find((s) => s.codec_type === "audio");
   if (!audio?.codec_name.startsWith("pcm_")) throw new Error("This WAV holds no plain audio");
   const bitDepth = (audio.bits_per_sample ?? 0) > 16 ? 24 : 16;
+  const loweredDb = audio.codec_name.startsWith("pcm_f") ? await overFullScale(wav) : 0;
+  const lower = loweredDb ? ["-af", `volume=-${loweredDb}dB:precision=double`] : [];
   const own = new Map(
     Object.entries(probe.format?.tags ?? {}).map(([k, v]) => [k.toLowerCase(), v])
   );
@@ -86,7 +111,7 @@ export async function convertToFlac(
     .flatMap(([key, value]) => ["-metadata", `${key}=${value}`]);
   await tool("ffmpeg", [
     ...["-v", "error", "-y", "-i", wav, "-map", "0:a:0", "-map", "0:v:0?"],
-    ...["-c:v", "copy", "-disposition:v", "attached_pic", "-c:a", "flac"],
+    ...["-c:v", "copy", "-disposition:v", "attached_pic", ...lower, "-c:a", "flac"],
     ...(bitDepth === 24
       ? ["-sample_fmt", "s32", "-bits_per_raw_sample", "24"]
       : ["-sample_fmt", "s16"]),
@@ -99,7 +124,7 @@ export async function convertToFlac(
     );
 
   const codec = `pcm_s${bitDepth}le`;
-  const [before, after] = await Promise.all([audioMd5(wav, codec), audioMd5(target, codec)]);
+  const [before, after] = await Promise.all([audioMd5(wav, codec, lower), audioMd5(target, codec)]);
   if (!before || before !== after) throw new Error("The FLAC does not sound exactly like the WAV");
-  return { bitDepth, energy };
+  return { bitDepth, energy, loweredDb };
 }

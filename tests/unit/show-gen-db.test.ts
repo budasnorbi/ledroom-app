@@ -95,6 +95,17 @@ describe("tools/show-gen/db.ts", () => {
     expect(repo.getSongSettings("s")?.review ?? null).toBeNull();
   });
 
+  it("keeps a show the DJ made by hand before a generated one replaces it", async () => {
+    const mine = { ...show.regions[0], id: "mine", label: "By hand" };
+    repo.upsertRegion(mine as never);
+    await db("write", file);
+    expect(repo.getAppData("showCorrections")).toMatchObject([
+      { songId: "s", generated: [], edited: [{ id: "mine", label: "By hand" }] }
+    ]);
+    await db("write", file); // the generated one, not edited: nothing to keep
+    expect(repo.getAppData("showCorrections")).toHaveLength(1);
+  });
+
   it("the background show keeps the colors the DJ picked for the song before it came", async () => {
     const mine: [Rgb, Rgb] = [
       [0, 255, 0],

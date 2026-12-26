@@ -154,9 +154,14 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     return this.listServers();
   }
 
+  /** Nothing to sync to, or switched off in Settings: also stops a sync under way. */
+  private isOff(): boolean {
+    return !this.servers.length || !pluginEnabled(this.store, "navidrome");
+  }
+
   /** A sync after the edits stop, or right away. */
   request(now = false) {
-    if (!this.servers.length || isTestCopy() || !pluginEnabled(this.store, "navidrome")) {
+    if (this.isOff() || isTestCopy()) {
       // a sync queued before the last server went must not run over the "off" state
       this.pending = false;
       if (this.timer) {
@@ -216,8 +221,8 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       this.status = { ...this.status, state: "error", error: (error as Error).message };
     } finally {
       this.busy = false;
-      // without servers (removed meanwhile) this shows the sync as off
-      if (this.pending || !this.servers.length) this.request(true);
+      // switched off meanwhile: this shows it
+      if (this.pending || this.isOff()) this.request(true);
     }
   }
 
@@ -249,6 +254,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     const existing = new Map(found.map((p) => [p.id, p.name]));
     let skipped = 0;
     for (const set of sets) {
+      if (this.isOff()) return skipped;
       const songId = set.trackIds.flatMap((t) => {
         const id = paths.has(t) ? match(paths.get(t)!) : null;
         if (!id) skipped++;
@@ -270,8 +276,9 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       if (playlistId) {
         // with a playlistId, createPlaylist replaces the songs
         if (songId.length) await subsonic(session, "createPlaylist", { playlistId, songId });
-        else {
-          // but not with none: Navidrome keeps the old ones then
+        else if (!set.trackIds.length) {
+          // but not with none: Navidrome keeps the old ones then (right for a set whose
+          // songs are only missing on the server)
           const count = found.find((p) => p.id === playlistId)?.songCount ?? 0;
           const songIndexToRemove = Array.from({ length: count }, (_, i) => String(i));
           if (count) await subsonic(session, "updatePlaylist", { playlistId, songIndexToRemove });
@@ -290,6 +297,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     const kept = new Set(sets.map((s) => s.id));
     for (const [setId, playlistId] of Object.entries(server.playlists)) {
       if (kept.has(setId)) continue;
+      if (this.isOff()) return skipped;
       if (existing.has(playlistId)) await subsonic(session, "deletePlaylist", { id: playlistId });
       delete server.playlists[setId];
     }

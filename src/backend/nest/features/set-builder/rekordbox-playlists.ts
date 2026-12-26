@@ -42,8 +42,9 @@ export const now = () => new Date().toISOString().replace("T", " ").replace("Z",
 const FOLDER_SQL = `SELECT ID FROM djmdPlaylist
   WHERE ParentID = 'root' AND Attribute = 1 AND Name = ? AND rb_local_deleted = 0
   ORDER BY Seq LIMIT 1`;
-const CHILDREN_SQL = `SELECT ID, Name, Seq FROM djmdPlaylist
-  WHERE ParentID = ? AND Attribute = 0 AND rb_local_deleted = 0 ORDER BY Seq`;
+/** Everything in a folder: playlists (Attribute 0), folders and smart playlists share one order. */
+const CHILDREN_SQL = `SELECT ID, Name, Seq, Attribute FROM djmdPlaylist
+  WHERE ParentID = ? AND rb_local_deleted = 0 ORDER BY Seq`;
 const TRACKS_SQL = `SELECT ContentID FROM djmdSongPlaylist
   WHERE PlaylistID = ? AND rb_local_deleted = 0 ORDER BY TrackNo`;
 /** The sync bookkeeping columns, as rekordbox fills them for a local change. */
@@ -55,7 +56,9 @@ const SYNC_VALUES = "0, 0, 0, 0, NULL, ?, ?, ?";
 export async function readSyncFolder(db: sqlite3.Database): Promise<FolderPlaylist[]> {
   const folder = await get<{ ID: string }>(db, FOLDER_SQL, [SYNC_FOLDER]);
   if (!folder) return [];
-  const children = await all<{ ID: string; Name: string }>(db, CHILDREN_SQL, [folder.ID]);
+  const children = (
+    await all<{ ID: string; Name: string; Attribute: number }>(db, CHILDREN_SQL, [folder.ID])
+  ).filter((c) => c.Attribute === 0);
   return Promise.all(
     children.map(async (c) => ({
       id: c.ID,
@@ -147,8 +150,8 @@ async function newId(db: sqlite3.Database, table: string): Promise<string> {
 /**
  * Makes the LedRoom Sets folder mirror `sets`, in their order: one playlist per set,
  * its tracks cleared and added again when they differ (so no duplicates, nothing left
- * over), the `removed` playlists (of deleted sets) deleted. Playlists the DJ put into the
- * folder stay, after the sets. One transaction: all or nothing. Rows are
+ * over), the `removed` playlists (of deleted sets) deleted. Playlists and folders the DJ put
+ * into the folder stay, after the sets. One transaction: all or nothing. Rows are
  * written the way rekordbox writes them (checked against its own on 2026-12-08): every
  * changed row takes the next value of agentRegistry's localUpdateCount as rb_local_usn,
  * deletes are real DELETEs that bump the counter once per playlist.

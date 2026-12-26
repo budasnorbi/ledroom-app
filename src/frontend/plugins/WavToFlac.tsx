@@ -110,6 +110,8 @@ export const WavToFlac: FC = () => {
                 (r.energy
                   ? `converted, energy ${r.energy}`
                   : "converted, no energy yet: run Mixed In Key on the FLAC")}
+              {r.loweredDb > 0 &&
+                `; ${r.loweredDb} dB quieter, as the WAV was louder than a FLAC can hold`}
             </li>
           ))}
         </ul>

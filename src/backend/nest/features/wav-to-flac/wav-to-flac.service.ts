@@ -13,6 +13,8 @@ export interface WavResult {
   error: string | null;
   /** The energy now in the FLAC's comment; null: Mixed In Key has not rated the WAV. */
   energy: number | null;
+  /** How many dB the FLAC is quieter than the WAV, 0 for nearly every song. */
+  loweredDb: number;
   /** Whether its rekordbox entry now plays the FLAC. */
   inRekordbox: boolean;
 }
@@ -70,15 +72,22 @@ export class WavToFlacService implements OnModuleDestroy {
     let backup: Promise<string> | null = null;
     for (const wav of new Set(paths.map(slashes))) {
       const song = songs.get(wav.toLowerCase());
-      const result: WavResult = { path: wav, error: null, energy: null, inRekordbox: false };
+      const result: WavResult = {
+        path: wav,
+        error: null,
+        energy: null,
+        loweredDb: 0,
+        inRekordbox: false
+      };
       results.push(result);
       try {
         if (this.stopping) throw new Error("LEDroom is closing");
-        const { energy } = await this.convertOne(wav, song, () => {
+        const { energy, loweredDb } = await this.convertOne(wav, song, () => {
           backup ??= backupRekordbox(this.rekordbox.databasePath);
           return backup;
         });
         result.energy = energy;
+        result.loweredDb = loweredDb;
         result.inRekordbox = !!song;
       } catch (error) {
         result.error = (error as Error).message;
