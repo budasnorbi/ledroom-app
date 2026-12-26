@@ -22,7 +22,7 @@ import { TimelineRepository } from "./timeline.repository";
 import { WledClient } from "./wled.client";
 import { onStrip } from "./variation";
 import { ShowTime, StreamSegment } from "./wled.stream";
-import { beatMsAt, beatsAt, steadyTempo, type Tempo } from "./tempo";
+import { beatMsAt, beatsAt, bpmAt, steadyTempo, type Tempo } from "./tempo";
 import { BuiltShow, buildShow, showInputs, ShowTarget } from "./show-upload";
 
 /** How often the mix is evaluated (ms). Packets go out at most every WLED_STREAM_INTERVAL_MS. */
@@ -78,8 +78,7 @@ interface DeckGrid {
 }
 
 /** How fast the deck plays its song (1 = as recorded): its tempo against the song's own at `t` (ms). */
-const speedOf = (deck: DeckState, tempo: Tempo, t: number) =>
-  (deck.bpm * beatMsAt(tempo, t)) / 60000;
+const speedOf = (deck: DeckState, tempo: Tempo, t: number) => deck.bpm / bpmAt(tempo, t);
 
 /**
  * DJ mode: both rekordbox decks drive the strips at once. Each deck's song

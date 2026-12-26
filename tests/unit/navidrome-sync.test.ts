@@ -20,6 +20,7 @@ vi.mock("electron", () => ({
 
 import { NavidromeSyncService } from "@backend/nest/features/set-builder/navidrome-sync.service";
 import { InMemorySetRepository } from "@backend/nest/features/set-builder/set.repository";
+import { setPlugin } from "@backend/nest/features/plugins/plugins";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
 
 /** An in-memory Navidrome: login, the native song list and the Subsonic playlist calls. */
@@ -209,6 +210,45 @@ describe("NavidromeSyncService", () => {
     service.request(true);
     await settled(service);
     expect([...nd.playlists.values()]).toEqual([{ name: "LedRoom Sets / Friday", songs: [] }]);
+  });
+
+  it("keeps the playlist of a set whose songs are only missing on the server", async () => {
+    const nav = server("http://nav:4533");
+    sets.saveTracks(sets.create("House").id, ["a"]);
+    sets.saveTracks(sets.create("Techno").id, ["b"]);
+    const service = makeService();
+    await service.saveServers([input(nav)]);
+    await settled(service);
+    nav.songs = nav.songs.filter((s) => !s.path.endsWith("B.mp3"));
+    service.request(true);
+    expect((await settled(service)).skipped).toBe(1);
+    const techno = [...nav.playlists.values()].find((p) => p.name.endsWith("Techno"));
+    expect(techno?.songs).toEqual(["s1"]);
+  });
+
+  it("stops a sync under way when the plugin is switched off", async () => {
+    const nav = server("http://nav:4533");
+    sets.saveTracks(sets.create("House").id, ["a"]);
+    const store = new InMemoryTimelineRepository();
+    const service = new NavidromeSyncService(
+      { getLibrary: async () => library } as never,
+      sets,
+      store
+    );
+    services.push(service);
+    const handle = nav.handle.bind(nav);
+    nav.handle = (url, init) => {
+      if (url.pathname === "/api/song") {
+        setPlugin(store, "navidrome", false);
+        service.request(true);
+      }
+      return handle(url, init);
+    };
+    await service.saveServers([input(nav)]);
+    await vi.waitFor(() => expect(nav.calls).toContain("getPlaylists"));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(nav.playlists.size).toBe(0);
+    expect(service.getStatus().state).toBe("off");
   });
 
   it("makes the playlist again when it was deleted on the server", async () => {

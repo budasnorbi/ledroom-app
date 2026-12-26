@@ -92,6 +92,7 @@ import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.
 import { TransportService } from "@backend/nest/features/led/transport.service";
 import { LedStageEditor } from "@render/components/LedStageEditor";
 import { SongPalette } from "@render/components/SongPalette";
+import { LayoutSplitter } from "@render/components/LayoutSplitter";
 import { WavesurferPlayer } from "@render/components/WavesurferPlayer";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
 import { queryClient } from "@render/utils/trpc";
@@ -295,4 +296,40 @@ it("a background show saved just before the effect list loads is drawn on the wa
   await wait(50);
   expect(Object.keys(store().ledRegions)).toEqual(["show"]);
   expect(drawn()).toEqual(["show"]);
+});
+
+it("an arrow key on the bar beside the stage resizes it, the selected region stays", async () => {
+  await openSong(() => [region("a")]);
+  const onDone = vi.fn();
+  render(
+    <LayoutSplitter
+      layout="columns"
+      size={600}
+      total={() => 1600}
+      onResize={() => undefined}
+      onDone={onDone}
+    />
+  );
+  act(() => store().setSelectedRegion(store().regionsPlugin!.getRegions()[0]));
+  screen.getByRole("separator").focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(onDone).toHaveBeenCalled();
+  expect(store().ledRegions.a.startMs).toBe(2000);
+});
+
+it("arrow keys move the selected region, but not after a click on the stage", async () => {
+  await openSong(() => [region("a")]);
+  render(
+    <>
+      <div data-area="stage">the stage</div>
+      <div data-area="timeline">the timeline</div>
+    </>
+  );
+  act(() => store().setSelectedRegion(store().regionsPlugin!.getRegions()[0]));
+  await userEvent.click(screen.getByText("the stage"));
+  await userEvent.keyboard("{ArrowRight}");
+  expect(store().ledRegions.a.startMs).toBe(2000);
+  await userEvent.click(screen.getByText("the timeline"));
+  await userEvent.keyboard("{ArrowRight}");
+  expect(store().ledRegions.a.startMs).toBe(2500);
 });

@@ -2,22 +2,11 @@ appId: com.ledroom.app
 productName: LEDroom
 directories:
   buildResources: build
+# only what is listed (package.json and the packages under dependencies come by themselves):
+# whatever else lies in the project folder never gets into an installer
 files:
-  - "!**/.vscode/*"
-  - "!src/*"
-  - "!firmware/**"
-  - "!tools/**"
-  - "!hardware/**"
-  # merged projects: the app only needs their packages (dependencies) and the built guest page (extraResources)
-  - "!rekordbox/**"
-  - "!song-request/**"
-  # tests, their results and tool settings are not part of the app
-  - "!{tests,test-results,.claude}/**"
-  - "!{*.tsbuildinfo,playwright.config.ts,vitest.config.ts,pnpm-workspace.yaml,.nvmrc}"
-  - "!electron.vite.config.{js,ts,mjs,cjs}"
-  - "!{eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}"
-  - "!{.env,.env.*,.npmrc,pnpm-lock.yaml}"
-  - "!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}"
+  - "out/{main,preload,renderer}/**"
+  - "resources/**"
 asarUnpack:
   - resources/**
 # the guest page of the song request server (Song Requests tab), served from disk

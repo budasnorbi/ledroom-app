@@ -210,6 +210,12 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     this.status = { ...this.status, state: "syncing" };
     try {
       const skipped = await this.sync(manual);
+      if (skipped === null) {
+        this.pending = true;
+        this.rekordboxOpen = true;
+        this.status = { ...this.status, state: "waiting" };
+        return POLL_MS;
+      }
       this.status = { ...this.status, state: "synced", error: null, skipped };
     } catch (error) {
       this.logger.error(`Syncing the sets to rekordbox failed: ${(error as Error).message}`);
@@ -218,14 +224,16 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     return this.pending ? 0 : POLL_MS;
   }
 
-  private sync(manual: boolean): Promise<number> {
+  /** How many tracks were left out; null: rekordbox was opened meanwhile, nothing written. */
+  private sync(manual: boolean): Promise<number | null> {
     return this.track(this.syncNow(manual));
   }
 
-  private async syncNow(manual: boolean): Promise<number> {
+  private async syncNow(manual: boolean): Promise<number | null> {
     if (manual || !this.backedUp) {
       await backupRekordbox(this.rekordbox.databasePath);
       this.backedUp = true;
+      if (await rekordboxRunning()) return null; // copying a big library takes a while
     }
     const sets = this.syncSets();
     const { result, pulled } = await this.rekordbox.withOwnConnection(async (db) => {

@@ -802,7 +802,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     });
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return;
+      // prevented: the bar between timeline and stage took the arrow key
+      if (e.defaultPrevented || isTypingTarget(e.target)) return;
       // Undo: Ctrl+Z / Cmd+Z. Redo: Ctrl+Y / Cmd+Y, or with Shift+Z. By key, not
       // physical position, so Z/Y follow the keyboard layout (QWERTZ).
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -892,7 +893,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         }
         case "ArrowLeft":
         case "ArrowRight":
-          if (!selected) return;
+          // not after a click on the stage, like Delete
+          if (!selected || lastPointerArea() === "stage") return;
           e.preventDefault();
           nudgeRegion(selected, e.code === "ArrowLeft" ? -1 : 1, e.shiftKey);
           break;

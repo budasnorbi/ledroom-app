@@ -29,7 +29,7 @@ const TOOLS: Omit<ToolCheck, "path">[] = [
   {
     id: "ffmpeg",
     optional: false,
-    purpose: "converts the downloads (yt-dlp needs it)",
+    purpose: "converts songs, with ffprobe from the same download",
     url: "https://ffmpeg.org/download.html"
   },
   {
@@ -49,7 +49,11 @@ const TOOLS: Omit<ToolCheck, "path">[] = [
 /** What LEDroom needs besides itself and rekordbox, and what was found of it. */
 export async function dependenciesStatus(): Promise<DependenciesStatus> {
   return {
-    tools: TOOLS.map((t) => ({ ...t, path: findTool(t.id) })),
+    // ffmpeg.exe copied without ffprobe.exe is not enough
+    tools: TOOLS.map((t) => ({
+      ...t,
+      path: t.id === "ffmpeg" && !findTool("ffprobe") ? null : findTool(t.id)
+    })),
     stemMixer: await stemMixerStatus(),
     binDir: toolBinDir()
   };

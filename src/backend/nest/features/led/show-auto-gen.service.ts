@@ -104,7 +104,10 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async tick() {
-    if (this.running) return;
+    if (this.running) {
+      if (!pluginEnabled(this.timeline, "show-generator")) this.running.kill();
+      return;
+    }
     const analysed = await this.rekordbox.getAnalysedIds();
     const knownList = this.timeline.getAppData(KNOWN_KEY) as string[] | undefined;
     const library = rekordboxDir();
@@ -147,8 +150,9 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       const done = (ok: boolean, error?: string) => {
         if (this.running !== child) return; // "error" and "exit" can both come
         this.running = undefined;
-        // stopped by the app quitting: tried again on the next start
-        if (this.stopping) return resolve();
+        // stopped by the app quitting (tried again on the next start) or the plugin going off
+        if (this.stopping || (!ok && !pluginEnabled(this.timeline, "show-generator")))
+          return resolve();
         const runs = (this.timeline.getAppData(RUNS_KEY) ?? {}) as Record<string, Run>;
         const run: Run = {
           at: new Date().toISOString(),

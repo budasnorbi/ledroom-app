@@ -4,12 +4,21 @@ import {
   type FolderPlaylist
 } from "@backend/nest/features/set-builder/rekordbox-playlists";
 import { InMemorySetRepository } from "@backend/nest/features/set-builder/set.repository";
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // rekordbox not running: tasklist finds nothing, pgrep exits 1
+const env = vi.hoisted(() => ({ open: false, userData: "" }));
 vi.mock("child_process", () => ({
   execFile: (cmd: string, _args: string[], cb: (e: unknown, out?: string) => void) =>
-    cmd === "tasklist" ? cb(null, "") : cb({ code: 1 })
+    cmd === "tasklist"
+      ? cb(null, env.open ? "rekordbox.exe" : "")
+      : cb(env.open ? null : { code: 1 })
+}));
+vi.mock("electron", () => ({
+  app: { getPath: () => env.userData, commandLine: { hasSwitch: () => false } }
 }));
 
 const services: RekordboxSyncService[] = [];
@@ -129,6 +138,38 @@ describe("RekordboxSyncService watching rekordbox", () => {
     s.rekordboxOpen = true; // seen open at the last look, closed now
     await s.tick();
     expect(sync).toHaveBeenCalledOnce();
+  });
+
+  it("waits when rekordbox is opened while its library is backed up", async () => {
+    env.userData = fs.mkdtempSync(path.join(os.tmpdir(), "sync-"));
+    const databasePath = path.join(env.userData, "master.db");
+    fs.writeFileSync(databasePath, "x");
+    const copy = vi.spyOn(fs.promises, "copyFile").mockImplementation(async () => {
+      env.open = true;
+    });
+    const withOwnConnection = vi.fn(async () => {
+      throw new Error("still open");
+    });
+    const service = new RekordboxSyncService(
+      { databasePath, withOwnConnection } as never,
+      new InMemorySetRepository()
+    );
+    services.push(service);
+    const s = service as unknown as { started: boolean; pending: boolean; tick(): Promise<void> };
+    s.started = true;
+    s.pending = true;
+    try {
+      await s.tick();
+      expect(withOwnConnection).not.toHaveBeenCalled();
+      expect(service.getStatus().state).toBe("waiting");
+      env.open = false;
+      await s.tick(); // closed again: synced without being asked
+      expect(withOwnConnection).toHaveBeenCalledOnce();
+    } finally {
+      env.open = false;
+      copy.mockRestore();
+      fs.rmSync(env.userData, { recursive: true, force: true });
+    }
   });
 
   it("runs one sync at a time when a press lands while rekordbox is being looked for", async () => {

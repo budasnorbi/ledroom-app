@@ -114,3 +114,19 @@ it("stays on a new set, which takes the next track", async () => {
   const made = sets.list().find((s) => s.name === "Festival")!;
   expect(sets.get(made.id)!.trackIds).toEqual(["4"]);
 });
+
+it("tracks added quickly without a set all land in one new set", async () => {
+  sets = new InMemorySetRepository();
+  useSetBuilderStore.setState({ activeSetId: null });
+  await open();
+  const plus = screen.getAllByRole("button", { name: "Add to set" });
+  await userEvent.dblClick(plus[0]);
+  await userEvent.click(plus[1]);
+  await settle();
+  await settle();
+  expect(sets.list()).toHaveLength(1);
+  const { trackIds } = sets.get(sets.list()[0].id)!;
+  expect(trackIds).toHaveLength(2);
+  await add("5"); // the page knows the set's tracks: none is lost with the next one
+  expect(sets.get(sets.list()[0].id)!.trackIds).toEqual([...trackIds, "5"]);
+});

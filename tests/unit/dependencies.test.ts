@@ -2,6 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dependenciesStatus } from "../../src/backend/nest/features/dependencies/dependencies";
 import {
   compareVersions,
   findRekordboxDir,
@@ -39,6 +40,17 @@ describe("rekordbox folders", () => {
     });
     expect(findRekordboxDir(path.join(tmp, "none"))).toBeNull();
   });
+});
+
+it("ffmpeg counts as found only with ffprobe beside it", async () => {
+  vi.stubEnv("PATH", tmp);
+  vi.stubEnv("APPDATA", "");
+  const exe = (name: string) => (process.platform === "win32" ? `${name}.exe` : name);
+  const found = async () => (await dependenciesStatus()).tools.find((t) => t.id === "ffmpeg")?.path;
+  fs.writeFileSync(path.join(tmp, exe("ffmpeg")), "");
+  expect(await found()).toBeNull();
+  fs.writeFileSync(path.join(tmp, exe("ffprobe")), "");
+  expect(await found()).toBe(path.join(tmp, exe("ffmpeg")));
 });
 
 describe("stemMixerStatus (Windows)", () => {

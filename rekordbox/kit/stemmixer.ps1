@@ -12,15 +12,28 @@ function Stop-WithMessage([string]$msg) {
   exit 1
 }
 
-if (-not $RekordboxDir) {
-  $root = Join-Path $env:ProgramFiles "rekordbox"
-  $RekordboxDir = Get-ChildItem $root -Directory -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '(\d+\.\d+\.\d+)' -and (Test-Path (Join-Path $_.FullName "rekordbox.exe")) } |
-    Sort-Object { $_.Name -match [regex]::Escape($supported) }, { [version]([regex]::Match($_.Name, '\d+\.\d+\.\d+').Value) } -Descending |
-    Select-Object -First 1 -ExpandProperty FullName
+# from the exe itself: a folder can have any name
+function Get-RekordboxVersion([string]$dir) {
+  $exe = Join-Path $dir "rekordbox.exe"
+  if (-not (Test-Path -LiteralPath $exe)) { return "" }
+  [regex]::Match((Get-Item -LiteralPath $exe).VersionInfo.FileVersion, '\d+\.\d+\.\d+').Value
 }
-if (-not $RekordboxDir) { Stop-WithMessage "rekordbox was not found in $env:ProgramFiles\rekordbox." }
-$version = [regex]::Match((Split-Path $RekordboxDir -Leaf), '\d+\.\d+\.\d+').Value
+
+if (-not $RekordboxDir) {
+  # wherever Windows says it is installed (as stemmixer.ts windowsRekordboxes), and the usual place
+  $listed = 'HKLM:\SOFTWARE\Microsoft', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft', 'HKCU:\SOFTWARE\Microsoft' |
+    ForEach-Object { Get-ItemProperty "$_\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue } |
+    Where-Object { $_.DisplayName -like 'rekordbox*' -and $_.DisplayIcon } |
+    ForEach-Object { ($_.DisplayIcon -replace ',-?\d+$', '').Trim('"') } |
+    Where-Object { $_ -like '*\rekordbox.exe' } | ForEach-Object { Split-Path $_ }
+  $usual = Get-ChildItem (Join-Path $env:ProgramFiles "rekordbox") -Directory -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty FullName
+  $RekordboxDir = @($listed) + @($usual) | Where-Object { $_ -and (Get-RekordboxVersion $_) } |
+    Sort-Object { (Get-RekordboxVersion $_) -eq $supported }, { [version](Get-RekordboxVersion $_) } -Descending |
+    Select-Object -First 1
+}
+if (-not $RekordboxDir) { Stop-WithMessage "rekordbox was not found on this computer." }
+$version = Get-RekordboxVersion $RekordboxDir
 if (-not $Uninstall -and $version -ne $supported) {
   Stop-WithMessage "rekordbox $version is not supported. LEDroom works with rekordbox $supported only."
 }

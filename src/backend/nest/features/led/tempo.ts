@@ -10,10 +10,12 @@ interface TempoPoint {
   beat: number;
   /** Length of a beat from here on (ms). */
   beatMs: number;
+  /** The BPM rekordbox shows from here on; a beat moved by hand is longer or shorter than that. */
+  bpm: number;
 }
 
 export const steadyTempo = (beatMs: number, firstBeatMs = 0): Tempo => [
-  { ms: firstBeatMs, beat: 0, beatMs }
+  { ms: firstBeatMs, beat: 0, beatMs, bpm: 60000 / beatMs }
 ];
 
 /** A beat this far (ms) from where the tempo before it puts it starts a new point. */
@@ -31,7 +33,7 @@ export function tempoOf(grid: {
     const { offsetMs, bpm = grid.bpm } = grid.beats[beat];
     const ms = offsetMs - grid.encoderDelayMs;
     const last = points[points.length - 1];
-    if (bpm && (!last || ms > last.ms)) points.push({ ms, beat, beatMs: 60000 / bpm });
+    if (bpm && (!last || ms > last.ms)) points.push({ ms, beat, beatMs: 60000 / bpm, bpm });
   };
   grid.beats.forEach((b, beat) => {
     const last = points[points.length - 1];
@@ -58,7 +60,8 @@ function pointAt(tempo: Tempo, ms: number): TempoPoint {
   let hi = tempo.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (tempo[mid].ms <= ms) lo = mid;
+    // a change looked up as "region start + time in it" may round to just before it
+    if (tempo[mid].ms <= ms + 1e-6) lo = mid;
     else hi = mid - 1;
   }
   return tempo[lo];
@@ -66,6 +69,9 @@ function pointAt(tempo: Tempo, ms: number): TempoPoint {
 
 /** Length of a beat at song time `ms`. */
 export const beatMsAt = (tempo: Tempo, ms: number): number => pointAt(tempo, ms).beatMs;
+
+/** The BPM rekordbox shows at song time `ms`, unpitched. */
+export const bpmAt = (tempo: Tempo, ms: number): number => pointAt(tempo, ms).bpm;
 
 /** Beats (with their fraction) from the song's first one to song time `ms`. */
 export function beatsAt(tempo: Tempo, ms: number): number {

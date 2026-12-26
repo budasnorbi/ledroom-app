@@ -1,8 +1,9 @@
 import { cyclePosition, regionClockAt } from "@backend/nest/features/led/automation";
 import type { Region } from "@backend/nest/features/led/led.types";
+import { applyLook, lookFromRegion } from "@backend/nest/features/led/look-library";
 import { resolveRegions, songGrid } from "@backend/nest/features/led/region-links";
 import { buildShow, type ShowTarget } from "@backend/nest/features/led/show-upload";
-import { beatsAt, steadyTempo, tempoOf } from "@backend/nest/features/led/tempo";
+import { beatMsAt, beatsAt, bpmAt, steadyTempo, tempoOf } from "@backend/nest/features/led/tempo";
 import { decodeGlideShow, holdBlock } from "@backend/nest/features/led/wled.stream";
 import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
 import { describe, expect, it } from "vitest";
@@ -40,6 +41,44 @@ describe("songs whose tempo changes", () => {
       .map((b, i) => ({ ...b, offsetMs: b.offsetMs + (i > 4 ? 90 : 0) }));
     const uneven = tempoOf({ ...grid, beats: moved });
     moved.forEach((b, i) => expect(beatsAt(uneven, b.offsetMs - 25)).toBeCloseTo(i));
+  });
+
+  it("a beat moved by hand is no other speed: rekordbox shows the same BPM", () => {
+    const moved = beats
+      .slice(0, 8)
+      .map((b, i) => ({ ...b, offsetMs: b.offsetMs + (i > 4 ? 90 : 0) }));
+    const uneven = tempoOf({ ...grid, beats: moved });
+    for (let ms = 0; ms < 5000; ms += 50) expect(bpmAt(uneven, ms)).toBeCloseTo(120);
+    expect(beats.map((b) => Math.round(bpmAt(tempo, b.offsetMs - 25)))).toEqual(
+      beats.map((_, i) => (i < 8 ? 120 : 60))
+    );
+  });
+
+  it("finds a change looked up a rounding error too early", () => {
+    expect(beatMsAt(tempo, tempo[1].ms - 1e-9)).toBeCloseTo(1000);
+  });
+
+  it("puts the steps of a saved look on the beats across the change", () => {
+    const key = (t: number, v: number) => ({ t, v, bend: 0 });
+    const source = region(
+      {},
+      { endMs: 8100, automation: { period: [0, 1, 2, 3].map((v) => key(v * 2000, v / 3)) } }
+    );
+    const look = lookFromRegion(
+      source,
+      { id: "l", name: "Steps", kind: null, effectName: "Solid" },
+      null
+    );
+    const put = applyLook(look, region(), {
+      effects: ["Solid"],
+      palette: null,
+      grid: songGrid(grid)
+    })!;
+    const times = songGrid(grid).beatTimesMs;
+    const steps = put.automation!.period!.map((k) => k.t + put.startMs);
+    expect(steps).toHaveLength(4);
+    for (const s of steps)
+      expect(Math.min(...times.map((b) => Math.abs(b - s)))).toBeLessThan(1e-6);
   });
 
   it("starts a cycle on every beat, at that beat's length", () => {
