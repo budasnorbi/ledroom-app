@@ -61,6 +61,17 @@ export interface ShowTarget {
  * rate). Null while an overlay segment it needs isn't set up yet.
  */
 export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | null {
+  const steps = buildShowSteps(regions, target);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** buildShow() in steps of well under 1 ms: a show takes up to 0.5 s, and the lights go on meanwhile. */
+export function* buildShowSteps(
+  regions: Region[],
+  target: ShowTarget
+): Generator<void, BuiltShow | null> {
   // WLED segment -> the own segment it lies on, and its regions in start order
   const lanes = new Map<number, { base: number; lane: Region[] }>();
   const format = target.windows ? 4 : 3;
@@ -107,7 +118,7 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
     );
   };
 
-  if (target.glides) return buildGlideShow(target, lanes, state);
+  if (target.glides) return yield* buildGlideShow(target, lanes, state);
 
   const maxFrames = ((target.capacity ?? Infinity) - SHOW_HEADER_BYTES) / showFrameBytes(format);
   const frames: { ms: number; block: Buffer }[] = [];
@@ -130,8 +141,10 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
         for (const s of tempoChanges(target.tempo, t, until))
           emit(s, state(segId, base, owner, s), true);
       if (owner?.automation) {
-        for (let s = t + SHOW_SAMPLE_MS; s < until; s += SHOW_SAMPLE_MS)
+        for (let s = t + SHOW_SAMPLE_MS; s < until; s += SHOW_SAMPLE_MS) {
           emit(s, state(segId, base, owner, s), true);
+          yield;
+        }
       }
       // most shows with curves are: sampling the rest would hold up every strip for 0.2 s and more
       if (frames.length > maxFrames)
@@ -150,11 +163,11 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
 }
 
 /** The show for firmware that glides: far fewer keyframes, shared by segments that show the same. */
-function buildGlideShow(
+function* buildGlideShow(
   target: ShowTarget,
   lanes: Map<number, { base: number; lane: Region[] }>,
   state: (segId: number, base: number, region: Region | undefined, t: number) => StreamSegment
-): BuiltShow {
+): Generator<void, BuiltShow> {
   const segIds = new Set(lanes.keys());
   const tooBig = { body: Buffer.alloc(0), hash: 0, segIds, tooBig: true };
   if ([...segIds].some((id) => id >= GLIDE_MAX_SEGMENTS)) return tooBig;
@@ -186,7 +199,7 @@ function buildGlideShow(
       const retimed = owner?.effect.clock ? tempoChanges(target.tempo, t, until) : [];
       const stretch =
         curves.length || retimed.length
-          ? glideFrames(
+          ? yield* glideFrames(
               t,
               until,
               [...curves.map((k) => owner!.startMs + k.t), ...retimed],
@@ -195,6 +208,7 @@ function buildGlideShow(
             )
           : [{ ms: t, block: at(t) }];
       for (const frame of stretch) frames.push({ ...frame, segments });
+      yield;
       if (frames.length > maxFrames) return tooBig;
     }
   }
@@ -206,18 +220,23 @@ function buildGlideShow(
   return { body, hash, segIds };
 }
 
+/** Regions lists as JSON: long, and the same one for every strip. */
+const regionsJson = new WeakMap<Region[], string>();
+
 /** All a show is built from, to tell whether it has to be built again. */
 export function showInputs(regions: Region[], target: ShowTarget): string {
   const groups = [...new Set(regions.map((r) => r.stripGroup))];
   const layers = target.deck > 0 ? [0] : [...new Set(regions.map((r) => r.layer ?? 0))];
-  return JSON.stringify([
-    regions,
+  let json = regionsJson.get(regions);
+  if (!json) regionsJson.set(regions, (json = JSON.stringify(regions)));
+  const place = JSON.stringify([
     target,
     target.ownSegIds.map((id) => [
       groups.map((group) => target.placeOf(id, group)),
       layers.map((layer) => target.layerId(id, layer))
     ])
   ]);
+  return place + json;
 }
 
 /** Same state, apart from the cycle position (a running clock gets there by itself). */

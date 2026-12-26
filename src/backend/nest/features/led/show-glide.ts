@@ -15,15 +15,15 @@ const BEFORE_MS = 1;
  * within the smallest step of each value. `at(t)` is the segment block at song time
  * t; `cuts` are the curve points inside the stretch. `dense`: the clock's speed
  * follows a curve, so every CLOCK_PIECE_MS is checked instead of a few points per piece
- * (between two points the other curves bend one way only).
+ * (between two points the other curves bend one way only). In steps, see buildShowSteps().
  */
-export function glideFrames(
+export function* glideFrames(
   from: number,
   to: number,
   cuts: number[],
   at: (t: number) => Buffer,
   dense: boolean
-): ShowFrame[] {
+): Generator<void, ShowFrame[]> {
   const frames: ShowFrame[] = [];
   const times = [from, ...[...new Set(cuts)].filter((t) => t > from && t < to), to].sort(
     (a, b) => a - b
@@ -35,7 +35,8 @@ export function glideFrames(
     return list;
   };
   /** Frames of the piece a..b, whose last one glides (true) or holds up to b. */
-  const fit = (a: number, b: number, end: Buffer): boolean => {
+  function* fit(a: number, b: number, end: Buffer): Generator<void, boolean> {
+    yield;
     const start = at(a);
     const inner = checks(a, b);
     const holds = (block: Buffer, since: number) =>
@@ -57,9 +58,9 @@ export function glideFrames(
       return true;
     }
     const mid = (a + b) / 2;
-    fit(a, mid, at(mid));
-    return fit(mid, b, end);
-  };
+    yield* fit(a, mid, at(mid));
+    return yield* fit(mid, b, end);
+  }
   for (let i = 0; i + 1 < times.length; i++) {
     const a = times[i];
     const b = times[i + 1];
@@ -70,8 +71,8 @@ export function glideFrames(
     }
     const end = at(before);
     // the curve runs through b (no step there, and the region goes on): glide right up to it
-    if (b < to && sameGlide(end, at(b), true)) fit(a, b, at(b));
-    else if (fit(a, before, end)) frames.push({ ms: before, block: end });
+    if (b < to && sameGlide(end, at(b), true)) yield* fit(a, b, at(b));
+    else if (yield* fit(a, before, end)) frames.push({ ms: before, block: end });
   }
   return frames;
 }

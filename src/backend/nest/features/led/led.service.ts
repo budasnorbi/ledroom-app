@@ -109,6 +109,8 @@ export class LedService implements OnModuleDestroy {
   /** The same, not counting frames sent again to a strip that reconnected. */
   private stillAskedAt = -Infinity;
   private stillTimer: NodeJS.Timeout | null = null;
+  /** Counts previewAt() calls: only the newest one sends its frame again (see there). */
+  private stillRun = 0;
   /** The loaded song's beat grid: linked children are fitted to it. */
   private grid: SongGrid = NO_GRID;
   private devices = new Map<string, WledDevice>();
@@ -822,6 +824,7 @@ export class LedService implements OnModuleDestroy {
     this.stillSentAt = this.stillAskedAt = performance.now();
     this.stillAt = atMs;
     this.previewing = null;
+    const run = ++this.stillRun;
     const owners = new Map<string, { device: WledDevice; seg: number; region: Region }>();
     /** Strips whose overlay segments for a layer on air are still being set up. */
     const pending = new Map<WledDevice, Region[]>();
@@ -841,6 +844,8 @@ export class LedService implements OnModuleDestroy {
       void this.overlays.idle(device.host).then(() => {
         // set-up failed (strip offline, no free segments): trying again here would never end
         if (!regions.some((region) => this.segmentsOf(region, device).length)) return;
+        // sent again meanwhile: that call waits for the strips left, else each of n strips doubles the calls
+        if (this.stillRun !== run) return;
         if (this.stillAt === atMs && !this.transport.isPlaying()) this.previewAt(atMs);
       });
     this.switchOff(held.filter((k) => !owners.has(k)));

@@ -28,7 +28,7 @@ import { WledClient } from "./wled.client";
 import { onStrip } from "./variation";
 import { ShowTime, StreamSegment } from "./wled.stream";
 import { beatMsAt, beatsAt, bpmAt, steadyTempo, type Tempo } from "./tempo";
-import { BuiltShow, buildShow, showInputs, ShowTarget } from "./show-upload";
+import { BuiltShow, buildShowSteps, showInputs, ShowTarget } from "./show-upload";
 
 /** How often the mix is evaluated (ms). Packets go out at most every WLED_STREAM_INTERVAL_MS. */
 const MIX_TICK_MS = 10;
@@ -49,6 +49,8 @@ const OFF_PACKETS = 5;
  * until the next packet, and a drop's would hit once more on the beat that ends it.
  */
 const SECTION_LEAD_MS = 30;
+/** Time a tick may spend on building shows (ms): longer, and every strip's lights stand still. */
+const BUILD_MS = 5;
 /** A show that couldn't be built yet is tried again after this long (ms). */
 const BUILD_RETRY_MS = 250;
 /** A show upload that failed is tried again after this long (ms). */
@@ -64,6 +66,8 @@ interface DeckShow {
   from: Region[];
   /** Everything it was built from (showInputs). */
   inputs: string;
+  /** The build under way, a few ms of it a tick (build()). */
+  steps: Generator<void, BuiltShow | null> | null;
   built: BuiltShow | null;
   /** The show the device holds and plays. */
   ready: BuiltShow | null;
@@ -156,8 +160,8 @@ export class DeckMixService implements OnModuleDestroy {
   >();
   /** Drop guesses per deck for songs without a show. */
   private readonly drops: { songId: string; guess: DropGuess }[] = [];
-  /** A show was built in this tick (it takes up to 0.4 s). */
-  private builtThisTick = false;
+  /** When this tick's time for building shows is over (performance.now()). */
+  private buildUntil = 0;
   /** Uploaded shows per "host#deck". */
   private readonly shows = new Map<string, DeckShow>();
   /**
@@ -236,6 +240,8 @@ export class DeckMixService implements OnModuleDestroy {
           sections: sectionsOf(phrases?.phrases ?? []),
           imagePath: ImagePath
         });
+        // read without it so far: its linked regions would be fitted, and the show built again, late
+        this.regions.delete(songId);
       })
       .catch(() => {
         // read again for a newly loaded song: the grid known so far stays
@@ -262,6 +268,8 @@ export class DeckMixService implements OnModuleDestroy {
     decks.forEach((deck, i) => {
       const songId = deck?.songId ?? null;
       if (songId === (this.loaded[i] ?? null)) return;
+      // about 0.7 MB for a big show: an evening's songs add up
+      if (this.loaded[i]) this.regions.delete(this.loaded[i]);
       this.loaded[i] = songId;
       if (!songId) return;
       const known = this.grids.get(songId);
@@ -329,7 +337,7 @@ export class DeckMixService implements OnModuleDestroy {
   }
 
   private tick(): void {
-    this.builtThisTick = false;
+    this.buildUntil = performance.now() + BUILD_MS;
     // the top-bar switch on "Off": nothing is shown, in DJ mode either
     if (!this.show.isEnabled()) {
       this.switchAllOff();
@@ -376,6 +384,7 @@ export class DeckMixService implements OnModuleDestroy {
       else this.timed.delete(device.host);
       this.sentAt.set(device.host, wall);
     }
+    for (const entry of this.shows.values()) this.build(entry);
   }
 
   /**
@@ -499,6 +508,7 @@ export class DeckMixService implements OnModuleDestroy {
         songId,
         from: [],
         inputs: "",
+        steps: null,
         built: null,
         ready: null,
         uploading: false,
@@ -508,7 +518,7 @@ export class DeckMixService implements OnModuleDestroy {
       this.shows.set(key, entry);
     }
     if (performance.now() < entry.waitUntil) return null;
-    if (entry.from !== regions || !entry.built) {
+    if (entry.from !== regions) {
       const ownSegIds = this.ownSegIds(device);
       const target: ShowTarget = {
         deck: index,
@@ -528,30 +538,17 @@ export class DeckMixService implements OnModuleDestroy {
           return this.overlays.get(device.host, name, segId);
         }
       };
-      // building samples every curve (up to 0.4 s for a long song on many segments) and
-      // the regions are read again every 2 s: only when something in it changed
+      // the regions are read again every 2 s: built only when something in it changed
       const inputs = showInputs(regions, target);
-      const same = entry.built && inputs === entry.inputs;
-      if (!same && this.builtThisTick) {
-        // one a tick, else the strips' lights stand still meanwhile; live until its turn
-        entry.ready = null;
-        return null;
-      }
-      this.builtThisTick ||= !same;
-      const built = same ? entry.built : buildShow(regions, target);
-      entry.inputs = inputs;
-      if (built) {
-        if (built.hash !== entry.built?.hash) entry.retryAt = 0; // changed: a too big show may fit now
-        entry.from = regions;
-        entry.built = built;
-      } else {
-        // the one on the device is of the regions before: live until the new one can be built
-        entry.ready = null;
-        entry.inputs = "";
-        entry.waitUntil = performance.now() + BUILD_RETRY_MS;
-        return null;
+      entry.from = regions;
+      if (inputs !== entry.inputs) {
+        entry.inputs = inputs;
+        entry.ready = null; // of the regions before: live until the new one is there
+        entry.steps = buildShowSteps(regions, target);
       }
     }
+    this.build(entry);
+    if (entry.steps || entry.from !== regions) return null;
     const { connected } = this.wled.status(device.host);
     const built = entry.built;
     if (
@@ -580,6 +577,24 @@ export class DeckMixService implements OnModuleDestroy {
       }
     }
     return entry.ready;
+  }
+
+  /** Goes on with a show's build for what is left of this tick's time. */
+  private build(entry: DeckShow): void {
+    while (entry.steps && performance.now() < this.buildUntil) {
+      const step = entry.steps.next();
+      if (!step.done) continue;
+      entry.steps = null;
+      if (step.value) {
+        if (step.value.hash !== entry.built?.hash) entry.retryAt = 0; // changed: a too big show may fit now
+        entry.built = step.value;
+      } else {
+        // an overlay segment is missing: all over again in a moment
+        entry.from = [];
+        entry.inputs = "";
+        entry.waitUntil = performance.now() + BUILD_RETRY_MS;
+      }
+    }
   }
 
   /**

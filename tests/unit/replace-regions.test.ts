@@ -498,6 +498,34 @@ describe("LedService: strip groups", () => {
     expect(setUp).toHaveBeenCalledTimes(2); // once per strip
   });
 
+  it("a paused layer is sent again once per strip that got its overlay, not twice as often for each", async () => {
+    const { led, wled } = service();
+    for (let i = 1; i <= 8; i++)
+      led.upsertDevice({ ...strip, ...placed, name: `s${i}`, host: `10.0.0.${i}` });
+    const segments = [{ id: 0, start: 0, stop: 60, name: "" }];
+    Object.assign(wled, {
+      // each strip answers when it answers
+      getCatalog: async ({ host }: { host: string }) => {
+        await new Promise((resolve) => setTimeout(resolve, 5 * Number(host.split(".")[3])));
+        return { effects: ["Solid"], segments, maxSegments: 16 };
+      },
+      setLayerSegments: () => true
+    });
+    led.loadSong("s", { startOffsetMs: 0, bpm: 120, totalBeats: 0, beats: [], encoderDelayMs: 0 });
+    led.upsertRegion(region("base", 0));
+    led.upsertRegion(region("layer", 0, { layer: 1 }));
+    const sent = vi.spyOn(led, "previewAt");
+    led.previewAt(500);
+    await vi.waitFor(
+      () =>
+      expect(wled.applySegment.mock.calls.filter((c) => c[1] === 1 && c[0].host === "10.0.0.8")).not.toEqual([]) // prettier-ignore
+    );
+    expect(sent.mock.calls.length).toBeLessThanOrEqual(1 + 8);
+    // every strip ends with its base and its layer
+    const last = wled.applySegment.mock.calls.slice(-16).map((c) => `${c[0].host} ${c[1]}`);
+    expect(new Set(last).size).toBe(16);
+  });
+
   it("an edit of the strip keeps its groups; a group without strips here plays on all", () => {
     const { led, wled, desk } = room();
     led.upsertDevice({ ...desk, groups: undefined, name: "booth" });

@@ -111,6 +111,8 @@ export class LocalFest {
   private lastCycle = new Map<string, number>();
   /** Per palette definition: strips number their own custom palettes alike. */
   private luts = new WeakMap<PaletteDef, Map<string, PaletteLut>>();
+  /** A spread region's canvas as drawn last: its segments show windows of the same one. */
+  private canvases = new WeakMap<LedRegion, { key: string; rgb: Uint8Array | null }>();
 
   /**
    * Returns a composed frame, or null when no Fest effect is on air (use the live
@@ -274,18 +276,26 @@ export class LocalFest {
     const newCycle = !held && this.lastCycle.get(key) !== cycle;
     this.lastCycle.set(key, cycle);
 
-    // shortcut: every segment draws the whole canvas for its window; share one drawing if big stages stutter
-    const out = renderFest({
-      name,
-      effect,
-      len: window?.total ?? len,
-      cycle,
-      frac: pos - cycle,
-      palette: this.palette(effect, catalog.paletteDefs[String(effect.pal)]),
-      newCycle
-    });
-    if (out && window)
-      return windowPixels(out, clock.mirrored ? mirrorWindow(window) : window, len);
+    const def = catalog.paletteDefs[String(effect.pal)];
+    const draw = (total: number) =>
+      renderFest({
+        name,
+        effect,
+        len: total,
+        cycle,
+        frac: pos - cycle,
+        palette: this.palette(effect, def),
+        newCycle
+      });
+    if (window) {
+      const canvasKey = JSON.stringify([tRel, pos, name, window.total, newCycle, def]);
+      let canvas = this.canvases.get(r);
+      if (canvas?.key !== canvasKey)
+        this.canvases.set(r, (canvas = { key: canvasKey, rgb: draw(window.total) }));
+      const shown = clock.mirrored ? mirrorWindow(window) : window;
+      return canvas.rgb && windowPixels(canvas.rgb, shown, len);
+    }
+    const out = draw(len);
     // direction below 0: the effect starts from the other end (the device's segment reverse)
     if (out && clock.mirrored) reversePixels(out);
     return out;

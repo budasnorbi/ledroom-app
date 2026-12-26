@@ -5,6 +5,7 @@ import { LedService } from "@backend/nest/features/led/led.service";
 import type { RegionInput } from "@backend/nest/features/led/led.types";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
 import { TransportService } from "@backend/nest/features/led/transport.service";
+import * as stream from "@backend/nest/features/led/wled.stream";
 import { performance } from "perf_hooks";
 import { expect, it, vi } from "vitest";
 
@@ -50,7 +51,8 @@ function setUp() {
   return { repo, led };
 }
 
-it("builds one strip's show per tick, so the others' lights go on meanwhile", async () => {
+/** DJ mode with song "s" playing on deck 1, on four strips. */
+function decksOn(regions: RegionInput[], details: () => Promise<unknown>) {
   const { repo, led } = setUp();
   const hosts = ["a", "b", "c", "d"];
   for (const host of hosts)
@@ -64,7 +66,7 @@ it("builds one strip's show per tick, so the others' lights go on meanwhile", as
       y: 0,
       rotation: 0
     } as never);
-  repo.replaceRegions("s", [region({})]);
+  repo.replaceRegions("s", regions);
   const deck = { ...{ fader: 1, timeMs: 1000, bpm: 120, playing: true, songId: "s", rate: 1 } };
   const mix = new DeckMixService(
     {
@@ -79,18 +81,60 @@ it("builds one strip's show per tick, so the others' lights go on meanwhile", as
       baseOf: (_host: string, id: number) => id,
       get: (_h: string, _n: string, s: number) => s + 1
     } as never,
-    { getSongDetails: async () => ({ beatGrid: grid, encoderDelayMs: 0 }) } as never
-  ) as unknown as { tick(): void; sentAt: Map<string, number> };
-  const perTick: number[] = [];
-  for (let i = 0; i < 12; i++) {
-    const before = uploads.length;
+    { getSongDetails: details } as never
+  ) as unknown as { tick(): void; sentAt: Map<string, number>; regions: Map<string, unknown> };
+  const tick = async () => {
     mix.sentAt.clear();
     mix.tick();
     await new Promise((r) => setTimeout(r, 1));
-    perTick.push(uploads.length - before);
+  };
+  uploads.length = 0;
+  return { mix, tick, hosts, deck };
+}
+const details = async () => ({ beatGrid: grid, encoderDelayMs: 0 });
+
+it("spends a few ms per tick on building shows, so the strips' lights go on meanwhile", async () => {
+  // a clock only the work on a show moves: 1 ms per state worked out
+  let now = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const encode = stream.encodeSegmentBlock;
+  vi.spyOn(stream, "encodeSegmentBlock").mockImplementation((...a) => (now++, encode(...a)));
+  const show = Array.from({ length: 40 }, (_, i) =>
+    region({ id: `r${i}`, startMs: i * 1000, endMs: (i + 1) * 1000 })
+  );
+  const { tick, hosts } = decksOn(show, details);
+  const spent: number[] = [];
+  for (let i = 0; i < 60; i++) {
+    const from = now;
+    await tick();
+    spent.push(now - from);
   }
-  expect(Math.max(...perTick)).toBe(1);
+  expect(Math.max(...spent)).toBeLessThanOrEqual(6);
   expect(uploads.toSorted()).toEqual(hosts); // each its turn, none twice
+});
+
+it("builds a loaded song's show once, with its linked regions fitted to the beat grid", async () => {
+  let now = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  let read = () => {};
+  const { mix, tick, hosts, deck } = decksOn(
+    [
+      region({ id: "a", endMs: 4000, effect: { ...DEFAULT_WLED_EFFECT, fx: 1, fxName: "Fest Bump", clock: true, period: 4, phase: 0 } }), // prettier-ignore
+      { id: "copy", songId: "s", startMs: 4500, endMs: 8000, parentId: "a" }
+    ],
+    () => new Promise((resolve) => (read = () => resolve(details())))
+  );
+  await tick(); // plays live, its grid is still being read
+  read();
+  for (let i = 0; i < 12; i++) {
+    await tick();
+    now += 500; // the regions are read again every 2 s
+  }
+  expect(uploads.toSorted()).toEqual(hosts);
+  // the next song: the big list of this one is not kept all evening
+  deck.songId = "t";
+  await tick();
+  expect([...mix.regions.keys()]).toEqual(["t"]);
 });
 
 it("saves a region of the open song without reading the song again, copies follow", () => {
