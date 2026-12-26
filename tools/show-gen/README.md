@@ -64,7 +64,8 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    lead-led drop's movement turns with the melody (`melody` in music_facts). A phrase where
    kick and bass ease off rises gently instead. Runs that sound alike (stem and band levels)
    share looks. After 8 bars on one look (16 where the voice leads) a drop takes its sound's
-   other look for the next 8, then comes back.
+   other look for the next 8, then comes back; a down bar in between does not start the count
+   again.
    Down: a calm break; bars where drums and bass both play beat like a heart
    (Fest Heartbeat, nothing on top). Breaks, heartbeats and outros are cut where what plays
    changes, and never run over 16 bars on one look: every other part answers (colors swapped,
@@ -85,7 +86,8 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    renderer and writes `profiles.json` (light, movement), and an effect must come near the
    role's light (`LIGHT` in `make_show.py`), move or pulse, and on beat-driven roles not be
    a Swell (dark on the beat) or go on and off more than 1.5 times a beat (`blinks` in
-   `profiles.json`, measured in two colors): that reads as a strobe. Its
+   `profiles.json`, measured in two colors): that reads as a strobe. A drop look whose LEDs
+   hardly change (`swing` under 0.4, in two colors) is left out: it reads as a still wall. Its
    Size and Copies go up when it is too dim, and its brightness is set to the role's light; the last drop is 20% brighter.
    **Fit to the music.** For the beat looks (kick pulse, bass groove, drop, accents) the six
    most varied candidates are scored by how well their light over a cycle (`env` in

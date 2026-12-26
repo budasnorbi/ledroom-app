@@ -598,10 +598,6 @@ for s in sections:
     split.append(dict(s, a=x, fills=[(max(fa, x), fb) for fa, fb in s["fills"] if fb > x]))
 sections = split
 
-# A drop run = the choruses (and dips) between two other sections. Runs that sound
-# alike get the same looks; a different-sounding run gets other ones.
-FEATURES = (LOW, MID, HIGH, VOX, DRUMS, BASS, OTHER)
-
 
 def silent(fa, fb):
     return any(i in GAPS for i in range(fa, fb))
@@ -657,6 +653,9 @@ for i, s in enumerate(sections):
     elif s["kind"] == "dip" and joins:
         runs[-1].append(s)
 
+# A drop run = the choruses (and dips) between two other sections. Runs that sound
+# alike get the same looks; a different-sounding run gets other ones.
+FEATURES = (LOW, MID, HIGH, VOX, DRUMS, BASS, OTHER)
 clusters = []  # [features of the first run of each sound, ...]
 # the outro runs until the music has ended, also past rekordbox's last phrase
 if sections and sections[-1]["kind"] == "outro":
@@ -967,6 +966,13 @@ def strobes(role, name):
     return role in LIGHT and p.get("blinks", 0) > MAX_BLINKS * ROLES[role][1]
 
 
+def stands(role, name):
+    """A drop look that reads as a still wall: Glow's faint breath (182477226, 23 bars of plain blue),
+    31 beams melted into one (Beams Sweep, 158274133 bar 49). Measured in color: in white they move."""
+    p = PROFILES.get(name, {}).get(role_setting(role, name), {})
+    return role == "drop_base" and p.get("swing", 1) < 0.4
+
+
 def bri(key, role, values, k=1):
     """Brightness values for `key`'s look at `k` times its role's light, in the proportions of
     `values`; as they are when the look was not measured."""
@@ -1115,7 +1121,7 @@ def pick(key, role):
         # the looks of songs that had no strobing one (25433969, approved)
         # Beat Dynamic draws every hue: 100 bars of break in brown and green (193442525). In drops
         # it stays, the DJ approved it there (25433969)
-        calm = [n for n in suited if not strobes(role, n)
+        calm = [n for n in suited if not strobes(role, n) and not stands(role, n)
                 and (n != "Beat Dynamic" or role.startswith("drop"))]
         order = [n for n in order[:FIT_TOP] if n in calm] or rank(calm)
         # different means looks different: one too close to a look of this show or of the song
@@ -1159,8 +1165,11 @@ def pulsing(name, setting_name):
 
 
 def can_turn(key, role):
-    """`key`'s look may run backwards: it moves but does not pulse (light.ts profiles)."""
+    """`key`'s look may run backwards: it moves but does not pulse (light.ts profiles). Nor one drawn from
+    noise: backwards that is another patch, Aurora's at 40 % of the light (208483693 bars 57-62)."""
     name = pick(key, role)
+    if re.match(r"Fest (Aurora|Noise|Clouds)\b", name):
+        return False
     found = role_setting(role, name)
     return name in PROFILES and found in PROFILES[name] and not pulsing(name, found)[0]
 
@@ -1357,13 +1366,20 @@ DROP_HOLD, SUNG_HOLD = 32, LONG  # beats one drop look may run on; longer where 
 held = {"name": None, "beats": 0, "end": 0, "other": set()}
 
 
+def on_air(name, x, lead):
+    """The drop still shows look `name` at beat x. A down bar does not make it new: Beams Sweep ran 31
+    bars around three (162075258 bar 41). Sung drops keep theirs, and so does a look on for only a
+    few bars before it (approved: 25433969, bars 53-80)."""
+    carries = lead != "vocal" and held["beats"] >= 16
+    return name == held["name"] and x - held["end"] < (9 if carries else 4)
+
+
 def next_drop_look(key, x, coming, lead):
     """`key`, or its other look when that one has carried the drop long enough: 58 of the
     batch's 207 drop runs ran 16 to 32 bars on one effect (117927501), and the DJ's own drop
     (236069467) changes every 8 bars. Sung ones hold for 16: approved in 25433969, bars 65-80."""
     now = picked.get(key + ("_other" if key in held["other"] else ""))
-    if x - held["end"] < 4 and now == held["name"] \
-            and held["beats"] + min(32, coming) > (SUNG_HOLD if lead == "vocal" else DROP_HOLD):
+    if on_air(now, x, lead) and held["beats"] + min(32, coming) > (SUNG_HOLD if lead == "vocal" else DROP_HOLD):
         held["other"] ^= {key}
 
 
@@ -1410,8 +1426,8 @@ def drop(s, base):
             rev = lab == prev and turnable
             prev = None if rev else lab  # every other repeat flips
             level = bri(key, "drop_base", [255], k)[0]
-            on_air = picked[key] == held["name"] and x - held["end"] < 4
-            held.update(name=picked[key], beats=(held["beats"] if on_air else 0) + y - x, end=y)
+            before = held["beats"] if on_air(picked[key], x, lead) else 0
+            held.update(name=picked[key], beats=before + y - x, end=y)
             turns = melody_dir(x, y) if lead == "lead" and turnable else None
             flip = rev != (lab == 1 and turnable)  # the answer runs the other way; a repeat flips it again
             label, mk = make(key, "drop_base", col=answer("drop_base") if lab == 1 else None, bri=level,
@@ -1573,6 +1589,9 @@ def groove(s, base):
                 why=f"{base}: a hat between {high * 100:.0f}% of the beats")
 
 
+broke = {"end": -9, "answer": False}  # the last part on the break's look
+
+
 def breakdown(s, base):
     """Bars of a breakdown where drums and bass both play beat like a heart (nothing on
     top); the rest is a calm break with the vocal glow."""
@@ -1603,7 +1622,7 @@ def breakdown(s, base):
                 continue
             top, low, end = bri("break", "break", [255, 110, 150])
             if "sound" in FACTS:
-                for i, (px, py) in enumerate(stretches(x, y)):
+                for px, py in stretches(x, y):
                     if mean(KICK, px, py) >= 0.75 and max(mean(BASS, px, py), mean(OTHER, px, py)) < 0.5:
                         # the bed is silent: following it left 6 bars of full drums dark (53143857 bar 97)
                         lo, hi = bri("groove_pulse_0", "pulse", [150, 210])
@@ -1611,9 +1630,12 @@ def breakdown(s, base):
                             lambda L, lo=lo, hi=hi: {"bri": [kf(0, lo), kf(L, hi)]},
                             why=base + ": the kick alone in the breakdown: a restrained beat pulse")
                         continue
-                    # every other part answers: the same break, its colors swapped
-                    follow_sound("break", "break", px, py, top, base + ": break" + (", the answer" if i % 2 else ""),
-                                 answer("break") if i % 2 else None)
+                    # every other part answers: the same break, its colors swapped; so does a break
+                    # right after another (224261492 stood 40 bars on one, over four phrases)
+                    turn = px - broke["end"] <= 4 and not broke["answer"]
+                    broke.update(end=py, answer=turn)
+                    follow_sound("break", "break", px, py, top, base + ": break" + (", the answer" if turn else ""),
+                                 answer("break") if turn else None)
             else:
                 use("break", "break", x, y,
                     lambda L, n=y - x: {"bri": [kf(0, top), kf(L / max(1, n / 4), low, -0.5), kf(L, end)]},

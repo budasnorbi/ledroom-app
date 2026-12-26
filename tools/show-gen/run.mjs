@@ -226,7 +226,7 @@ for (let attempt = 1; ; attempt++) {
   const late = check.findings
     .map((f) => f.match(/"[^"]*?: ([^"]+)" peaks off the kick/)?.[1])
     .filter(Boolean)
-    .map((label) => (fxNames.includes(label) ? label : `Fest ${label}`))
+    .map((label) => (fxNames.includes(`Fest ${label}`) ? `Fest ${label}` : label)) // WLED has a Gradient too
     .filter((name) => fxNames.includes(name) && !avoid.has(name));
   const dim = check.summary.dimDrops > 0 && build > 0.6;
   if ((!late.length && !dim) || attempt === 8) break;

@@ -3,7 +3,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { tempoOf } from "@backend/nest/features/led/tempo";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "show-gen-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -17,8 +17,10 @@ type Made = {
   endMs: number;
   label?: string;
   automation?: { bri?: Key[]; ix?: Key[] };
-  effect?: { fxName: string; c2: number };
+  effect?: { fxName: string; c2: number; col: number[][]; dir?: number };
 };
+
+type Looks = Record<string, number | { swing: number }>;
 
 const BEAT_MS = 500;
 const POOL = ["Meter", "Fill Up", "Ramp", "Comet", "Sparks", "Glitter", "Strobe"].map(
@@ -32,8 +34,8 @@ function makeShow(
   missingBeats = 0,
   other = (_beat: number) => 0.5,
   plays?: (beat: number) => boolean,
-  /** Main looks: how often each blinks over a cycle (light.ts). */
-  looks: Record<string, number> = { "Fest Bars Run": 0 },
+  /** Main looks: how often each blinks over a cycle, or more of its profile (light.ts). */
+  looks: Looks = { "Fest Bars Run": 0 },
   /** How loud drums and bass play at a beat, where that is not `plays`. */
   level: { drums?: (beat: number) => number; bass?: (beat: number) => number } = {}
 ): Made[] {
@@ -106,7 +108,13 @@ function makeShow(
           Object.fromEntries(
             ["stock", "copies", "wide", "full", "tuned"].map((v) => [
               v,
-              { light: 0.6, motion: 1, depth: 0, peak: 0, blinks }
+              {
+                light: 0.6,
+                motion: 1,
+                depth: 0,
+                peak: 0,
+                ...(typeof blinks === "number" ? { blinks } : blinks)
+              }
             ])
           )
         ])
@@ -256,7 +264,7 @@ describe("show generator", () => {
     expect(Math.max(...values)).toBeLessThanOrEqual(255);
   });
   /** The looks of a 32-bar drop's first beats of each 8 bars (a copy has its original's). */
-  const dropLooks = (looks: Record<string, number>) => {
+  const dropLooks = (looks: Looks) => {
     const show = makeShow(
       [
         ["intro", 8],
@@ -427,6 +435,81 @@ describe("show generator", () => {
     const looks = dropLooks({ "Fest Bars Run": 0, "Fest Beams Sway": 4, "Fest Dots Swing": 4 });
     expect(new Set(looks)).toEqual(new Set(["Drop: Bars Run"]));
   });
+  it("a look that hardly changes on the strip is no drop look", () => {
+    const still = { swing: 0.2 };
+    const looks = dropLooks({
+      "Fest Bars Run": 0,
+      "Fest Beams Sway": still,
+      "Fest Dots Swing": still
+    });
+    expect(new Set(looks)).toEqual(new Set(["Drop: Bars Run"]));
+  });
+  it.each([
+    ["8 bars and a down bar changes: the bar does not make it new", [8], false],
+    ["3 bars and a down bar stays: it was hardly on", [8, 3], true]
+  ])("a drop's look on for %s", (_, choruses, stays) => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ...choruses.map((bars): [string, number] => ["chorus", bars]),
+        ["up", 1],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      { "Fest Bars Run": 0, "Fest Dots Orbit": 0 }
+    );
+    const label = (b: number) => {
+      const at = show.find((r) => r.startMs === b * BEAT_MS && !r.layer)!;
+      return (show.find((r) => r.id === at.parentId) ?? at).label;
+    };
+    const after = 68 + 4 * choruses.reduce((sum, bars) => sum + bars, 0);
+    const before = after - 4 - 4 * choruses.at(-1)!;
+    expect(label(before)).toMatch(/^Drop/);
+    expect(label(after) === label(before)).toBe(stays);
+  });
+  it("a look drawn from noise never runs backwards in a drop, another may", () => {
+    const back = (name: string) =>
+      makeShow(
+        [
+          ["intro", 8],
+          ["up", 8],
+          ["chorus", 32],
+          ["outro", 8]
+        ],
+        10,
+        0,
+        undefined,
+        undefined,
+        { [name]: 0 }
+      ).some((r) => r.label?.startsWith("Drop") && r.effect?.dir === -1);
+    expect(back("Fest Bars Run")).toBe(true);
+    expect(back("Fest Aurora")).toBe(false);
+  });
+  it("a break right after another one swaps its colors", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["down", 8],
+        ["down", 8],
+        ["outro", 8]
+      ],
+      10
+    );
+    const colors = [96, 128].map(
+      (b) =>
+        show.find((r) => r.startMs === b * BEAT_MS && r.label?.startsWith("Break"))?.effect?.col
+    );
+    expect(colors[0]).toBeDefined();
+    expect(colors[1]).toBeDefined();
+    expect(colors[1]).not.toEqual(colors[0]);
+  });
 });
 
 describe("timing check", () => {
@@ -491,4 +574,20 @@ describe("timing check", () => {
   it("finds it in a song whose tempo changes: the look follows the beats there", async () => {
     expect(await offBeat(0, 1.25)).toBe(1);
   });
+});
+
+it("the profiles tell a still wall from a look that moves, in color", async () => {
+  const file = path.join(dir, "walls.json");
+  const out = path.join(dir, "walls-out.json");
+  const effects = ["Solid", "Fest Glow", "Fest Bars"];
+  const glow = "Rate,Depth,Flicker,Color shift;Fx,Bg;!;1;sx=200,ix=96,c1=48,c2=0"; // as in the firmware
+  fs.writeFileSync(file, JSON.stringify({ effects, fxdata: ["", glow, ""], paletteDefs: {} }));
+  const argv = process.argv;
+  process.argv = [argv[0], "light", "profiles", file, out];
+  vi.resetModules(); // light.ts runs its command when loaded
+  await import("../../tools/show-gen/light");
+  process.argv = argv;
+  const swing = (name: string) => JSON.parse(fs.readFileSync(out, "utf8"))[name].stock.swing;
+  expect(swing("Fest Glow")).toBeLessThan(0.4);
+  expect(swing("Fest Bars")).toBeGreaterThan(0.4);
 });
