@@ -256,6 +256,17 @@ describe("DeckMixService", () => {
     expect(wled.segmentOff).not.toHaveBeenCalled();
   });
 
+  it("leaves the light Home Assistant took back alone when a deck is cued with its fader down", () => {
+    tick();
+    decks = [deck("songA", 1000, { playing: false }), null];
+    for (let i = 0; i < 10; i++) tick();
+    sent = [];
+    vi.mocked(performance.now).mockReturnValue(31_000); // silent for longer than its handback
+    decks = [deck("songA", 1000, { fader: 0 }), null];
+    for (let i = 0; i < 3; i++) tick();
+    expect(sent).toEqual([]);
+  });
+
   it("reuses layer segments named by an earlier session", async () => {
     catalog.segments.push(segment(5, 0, 30, DJ_LAYER_SEGMENT_NAME));
     await priv().ensureLayers(device);

@@ -71,7 +71,7 @@ const STALE = "";
 /** Unknown device effects named in the health report (the rest only counted). */
 const MAX_LISTED_UNKNOWN_EFFECTS = 5;
 /** A strip the app stops sending to goes back to Home Assistant after this (firmware). */
-const HANDBACK_MS = 30000;
+export const HANDBACK_MS = 30000;
 /** While a song plays, a strip showing only a kept effect hears from the app this often. */
 const KEEP_ALIVE_MS = 10000;
 /** An edit of several regions is saved one by one: the held frame is sent once after them. */
@@ -106,6 +106,8 @@ export class LedService implements OnModuleDestroy {
   private stillAt: number | null = null;
   /** When a still frame was last sent (performance.now()). */
   private stillSentAt = -Infinity;
+  /** The same, not counting frames sent again to a strip that reconnected. */
+  private stillAskedAt = -Infinity;
   private stillTimer: NodeJS.Timeout | null = null;
   /** The loaded song's beat grid: linked children are fitted to it. */
   private grid: SongGrid = NO_GRID;
@@ -178,7 +180,13 @@ export class LedService implements OnModuleDestroy {
       if (back && !this.wled.canStream(host))
         for (const key of this.applied.keys())
           if (this.devices.get(this.splitKey(key)[0])?.host === host) this.applied.set(key, STALE);
-      if (back && this.holdsStill()) return this.resendStill(); // it may have missed the held frame
+      const askedAt = this.stillAskedAt;
+      if (back && performance.now() - askedAt < HANDBACK_MS) {
+        this.resendStill(); // it may have missed the held frame
+        // the frame goes to every strip: one that keeps reconnecting must not hold them all for ever
+        this.stillAskedAt = askedAt;
+        return;
+      }
       const own = this.wled.ownSegmentIds(host).join();
       const known = this.ownSegments.get(host);
       if (known === own) return;
@@ -793,7 +801,7 @@ export class LedService implements OnModuleDestroy {
     );
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
     const held = this.heldKeys(); // before the new frame counts as sent
-    this.stillSentAt = performance.now();
+    this.stillSentAt = this.stillAskedAt = performance.now();
     this.stillAt = null; // one region previewed (editing): no longer the song's still frame
     this.previewing = { region, anchor };
     this.switchOff(held.filter((k) => !keys.has(k)));
@@ -811,7 +819,7 @@ export class LedService implements OnModuleDestroy {
   previewAt(atMs: number): void {
     if (!this.enabled) return;
     const held = this.heldKeys(); // before the new frame counts as sent
-    this.stillSentAt = performance.now();
+    this.stillSentAt = this.stillAskedAt = performance.now();
     this.stillAt = atMs;
     this.previewing = null;
     const owners = new Map<string, { device: WledDevice; seg: number; region: Region }>();

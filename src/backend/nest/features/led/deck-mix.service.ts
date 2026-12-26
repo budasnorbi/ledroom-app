@@ -9,7 +9,7 @@ import { withCfx } from "./cfx";
 import { COVER_SIZE, dominantColors } from "./cover-colors";
 import { deckLevel } from "./deck-level";
 import { deckHeld, DeckReaderService, DeckState } from "./deck-reader.service";
-import { LedService } from "./led.service";
+import { HANDBACK_MS, LedService } from "./led.service";
 import { DropGuess, genericEffect, sectionAt, sectionsOf, type Section } from "./generic-look";
 import { LayerSegments } from "./layer-segments";
 import {
@@ -134,6 +134,8 @@ export class DeckMixService implements OnModuleDestroy {
    * missed them all still shows its last look when a deck plays on, and is told again.
    */
   private readonly lit = new Map<string, Map<number, number>>();
+  /** When a deck last played (performance.now()). */
+  private playedAt = 0;
   /**
    * Beat grid per song (tempo, first beat, beats for linked regions, the MP3
    * encoder delay), null while it is read or when it has none, a time to ask again after an error.
@@ -344,6 +346,14 @@ export class DeckMixService implements OnModuleDestroy {
       if (devices.some((d) => d.host === host)) continue;
       void this.wled.segmentsOffNow(host, stillLit(lit));
       this.lit.delete(host);
+    }
+    if (decks.some((d) => d?.playing)) {
+      const now = performance.now();
+      // the strips are Home Assistant's again: its light stays on while a song is only cued
+      if (now - this.playedAt > HANDBACK_MS)
+        for (const lit of this.lit.values())
+          for (const [id, left] of lit) if (!left) lit.delete(id);
+      this.playedAt = now;
     }
     // a device that lost its link may have restarted and lost its shows: upload again, also
     // when the deck is empty meanwhile
