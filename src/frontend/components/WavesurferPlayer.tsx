@@ -287,6 +287,21 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const syncTimer = setInterval(syncClock, SYNC_INTERVAL_MS);
 
     // --- region persistence ---
+    /** Regions to save (null: to delete), by id. */
+    const unsaved = new Map<string, LedRegion | null>();
+    /** What one edit changes is saved as one: half of a split alone would overlap the whole. */
+    const saveSoon = (id: string, data: LedRegion | null) => {
+      if (!unsaved.size)
+        queueMicrotask(() => {
+          const regions = [...unsaved.values()].filter((r) => r !== null);
+          const deleteIds = [...unsaved.keys()].filter((id) => !unsaved.get(id));
+          unsaved.clear();
+          api.ledSaveRegions.mutate({ regions, deleteIds }).catch(saveFailed);
+        });
+      unsaved.set(id, data);
+    };
+    const save = (region: LedRegion) => saveSoon(region.id, region);
+    const remove = (id: string) => saveSoon(id, null);
     /**
      * Save a region's current times (and its effect, or a default one when new). A
      * region now over another one on its layer goes to a free layer (blended on the
@@ -322,7 +337,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       }
       data.layer = layer || undefined;
       store.setLedRegion(data);
-      api.ledUpsertRegion.mutate(data).catch(saveFailed);
+      save(data);
       return true;
     };
 
@@ -339,7 +354,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const saveNow = (regions: Region[]) => {
       const { ledRegions } = useWavesurferStore.getState();
       for (const { id } of regions)
-        if (ledRegions[id]) api.ledUpsertRegion.mutate(ledRegions[id]).catch(saveFailed);
+        if (ledRegions[id]) save(ledRegions[id]);
     };
 
     /** A move no layer has room for: every region of it back where, and on the layer, it was. */
@@ -537,7 +552,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         ...store.ledRegions,
         ...Object.fromEntries(updates.map((r) => [r.id, r]))
       });
-      for (const r of updates) api.ledUpsertRegion.mutate(r).catch(saveFailed);
+      for (const r of updates) save(r);
       return true;
     };
 
@@ -555,7 +570,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         ...store.ledRegions,
         ...Object.fromEntries(moved.map((r) => [r.id, r]))
       });
-      for (const r of moved) api.ledUpsertRegion.mutate(r).catch(saveFailed);
+      for (const r of moved) save(r);
       return before;
     };
 
@@ -578,14 +593,14 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const promoted = promoteOrphans([id]);
       const lowered = repack();
       if (promoted) {
-        api.ledDeleteRegion.mutate({ id }).catch(saveFailed);
+        remove(id);
         toast("Original deleted: its longest linked copy is the original now", {
           duration: UNDO_TOAST_MS,
           action: { label: "Undo", onClick: undoAction() }
         });
         return;
       }
-      api.ledDeleteRegion.mutate({ id: region.id }).catch(saveFailed);
+      remove(region.id);
 
       toast("Region deleted", {
         duration: UNDO_TOAST_MS,
@@ -602,7 +617,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
               const back = { ...now, layer: was.layer };
               if (clashes(useWavesurferStore.getState().ledRegions, back)) continue;
               useWavesurferStore.getState().setLedRegion(back);
-              api.ledUpsertRegion.mutate(back).catch(saveFailed);
+              save(back);
             }
             const layer = data ? freeLayer(useWavesurferStore.getState().ledRegions, data) : 0;
             if (layer === null) {
@@ -620,7 +635,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
                   data.parentId && copyParent(data, useWavesurferStore.getState().ledRegions)
               };
               useWavesurferStore.getState().setLedRegion(back);
-              api.ledUpsertRegion.mutate(back).catch(saveFailed);
+              save(back);
             } else persistRegion(restored);
             selectRegion(restored);
           }
@@ -718,7 +733,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       }
       const added = copies.map((copy) => {
         store.setLedRegion(copy);
-        api.ledUpsertRegion.mutate(copy).catch(saveFailed);
+        save(copy);
         return addRegion(copy.id, copy.startMs / 1000, copy.endMs / 1000);
       });
       useWavesurferStore.getState().setSelection(
@@ -776,7 +791,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         store.setLedRegions(next);
         // originals first: the backend plays no copy whose original it doesn't have yet
         changed.sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId));
-        for (const r of changed) api.ledUpsertRegion.mutate(r).catch(saveFailed);
+        for (const r of changed) save(r);
         const added = halves.map(([left, right]) => {
           const region = regionsPlugin.getRegions().find((r) => r.id === left.id);
           region?.setOptions({ start: left.startMs / 1000, end: atS });
@@ -800,7 +815,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         if (!ids.includes(region.id)) continue;
         region.remove();
         store.removeLedRegion(region.id);
-        api.ledDeleteRegion.mutate({ id: region.id }).catch(saveFailed);
+        remove(region.id);
       }
       promoteOrphans(ids);
       repack();
@@ -1551,16 +1566,16 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
             Number(!!a.parentId) - Number(!!b.parentId) ||
             Number(a.id in from) - Number(b.id in from)
         );
-      for (const r of changed) api.ledUpsertRegion.mutate(r).catch(saveFailed);
+      for (const r of changed) save(r);
       // An edit's debounced save (editor, curve lanes) may still be pending and would
       // overwrite the undone state: save it again once those have fired.
       setTimeout(() => {
         const now = useWavesurferStore.getState().ledRegions;
         for (const r of changed)
-          if (now[r.id] === r) api.ledUpsertRegion.mutate(r).catch(saveFailed);
+          if (now[r.id] === r) save(r);
       }, HISTORY_RESAVE_MS);
       for (const id of Object.keys(from)) {
-        if (!to[id]) api.ledDeleteRegion.mutate({ id }).catch(saveFailed);
+        if (!to[id]) remove(id);
       }
       const shown = new Map(regionsPlugin.getRegions().map((r) => [r.id, r]));
       for (const [id, region] of shown) {

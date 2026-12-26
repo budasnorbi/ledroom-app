@@ -798,3 +798,18 @@ describe("LedService with the show off (Off / Stage only)", () => {
     expect(playAndStop(true).segmentOff).toHaveBeenCalled();
   });
 });
+
+describe("LedService.saveRegions (one edit of the timeline)", () => {
+  it("saves regions and deletions in one transaction, and playback has them", () => {
+    const { led, timeline } = service();
+    timeline.replaceRegions("s", [region("a", 0), region("gone", 5000)]);
+    led.loadSong("s", { startOffsetMs: 0, bpm: 120, totalBeats: 0, beats: [], encoderDelayMs: 0 });
+    const transaction = vi.spyOn(timeline, "inTransaction");
+    led.saveRegions([region("b", 500, { endMs: 1000 }), region("a", 0, { endMs: 500 })], ["gone"]);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(led.listRegions("s").map((r) => [r.id, r.startMs, r.endMs])).toEqual([
+      ["a", 0, 500],
+      ["b", 500, 1000]
+    ]);
+  });
+});

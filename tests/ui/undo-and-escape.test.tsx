@@ -338,7 +338,7 @@ it("arrow keys move the selected region, but not after a click on the stage", as
 it("saves an original before its copy: the backend plays no copy without its original", async () => {
   await openSong(() => []);
   const saved: string[] = [];
-  h.api.ledUpsertRegion = (r) => void saved.push(r.id);
+  h.api.ledSaveRegions = (e) => void saved.push(...e.regions.map((r: any) => r.id));
   const copy = { ...region("copy"), startMs: 0, endMs: 1000, parentId: "a" };
   act(() => replaceRegions({ copy, a: region("a") } as never));
   await wait(50);

@@ -502,30 +502,39 @@ export class LedService implements OnModuleDestroy {
   }
 
   upsertRegion(input: RegionInput): Region {
-    const stored = this.timeline.upsertRegion(isChild(input) ? input : this.namedEffect(input));
-    const loaded = stored.songId === this.songId;
-    if (loaded) {
-      // without reading the whole song again: a selection is saved region by region
-      const others = this.regions.some((r) => r.id === stored.id)
-        ? this.regions.map((r) => (r.id === stored.id ? stored : r))
-        : [...this.regions, stored];
-      this.setRegions(resolveRegions(others, this.grid).regions);
+    const [stored] = this.saveRegions([input]);
+    const regions = stored.songId === this.songId ? this.regions : this.resolved(stored.songId);
+    return regions.find((r) => r.id === stored.id) ?? (stored as Region);
+  }
+
+  /**
+   * Saves one edit of the timeline, all of it or (a throw) nothing. The copies of a deleted
+   * original come with their new one among `inputs`.
+   */
+  saveRegions(inputs: RegionInput[], deleteIds: string[] = []): StoredRegion[] {
+    const stored = this.timeline.inTransaction(() => {
+      for (const id of deleteIds) this.timeline.deleteRegion(id);
+      return inputs.map((r) => this.timeline.upsertRegion(isChild(r) ? r : this.namedEffect(r)));
+    });
+    // without reading the whole song again
+    const regions = new Map<string, StoredRegion | Region>(this.regions.map((r) => [r.id, r]));
+    const changed = new Set(deleteIds.filter((id) => regions.delete(id)));
+    for (const r of stored) {
+      if (r.songId !== this.songId) continue;
+      regions.set(r.id, r);
+      changed.add(r.id);
     }
-    const regions = loaded ? this.regions : this.resolved(stored.songId);
-    const region = regions.find((r) => r.id === stored.id);
-    if (loaded) {
-      // Edits to the region currently on air must reach the strip, and to a parent its children.
-      const changed = new Set([
-        stored.id,
-        ...this.regions.filter((r) => r.parentId === stored.id).map((r) => r.id)
-      ]);
-      for (const [key, regionId] of this.applied) {
-        if (regionId !== null && changed.has(regionId)) this.applied.set(key, STALE);
-      }
-      if (this.transport.isPlaying()) this.tick();
-      else this.refreshStill();
+    if (!changed.size) return stored;
+    this.setRegions(resolveRegions([...regions.values()], this.grid).regions);
+    // Edits to the region currently on air must reach the strip, and to a parent its children.
+    for (const r of this.regions) if (r.parentId && changed.has(r.parentId)) changed.add(r.id);
+    for (const [key, regionId] of this.applied) {
+      if (regionId !== null && changed.has(regionId)) this.applied.set(key, STALE);
     }
-    return region ?? (stored as Region);
+    if (this.transport.isPlaying()) this.tick();
+    else if (this.stillAt !== null) this.refreshStill();
+    else if (deleteIds.length) this.endPreview(); // also one that waits for its overlay segments
+    return stored;
   }
 
   /** Deletes a region; a parent's children stay, its longest child takes over as the parent. */

@@ -19,6 +19,7 @@ const h = vi.hoisted(() => {
     duration: 60,
     regions: [] as any[],
     upserts: [] as any[],
+    edits: 0,
     song: null as any
   };
 });
@@ -33,7 +34,7 @@ vi.mock("@render/utils/trpc", async () =>
           get: (_, proc: string) => ({
             query: async () => (proc === "ledListRegions" ? h.regions : []),
             mutate: async (input: unknown) => {
-              if (proc === "ledUpsertRegion") h.upserts.push(input);
+              if (proc === "ledSaveRegions") h.edits += h.upserts.push(...(input as any).regions) ? 1 : 0;
             }
           })
         }
@@ -195,6 +196,7 @@ it("regions pasted into a shorter song stay inside it", async () => {
   await open([], "short", 30);
   fireEvent.keyDown(window, { key: "v", ctrlKey: true });
   // the second one starts past the song's end: left out
+  await act(async () => undefined);
   expect(h.upserts).toHaveLength(1);
   expect(h.upserts[0].endMs).toBeLessThanOrEqual(30000);
 });
@@ -206,6 +208,7 @@ it("a region pasted across a shorter song's end is cut there", async () => {
   ui.unmount();
   await open([], "short", 30);
   fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+  await act(async () => undefined);
   expect(h.upserts).toHaveLength(2);
   expect(Math.max(...h.upserts.map((r) => r.endMs))).toBe(30000);
 });
@@ -245,7 +248,10 @@ it("S splits the selected region on the beat at the playhead; one undo joins it 
   select("a");
   act(() => h.ws.setTime(3.6));
   h.upserts = [];
+  h.edits = 0;
   press();
+  await act(async () => undefined);
+  expect(h.edits).toBe(1);
   expect(spans()).toEqual([
     [2000, 3500],
     [3500, 6000]
@@ -255,6 +261,7 @@ it("S splits the selected region on the beat at the playhead; one undo joins it 
   expect(shown(second).start).toBe(3.5);
   expect(store().selectedIds).toEqual([second]);
   // the second half first: saved after the shortened first one, the strip playing it went dark between
+  await act(async () => undefined);
   expect(h.upserts.map((r) => r.id)).toEqual([second, "a"]);
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(spans()).toEqual([[2000, 6000]]);
@@ -271,6 +278,7 @@ it("redoing a split saves the second half first, like the split", async () => {
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   h.upserts.length = 0;
   fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+  await act(async () => undefined);
   expect(h.upserts.map((r) => r.id)).toEqual([second, "a"]);
 });
 
@@ -318,6 +326,7 @@ it("copies of a split original keep their whole look, a split copy is unlinked",
   expect(store().ledRegions.b.parentId).toBeUndefined();
   expect(store().ledRegions.c.parentId).toBe("b");
   // the new original is saved before the copy that links to it
+  await act(async () => undefined);
   const ids = h.upserts.map((r) => r.id);
   expect(ids.indexOf("b")).toBeLessThan(ids.indexOf("c"));
   act(() => h.ws.setTime(22));
@@ -368,6 +377,7 @@ it("a drag refused because every layer is taken saves the region where it was", 
   h.upserts = [store().ledRegions.a];
   release();
   expect(store().ledRegions.a.startMs).toBe(12000);
+  await act(async () => undefined);
   expect(h.upserts.at(-1)).toMatchObject({ id: "a", startMs: 12000, endMs: 14000 });
 });
 
@@ -376,6 +386,7 @@ it("a region dragged out and back is saved where it was", async () => {
   const { release } = await grab(shown("a").element!, 215, [205, 65, 215]);
   h.upserts = [];
   release();
+  await act(async () => undefined);
   expect(h.upserts.at(-1)).toMatchObject({ id: "a", startMs: 12000, endMs: 14000 });
 });
 
@@ -415,6 +426,7 @@ it("an arrow key refused for one of the selected regions leaves every one on its
   expect(store().ledRegions.a).toMatchObject({ startMs: 1000, endMs: 2000 });
   expect(store().ledRegions.b).toMatchObject({ startMs: 7000, endMs: 8000 });
   expect(store().ledRegions.b.layer).toBeUndefined();
+  await act(async () => undefined);
   expect(h.upserts.at(-1)).toMatchObject({ id: "a", startMs: 1000 });
 });
 
