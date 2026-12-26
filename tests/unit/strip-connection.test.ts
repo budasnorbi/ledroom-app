@@ -3,6 +3,7 @@ import { DJ_LAYER_SEGMENT_NAME } from "@backend/nest/features/led/led.constants"
 import { LayerSegments } from "@backend/nest/features/led/layer-segments";
 import type { WledDevice } from "@backend/nest/features/led/led.types";
 import { WledClient } from "@backend/nest/features/led/wled.client";
+import { performance as clock } from "perf_hooks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 class FakeSocket {
@@ -81,6 +82,26 @@ it.each([16, 17, 20, 32])(
     expect(Math.max(...sizes)).toBeLessThanOrEqual(1428);
   }
 );
+
+it("sets deck 2's overlays up soon after a strip that missed the first try is back", async () => {
+  vi.spyOn(clock, "now").mockImplementation(() => Date.now());
+  seg = [{ id: 0, start: 0, stop: 30 }];
+  const overlays = new LayerSegments(client);
+  open();
+  await vi.advanceTimersByTimeAsync(100);
+  const answering = globalThis.fetch;
+  vi.stubGlobal("fetch", async () => {
+    throw new Error("timeout");
+  });
+  overlays.ensure(strip, DJ_LAYER_SEGMENT_NAME);
+  await vi.advanceTimersByTimeAsync(100);
+  vi.stubGlobal("fetch", answering); // back; it reported its state before that request timed out
+  for (let ms = 0; ms < 10_000; ms += 100) {
+    overlays.ensure(strip, DJ_LAYER_SEGMENT_NAME); // asked for on every tick
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(overlays.get(strip.host, DJ_LAYER_SEGMENT_NAME, 0)).toBe(1);
+});
 
 // Reading the effect list (started by the same "open") keeps WLED's one JSON buffer busy.
 it("still learns the state stream when WLED was busy for the first 3 s of the connection", () => {

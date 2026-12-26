@@ -6,6 +6,8 @@ import { SeenSegment, WledClient } from "./wled.client";
 
 /** Wait before setting up a device's overlay segments again after a failure (ms). */
 const RETRY_MS = 30000;
+/** The same after a device didn't answer: it may be back before that request timed out (ms). */
+const UNANSWERED_RETRY_MS = 5000;
 /** Time for a device to make newly set-up segments before its reported state must show them (ms). */
 const SETTLE_MS = 3000;
 
@@ -86,7 +88,9 @@ export class LayerSegments {
   ensure(device: WledDevice, name: string): void {
     const key = `${device.host}|${name}`;
     if (this.maps.has(key) || this.pending.has(key)) return;
-    if (performance.now() - (this.failedAt.get(key) ?? -Infinity) < RETRY_MS) return;
+    const waitMs = this.unanswered.has(key) ? UNANSWERED_RETRY_MS : RETRY_MS;
+    if (performance.now() - (this.failedAt.get(key) ?? -Infinity) < waitMs) return;
+    this.unanswered.delete(key);
     this.pending.add(key);
     const run = (this.queue.get(device.host) ?? Promise.resolve())
       .then(() => this.setUp(device, name, key))

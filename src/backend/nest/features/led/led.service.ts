@@ -172,7 +172,13 @@ export class LedService implements OnModuleDestroy {
         if (this.holdsStill()) this.resendStill(); // its segments or place in the scene changed
       }
     });
-    this.wled.onSegments((host) => {
+    this.wled.onSegments((host, _segments, back) => {
+      // a strip without the state stream gets a region once: again after it was gone, or was
+      // sent one before its effect list was known
+      if (back && !this.wled.canStream(host))
+        for (const key of this.applied.keys())
+          if (this.devices.get(this.splitKey(key)[0])?.host === host) this.applied.set(key, STALE);
+      if (back && this.holdsStill()) return this.resendStill(); // it may have missed the held frame
       const own = this.wled.ownSegmentIds(host).join();
       const known = this.ownSegments.get(host);
       if (known === own) return;
@@ -1032,7 +1038,7 @@ export class LedService implements OnModuleDestroy {
       const own = this.wled.ownSegmentIds(d.host);
       // the direction comes from its object's lines, when it is in one
       const flips = (own.length ? own : [0]).map((id) => !!this.placeOf(d, id)?.flip);
-      return JSON.stringify([d.host, flips, d.variation ?? null]);
+      return JSON.stringify([d.host, flips, d.variation ?? null, d.latencyMs]);
     };
     const before = this.devices;
     const looked = new Map([...before.values()].map((d) => [d.id, look(d)]));

@@ -65,7 +65,7 @@ interface DeckShow {
   /** Everything it was built from (showInputs). */
   inputs: string;
   built: BuiltShow | null;
-  /** The show the device holds and plays (may be an older build while a new one uploads). */
+  /** The show the device holds and plays. */
   ready: BuiltShow | null;
   uploading: boolean;
   retryAt: number;
@@ -92,6 +92,10 @@ interface DeckGrid {
   /** The cover's two colors, once a song without a show needed them. */
   cover?: [Rgb, Rgb] | null;
 }
+
+/** The segments of DeckMixService.lit still the app's to switch off (0: done, maybe Home Assistant's again). */
+const stillLit = (lit: Map<number, number>): number[] =>
+  [...lit].filter(([, left]) => left > 0).map(([id]) => id);
 
 /** The cover's two colors; null without a readable one (it must never stop the lights). */
 function coverColors(imagePath: string | null | undefined): [Rgb, Rgb] | null {
@@ -126,7 +130,8 @@ export class DeckMixService implements OnModuleDestroy {
   private readonly cfxTest: (number | null)[] = [null, null];
   /**
    * Layer segments lit per host, with how many "off" packets each still gets once it is
-   * not (UDP: one alone may be lost, and the segment stay lit).
+   * not (UDP: one alone may be lost, and the segment stay lit). Kept at 0: a strip that
+   * missed them all still shows its last look when a deck plays on, and is told again.
    */
   private readonly lit = new Map<string, Map<number, number>>();
   /**
@@ -337,7 +342,7 @@ export class DeckMixService implements OnModuleDestroy {
       if (!devices.some((d) => key.startsWith(`${d.host}#`))) this.shows.delete(key);
     for (const [host, lit] of this.lit) {
       if (devices.some((d) => d.host === host)) continue;
-      void this.wled.segmentsOffNow(host, [...lit.keys()]);
+      void this.wled.segmentsOffNow(host, stillLit(lit));
       this.lit.delete(host);
     }
     // a device that lost its link may have restarted and lost its shows: upload again, also
@@ -393,7 +398,8 @@ export class DeckMixService implements OnModuleDestroy {
           songMs: deckT - grid.encoderDelayMs,
           rate: this.speedOf(deck)
         });
-        for (const id of show.segIds) shown.add(id);
+        // faded out: off from here too, the device only switches off what the show itself lit
+        if (deck.fader > 0) for (const id of show.segIds) shown.add(id);
         return;
       }
       if (!deck.playing || deck.fader <= 0) return;
@@ -437,14 +443,22 @@ export class DeckMixService implements OnModuleDestroy {
         );
       }
     });
+    // the strip's own light under an overlay (Home Assistant's, or a look left on) would shine through
+    for (const id of [...out.keys(), ...shown]) {
+      const base = this.overlays.baseOf(device.host, id);
+      if (!out.has(base) && !shown.has(base)) out.set(base, { segId: base });
+    }
     // layers lit before and not now: off (an uploaded show's segments are the device's)
+    const playing = decks.some((d) => d?.playing);
     const lit = new Map<number, number>();
     for (const id of [...out.keys(), ...shown]) lit.set(id, OFF_PACKETS);
     for (const [id, left] of this.lit.get(device.host) ?? []) {
       if (lit.has(id)) continue;
-      out.set(id, { segId: id });
+      if (left || playing) out.set(id, { segId: id });
       // repeated while a deck plays: after 30 s of silence the strip would be Home Assistant's
-      if (left > 1 || decks.some((d) => d?.playing)) lit.set(id, Math.max(1, left - 1));
+      lit.set(id, Math.max(playing ? 1 : 0, left - 1));
+      // the last one is confirmed over the WebSocket: a WiFi stall may have taken them all
+      if (left === 1 && !playing) this.wled.segmentOff(device, id);
     }
     this.lit.set(device.host, lit);
     return [...out.values()];
@@ -545,14 +559,13 @@ export class DeckMixService implements OnModuleDestroy {
         entry.ready = null; // an older version of the show
       } else {
         entry.uploading = true;
+        // live meanwhile: the device drops the one before when it has this one, not when we hear of it
+        entry.ready = null;
         const current = entry;
         void this.wled.uploadShow(device.host, built.body).then((ok) => {
           current.uploading = false;
           if (ok) current.ready = built;
-          else {
-            current.retryAt = performance.now() + UPLOAD_RETRY_MS;
-            current.ready = null; // an older version of the show
-          }
+          else current.retryAt = performance.now() + UPLOAD_RETRY_MS;
         });
       }
     }
@@ -677,13 +690,14 @@ export class DeckMixService implements OnModuleDestroy {
     for (const device of this.show.listDevices()) {
       if (this.timed.delete(device.host)) this.wled.streamTime(device.host, []);
       const lit = this.lit.get(device.host);
-      if (!lit?.size || !this.wled.canStream(device.host)) continue;
+      const segIds = lit ? stillLit(lit) : [];
+      if (!segIds.length || !this.wled.canStream(device.host)) continue;
       this.wled.streamSegments(
         device.host,
-        [...lit.keys()].map((segId) => ({ segId }))
+        segIds.map((segId) => ({ segId }))
       );
       // and confirmed over the WebSocket: no more packets follow to make up for a lost one
-      for (const segId of lit.keys()) this.wled.segmentOff(device, segId);
+      for (const segId of segIds) this.wled.segmentOff(device, segId);
     }
     this.lit.clear();
     // the strips may restart while nothing is sent: their shows are uploaded again
@@ -697,7 +711,7 @@ export class DeckMixService implements OnModuleDestroy {
     const off = this.show
       .listDevices()
       .map((device) =>
-        this.wled.segmentsOffNow(device.host, [...(this.lit.get(device.host)?.keys() ?? [])])
+        this.wled.segmentsOffNow(device.host, stillLit(this.lit.get(device.host) ?? new Map()))
       );
     this.lit.clear();
     await Promise.all(off);

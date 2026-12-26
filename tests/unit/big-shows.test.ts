@@ -74,7 +74,11 @@ it("builds one strip's show per tick, so the others' lights go on meanwhile", as
     repo,
     wled,
     led,
-    { ensure: () => undefined, get: (_h: string, _n: string, s: number) => s + 1 } as never,
+    {
+      ensure: () => undefined,
+      baseOf: (_host: string, id: number) => id,
+      get: (_h: string, _n: string, s: number) => s + 1
+    } as never,
     { getSongDetails: async () => ({ beatGrid: grid, encoderDelayMs: 0 }) } as never
   ) as unknown as { tick(): void; sentAt: Map<string, number> };
   const perTick: number[] = [];

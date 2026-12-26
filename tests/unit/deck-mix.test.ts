@@ -134,6 +134,7 @@ describe("DeckMixService", () => {
     showEnabled = true;
     placeOf = () => ({ flip: false });
     wled.streamSegments.mockClear();
+    wled.segmentOff.mockClear();
     wled.setLayerSegments.mockClear();
     const reader = { getDecks: () => decks, deckTimeMs: (i: number) => decks[i]?.timeMs ?? null };
     const timeline = {
@@ -228,10 +229,31 @@ describe("DeckMixService", () => {
     ]);
   });
 
-  it("plays deck 2 on its layer segments", async () => {
+  it("plays deck 2 on its layer segments, the strip's own light under them off", async () => {
     await priv().ensureLayers(device);
     decks = [null, deck("songB", 500)];
-    expect(tick().map((s) => s.segId)).toEqual([2, 3]);
+    const segs = tick();
+    expect(segs.filter((s) => s.effect).map((s) => s.segId)).toEqual([2, 3]);
+    // Home Assistant's light would shine through the first song of the night
+    expect(segs.filter((s) => !s.effect).map((s) => s.segId)).toEqual([0, 1]);
+  });
+
+  it("confirms the off of a stopped deck, and repeats it once a deck plays on", async () => {
+    await priv().ensureLayers(device);
+    tick();
+    decks = [deck("songA", 1000, { playing: false }), null];
+    for (let i = 0; i < 10; i++) tick();
+    // the strip may have missed every off packet (WiFi)
+    expect(wled.segmentOff.mock.calls.map((c) => c[1])).toEqual([0, 1]);
+    decks = [null, deck("songC", 1000)];
+    expect(tick()).toEqual([{ segId: 0 }, { segId: 1 }]);
+    // done with long ago: maybe Home Assistant's by now
+    decks = [null, null];
+    for (let i = 0; i < 10; i++) tick();
+    wled.segmentOff.mockClear();
+    mix.setEnabled(true);
+    mix.setEnabled(false);
+    expect(wled.segmentOff).not.toHaveBeenCalled();
   });
 
   it("reuses layer segments named by an earlier session", async () => {
@@ -432,7 +454,7 @@ describe("DeckMixService", () => {
       await settle();
       await overlays.idle(device.host);
       const segs = tick();
-      expect(segs.map((s) => s.segId).sort()).toEqual([2, 3]);
+      expect(segs.filter((s) => s.effect).map((s) => s.segId)).toEqual([2, 3]);
     });
 
     it("leaves the strip dark while its effect list isn't known", () => {
@@ -604,6 +626,48 @@ describe("DeckMixService", () => {
       decks = [null, null];
       tick();
       expect(times.at(-1)).toEqual([]); // the deck is gone: the device stops the show
+    } finally {
+      Object.assign(w, { showCapacity: () => 0 });
+    }
+  });
+
+  it("plays live while an edited show uploads, and switches off a deck faded out just then", async () => {
+    const times: { hash: number }[][] = [];
+    let taken: (ok: boolean) => void = () => {};
+    const w = wled as unknown as Record<string, unknown>;
+    Object.assign(w, {
+      showCapacity: () => 100_000,
+      status: () => ({ connected: true }),
+      uploadShow: () => new Promise((resolve) => (taken = resolve)),
+      streamTime: (_host: string, t: { hash: number }[]) => times.push(t)
+    });
+    try {
+      grids["8"] = { bpm: 120, startOffsetMs: 0 };
+      regions["8"] = [region("8", 0, 10_000)];
+      decks = [deck("8", 1000), null];
+      tick();
+      await vi.advanceTimersByTimeAsync(0);
+      tick();
+      taken(true);
+      await vi.advanceTimersByTimeAsync(0);
+      tick();
+      expect(times.at(-1)).toHaveLength(1); // the strip plays its show
+
+      // the strip holds the new show before the app hears of it: naming the old one lit nothing
+      regions["8"] = [region("8", 0, 9000)];
+      vi.mocked(performance.now).mockReturnValue(3000);
+      decks = [deck("8", 1000), null];
+      tick();
+      tick();
+      expect(times.at(-1)).toEqual([]);
+      expect(sent.at(-1)!.filter((s) => s.effect)).toHaveLength(2);
+
+      decks = [deck("8", 1000, { fader: 0 }), null];
+      taken(true);
+      await vi.advanceTimersByTimeAsync(0);
+      sent = [];
+      tick();
+      expect(sent.at(-1)).toEqual([{ segId: 0 }, { segId: 1 }]);
     } finally {
       Object.assign(w, { showCapacity: () => 0 });
     }

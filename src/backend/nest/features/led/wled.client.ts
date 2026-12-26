@@ -63,6 +63,9 @@ export interface SeenSegment {
   name: string;
 }
 
+/** `back`: the device was connected anew (it may have restarted) and its effect list is read. */
+type SegmentListener = (host: string, segments: SeenSegment[], back?: boolean) => void;
+
 /** One persistent WebSocket per device host, with reconnect backoff. */
 interface Connection {
   host: string;
@@ -219,7 +222,7 @@ export class WledClient implements OnModuleDestroy {
   private readonly postFailing = new Set<string>();
   private readonly liveListeners = new Set<(host: string, leds: LiveLeds) => void>();
   private readonly ownSegmentListeners = new Set<(host: string) => void>();
-  private readonly segmentListeners = new Set<(host: string, segments: SeenSegment[]) => void>();
+  private readonly segmentListeners = new Set<SegmentListener>();
   /** The segments each device reported last (its state over the WebSocket). */
   private readonly seenSegments = new Map<string, SeenSegment[]>();
   /** LED output muted (festival_fx `fmute`): devices render, the strip stays dark. */
@@ -536,12 +539,16 @@ export class WledClient implements OnModuleDestroy {
       fmute: this.muted
     });
     try {
-      await fetch(`http://${host}/json/state`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS)
-      });
+      for (let attempt = 1; attempt <= WLED_BUSY_ATTEMPTS; attempt++) {
+        const res = await fetch(`http://${host}/json/state`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+          signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS)
+        });
+        if (res.status !== 503) return; // else its JSON buffer was busy: the command was dropped
+        await new Promise((resolve) => setTimeout(resolve, WLED_BUSY_RETRY_MS));
+      }
     } catch (err) {
       this.logger.warn(`WLED ${host}: switching off failed: ${(err as Error).message}`);
     }
@@ -622,7 +629,7 @@ export class WledClient implements OnModuleDestroy {
     return () => this.ownSegmentListeners.delete(listener);
   }
 
-  onSegments(listener: (host: string, segments: SeenSegment[]) => void): () => void {
+  onSegments(listener: SegmentListener): () => void {
     this.segmentListeners.add(listener);
     return () => this.segmentListeners.delete(listener);
   }
@@ -750,7 +757,7 @@ export class WledClient implements OnModuleDestroy {
       if (fresh.offline) return retry("no answer");
       // it answers again: what failed while it only had its socket back can go on
       const seen = fresh.segments.map((s) => ({ id: s.id, name: s.name ?? "" }));
-      for (const listener of this.segmentListeners) listener(host, seen);
+      for (const listener of this.segmentListeners) listener(host, seen, true);
     } catch (err) {
       retry((err as Error).message);
     }

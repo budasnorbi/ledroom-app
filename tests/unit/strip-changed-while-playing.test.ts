@@ -94,6 +94,24 @@ it("Flip switched on while a region plays reaches a plain strip", async () => {
   expect(segsOf("10.0.0.1").at(-1)).toMatchObject({ rev: true });
 });
 
+it("a delay set by ear while a region plays moves a plain strip's clock", async () => {
+  const a = led.upsertDevice({ ...PLACE, name: "A", host: "10.0.0.1" });
+  sockets.at(-1)!.open();
+  led.upsertRegion({
+    id: "r1",
+    songId: "s",
+    label: "r1",
+    startMs: 0,
+    endMs: 60_000,
+    effect: { ...DEFAULT_WLED_EFFECT, fx: 2, clock: true, period: 1 }
+  });
+  led.play(1000);
+  got = [];
+  led.upsertDevice({ ...a, latencyMs: 500 });
+  await playOn();
+  expect(got.find((g) => g.msg.tb)?.msg.tb).toBeGreaterThanOrEqual(1500);
+});
+
 it("a plain strip given its new address while a region plays lights up there", async () => {
   const a = led.upsertDevice({ ...PLACE, name: "A", host: "10.0.0.1" });
   sockets.at(-1)!.open();
@@ -102,6 +120,52 @@ it("a plain strip given its new address while a region plays lights up there", a
   connected("10.0.0.9")[0].open();
   await playOn();
   expect(segsOf("10.0.0.9")).toContainEqual(expect.objectContaining({ fx: 2, on: true }));
+});
+
+/** The strips answer over HTTP too. */
+const answerHttp = () =>
+  vi.stubGlobal("fetch", async (url: string) => {
+    const seg = [{ id: 0, start: 0, stop: 60 }];
+    const json = async () => {
+      if (url.endsWith("/si"))
+        return { state: { seg }, info: { name: "x", ver: "1", leds: { count: 60 } } };
+      if (url.includes("palx")) return { m: 0, p: {} };
+      return url.endsWith("/eff") ? ["Solid", "Blink", "Breathe"] : [];
+    };
+    return { ok: true, status: 200, json };
+  });
+/** The strip's socket closes and is opened again; what it gets after that is in `got`. */
+const dropLink = async (host: string) => {
+  const old = connected(host)[0];
+  old.readyState = 3;
+  old.emit("close");
+  await vi.waitFor(() => expect(connected(host)).toHaveLength(1), 3000);
+};
+
+it("a plain strip that restarted while a region plays gets it again", async () => {
+  answerHttp();
+  led.upsertDevice({ ...PLACE, name: "A", host: "10.0.0.1" });
+  sockets.at(-1)!.open();
+  led.play(1000);
+  await playOn();
+  await dropLink("10.0.0.1");
+  got = [];
+  connected("10.0.0.1")[0].open();
+  await playOn();
+  expect(segsOf("10.0.0.1").filter((s) => s.fx === 2 && s.on)).toHaveLength(1);
+});
+
+it("a strip back from a WiFi drop gets the frame picked while it was gone", async () => {
+  answerHttp();
+  led.upsertDevice({ ...PLACE, name: "A", host: "10.0.0.1" });
+  sockets.at(-1)!.open();
+  await playOn();
+  await dropLink("10.0.0.1");
+  led.previewAt(1000); // no socket yet: the command is lost with the strip
+  got = [];
+  connected("10.0.0.1")[0].open();
+  await playOn();
+  expect(segsOf("10.0.0.1")).toContainEqual(expect.objectContaining({ fx: 2, on: true }));
 });
 
 it("the live view goes on after a quick switch to another stage and back", () => {
