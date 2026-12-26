@@ -17,7 +17,7 @@ with regions are never touched. Outcomes are in appData `autoShowRuns`; a failed
 track is tried three times (then remove it from `autoShowKnown` to try again).
 
 The song id is rekordbox's track ID (the app's `getSong` ID). Writing is safe while
-LEDroom runs; open the song afterwards to see it. Every run's files stay in
+LEDroom runs: an open song shows its new show within a second (Ctrl+Z brings the old one back). Every run's files stay in
 `%TEMP%/ledroom-show-gen/<songId>/`: `show.json` holds the regions and a `reasons`
 list (why each region looks as it does), the thing to compare corrections against.
 The separated stems and spectrograms (200 MB a song) are deleted after the analysis.

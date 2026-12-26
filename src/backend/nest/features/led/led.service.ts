@@ -111,6 +111,9 @@ export class LedService implements OnModuleDestroy {
   private stillTimer: NodeJS.Timeout | null = null;
   /** Counts previewAt() calls: only the newest one sends its frame again (see there). */
   private stillRun = 0;
+  private readonly outsideListeners = new Set<(songId: string | null) => void>();
+  /** Regions of shows another program replaced: a late save must not put them into the new show. */
+  private readonly replaced = new Set<string>();
   /** The loaded song's beat grid: linked children are fitted to it. */
   private grid: SongGrid = NO_GRID;
   private devices = new Map<string, WledDevice>();
@@ -203,12 +206,34 @@ export class LedService implements OnModuleDestroy {
     return () => this.catalogListeners.delete(listener);
   }
 
+  /**
+   * Told when another program (tools/show-gen) wrote to the database: the open song's id when
+   * its show was replaced, else null (another song may have a new show).
+   */
+  onOutsideWrite(listener: (songId: string | null) => void): void {
+    this.outsideListeners.add(listener);
+  }
+
+  /** Playback takes the open song's show if another program replaced it; true when it did. */
+  takeOutsideShow(): boolean {
+    if (!this.timeline.changedOutside()) return false;
+    const before = this.regions;
+    this.refreshRegions();
+    const ids = new Set(this.regions.map((r) => r.id));
+    const gone = before.filter((r) => !ids.has(r.id));
+    for (const r of gone) this.replaced.add(r.id);
+    const taken = gone.length > 0 || ids.size !== before.length;
+    for (const listener of this.outsideListeners) listener(taken ? this.songId : null);
+    return taken;
+  }
+
   /** Load a song's beat grid + regions; segments are applied once playback starts. */
   loadSong(songId: string, grid: BeatGrid): void {
     // the old song's segments go off and the loop stops with the transport, so the
     // new regions are never applied by a loop that thinks the clock is stopped
     const playing = this.transport.isPlaying();
     const atMs = this.transport.currentTimeMs();
+    this.takeOutsideShow(); // the old song's last edit may still be on its way
     this.stop();
     this.playLoop = null;
     this.songId = songId;
@@ -519,10 +544,12 @@ export class LedService implements OnModuleDestroy {
 
   /**
    * Saves one edit of the timeline, all of it or (a throw) nothing. The copies of a deleted
-   * original come with their new one among `inputs`.
+   * original come with their new one among `inputs`. Throws for an edit of a show another
+   * program has replaced since.
    */
   saveRegions(inputs: RegionInput[], deleteIds: string[] = []): StoredRegion[] {
     const stored = this.timeline.inTransaction(() => {
+      this.refuseReplaced(inputs, deleteIds);
       for (const id of deleteIds) this.timeline.deleteRegion(id);
       return inputs.map((r) => this.timeline.upsertRegion(isChild(r) ? r : this.namedEffect(r)));
     });
@@ -547,8 +574,24 @@ export class LedService implements OnModuleDestroy {
     return stored;
   }
 
+  private refuseReplaced(inputs: RegionInput[], deleteIds: string[]): void {
+    const taken = this.takeOutsideShow() && inputs.some((r) => r.songId === this.songId);
+    const old = inputs.some(
+      (r) => this.replaced.has(r.id ?? "") || (isChild(r) && this.replaced.has(r.parentId))
+    );
+    if (!taken && !old) return;
+    // undo of the replacement: the old show comes back whole, in place of the new one
+    const left = new Set([...deleteIds, ...inputs.map((r) => r.id)]);
+    const whole =
+      inputs.every((r) => r.songId === this.songId) && this.regions.every((r) => left.has(r.id));
+    if (taken || !whole)
+      throw new Error("This song's show was just replaced from outside the editor");
+    this.replaced.clear();
+  }
+
   /** Deletes a region; a parent's children stay, its longest child takes over as the parent. */
   deleteRegion(id: string): void {
+    this.takeOutsideShow();
     const gone = this.timeline.getRegion(id);
     this.timeline.deleteRegion(id);
     const loaded = gone?.songId === this.songId;
@@ -758,6 +801,7 @@ export class LedService implements OnModuleDestroy {
         this.syncedNames = list;
         if (moved) this.logger.log(`${moved} regions moved to their effect's new number`);
         if (lost) this.logger.warn(`${lost} regions have an effect the strip no longer has`);
+        this.takeOutsideShow(); // before the refresh, which would hide that it was replaced
         this.refreshRegions();
         return;
       }

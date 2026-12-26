@@ -151,7 +151,7 @@ describe("region undo / redo", () => {
     store().setLedRegions({});
     vi.advanceTimersByTime(SETTLE_MS);
     undo();
-    expect(applier).toHaveBeenCalledWith({}, before);
+    expect(applier).toHaveBeenCalledWith({}, before, false);
   });
 
   it("drops the redo steps after a new change", () => {

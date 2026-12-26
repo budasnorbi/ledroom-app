@@ -53,6 +53,8 @@ const RESET_BELOW_VERSION = 2;
  * crashing backend boot.
  */
 export class SqliteTimelineRepository extends TimelineRepository {
+  private dataVersion: unknown;
+
   private constructor(
     private readonly db: SqliteDatabase,
     dbPath: string
@@ -147,6 +149,7 @@ export class SqliteTimelineRepository extends TimelineRepository {
     if (!columns.some((c) => c.name === "variation")) {
       this.db.exec("ALTER TABLE devices ADD COLUMN variation TEXT;");
     }
+    this.changedOutside(); // from here on
   }
 
   /**
@@ -328,6 +331,13 @@ export class SqliteTimelineRepository extends TimelineRepository {
    */
   inTransaction<T>(fn: () => T): T {
     return this.db.transaction(fn).immediate();
+  }
+
+  /** SQLite's own counter of other connections' commits: reads no table. */
+  changedOutside(): boolean {
+    const last = this.dataVersion;
+    this.dataVersion = this.db.pragma("data_version", { simple: true });
+    return this.dataVersion !== last;
   }
 
   countRegionsBySong(): Record<string, number> {

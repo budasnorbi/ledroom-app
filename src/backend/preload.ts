@@ -22,7 +22,7 @@ electron.contextBridge.exposeInMainWorld("electron", {
     return () => ipcRenderer.removeListener("wled:catalog", handler);
   },
   onShowGenerated: (cb) => {
-    const handler = (_event: unknown, songId: string): void => cb(songId);
+    const handler = (_event: unknown, songId: string | null): void => cb(songId);
     ipcRenderer.on("show:generated", handler);
     return () => ipcRenderer.removeListener("show:generated", handler);
   },

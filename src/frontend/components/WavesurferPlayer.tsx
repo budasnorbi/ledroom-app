@@ -30,7 +30,8 @@ import {
   undo,
   undoOfLast,
   unrecorded,
-  isEditing
+  isEditing,
+  isHeld
 } from "../utils/region-history";
 import { generatedColors } from "@backend/nest/features/led/song-colors";
 import { useSongMainColor } from "../utils/use-song-main-color";
@@ -1481,22 +1482,38 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     };
     // a strip came back with another effect list (new firmware): its regions may have moved
     const stopCatalogWatch = window.electron.onWledCatalog?.(() => takeSavedRegions());
-    // the open song got its show in the background (only ever written to a song without
-    // one): shown as one undo step, else the next edit would play along with a hidden show
+    // the open song's show was written by another process (tools/show-gen, in the background
+    // or in a terminal): taken whole as one undo step, else the next edit would mix two shows
     let regionsLoaded = false;
-    const isEmpty = () => !Object.keys(useWavesurferStore.getState().ledRegions).length;
+    let announced = 0;
+    const takeShow = (show: LedRegion[], nth: number) => {
+      if (disposed || nth !== announced) return;
+      // a region in the hand is put down first: undo brings it back as it was left
+      if (!regionsLoaded || isHeld()) {
+        setTimeout(() => takeShow(show, nth), HISTORY_RESAVE_MS);
+        return;
+      }
+      const { ledRegions } = useWavesurferStore.getState();
+      const had = Object.keys(ledRegions).length;
+      if (show.length === had && show.every((r) => ledRegions[r.id])) return; // loaded with it
+      replaceRegions(Object.fromEntries(show.map((r) => [r.id, r])), true);
+      toast(
+        !show.length
+          ? "This song's show was removed outside the editor"
+          : had
+            ? "This song got a new show, made outside the editor"
+            : "This song got a generated show",
+        { action: { label: "Undo", onClick: undoAction() } }
+      );
+    };
     const stopShowWatch = window.electron.onShowGenerated?.((id) => {
-      if (id !== songId || !regionsLoaded || !isEmpty()) return;
+      if (id !== songId) return;
+      const nth = ++announced;
+      void queryClient.invalidateQueries(trpc.songSettings.queryFilter({ songId }));
+      void queryClient.invalidateQueries(trpc.generatedShow.queryFilter({ songId }));
       api.ledListRegions
         .query({ songId })
-        .then((show) => {
-          if (disposed || !show.length || !isEmpty()) return;
-          replaceRegions(Object.fromEntries(show.map((r) => [r.id, r])));
-          void queryClient.invalidateQueries(trpc.songSettings.queryFilter({ songId }));
-          toast("This song got a generated show", {
-            action: { label: "Undo", onClick: undoAction() }
-          });
-        })
+        .then((show) => takeShow(show, nth))
         .catch(logError);
     });
 
@@ -1564,10 +1581,10 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const stopFollowDeck = followDeck(ws, songId, encoderDelayMs);
 
     // Undo / redo of regions: save the step and bring the waveform's regions in line.
-    setHistoryApplier((from, to) => {
+    setHistoryApplier((from, to, stored) => {
       // originals first: the backend plays no copy whose original it doesn't have yet; of those
       // the new ones first: a split done again shortens its first half once the second is there
-      const changed = Object.values(to)
+      const changed = Object.values(stored ? {} : to)
         .filter((r) => from[r.id] !== r)
         .sort(
           (a, b) =>

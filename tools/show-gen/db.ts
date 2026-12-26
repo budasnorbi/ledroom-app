@@ -1,7 +1,7 @@
 /**
  * The show generator's access to LEDroom's show database (run under Electron as
- * Node for better-sqlite3). Safe while the app runs: it rereads a song's regions
- * when the song is opened.
+ * Node for better-sqlite3). Safe while the app runs: it sees the write within a second and
+ * takes the open song's new show (LedService.takeOutsideShow).
  *   db.cjs <timeline.db> devices          prints the strips as JSON
  *   db.cjs <timeline.db> used <songId>    prints what the other songs' shows use, and the DJ's taste:
  *                                          {effects: {name: songs}, palettes: {colors: songs},

@@ -61,6 +61,8 @@ const AUDIO_TYPES: Record<string, string> = {
 
 /** Least time between two rekordbox deck pushes to the renderer (ms). */
 const DJ_PUSH_INTERVAL_MS = 33;
+/** How often another process's writes to the show database are looked for (ms). */
+const OUTSIDE_LOOK_MS = 1000;
 
 /** Longest the backend may take to close when LEDroom quits (ms). */
 const CLOSE_TIMEOUT_MS = 10_000;
@@ -263,11 +265,20 @@ async function init() {
       if (!mainWindow.isDestroyed()) mainWindow.webContents.send("wled:catalog", deviceId);
     });
 
-    // A song got its show in the background: the editor shows it if that song is open.
-    autoGen.onGenerated((songId) => {
-      led.refreshRegions(); // written by the generator's own process: playback re-reads them
+    // A show written by another process (the background generator, tools/show-gen in a
+    // terminal): the editor shows it if that song is open.
+    led.onOutsideWrite((songId) => {
       if (!mainWindow.isDestroyed()) mainWindow.webContents.send("show:generated", songId);
     });
+    const lookOutside = () => {
+      try {
+        led.takeOutsideShow();
+      } catch (error) {
+        console.warn(error);
+      }
+    };
+    autoGen.onGenerated(lookOutside);
+    setInterval(lookOutside, OUTSIDE_LOOK_MS);
 
     // rekordbox deck updates for the DJ mode readout, pushed as they happen (at most
     // every DJ_PUSH_INTERVAL_MS; the renderer moves the time on smoothly between them).
