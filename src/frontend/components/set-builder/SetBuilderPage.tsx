@@ -111,15 +111,26 @@ function useActiveSet() {
         ? current.data.trackIds
         : null;
 
-  const updateTracks = (id: string, next: string[]) => {
-    if (!loaded) {
+  /** Whether edits made in rekordbox came into the sets since they were read: a save here would undo them. */
+  const outdated = async () => {
+    const now = await queryClient
+      .fetchQuery(trpc.setsSyncStatus.queryOptions())
+      .catch(() => undefined);
+    if (!now || setsVersion === undefined || now.setsVersion === setsVersion) return false;
+    toast.info("The sets were just updated from rekordbox: please make that change again");
+    return true;
+  };
+
+  const updateTracks = async (id: string, next: string[]) => {
+    // also while it is read again after an edit in rekordbox
+    if (!loaded || (loadedFor.current !== id && current.isFetching)) {
       toast.info("The set is still loading");
       return;
     }
     loadedFor.current = id;
     setTrackIds(next);
     queryClient.setQueryData(trpc.setsGet.queryKey({ id }), (s) => s && { ...s, trackIds: next });
-    saveTracks.mutate({ id, trackIds: next });
+    if (!(await outdated())) saveTracks.mutate({ id, trackIds: next });
   };
 
   return {
@@ -149,7 +160,7 @@ function useActiveSet() {
     rename: (name: string) => activeSetId && rename.mutate({ id: activeSetId, name }),
     /** Copies the active set (tracks + energy target) and opens the copy. */
     async duplicate(name: string) {
-      if (!activeSetId || !loaded) return;
+      if (!activeSetId || !loaded || (await outdated())) return;
       // the copy is made from the stored set: let a pending track save land first
       await saveTracks.mutateAsync({ id: activeSetId, trackIds: loaded });
       const copy = await duplicate.mutateAsync({ id: activeSetId, name });
@@ -165,7 +176,7 @@ function useActiveSet() {
       remove.mutate({ id: activeSetId });
       setPrefs({ activeSetId: null });
     },
-    setTracks: (next: string[]) => activeSetId && updateTracks(activeSetId, next)
+    setTracks: (next: string[]) => activeSetId && void updateTracks(activeSetId, next)
   };
 }
 

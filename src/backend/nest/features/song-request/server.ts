@@ -3,7 +3,7 @@
 // all interfaces, optionally published by a tunnel). The DJ side is not an HTTP
 // app: LEDroom calls the functions returned by createSongRequestServer.
 
-import { spawn, type ChildProcess } from "child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "child_process";
 import { killTree } from "../dependencies/kill-tree";
 import crypto from "crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -517,12 +517,23 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     job.status = "downloading";
     save();
 
-    const proc = spawn(s.ytdlp || "yt-dlp", downloadArgs(job), {
-      windowsHide: true,
-      // own process group on macOS/Linux, so killTree reaches ffmpeg too
-      detached: process.platform !== "win32",
-      env: { ...process.env, PYTHONIOENCODING: "utf-8" }
-    });
+    let proc: ChildProcessWithoutNullStreams;
+    try {
+      proc = spawn(s.ytdlp || "yt-dlp", downloadArgs(job), {
+        windowsHide: true,
+        // own process group on macOS/Linux, so killTree reaches ffmpeg too
+        detached: process.platform !== "win32",
+        env: { ...process.env, PYTHONIOENCODING: "utf-8" }
+      });
+    } catch (e) {
+      // a damaged or wrong file is thrown, not reported as an "error" event
+      job.status = "failed";
+      job.error = `yt-dlp can't run, install it again (${errorText(e)})`;
+      log(`[failed] #${job.id} ${job.error}`);
+      save();
+      busy = false;
+      return processQueue();
+    }
     currentProc = proc;
     // Decode as a stream: joining raw chunks breaks accented characters split across two chunks.
     proc.stdout.setEncoding("utf8");
@@ -843,8 +854,8 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     }
     if (ipCapped(ip, now)) return res.status(429).json(ipCappedError);
 
-    if (guestRequests(who, now).length >= RATE.max) return res.status(429).json(guestCappedError());
-
+    // The songs-per-guest limit comes after the duplicate checks: a guest whose answer got lost
+    // sends the same song again and must hear that it is on the list.
     const song = await parseInput(req.body && req.body.url);
     if ("error" in song) return res.status(400).json({ error: song.error });
 
@@ -879,7 +890,6 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     // checked again: the same link sent twice quickly passed the first check during the awaits
     if (activeRequest(song.tag))
       return res.json({ ok: true, duplicate: true, message: "Already on the list!" });
-    // and so did other links of the same guest
     if (ipCapped(ip, now)) return res.status(429).json(ipCappedError);
     if (guestRequests(who, now).length >= RATE.max) return res.status(429).json(guestCappedError());
 

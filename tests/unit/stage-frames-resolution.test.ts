@@ -199,3 +199,21 @@ describe("a stock WLED effect on an upper layer", () => {
     expect([...(out ?? frame).rgb].every((v) => v === 77)).toBe(true);
   });
 });
+
+describe("LocalFest on two strips with a custom palette each", () => {
+  it("draws each strip in its own palette, though both number it alike", () => {
+    const plain = (rgb: number[]) => ({ ...catalog, paletteDefs: { "255": [[0, ...rgb]] } });
+    useWavesurferStore.setState({
+      bpm: 120,
+      livePreview: true,
+      ledRegions: { r: { ...region, effect: { ...region.effect, pal: 255, o1: true } } },
+      previewClock: { regionId: "r", atMs: 0 }
+    });
+    const local = new LocalFest();
+    const first = (id: string, rgb: number[]) => [
+      ...local.compose(id, plain(rgb), null)!.rgb.subarray(0, 3)
+    ];
+    expect(first("room", [0, 255, 0])).toEqual([0, 255, 0]);
+    expect(first("desk", [0, 0, 255])).toEqual([0, 0, 255]);
+  });
+});

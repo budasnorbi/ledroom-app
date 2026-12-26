@@ -108,9 +108,6 @@ function coverColors(imagePath: string | null | undefined): [Rgb, Rgb] | null {
   }
 }
 
-/** How fast the deck plays its song (1 = as recorded): its tempo against the song's own at `t` (ms). */
-const speedOf = (deck: DeckState, tempo: Tempo, t: number) => deck.bpm / bpmAt(tempo, t);
-
 /**
  * DJ mode: both rekordbox decks drive the strips at once. Each deck's song
  * plays its own regions at the deck's position; deck 1 renders on the regions'
@@ -276,6 +273,15 @@ export class DeckMixService implements OnModuleDestroy {
     return grid?.fit.tempo ?? steadyTempo(60000 / this.guessedBpm(deck));
   }
 
+  /**
+   * How fast the deck plays its song (1 = as recorded): its tempo against the song's own where
+   * the deck was read, not at the time sent ahead, which may be past a tempo change already.
+   */
+  private speedOf(deck: DeckState): number {
+    const encoderDelayMs = (deck.songId && this.gridOf(deck.songId)?.encoderDelayMs) || 0;
+    return deck.bpm / bpmAt(this.tempoOf(deck), deck.timeMs - encoderDelayMs);
+  }
+
   private guessedBpm(deck: DeckState): number {
     if (!deck.songId) return deck.bpm;
     const now = performance.now();
@@ -385,7 +391,7 @@ export class DeckMixService implements OnModuleDestroy {
           playing: deck.fader > 0,
           level: deckLevel(deck),
           songMs: deckT - grid.encoderDelayMs,
-          rate: speedOf(deck, grid.fit.tempo, deckT - grid.encoderDelayMs)
+          rate: this.speedOf(deck)
         });
         for (const id of show.segIds) shown.add(id);
         return;
@@ -598,7 +604,7 @@ export class DeckMixService implements OnModuleDestroy {
         out.set(
           layerId,
           onStrip(
-            this.mixed(layerId, effect, deck, this.cfxOf(index, deck), songMs, () => clock),
+            this.mixed(layerId, effect, deck, this.cfxOf(index, deck), () => clock),
             undefined,
             this.show.placeOf(device, seg.id) ?? { flip: false },
             device.variation ?? undefined
@@ -633,7 +639,7 @@ export class DeckMixService implements OnModuleDestroy {
   ): StreamSegment {
     const tRel = Math.max(0, t - region.startMs);
     const e = effectAt(region.effect, region.automation, tRel);
-    const segment = this.mixed(layerId, e, deck, cfx, t, () =>
+    const segment = this.mixed(layerId, e, deck, cfx, () =>
       regionClockAt(region, this.tempoOf(deck), tRel)
     );
     const multiply = layerBlendMode(region) === MULTIPLY_BLEND_MODE || undefined;
@@ -643,15 +649,13 @@ export class DeckMixService implements OnModuleDestroy {
   /**
    * An effect dimmed by its deck's channel fader and EQ (deckLevel) and colored
    * by its CFX knob.
-   * Clock effects get their cycle clock at song time `t` (ms), its period turned into
-   * wall time at the deck's speed.
+   * Clock effects get their cycle clock, its period turned into wall time at the deck's speed.
    */
   private mixed(
     layerId: number,
     e: WledEffect,
     deck: DeckState,
     cfx: number,
-    t: number,
     clockAt: () => ClockState
   ): StreamSegment {
     const effect = withCfx({ ...e, bri: Math.round((e.bri ?? 255) * deckLevel(deck)) }, cfx);
@@ -661,7 +665,7 @@ export class DeckMixService implements OnModuleDestroy {
       segId: layerId,
       effect,
       clock: {
-        periodMs: clock.periodMs / speedOf(deck, this.tempoOf(deck), t),
+        periodMs: clock.periodMs / this.speedOf(deck),
         position: clock.position
       },
       hold: clock.hold || deckHeld(deck) || undefined,

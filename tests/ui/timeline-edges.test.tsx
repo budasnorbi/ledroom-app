@@ -253,7 +253,8 @@ it("S splits the selected region on the beat at the playhead; one undo joins it 
   const second = Object.keys(store().ledRegions).find((id) => id !== "a")!;
   expect(shown(second).start).toBe(3.5);
   expect(store().selectedIds).toEqual([second]);
-  expect(h.upserts.map((r) => r.id)).toEqual(["a", second]);
+  // the second half first: saved after the shortened first one, the strip playing it went dark between
+  expect(h.upserts.map((r) => r.id)).toEqual([second, "a"]);
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(spans()).toEqual([[2000, 6000]]);
   expect(shown("a").end).toBe(6);
@@ -311,4 +312,20 @@ it("copies of a split original keep their whole look, a split copy is unlinked",
   press();
   expect(Object.values(store().ledRegions).every((r) => !r.parentId)).toBe(true);
   expect(spans()).toHaveLength(5);
+});
+
+it("a region copied before its split is pasted whole", async () => {
+  const bri = [
+    { t: 0, v: 0, bend: 0 },
+    { t: 4000, v: 200, bend: 0 }
+  ];
+  await open([region("a", 2000, 6000, { automation: { bri } })]);
+  select("a");
+  fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+  act(() => h.ws.setTime(4));
+  press();
+  act(() => h.ws.setTime(10));
+  fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+  const pasted = Object.values(store().ledRegions).find((r) => r.startMs === 10000)!;
+  expect(pasted.automation!.bri).toEqual(bri);
 });

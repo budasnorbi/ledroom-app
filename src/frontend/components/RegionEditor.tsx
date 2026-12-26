@@ -177,7 +177,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
           const { ledRegions: all, beatTimesMs, barTimesMs } = useWavesurferStore.getState();
           const now = all[region.id];
           if (!now) return;
-          const effect = { ...now.effect, period: FLOW_BEATS };
+          const effect = { ...now.effect, period: FLOW_BEATS, startCycle: undefined };
           const next = {
             ...now,
             effect: alignToBars(effect, now.startMs, beatTimesMs, barTimesMs[0])

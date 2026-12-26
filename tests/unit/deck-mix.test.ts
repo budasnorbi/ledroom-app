@@ -68,7 +68,15 @@ describe("DeckMixService", () => {
     fxdata: string[];
   };
   /** Beat grids the fake rekordbox library has (others can't be read). */
-  let grids: Record<string, { bpm: number; startOffsetMs: number; encoderDelayMs?: number }>;
+  let grids: Record<
+    string,
+    {
+      bpm: number;
+      startOffsetMs: number;
+      encoderDelayMs?: number;
+      beats?: { offsetMs: number; bpm: number; beatWithinBar: number }[];
+    }
+  >;
   /** Phrases rekordbox has per song. */
   let phrases: Record<string, Partial<Phrase>[]>;
   let sent: StreamSegment[][];
@@ -443,6 +451,26 @@ describe("DeckMixService", () => {
     const clock = tick()[0].clock!;
     expect(clock.position).toBeCloseTo(2); // 1000 ms of the song at 120 BPM
     expect(clock.periodMs).toBeCloseTo(60000 / 126); // the beat as heard
+  });
+
+  it("keeps the deck's speed when a strip is sent the state past a tempo change", async () => {
+    // 4 beats at 120 BPM, then 60: the change is at 2000 ms
+    const beats = [0, 500, 1000, 1500, 2000, 3000, 4000].map((offsetMs, i) => ({
+      offsetMs,
+      bpm: i < 4 ? 120 : 60,
+      beatWithinBar: (i % 4) + 1
+    }));
+    grids["7"] = { bpm: 120, startOffsetMs: 0, beats };
+    regions["7"] = [region("7", 0, 10_000)];
+    regions["7"][0].effect = { ...regions["7"][0].effect, clock: true, period: 1 };
+    decks = [deck("7", 1950), null];
+    tick();
+    await vi.advanceTimersByTimeAsync(0);
+    device.latencyMs = 100;
+    const clock = tick()[0].clock!;
+    device.latencyMs = 0;
+    expect(clock.position).toBeCloseTo(4.05);
+    expect(clock.periodMs).toBeCloseTo(1000); // a beat at 60 BPM, the deck unpitched
   });
 
   it("plays regions on the decoded audio's time line: the deck position minus the encoder delay", async () => {

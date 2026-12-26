@@ -40,11 +40,12 @@ const library = ["1", "2", "3", "4", "5"].map((id) => ({
 }));
 let sets: InMemorySetRepository;
 let friday: string;
+let setsVersion = 0;
 const api: Record<string, (input: never) => unknown> = {
   setsLibrary: () => library,
   setsList: () => sets.list(),
   setsGet: ({ id }: { id: string }) => sets.get(id),
-  setsSyncStatus: () => ({ state: "synced", error: null, skipped: 0, setsVersion: 0 }),
+  setsSyncStatus: () => ({ state: "synced", error: null, skipped: 0, setsVersion }),
   navidromeSyncStatus: () => ({ state: "off", error: null, skipped: 0, servers: 0 }),
   setsCreate: ({ name }: { name: string }) => sets.create(name),
   setsSaveTracks: ({ id, trackIds }: { id: string; trackIds: string[] }) =>
@@ -77,6 +78,7 @@ beforeEach(() => {
   // rows are drawn by the list's height
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   queryClient.clear();
+  setsVersion = 0;
   sets = new InMemorySetRepository();
   friday = sets.create("Friday", 2000).id;
   sets.saveTracks(friday, ["1", "2"]);
@@ -129,4 +131,15 @@ it("tracks added quickly without a set all land in one new set", async () => {
   expect(trackIds).toHaveLength(2);
   await add("5"); // the page knows the set's tracks: none is lost with the next one
   expect(sets.get(sets.list()[0].id)!.trackIds).toEqual([...trackIds, "5"]);
+});
+
+it("a track added just after rekordbox's edits came in does not undo them", async () => {
+  await open();
+  sets.saveTracks(friday, ["1", "5"]); // the sync took over the playlist edited in rekordbox
+  setsVersion = 1;
+  await add("3"); // before the page asked again
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "5"]);
+  await settle();
+  await add("3");
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "5", "3"]);
 });

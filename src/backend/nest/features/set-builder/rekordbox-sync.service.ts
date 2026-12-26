@@ -250,9 +250,12 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         set.trackIds = edits[set.id];
         this.sets.saveTracks(set.id, set.trackIds);
       }
+      const pulled = Object.keys(edits).length;
+      // told before the write, which may fail: the page must not save its old tracks over these
+      if (pulled) this.setsChanged();
       return {
         result: await writeSyncFolder(db, sets, this.sets.removedPlaylistIds()),
-        pulled: Object.keys(edits).length
+        pulled
       };
     });
     this.sets.savePlaylistIds(result.playlistIds);
@@ -260,10 +263,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     this.sets.saveSyncedTracks(
       Object.fromEntries(sets.map((s) => [s.id, s.trackIds.filter((id) => !skipped.has(id))]))
     );
-    if (pulled) {
-      this.logger.log(`Took ${pulled} playlist(s) edited in rekordbox into the sets`);
-      this.setsChanged();
-    }
+    if (pulled) this.logger.log(`Took ${pulled} playlist(s) edited in rekordbox into the sets`);
     if (result.changed) this.logger.log(`Synced ${sets.length} sets to rekordbox`);
     return result.skipped.length;
   }

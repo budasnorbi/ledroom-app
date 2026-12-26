@@ -177,8 +177,12 @@ export function Stage3D({
   }, [layoutKey]);
 
   useEffect(() => {
-    const mesh = ledsRef.current?.mesh;
-    if (fitCount && mesh) sceneRef.current?.fit(new THREE.Box3().setFromObject(mesh));
+    const view = sceneRef.current;
+    const shown = ledsRef.current;
+    if (!fitCount || !view || !shown) return;
+    // an empty stage: aimed at its first strip once that is added
+    view.fitted = shown.leds.length > 0;
+    if (view.fitted) view.fit(new THREE.Box3().setFromObject(shown.mesh));
   }, [fitCount]);
 
   return <div ref={containerRef} className="absolute inset-0" />;

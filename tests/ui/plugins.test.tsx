@@ -48,3 +48,20 @@ it("a plugin's part of the app shows only while it is switched on", async () => 
   await userEvent.click(flac);
   await expect.poll(() => slot.childElementCount).toBe(0);
 });
+
+it("a failure reads as the backend said it, without Electron's own words before it", async () => {
+  const send = window.electron.sendTrpcEvent;
+  window.electron.sendTrpcEvent = (event) =>
+    event.procedureName === "setPlugin"
+      ? Promise.reject(
+          new Error("Error invoking remote method 'trpc': TRPCError: database or disk is full")
+        )
+      : send(event);
+  render(
+    <QueryClientProvider client={queryClient}>
+      <PluginList />
+    </QueryClientProvider>
+  );
+  await userEvent.click(await screen.findByRole("switch", { name: /WAV to FLAC/ }));
+  expect((await screen.findByRole("alert")).textContent).toBe("database or disk is full");
+});

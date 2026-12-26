@@ -185,6 +185,36 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
     expect(forget).toHaveBeenCalledWith("42");
   });
 
+  it("keeps the show of tonight's request when last week's of the same song is removed", () => {
+    const pick = { source: "library", tag: "rb-42", url: "", status: "done", createdAt: "x" };
+    withLegacy(`OUT_DIR=${root}`, [
+      { ...pick, id: 1 },
+      { ...pick, id: 2 }
+    ]);
+    const forget = vi.fn();
+    service = new SongRequestService(undefined, undefined, undefined, { forget } as never);
+    // the list of a running server, without its port
+    const hidden = new Set<number>();
+    const list = service.list().requests;
+    service["server"] = {
+      listRequests: () => ({ outDir: root, requests: list.filter((r) => !hidden.has(r.id)) }),
+      hide: (id: number) => hidden.add(id),
+      stop: async () => undefined
+    } as never;
+    service.hide(1);
+    expect(forget).not.toHaveBeenCalled();
+    service.hide(2);
+    expect(forget).toHaveBeenCalledWith("42");
+  });
+
+  it("still shows the tab when yt-dlp's file can't run", async () => {
+    const broken = path.join(root, "yt-dlp.exe");
+    fs.writeFileSync(broken, "");
+    withLegacy(`TUNNEL=none\nOUT_DIR=${root}\nYTDLP=${broken}\n`);
+    service = new SongRequestService();
+    expect((await service.status()).ytdlp).toEqual({ path: broken, version: null });
+  });
+
   it("says when the port is taken", async () => {
     withLegacy(`TUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`);
     const blocker = net.createServer().listen(port, "0.0.0.0");

@@ -53,6 +53,13 @@ it("ffmpeg counts as found only with ffprobe beside it", async () => {
   expect(await found()).toBe(path.join(tmp, exe("ffmpeg")));
 });
 
+it("the folder downloaded tools are to be put in is there", async () => {
+  for (const name of ["TEMP", "TMP", "TMPDIR"]) vi.stubEnv(name, tmp);
+  const { binDir } = await dependenciesStatus();
+  expect(path.dirname(binDir)).toBe(tmp);
+  expect(fs.existsSync(binDir)).toBe(true);
+});
+
 describe("stemMixerStatus (Windows)", () => {
   const none = async () => [];
   const rekordbox = (version: string) => {

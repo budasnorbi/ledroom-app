@@ -1,4 +1,5 @@
 import { effectAt, regionClockAt } from "@backend/nest/features/led/automation";
+import { applyLook, lookFromRegion } from "@backend/nest/features/led/look-library";
 import { resolveRegions } from "@backend/nest/features/led/region-links";
 import type { Automation, Region, WledEffect } from "@backend/nest/features/led/led.types";
 import { steadyTempo } from "@backend/nest/features/led/tempo";
@@ -70,6 +71,8 @@ it("the second half goes on in the cycle the first one stops in", () => {
 
 it("a period fitted to the region keeps its length in both halves", () => {
   sameLight(region({ period: 16, periodFit: 1 }), 4000);
+  // its phase isn't the bars' one: reading the show again must not line it up with them
+  sameLight(region({ period: 16, periodFit: 1, phase: 0 }), 4000);
 });
 
 it("curves are cut where the region is: bent ones, steps, speed and direction", () => {
@@ -111,4 +114,14 @@ it("a cut on a curve point keeps the bends of the segments around it", () => {
   const [left, right] = splitRegion(region({}, { bri: curve }), 5500, tempo, "b");
   expect(left.automation!.bri).toEqual(curve.slice(0, 2));
   expect(right.automation!.bri).toEqual(curve.slice(1).map((k) => ({ ...k, t: k.t - 4000 })));
+});
+
+it("a look saved from the second half still follows the bars of the song it is put on", () => {
+  const [, right] = splitRegion(region({ phase: 0.5, period: 4 }), 4000, tempo, "b");
+  const meta = { id: "l", name: "l", kind: null, effectName: "Fest Bump" };
+  const target = { effects: ["Solid", "Fest Bump"], palette: null, grid };
+  // starts on the third beat of a bar
+  const put = applyLook(lookFromRegion(right, meta, null), region({}), target)!;
+  expect(put.effect.phase).toBe(0.75);
+  expect(put.effect.startCycle).toBeUndefined();
 });

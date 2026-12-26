@@ -45,3 +45,13 @@ describe("song links: playlists and albums are refused", () => {
     if (url) expect(song).toMatchObject({ url });
   });
 });
+
+// a chat message copied whole: "try this (https://youtu.be/...)!"
+it.each([
+  "try this (https://youtu.be/dQw4w9WgXcQ)!",
+  "https://www.youtube.com/watch?v=dQw4w9WgXcQ.",
+  "https://soundcloud.com/avicii/levels, please",
+  "*https://music.apple.com/us/album/levels/1440837096?i=1440837100*"
+])("a link inside a sentence: %s", async (text) => {
+  expect(await parseInput(text)).not.toHaveProperty("error");
+});

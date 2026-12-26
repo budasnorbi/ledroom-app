@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import type { Region } from "@backend/nest/features/led/led.types";
+import { steadyTempo } from "@backend/nest/features/led/tempo";
+import { splitRegion } from "@render/utils/region-split";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,6 +146,22 @@ describe("RegionEditor", () => {
 
     await userEvent.selectOptions(spread, "each");
     expect(current().spread).toBeUndefined();
+    vi.useRealTimers();
+  });
+
+  it("a new speed for the second half of a split region starts on the bars", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const beats = Array.from({ length: 32 }, (_, i) => i * 500);
+    const whole = region({ effect: { ...region().effect, phase: 0 } });
+    const [, right] = splitRegion(whole, 3000, steadyTempo(500), "b");
+    useWavesurferStore.setState({ beatTimesMs: beats, barTimesMs: [0] });
+    show(right);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Spread" }), "flow");
+    act(() => backend.toast.mock.calls[0][1].action.onClick());
+    // six beats in: halfway a cycle of 4 beats
+    expect(current("b").effect).toMatchObject({ period: 4, phase: 0.5 });
+    expect(current("b").effect.startCycle).toBeUndefined();
+    useWavesurferStore.setState({ beatTimesMs: [], barTimesMs: [] });
     vi.useRealTimers();
   });
 

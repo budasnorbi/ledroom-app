@@ -116,14 +116,19 @@ const run = (file: string, args: string[], timeout = 20_000) =>
     // SHLVL: Tailscale.app's binary acts as the CLI only when started from a shell, and LEDroom
     // started from the Dock has none ("The Tailscale GUI failed to start")
     const env = { ...process.env, SHLVL: process.env.SHLVL ?? "1" };
-    execFile(
-      file,
-      args,
-      { timeout, windowsHide: true, encoding: "utf8", env },
-      (err, stdout, stderr) =>
-        // stdout alone for machine-readable output (tailscale status --json warns on stderr)
-        resolve({ ok: !err, out: `${stdout ?? ""}${stderr ?? ""}`.trim(), stdout: stdout ?? "" })
-    );
+    try {
+      execFile(
+        file,
+        args,
+        { timeout, windowsHide: true, encoding: "utf8", env },
+        (err, stdout, stderr) =>
+          // stdout alone for machine-readable output (tailscale status --json warns on stderr)
+          resolve({ ok: !err, out: `${stdout ?? ""}${stderr ?? ""}`.trim(), stdout: stdout ?? "" })
+      );
+    } catch (err) {
+      // a damaged or wrong file is thrown, not passed to the callback
+      resolve({ ok: false, out: (err as Error).message, stdout: "" });
+    }
   });
 
 /**
@@ -665,9 +670,13 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   }
 
   hide(id: number): void {
-    const made = this.rawList().requests.find((r) => r.id === id);
-    const songId = made && this.songIds()(made);
-    if (songId) this.shows?.forget(songId);
+    const { requests } = this.rawList();
+    const songIdOf = this.songIds();
+    const made = requests.find((r) => r.id === id);
+    const songId = made && songIdOf(made);
+    // another request of the same song (an old one is tidied away) still wants its show
+    if (songId && !requests.some((r) => r.id !== id && songIdOf(r) === songId))
+      this.shows?.forget(songId);
     this.server?.hide(id);
     this.rekordbox.forget(id);
   }

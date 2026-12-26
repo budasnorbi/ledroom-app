@@ -202,6 +202,24 @@ describe("restoring a backup with the DJ sets", () => {
   });
 });
 
+describe("a playlist edited in rekordbox", () => {
+  it("is told to the page before the write, also when that fails", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    const { id } = sets.create("Friday");
+    sets.saveTracks(id, ["a", "b"]);
+    const sync = syncOf(rekordbox, sets);
+    await sync.sync(false);
+    await exec(db, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'"); // the DJ, in rekordbox
+    await exec(db, "UPDATE agentRegistry SET int_1 = NULL"); // the write will fail
+    await expect(sync.sync(false)).rejects.toThrow();
+    db.close();
+    expect(sets.get(id)?.trackIds).toEqual(["a"]);
+    // else the page goes on showing, and saving, the old tracks
+    expect((sync as unknown as RekordboxSyncService).getStatus().setsVersion).toBe(1);
+  });
+});
+
 describe("copies of master.db before a sync", () => {
   it("failed ones do not push the good ones out", async () => {
     const { db, rekordbox } = await rekordboxInMemory();

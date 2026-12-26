@@ -59,7 +59,11 @@ export function splitRegion(
   const { startMs, endMs, automation } = region;
   const cutMs = atMs - startMs;
   const curves = automation && splitAutomation(automation, cutMs, endMs - startMs);
+  const { periodFit, phase, startCycle } = region.effect;
   const effect = { ...region.effect, periodFit: undefined };
+  // a fitted period isn't lined up with the bars; without the fit, a phase would be
+  if (periodFit && phase !== undefined)
+    Object.assign(effect, { phase: undefined, startCycle: startCycle ?? phase });
   const own = { ...region, effect, parentId: undefined };
   const runs = tempo && effect.clock && (effect.period || automation?.period?.length);
   return [
@@ -71,8 +75,8 @@ export function splitRegion(
       automation: curves?.right,
       effect: runs
         ? {
+            // its phase stays: it counts again once startCycle goes (another speed, a saved look)
             ...effect,
-            phase: undefined,
             startCycle: cyclePosition(effect, automation, tempo, cutMs, startMs)
           }
         : effect

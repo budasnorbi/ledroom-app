@@ -40,7 +40,7 @@ import { clashes, freeLayer, packLayers } from "../utils/region-clash";
 import { gapOnLayer, laneAtY, laneCount, layerForNewRegion } from "../utils/region-lanes";
 import { splitRegion } from "../utils/region-split";
 import { saveFailed } from "../utils/save-failed";
-import { copyParent, promoteChildren } from "@backend/nest/features/led/region-links";
+import { copyParent, linkTarget, promoteChildren } from "@backend/nest/features/led/region-links";
 import TimelinePatched from "../utils/timeline-patched";
 import { LoadError, WaveformSkeleton } from "./ui/loading";
 import { beatSnap, nearestIndex } from "./waveform/beat-snap";
@@ -739,6 +739,12 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const songTempo = tempo ?? (bpm ? steadyTempo(60000 / bpm) : null);
       const halves = cut.map((r) => splitRegion(r, atMs, songTempo, crypto.randomUUID()));
       let unlinked = cut.some((r) => r.parentId);
+      // copied before the split: pasted whole, not linked to the first half
+      regionClipboard = regionClipboard.map((r) =>
+        cut.some((c) => c.id === linkTarget(r))
+          ? { ...r, id: crypto.randomUUID(), parentId: undefined }
+          : r
+      );
       asOwnStep(() => {
         const store = useWavesurferStore.getState();
         const next = { ...store.ledRegions };
@@ -747,7 +753,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           next[r.id] = r;
           changed.push(r);
         };
-        for (const pair of halves) pair.forEach(put);
+        // second halves first: the strip has something to play when the playhead is past the cut
+        for (const [left, right] of halves) [right, left].forEach(put);
         // the copies of a split original keep the whole look: one of them is their original now
         for (const r of cut) {
           const copies = promoteChildren(Object.values(next), r.id);

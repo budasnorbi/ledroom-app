@@ -47,6 +47,8 @@ const FIT_PADDING = 4 * GRID_SIZE;
 const UNDO_TOAST_MS = 6000;
 /** How often the add form refreshes the list of devices found on the network. */
 const DISCOVERY_REFRESH_MS = 5000;
+/** A strip sends its live view ~25 times a second: after this long without it, it is off or gone (ms). */
+const LIVE_FRAME_MAX_AGE_MS = 3000;
 /** Latency given to a new strip's device (ms). */
 const DEFAULT_LATENCY_MS = 0;
 
@@ -435,8 +437,10 @@ export function LedStageEditor() {
   /** Bumped by Fit: the 3D view aims its camera at the strips again. */
   const [fitCount, setFitCount] = useState(0);
   useEffect(() => {
-    const received = new Map<string, Frame>();
-    const unsubscribe = window.electron.onWledLive((frame) => received.set(frame.deviceId, frame));
+    const received = new Map<string, { frame: Frame; at: number }>();
+    const unsubscribe = window.electron.onWledLive((frame) =>
+      received.set(frame.deviceId, { frame, at: performance.now() })
+    );
     const local = new LocalFest();
     let raf = 0;
     const tick = () => {
@@ -445,7 +449,9 @@ export function LedStageEditor() {
       // Stage only: the strips show nothing of the show (maybe Home Assistant), so not their frame
       const useFrames = useWavesurferStore.getState().stripsOn;
       for (const { id, variation } of stripsRef.current) {
-        const frame = useFrames ? (received.get(id) ?? null) : null;
+        const last = useFrames ? received.get(id) : undefined;
+        const frame =
+          last && performance.now() - last.at < LIVE_FRAME_MAX_AGE_MS ? last.frame : null;
         const composed =
           local.compose(id, catalogsRef.current.get(id), frame, variation, (segment, group) =>
             stripPlace(sceneRef.current, id, segment, group)
@@ -496,6 +502,14 @@ export function LedStageEditor() {
   /** Zoom and pan set by the user; null = fitted to the strips. */
   const [scale, setScale] = useState<number | null>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
+  const fitView = () => {
+    setScale(null);
+    setPos({ x: 0, y: 0 });
+    setFitCount((c) => c + 1);
+  };
+  // another stage's strips hang elsewhere: the view kept from the last one may show none of them
+  const stageId = useQuery(trpc.stageList.queryOptions()).data?.activeId;
+  useEffect(fitView, [stageId]);
   const currentScale = Math.max(minScale, scale ?? fitted.scale);
   const shownPos = clampStagePos(
     scale === null ? fitted.x : pos.x,
@@ -820,16 +834,7 @@ export function LedStageEditor() {
               {editingStage ? "Done" : "Edit stage"}
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            title="Show all strips"
-            onClick={() => {
-              setScale(null);
-              setPos({ x: 0, y: 0 });
-              setFitCount((c) => c + 1);
-            }}
-          >
+          <Button size="sm" variant="outline" title="Show all strips" onClick={fitView}>
             Fit
           </Button>
           <Segmented
