@@ -28,7 +28,9 @@ export const Backups: FC = () => {
   const [sets, setSets] = useState(false);
   if (!status.data) return null;
   const { backups, reopens } = status.data;
-  const error = restore.error?.message ?? status.data.error;
+  const error = restore.error
+    ? `The backup was not restored: ${restore.error.message}`
+    : status.data.error && `The last backup failed: ${status.data.error}`;
   const busy = now.isPending || restore.isPending || restore.isSuccess;
 
   return (
@@ -40,7 +42,7 @@ export const Backups: FC = () => {
       </span>
       {error && (
         <span role="alert" className="text-destructive">
-          The last backup failed: {error}
+          {error}
         </span>
       )}
       {backups.length ? (

@@ -6,14 +6,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const backend = vi.hoisted(() => ({
   status: {} as Record<string, unknown>,
   now: vi.fn(),
-  restore: vi.fn()
+  restore: vi.fn(),
+  restoreError: null as Error | null
 }));
 
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
     backupStatus: { useQuery: () => ({ data: backend.status }) },
     backupNow: { useMutation: () => ({ mutate: backend.now }) },
-    restoreBackup: { useMutation: () => ({ mutate: backend.restore, error: null }) }
+    restoreBackup: { useMutation: () => ({ mutate: backend.restore, error: backend.restoreError }) }
   })
 );
 vi.mock("@tanstack/react-query", async (actual) =>
@@ -26,6 +27,7 @@ const backup = { name: "2026-12-24T10-00-00-000Z", at: 1_798_000_000_000, songs:
 beforeEach(() => {
   vi.clearAllMocks();
   backend.status = { backups: [backup], error: null, reopens: true };
+  backend.restoreError = null;
 });
 
 describe("Backups", () => {
@@ -54,5 +56,13 @@ describe("Backups", () => {
     backend.status = { backups: [], error: "disk full", reopens: true };
     render(<Backups />);
     expect(screen.getByRole("alert").textContent).toContain("disk full");
+  });
+
+  it("a restore that failed is not called a failed backup", () => {
+    backend.restoreError = new Error("No such backup");
+    render(<Backups />);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The backup was not restored: No such backup"
+    );
   });
 });

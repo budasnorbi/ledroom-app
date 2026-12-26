@@ -67,7 +67,10 @@ export function LibraryPanel({
   })
 
   const pages = catalog.data?.pages ?? []
-  const tracks = pages.flatMap((p) => p.tracks)
+  // each song once: the ranking changes with the song playing, also between two pages
+  const tracks = [
+    ...new Map(pages.flatMap((p) => p.tracks).map((t) => [t.id, t])).values(),
+  ]
   const browsing = !q
   // browsing: one group per index letter, in the server's A-Z order
   const groups: { letter: string; tracks: CatalogTrack[] }[] = []

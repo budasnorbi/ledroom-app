@@ -1,11 +1,12 @@
 /** @vitest-environment jsdom */
 import { InMemorySetRepository } from "@backend/nest/features/set-builder/set.repository";
 import { SetBuilderPage } from "@render/components/set-builder/SetBuilderPage";
+import { FoldersForm } from "@render/components/setup/Setup";
 import { SongRequestsPage } from "@render/components/song-requests/SongRequestsPage";
 import { useSetBuilderStore } from "@render/store/set-builder.store";
-import { queryClient } from "@render/utils/trpc";
+import { queryClient, trpc } from "@render/utils/trpc";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -62,7 +63,15 @@ let getDelay: (id: string) => number;
 let calls: { name: string; input: unknown }[];
 let api: Record<string, (input: never) => unknown>;
 
-const settle = (ms = 80) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+/** Waits `ms`, and on a busy computer until every answer is in and drawn. */
+const settle = (ms = 80) =>
+  act(async () => {
+    const pause = (t: number) => new Promise((resolve) => setTimeout(resolve, t));
+    await pause(ms);
+    for (let i = 0; i < 100 && queryClient.isFetching() + queryClient.isMutating(); i++)
+      await pause(30);
+    await pause(20);
+  });
 const show = async (page: ReactNode) => {
   render(<QueryClientProvider client={queryClient}>{page}</QueryClientProvider>);
   await settle();
@@ -205,3 +214,79 @@ it("a playlist holding a track twice still lists only what matches the search", 
   await settle(400);
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Charlie"]);
 }, 15_000); // the whole app: over 5 s on a busy computer
+
+it("an edit made in rekordbox shows although a track was removed here at that moment", async () => {
+  sets.saveTracks(friday, ["1", "2", "3"]);
+  await show(<SetBuilderPage />);
+  sets.saveTracks(friday, ["3", "2", "1", "5"]); // the sync took over the playlist's edit
+  setsVersion = 1;
+  // the answer that says so and the click are drawn together
+  queryClient.setQueryData(
+    trpc.setsSyncStatus.queryKey(),
+    api.setsSyncStatus({} as never) as never
+  );
+  fireEvent.click(within(setList()).getAllByRole("button", { name: "Remove from set" })[0]);
+  await settle();
+  expect(titles(setList())).toEqual(["Track 3", "Track 2", "Track 1", "Track 5"]);
+});
+
+it("a track refused after an edit in rekordbox goes in at the picked place when added again", async () => {
+  sets.saveTracks(friday, ["1", "2", "3"]);
+  await show(<SetBuilderPage />);
+  await userEvent.click(within(setList()).getByText("Track 1"));
+  sets.saveTracks(friday, ["1", "3", "2"]);
+  setsVersion = 1;
+  const add = () => userEvent.dblClick(within(libraryList()).getByText("Track 5"));
+  await add();
+  await settle();
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "3", "2"]);
+  await add();
+  await settle();
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "5", "3", "2"]);
+});
+
+it("the picked one of two equal tracks stays the insert point when a track before it goes", async () => {
+  sets.saveTracks(friday, ["1", "2", "3", "1", "4"]);
+  await show(<SetBuilderPage />);
+  await userEvent.click(within(setList()).getAllByText("Track 1")[1]);
+  await userEvent.click(within(setList()).getAllByRole("button", { name: "Remove from set" })[1]);
+  await settle();
+  await userEvent.dblClick(within(libraryList()).getByText("Track 5"));
+  await settle();
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "3", "1", "5", "4"]);
+});
+
+it("a dragged track is the one moved, also when rekordbox's edit shifted its row", async () => {
+  sets.saveTracks(friday, ["1", "2", "3"]);
+  await show(<SetBuilderPage />);
+  const data: Record<string, string> = {};
+  const dataTransfer = {
+    setData: (t: string, v: string) => (data[t] = v),
+    getData: (t: string) => data[t],
+    get types() {
+      return Object.keys(data);
+    }
+  };
+  const row = (n: number) => within(setList()).getAllByRole("option")[n].parentElement!;
+  fireEvent.dragStart(row(1), { dataTransfer }); // Track 2
+  sets.saveTracks(friday, ["5", "1", "2", "3"]);
+  setsVersion = 1;
+  await settle(1300);
+  fireEvent.dragOver(row(3), { dataTransfer, clientY: 1 }); // jsdom: every row at 0, so after it
+  fireEvent.drop(row(3), { dataTransfer });
+  await settle();
+  expect(sets.get(friday)!.trackIds).toEqual(["5", "1", "3", "2"]);
+});
+
+it("the new rekordbox folder's songs are read also when Settings closed before it was saved", async () => {
+  api.appConfigStatus = () => ({ folders: { rekordboxDir: "C:\\rb" } });
+  api.appConfigSave = api.appConfigStatus;
+  await show(<FoldersForm submitLabel="Save folders" />);
+  let asked = 0;
+  queryClient.setQueryDefaults(trpc.setsLibrary.queryKey(), { queryFn: () => ++asked });
+  await queryClient.fetchQuery({ queryKey: trpc.setsLibrary.queryKey() });
+  fireEvent.click(screen.getByRole("button", { name: "Save folders" }));
+  cleanup();
+  await settle();
+  expect(queryClient.getQueryState(trpc.setsLibrary.queryKey())?.isInvalidated).toBe(true);
+});

@@ -88,10 +88,9 @@ describe("SetupCard", () => {
       "D:\\Pioneer\\rekordbox"
     );
     await user.click(screen.getByRole("button", { name: "Save and open LED Show" }));
-    expect(backend.saveFolders).toHaveBeenCalledWith(
-      { rekordboxDir: "D:\\Pioneer\\rekordbox" },
-      expect.anything()
-    );
+    expect(backend.saveFolders).toHaveBeenCalledWith({
+      rekordboxDir: "D:\\Pioneer\\rekordbox"
+    });
   });
 
   it("Set Builder: only the rekordbox folder", async () => {
@@ -99,7 +98,7 @@ describe("SetupCard", () => {
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Save and open Set Builder" }));
-    expect(backend.saveFolders).toHaveBeenCalledWith({ rekordboxDir: "C:\\rb" }, expect.anything());
+    expect(backend.saveFolders).toHaveBeenCalledWith({ rekordboxDir: "C:\\rb" });
   });
 
   it("shows why a folder was refused", () => {

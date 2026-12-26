@@ -116,3 +116,98 @@ it.each([
   },
   30_000
 );
+
+const linksOnly = async (url: string, o: { params?: { url: string } }) => {
+  if (url === "/api/info") return { data: { paused: false, perGuest: 3, windowMin: 15 } };
+  if (url === "/api/catalog") throw { response: { status: 404 } };
+  return { data: { source: "youtube", url: o.params!.url, title: "Song", author: "A" } };
+};
+const show = (GuestApp: ComponentType) => {
+  const client = new query.QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <query.QueryClientProvider client={client}>
+      <GuestApp />
+    </query.QueryClientProvider>
+  );
+  return client;
+};
+
+it("a song sent without a connection says so at once, and is not sent later", async () => {
+  const GuestApp = await guestPage();
+  http.get.mockImplementation(linksOnly);
+  http.post.mockReset().mockRejectedValue({ message: "Network Error" });
+  show(GuestApp);
+  const box = await screen.findByRole<HTMLInputElement>("textbox");
+  fireEvent.change(box, { target: { value: "https://youtu.be/aaaaaaaaaa4" } });
+  await screen.findByText("Song");
+  try {
+    query.onlineManager.setOnline(false);
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    await screen.findByText(/^Could not reach the DJ/);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    http.post.mockClear();
+  } finally {
+    query.onlineManager.setOnline(true);
+  }
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  expect(http.post).not.toHaveBeenCalled();
+}, 30_000);
+
+it("a link already used is not taken from the clipboard again when the phone wakes up", async () => {
+  let clip = "https://youtu.be/aaaaaaaaaa5";
+  vi.stubGlobal("isSecureContext", true);
+  Object.assign(navigator, {
+    clipboard: { readText: async () => clip },
+    permissions: { query: async () => ({ state: "granted" }) }
+  });
+  const GuestApp = await guestPage();
+  http.get.mockImplementation(linksOnly);
+  show(GuestApp);
+  const box = await screen.findByRole<HTMLInputElement>("textbox");
+  const wake = async () => {
+    fireEvent(document, new Event("visibilitychange"));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+  };
+  await wake();
+  expect(box.value).toBe(clip);
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await wake();
+  expect(box.value).toBe("");
+  clip = "https://youtu.be/aaaaaaaaaa6"; // copied since
+  await wake();
+  expect(box.value).toBe(clip);
+}, 30_000);
+
+it("search results listed twice as the ranking changed between pages are gone after a refresh", async () => {
+  let more!: (e: unknown[]) => void;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(cb: (e: unknown[]) => void) {
+        more = cb;
+      }
+      observe = () => undefined;
+      disconnect = () => undefined;
+    }
+  );
+  const songs = Array.from({ length: 40 }, (_, i) => ({
+    ...{ id: `${i}`, title: `Love ${i}`, artist: null, art: false }
+  }));
+  let order = songs;
+  const GuestApp = await guestPage();
+  http.get.mockImplementation(async (url: string, o: { params: Record<string, number> }) => {
+    if (url === "/api/info") return { data: { paused: false, perGuest: 3, windowMin: 15 } };
+    const { offset, limit } = o.params;
+    return { data: { ranked: true, total: 40, tracks: order.slice(offset, offset + limit) } };
+  });
+  const client = show(GuestApp);
+  fireEvent.change(await screen.findByRole("textbox"), { target: { value: "love" } });
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^Request/ })).toHaveLength(30));
+  order = [...songs].reverse(); // another song plays now
+  await act(async () => more([{ isIntersecting: true }]));
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  const rows = () => screen.getAllByRole("button", { name: /^Request/ }).map((b) => b.textContent);
+  expect(new Set(rows()).size).toBe(rows().length);
+  await act(() => client.invalidateQueries());
+  await waitFor(() => expect(rows()).toEqual(order.map((s) => s.title)));
+}, 30_000);

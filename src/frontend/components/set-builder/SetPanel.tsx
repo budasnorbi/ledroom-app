@@ -82,6 +82,8 @@ export const SetPanel: FC<{
   const [naming, setNaming] = useState<"new" | "rename" | "duplicate" | null>(null);
   const [name, setName] = useState("");
   const [dropAt, setDropAt] = useState<number | null>(null);
+  /** The track being dragged: its row can change meanwhile (the set edited in rekordbox). */
+  const dragged = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const pick = (id: string, row: number) => {
     onPickRow?.(row);
@@ -274,6 +276,7 @@ export const SetPanel: FC<{
               onDragStart={(e) => {
                 e.dataTransfer.setData(DRAG_TYPE, String(i));
                 e.dataTransfer.effectAllowed = "move";
+                dragged.current = t.id;
               }}
               onDragOver={(e) => {
                 if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
@@ -283,8 +286,10 @@ export const SetPanel: FC<{
               }}
               onDragLeave={() => setDropAt(null)}
               onDrop={(e) => {
-                const from = Number(e.dataTransfer.getData(DRAG_TYPE));
-                if (dropAt !== null && Number.isInteger(from)) {
+                let from = Number(e.dataTransfer.getData(DRAG_TYPE));
+                if (tracks[from]?.id !== dragged.current)
+                  from = tracks.findIndex((x) => x.id === dragged.current);
+                if (dropAt !== null && from >= 0) {
                   onMove(from, dropAt > from ? dropAt - 1 : dropAt);
                 }
                 setDropAt(null);
