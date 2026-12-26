@@ -90,6 +90,22 @@ describe("show file", () => {
     expect(Math.max(...regions[1].automation!.bri!.map((k) => k.t))).toBeLessThanOrEqual(1000);
   });
 
+  it("links copies only to an original", () => {
+    const file = sent([
+      region("copy", 0, 1000, { parentId: "a" }),
+      region("a", 1000, 2000),
+      region("copy of copy", 2000, 3000, { parentId: "copy" }),
+      region("own", 3000, 4000, { parentId: "own" })
+    ]);
+    const { regions } = placeShow(file, song(), [], undefined);
+    expect(regions.map((r) => r.parentId)).toEqual([
+      regions[1].id,
+      undefined,
+      undefined,
+      undefined
+    ]);
+  });
+
   it("finds groups and effects by name, and says which are missing", () => {
     const file = sent([region("a", 1000, 3000, { stripGroup: "g1" })]);
     expect(file.groups).toEqual([groups[0]]);
@@ -116,6 +132,8 @@ describe("show file", () => {
     expect(() => readShowFile("null")).toThrow("not a LEDroom show");
     expect(read({ version: 2 })).toThrow("newer LEDroom");
     expect(read({ regions: [{ id: "a", startMs: 0 }] })).toThrow("damaged");
+    const [one] = file.regions;
+    expect(read({ regions: [one, one] })).toThrow("damaged");
     expect(read({ regions: [] })).toThrow("damaged");
   });
 });

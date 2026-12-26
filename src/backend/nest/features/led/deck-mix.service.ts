@@ -44,6 +44,11 @@ const TEMPO_GAP_MS = 500;
 const REGIONS_TTL_MS = 2000;
 /** Off packets a layer gets once it is no longer lit. */
 const OFF_PACKETS = 5;
+/**
+ * A song without a show changes its look this much ahead (ms): the strip runs the old one on
+ * until the next packet, and a drop's would hit once more on the beat that ends it.
+ */
+const SECTION_LEAD_MS = 30;
 /** A show that couldn't be built yet is tried again after this long (ms). */
 const BUILD_RETRY_MS = 250;
 /** A show upload that failed is tried again after this long (ms). */
@@ -82,27 +87,25 @@ interface DeckGrid {
   encoderDelayMs: number;
   /** rekordbox's phrases, for a song without a show. */
   sections: Section[];
-  /** The song's two colors, read for a song without a show only. */
-  colors?: [Rgb, Rgb];
+  /** The cover's file in rekordbox's share folder. */
+  imagePath?: string | null;
+  /** The cover's two colors, once a song without a show needed them. */
+  cover?: [Rgb, Rgb] | null;
 }
 
-/** A song's two colors as the editor shows them: picked by the DJ, else its cover's. */
-function songColors(
-  songId: string,
-  imagePath: string | null | undefined,
-  palette: [Rgb, Rgb] | null | undefined
-): [Rgb, Rgb] {
-  let cover: [Rgb, Rgb] | null = null;
-  if (imagePath && !palette) {
+/** The cover's two colors; null without a readable one (it must never stop the lights). */
+function coverColors(imagePath: string | null | undefined): [Rgb, Rgb] | null {
+  if (!imagePath) return null;
+  try {
     const image = nativeImage.createFromPath(path.join(shareDir(), imagePath));
-    if (!image.isEmpty()) {
-      const pixels = image.resize({ width: COVER_SIZE, height: COVER_SIZE }).toBitmap(); // BGRA
-      for (let i = 0; i < pixels.length; i += 4)
-        [pixels[i], pixels[i + 2]] = [pixels[i + 2], pixels[i]];
-      cover = dominantColors(new Uint8ClampedArray(pixels));
-    }
+    if (image.isEmpty()) return null;
+    const pixels = image.resize({ width: COVER_SIZE, height: COVER_SIZE }).toBitmap(); // BGRA
+    for (let i = 0; i < pixels.length; i += 4)
+      [pixels[i], pixels[i + 2]] = [pixels[i + 2], pixels[i]];
+    return dominantColors(new Uint8ClampedArray(pixels));
+  } catch {
+    return null;
   }
-  return songPair(songId, cover, palette);
 }
 
 /** How fast the deck plays its song (1 = as recorded): its tempo against the song's own at `t` (ms). */
@@ -134,6 +137,10 @@ export class DeckMixService implements OnModuleDestroy {
    * encoder delay), null while it is read or when it has none, a time to ask again after an error.
    */
   private readonly grids = new Map<string, DeckGrid | null | number>();
+  /** Songs whose grid is being read for the first time. */
+  private readonly firstReads = new Set<string>();
+  /** Colors of the songs without a show, read again like the regions. */
+  private readonly colors = new Map<string, { at: number; pair: [Rgb, Rgb] }>();
   /** The song on each deck at the last tick (followLoads). */
   private loaded: (string | null)[] = [];
   /** Effect lists of the devices, for the generic look (null while asked, or the time to ask again). */
@@ -206,6 +213,7 @@ export class DeckMixService implements OnModuleDestroy {
   private gridOf(songId: string): DeckGrid | null | undefined {
     const known = this.grids.get(songId);
     if (known === undefined || (typeof known === "number" && performance.now() >= known)) {
+      if (known === undefined) this.firstReads.add(songId);
       this.grids.set(songId, null);
       this.readGrid(songId);
       return undefined;
@@ -222,24 +230,39 @@ export class DeckMixService implements OnModuleDestroy {
           fit: songGrid({ ...beatGrid, encoderDelayMs }),
           encoderDelayMs,
           sections: sectionsOf(phrases?.phrases ?? []),
-          colors: this.timeline.listRegions(songId).length
-            ? undefined
-            : songColors(songId, ImagePath, this.timeline.getSongSettings(songId)?.palette)
+          imagePath: ImagePath
         });
       })
       .catch(() => {
         // read again for a newly loaded song: the grid known so far stays
         if (!this.grids.get(songId)) this.grids.set(songId, performance.now() + CATALOG_RETRY_MS);
-      });
+      })
+      .finally(() => this.firstReads.delete(songId));
   }
 
-  /** A song just loaded on a deck: its grid may have been corrected in rekordbox since it was read. */
+  /** A song's two colors as the editor shows them: picked by the DJ, else its cover's. */
+  private colorsOf(songId: string): [Rgb, Rgb] {
+    const now = performance.now();
+    const cached = this.colors.get(songId);
+    if (cached && now - cached.at < REGIONS_TTL_MS) return cached.pair;
+    const palette = this.timeline.getSongSettings(songId)?.palette;
+    const grid = this.gridOf(songId);
+    if (grid && !palette && grid.cover === undefined) grid.cover = coverColors(grid.imagePath);
+    const pair = songPair(songId, grid?.cover, palette);
+    this.colors.set(songId, { at: now, pair });
+    return pair;
+  }
+
+  /** A song just loaded on a deck: its grid is read, again if it was (it may have been corrected in rekordbox). */
   private followLoads(decks: (DeckState | null)[]): void {
     decks.forEach((deck, i) => {
       const songId = deck?.songId ?? null;
       if (songId === (this.loaded[i] ?? null)) return;
       this.loaded[i] = songId;
-      if (songId && this.grids.get(songId)) this.readGrid(songId);
+      if (!songId) return;
+      const known = this.grids.get(songId);
+      if (known && typeof known === "object") this.readGrid(songId);
+      else this.gridOf(songId);
     });
   }
 
@@ -549,18 +572,21 @@ export class DeckMixService implements OnModuleDestroy {
       this.drops[index] = { songId: deck.songId, guess: new DropGuess() };
     const drop = this.drops[index].guess.update(deck.low, now, 60000 / deck.bpm);
     const grid = this.gridOf(deck.songId);
+    // its phrases are there in a moment: no pulse flashing up before a quiet intro
+    if (this.firstReads.has(deck.songId)) return;
     const tempo = this.tempoOf(deck);
     const songMs = t - (grid?.encoderDelayMs ?? 0);
-    const beat = beatsAt(tempo, songMs);
-    const section = sectionAt(grid?.sections ?? [], beat) ?? {
+    const ahead = beatsAt(tempo, songMs + SECTION_LEAD_MS);
+    const section = sectionAt(grid?.sections ?? [], ahead) ?? {
       kind: drop ? "drop" : "groove",
       from: 0,
       to: Infinity
     };
-    const effect = genericEffect(catalog, section, beat, grid?.colors ?? songPair(deck.songId));
+    const effect = genericEffect(catalog, section, ahead, this.colorsOf(deck.songId));
     if (!effect?.period) return;
     const clock = {
-      position: beat / effect.period,
+      // a pulse over 2 beats hits the section's first beat, whichever that is in the grid
+      position: (beatsAt(tempo, songMs) - (section.from % effect.period)) / effect.period,
       periodMs: beatMsAt(tempo, songMs) * effect.period,
       hold: false
     };

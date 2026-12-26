@@ -16,6 +16,8 @@ const KNOWN_KEY = "autoShowKnown";
 const LIBRARY_KEY = "autoShowLibrary";
 /** appData: each automatic run's outcome by song id, for checking what happened. */
 const RUNS_KEY = "autoShowRuns";
+/** appData: library songs guests asked for that have no show yet, in the order asked. */
+const ASKED_KEY = "autoShowAsked";
 const TICK_MS = 60_000;
 /** rekordbox writes the phrase analysis after the beat grid: a new track waits this long. */
 const SETTLE_MS = 2 * 60_000;
@@ -38,8 +40,9 @@ export const isHandled = (run: Pick<Run, "ok" | "tries">) =>
   run.ok || (run.tries ?? 1) >= MAX_TRIES;
 
 /**
- * The songs to generate a show for now, `asked` ones first: analysed, not handled before, without regions
- * (the DJ's own shows are never replaced), and analysed at least `settleMs` ago.
+ * The songs to generate a show for now: analysed, not handled before, without regions
+ * (the DJ's own shows are never replaced), and analysed at least `settleMs` ago. `asked` ones
+ * go first, in that order, also when handled before.
  */
 export function songsToGenerate(
   analysed: string[],
@@ -48,14 +51,15 @@ export function songsToGenerate(
   firstSeen: Map<string, number>,
   now: number,
   settleMs = SETTLE_MS,
-  asked: ReadonlySet<string> = new Set()
+  asked: readonly string[] = []
 ): string[] {
   const songs = analysed.filter((id) => {
-    if (known.has(id) || withRegions[id]) return false;
+    if ((known.has(id) && !asked.includes(id)) || withRegions[id]) return false;
     if (!firstSeen.has(id)) firstSeen.set(id, now);
     return now - firstSeen.get(id)! >= settleMs;
   });
-  return songs.sort((a, b) => Number(asked.has(b)) - Number(asked.has(a)));
+  const turn = (id: string) => (asked.includes(id) ? asked.indexOf(id) : asked.length);
+  return songs.sort((a, b) => turn(a) - turn(b));
 }
 
 /** The generator, null where it can't run: an installed LEDroom, or its Python not set up. */
@@ -82,8 +86,6 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private running?: ChildProcess;
   private readonly firstSeen = new Map<string, number>();
-  /** Songs guests asked for: they go first. */
-  private readonly asked = new Set<string>();
   private stopping = false;
   private readonly listeners = new Set<(songId: string) => void>();
 
@@ -101,14 +103,32 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   ask(songId: string): void {
     if (!showGenScript() || !pluginEnabled(this.timeline, "show-generator")) return;
     if (this.timeline.listRegions(songId).length) return;
-    this.asked.add(songId);
-    const known = this.timeline.getAppData(KNOWN_KEY) as string[] | undefined;
-    if (!known?.includes(songId)) return;
-    this.timeline.saveAppData(
-      KNOWN_KEY,
-      known.filter((id) => id !== songId)
-    );
-    this.firstSeen.set(songId, 0); // analysed long ago: nothing to wait for
+    const asked = this.asked();
+    if (!asked.includes(songId)) this.timeline.saveAppData(ASKED_KEY, [...asked, songId]);
+    // given up on, or waiting for its next try: now, with all its tries
+    const { [songId]: _run, ...runs } = this.runs();
+    this.timeline.saveAppData(RUNS_KEY, runs);
+    const known = (this.timeline.getAppData(KNOWN_KEY) ?? []) as string[];
+    if (known.includes(songId) || this.firstSeen.get(songId)! > Date.now())
+      this.firstSeen.set(songId, 0); // analysed long ago: nothing to wait for
+  }
+
+  /** The request was taken off the list, or its song has a show. */
+  forget(songId: string): void {
+    const asked = this.asked();
+    if (asked.includes(songId))
+      this.timeline.saveAppData(
+        ASKED_KEY,
+        asked.filter((id) => id !== songId)
+      );
+  }
+
+  private asked(): string[] {
+    return (this.timeline.getAppData(ASKED_KEY) ?? []) as string[];
+  }
+
+  private runs(): Record<string, Run> {
+    return (this.timeline.getAppData(RUNS_KEY) ?? {}) as Record<string, Run>;
   }
 
   onModuleInit() {
@@ -129,6 +149,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const analysed = await this.rekordbox.getAnalysedIds();
+    if (this.running) return; // a slow read: the next tick was here first
     const knownList = this.timeline.getAppData(KNOWN_KEY) as string[] | undefined;
     const library = rekordboxDir();
     const lastLibrary = this.timeline.getAppData(LIBRARY_KEY) as string | undefined;
@@ -140,15 +161,16 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       if (all.size !== knownList?.length) this.timeline.saveAppData(KNOWN_KEY, [...all]);
       return;
     }
-    const known = new Set(knownList);
+    const withRegions = this.timeline.countRegionsBySong();
+    for (const id of this.asked()) if (withRegions[id]) this.forget(id);
     const [next] = songsToGenerate(
       analysed,
-      known,
-      this.timeline.countRegionsBySong(),
+      new Set(knownList),
+      withRegions,
       this.firstSeen,
       Date.now(),
       SETTLE_MS,
-      this.asked
+      this.asked()
     );
     if (next) await this.generate(next);
   }
@@ -181,7 +203,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         // stopped by the app quitting (tried again on the next start) or the plugin going off
         if (this.stopping || (!ok && !pluginEnabled(this.timeline, "show-generator")))
           return resolve();
-        const runs = (this.timeline.getAppData(RUNS_KEY) ?? {}) as Record<string, Run>;
+        const runs = this.runs();
         const run: Run = {
           at: new Date().toISOString(),
           ok,
@@ -192,9 +214,9 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         runs[songId] = run;
         this.timeline.saveAppData(RUNS_KEY, runs);
         if (isHandled(run)) {
-          // read again: a guest may have asked for a song meanwhile
           const known = (this.timeline.getAppData(KNOWN_KEY) ?? []) as string[];
           this.timeline.saveAppData(KNOWN_KEY, [...new Set([...known, songId])]);
+          this.forget(songId);
         } else this.firstSeen.set(songId, Date.now() + RETRY_MS); // other songs go first
         if (ok) {
           this.logger.log(`Show generated for ${songId}`);

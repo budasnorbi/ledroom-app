@@ -75,7 +75,7 @@ function lookOf(kind: SectionKind, done: number): GenericLook {
       return {
         name: "Fest Meter",
         period: 1,
-        bri: 110 + 60 * done,
+        bri: 90 + 50 * done,
         set: { ix: Math.round(40 + 215 * done), c1: 40, c2: 120 }
       };
     case "drop":

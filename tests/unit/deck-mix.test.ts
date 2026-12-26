@@ -56,7 +56,7 @@ const deck = (songId: string, timeMs: number, over: Partial<DeckState> = {}): De
 const segment = (id: number, start: number, stop: number, name = "") => ({ id, start, stop, name });
 
 describe("DeckMixService", () => {
-  const palette = [
+  let palette = [
     [255, 0, 0],
     [0, 0, 255]
   ];
@@ -375,6 +375,48 @@ describe("DeckMixService", () => {
           [0, 0, 0]
         ]
       });
+    });
+
+    it("changes the look just before the beat, so a drop's look doesn't hit once more", async () => {
+      grids.songX = { bpm: 120, startOffsetMs: 0 };
+      phrases.songX = [
+        { kind: "chorus", beat: 1, endBeat: 34 },
+        { kind: "verse", beat: 34, endBeat: 65 }
+      ];
+      decks = [deck("songX", 16_460), null];
+      await settle();
+      expect(tick()[0].effect!.period).toBe(1);
+      decks = [deck("songX", 16_480), null];
+      expect(tick()[0].effect!.period).toBe(2);
+      // the groove starts on the grid's beat 33: its 2-beat pulse hits there
+      decks = [deck("songX", 16_500), null];
+      expect(tick()[0].clock!.position % 1).toBeCloseTo(0);
+    });
+
+    it("takes the colors picked while the song plays, also after its show was deleted", async () => {
+      grids.songD = { bpm: 120, startOffsetMs: 0 };
+      regions.songD = [region("songD", 0, 60_000)];
+      decks = [deck("songD", 1000), null];
+      await settle();
+      regions.songD = [];
+      vi.mocked(performance.now).mockImplementation(() => 3000);
+      await settle(); // the effect list
+      expect(tick()[0].effect!.col[0]).toEqual([255, 0, 0]);
+      const before = palette;
+      palette = [[0, 255, 0], before[1]];
+      vi.mocked(performance.now).mockImplementation(() => 6000);
+      expect(tick()[0].effect!.col[0]).toEqual([0, 255, 0]);
+      palette = before;
+    });
+
+    it("waits for the song's phrases before it lights anything", async () => {
+      decks = [deck("songA", 1000), null];
+      await settle(); // the effect list is known
+      grids.songX = { bpm: 120, startOffsetMs: 0 };
+      decks = [deck("songX", 1000), null];
+      expect(tick().every((s) => !s.effect)).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tick()[0].effect).toBeTruthy();
     });
 
     it("plays deck 2's generic look on its layer segments", async () => {
