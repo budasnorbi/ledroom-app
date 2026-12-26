@@ -24,24 +24,27 @@ export const toFileUrl = (scheme: "audio" | "image", filePath: string) =>
 const toImageUrl = (filePath: string) => toFileUrl("image", filePath);
 
 /**
- * Read only the 4-byte Xing/Info tag slot of the first audio frame, skipping a leading ID3v2 tag.
+ * Read only the 4-byte Xing/Info tag slot of the first audio frame, skipping leading ID3v2 tags.
  * Avoids loading the whole song (the ID3 tag alone can hold megabytes of artwork).
  */
 const readXingTag = async (filePath: string): Promise<{ tag: string; frame: FirstFrame }> => {
   const file = await fs.promises.open(filePath, "r");
   try {
-    const head = Buffer.alloc(10);
-    await file.read(head, 0, head.length, 0);
-    // tag size (synchsafe) + its 10 byte header, + a 10 byte footer when flagged (ID3v2.4)
-    const audioStart =
-      head.toString("ascii", 0, 3) === "ID3"
-        ? (((head[6] & 0x7f) << 21) |
-            ((head[7] & 0x7f) << 14) |
-            ((head[8] & 0x7f) << 7) |
-            (head[9] & 0x7f)) +
-          10 +
-          (head[3] === 4 && head[5] & 0x10 ? 10 : 0)
-        : 0;
+    // some files have several ID3 tags in a row: decoders skip them all
+    let audioStart = 0;
+    for (;;) {
+      const head = Buffer.alloc(10);
+      await file.read(head, 0, head.length, audioStart);
+      if (head.toString("ascii", 0, 3) !== "ID3") break;
+      // tag size (synchsafe) + its 10 byte header, + a 10 byte footer when flagged (ID3v2.4)
+      audioStart +=
+        (((head[6] & 0x7f) << 21) |
+          ((head[7] & 0x7f) << 14) |
+          ((head[8] & 0x7f) << 7) |
+          (head[9] & 0x7f)) +
+        10 +
+        (head[3] === 4 && head[5] & 0x10 ? 10 : 0);
+    }
     // where the tag is depends on the frame: MPEG version, mono / stereo, CRC
     const header = Buffer.alloc(4);
     await file.read(header, 0, header.length, audioStart);

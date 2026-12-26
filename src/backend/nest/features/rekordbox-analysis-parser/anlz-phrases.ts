@@ -87,7 +87,8 @@ function unmaskedTag(file: Buffer, at: number, lenTag: number): Buffer {
 /** rekordbox's phrases of a track from its .EXT file; null without a (readable) phrase analysis. */
 export function phraseAnalysis(file: Buffer): PhraseAnalysis | null {
   const found = anlzTags(file).find((t) => t.fourcc === "PSSI");
-  if (!found || found.lenHeader < 32) return null;
+  // cut off (a damaged file, or rekordbox still writing it): no phrases
+  if (!found || found.lenHeader < 32 || found.at + found.lenTag > file.length) return null;
   const tag = unmaskedTag(file, found.at, found.lenTag);
   const entryBytes = tag.readUInt32BE(12);
   const count = tag.readUInt16BE(16);
