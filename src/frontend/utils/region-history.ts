@@ -50,6 +50,7 @@ useWavesurferStore.subscribe((state, prev) => {
 
 /** Whether a mouse button (or finger) is down. */
 let held = false;
+export const isHeld = () => held;
 if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", () => (held = true), true);
   const release = () => {

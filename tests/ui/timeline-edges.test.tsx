@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-function -- a fake WaveSurfer */
 /** @vitest-environment jsdom */
+import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
+import { RegionInputSchema } from "@backend/nest/features/led/led.schemas";
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import { WavesurferPlayer } from "@render/components/WavesurferPlayer";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
@@ -445,4 +447,32 @@ it("an edit whose save failed stays whole when a strip's effect list comes in", 
   });
   expect(shown("a").start).toBe(2.5);
   expect(store().ledRegions.a).toMatchObject({ startMs: 2500, effect: { fx: 7 } });
+});
+
+it("a region held when another window takes over is let go there: the keys work again", async () => {
+  await open([region("a", 12000, 14000)]);
+  await grab(shown("a").element!, 215, [205, 65]);
+  fireEvent.blur(window); // Alt+Tab: the release goes to the other window
+  expect(store().ledRegions.a.startMs).toBe(3000);
+  fireEvent.pointerMove(document, { clientX: 500, clientY: 10, pointerId: 1 });
+  expect(store().ledRegions.a.startMs).toBe(3000);
+  fireEvent.keyDown(window, { code: "ArrowRight" });
+  expect(store().ledRegions.a.startMs).toBe(3500);
+});
+
+it("a group moved to the song's start is saved in one go, as the backend takes it", async () => {
+  const more = { groupId: "g", hidden: true, effect: DEFAULT_WLED_EFFECT };
+  await open([
+    region("a", 100.1, 2000.7, more),
+    region("b", 12300.3, 14000, more),
+    region("c", 20000.9, 22000, { ...more, parentId: "a" })
+  ]);
+  const { release } = await grab(shown("b").element!, 215, [205, 1]);
+  h.edits = 0;
+  h.upserts = [];
+  release();
+  await act(async () => undefined);
+  expect(h.edits).toBe(1);
+  expect(h.upserts.map((r) => r.id).sort()).toEqual(["a", "b", "c"]);
+  for (const r of h.upserts) RegionInputSchema.parse(JSON.parse(JSON.stringify(r)));
 });

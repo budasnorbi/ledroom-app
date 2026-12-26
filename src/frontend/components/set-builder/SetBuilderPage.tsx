@@ -32,6 +32,9 @@ const Card: FC<{ title: ReactNode; className?: string; children: ReactNode }> = 
 
 const NO_TRACKS: string[] = [];
 
+/** Tracks edited but not saved yet, by set: a set opened again meanwhile is still read without them. */
+const unsaved = new Map<string, string[]>();
+
 /** The active set as edited here: its tracks, saved as they change. */
 function useActiveSet() {
   const activeSetId = useSetBuilderStore((s) => s.activeSetId);
@@ -60,6 +63,12 @@ function useActiveSet() {
     }
   }, [sets.data, activeSetId]);
 
+  /** The active set's tracks as stored (null: not read yet). */
+  const stored =
+    activeSetId && current.data?.id === activeSetId
+      ? (unsaved.get(activeSetId) ?? current.data.trackIds)
+      : null;
+
   // take the stored tracks once per set; afterwards the edits here are the truth
   useEffect(() => {
     if (!activeSetId) {
@@ -68,10 +77,10 @@ function useActiveSet() {
       return;
     }
     // not while they are read again: the old ones would hide the edit made in rekordbox
-    if (current.isFetching || current.data?.id !== activeSetId) return;
+    if (current.isFetching || !stored) return;
     if (loadedFor.current !== activeSetId) {
       loadedFor.current = activeSetId;
-      setTrackIds(current.data.trackIds);
+      setTrackIds(stored);
     }
   }, [activeSetId, current.data, current.isFetching]);
 
@@ -107,12 +116,7 @@ function useActiveSet() {
   );
 
   // the open set's tracks; null while a set just picked still loads (never the last set's)
-  const loaded =
-    loadedFor.current === activeSetId
-      ? trackIds
-      : current.data && current.data.id === activeSetId
-        ? current.data.trackIds
-        : null;
+  const loaded = loadedFor.current === activeSetId ? trackIds : stored;
 
   /** Whether edits made in rekordbox came into the sets since they were read: a save here would undo them. */
   const outdated = async () => {
@@ -134,8 +138,13 @@ function useActiveSet() {
     loadedFor.current = id;
     setTrackIds(next);
     queryClient.setQueryData(trpc.setsGet.queryKey({ id }), (s) => s && { ...s, trackIds: next });
-    if (await outdated()) return false;
-    saveTracks.mutate({ id, trackIds: next });
+    unsaved.set(id, next);
+    const done = () => void (unsaved.get(id) === next && unsaved.delete(id));
+    if (await outdated()) {
+      done();
+      return false;
+    }
+    saveTracks.mutateAsync({ id, trackIds: next }).then(done, done);
     return true;
   };
 

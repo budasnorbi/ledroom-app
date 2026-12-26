@@ -1032,6 +1032,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     let freeSnap = false;
     let pointerX = 0;
     let pointerY = 0;
+    let pointerId = 0;
     let downTime = 0;
     let edgeScrollFrame = 0;
 
@@ -1170,7 +1171,14 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       freeSnap = e.shiftKey;
       pointerX = e.clientX;
       pointerY = e.clientY;
+      pointerId = e.pointerId;
       downTime = timeAtX(e.clientX);
+    };
+    /** Another window took over (Alt+Tab): the release goes there, so the held region is let go now. */
+    const handleBlur = () => {
+      if (!gesture) return;
+      const at = { pointerId, clientX: pointerX, clientY: pointerY, bubbles: true };
+      document.dispatchEvent(new PointerEvent("pointerup", at));
     };
     const handlePointerMove = (e: PointerEvent) => {
       freeSnap = e.shiftKey;
@@ -1428,6 +1436,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     window.addEventListener("pointermove", handlePointerMove, true);
     window.addEventListener("pointerup", endGesture, true);
     window.addEventListener("pointercancel", endGesture, true);
+    window.addEventListener("blur", handleBlur);
 
     let disposed = false;
 
@@ -1653,6 +1662,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       window.removeEventListener("pointermove", handlePointerMove, true);
       window.removeEventListener("pointerup", endGesture, true);
       window.removeEventListener("pointercancel", endGesture, true);
+      window.removeEventListener("blur", handleBlur);
       endGesture();
       curveDrag.hold = null;
       curveDrag.active = false;

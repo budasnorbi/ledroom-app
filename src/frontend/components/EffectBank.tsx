@@ -28,7 +28,7 @@ import { previewFrame } from "../utils/effect-preview";
 import { regionKind } from "../utils/song-structure";
 import { fetchShowCatalog, useShowCatalog } from "../utils/show-device";
 import { focusPlayer } from "../utils/player-focus";
-import { asOwnStep } from "../utils/region-history";
+import { asOwnStep, isHeld } from "../utils/region-history";
 import { showColors } from "../utils/recolor";
 import { isTypingTarget } from "../utils/shortcut-target";
 import { useSongColors } from "../utils/use-song-main-color";
@@ -185,7 +185,8 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
-      if (!digit) return;
+      // held: the next move of a dragged region would put its old look back
+      if (!digit || isHeld()) return;
       const state = useWavesurferStore.getState();
       if (!state.selectedIds.length) return;
       const look = latest.current.list[Number(digit) - 1];
