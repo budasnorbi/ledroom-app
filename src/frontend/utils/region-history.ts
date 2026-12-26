@@ -73,6 +73,9 @@ function settle(): void {
 /** Whether the user is editing right now: the last change may not be saved yet. */
 export const isEditing = () => pending !== null;
 
+/** Whether a song's regions are loaded: before that, edits are not kept. */
+export const isRecording = () => recording;
+
 function sameIds(a: Snapshot, b: Snapshot): boolean {
   const ids = Object.keys(a);
   return ids.length === Object.keys(b).length && ids.every((id) => id in b);

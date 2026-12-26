@@ -679,6 +679,48 @@ test.describe.serial("LEDroom editing", () => {
     await expect(regionEls(win)).toHaveCount(0);
   });
 
+  test("a show saved to a file loads again; undo and another song's file", async () => {
+    const regions = [0, 1].map((i) => ({
+      songId,
+      label: `File ${i}`,
+      startMs: beatMs[i * 16 + 8],
+      endMs: beatMs[i * 16 + 16],
+      effect: look(1)
+    }));
+    await call(win, "ledReplaceSongRegions", { songId, regions });
+    await win.reload();
+    await expect(regionEls(win)).toHaveCount(2, { timeout: 60_000 });
+    const before = await stored(win, songId);
+
+    const file = path.join(userData, "test.ledshow");
+    await app.evaluate(({ session }, to) => {
+      session.defaultSession.once("will-download", (_e, item) => item.setSavePath(to));
+    }, file);
+    await win.getByRole("button", { name: "Save show to a file" }).click();
+    await expect.poll(() => fs.existsSync(file) && fs.statSync(file).size).toBeGreaterThan(0);
+    const show = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(show.regions).toHaveLength(2);
+
+    show.regions.pop();
+    fs.writeFileSync(file, JSON.stringify(show));
+    await win.getByTestId("show-file").setInputFiles(file);
+    await expect.poll(async () => (await stored(win, songId)).length).toBe(1);
+    await expect(regionEls(win)).toHaveCount(1);
+    const [loaded] = await stored(win, songId);
+    expect(before.map((r) => r.id)).not.toContain(loaded.id);
+    expect(loaded.startMs).toBeCloseTo(before.find((r) => r.label === loaded.label)!.startMs, 0);
+    await win.getByRole("button", { name: "Undo", exact: true }).last().click();
+    await expect.poll(async () => (await stored(win, songId)).length).toBe(2);
+
+    fs.writeFileSync(file, JSON.stringify({ ...show, title: "Another song" }));
+    await win.getByTestId("show-file").setInputFiles(file);
+    await expect(win.getByRole("alertdialog")).toContainText("Another song");
+    await win.screenshot({ path: "test-results/show-file.png" });
+    await win.getByRole("button", { name: "Cancel" }).click();
+    expect(await stored(win, songId)).toHaveLength(2);
+    await win.screenshot({ path: "test-results/show-file-bar.png" });
+  });
+
   test("every JSON command to the strip switches its master power on", async () => {
     const json = strip.commands.filter((c) => !("raw" in c));
     test.skip(json.length === 0, "nothing reached the strip over HTTP (WebSocket only)");

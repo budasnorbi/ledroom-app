@@ -9,7 +9,8 @@ Three tabs (top left):
 - **LED Show**: a show per song, laid out as regions on the song's waveform. Pick a song,
   build its show on the timeline (looks saved in the effect bank go on other regions with
   one key), play it out to your WLED strips. Every show is logged with the music under
-  its regions, as training data for a future model of your looks.
+  its regions, as training data for a future model of your looks. A show can be saved to a
+  `.ledshow` file and loaded by another DJ who has the same song.
 - **Set Builder**: build DJ sets from the rekordbox collection with track-by-track
   recommendations (Camelot key, BPM, MIK energy), an energy/BPM curve, a preview player,
   and an XML export that brings the sets back into rekordbox.
