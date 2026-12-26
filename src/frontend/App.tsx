@@ -21,6 +21,7 @@ import { EffectBank } from "./components/EffectBank";
 import { useDjStore } from "./store/dj.store";
 import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
 import { SongPalette } from "./components/SongPalette";
+import { ShowFileButtons } from "./components/ShowFileButtons";
 import { ApproveButton } from "./components/ApproveButton";
 import { RekordboxVersion } from "./components/RekordboxVersion";
 import { PluginSlot } from "./plugins";
@@ -449,6 +450,12 @@ function App() {
                     />
                     <SongPalette songId={selectedSong.ID} />
                     <EffectBank songId={selectedSong.ID} />
+                    <ShowFileButtons
+                      key={selectedSong.ID}
+                      songId={selectedSong.ID}
+                      title={selectedSong.Title ?? ""}
+                      artist={selectedSong.Artist ?? ""}
+                    />
                     <CurveHelp />
                   </div>
                 </div>
