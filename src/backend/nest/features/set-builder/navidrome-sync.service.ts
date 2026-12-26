@@ -269,7 +269,13 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       }
       if (playlistId) {
         // with a playlistId, createPlaylist replaces the songs
-        await subsonic(session, "createPlaylist", { playlistId, songId });
+        if (songId.length) await subsonic(session, "createPlaylist", { playlistId, songId });
+        else {
+          // but not with none: Navidrome keeps the old ones then
+          const count = found.find((p) => p.id === playlistId)?.songCount ?? 0;
+          const songIndexToRemove = Array.from({ length: count }, (_, i) => String(i));
+          if (count) await subsonic(session, "updatePlaylist", { playlistId, songIndexToRemove });
+        }
         if (existing.get(playlistId) !== name)
           await subsonic(session, "updatePlaylist", { playlistId, name });
       } else {

@@ -22,6 +22,7 @@ import { TimelineRepository } from "./timeline.repository";
 import { WledClient } from "./wled.client";
 import { onStrip } from "./variation";
 import { ShowTime, StreamSegment } from "./wled.stream";
+import { beatMsAt, beatsAt, steadyTempo, type Tempo } from "./tempo";
 import { BuiltShow, buildShow, showInputs, ShowTarget } from "./show-upload";
 
 /** How often the mix is evaluated (ms). Packets go out at most every WLED_STREAM_INTERVAL_MS. */
@@ -70,14 +71,15 @@ const LAYER_NAME = DJ_LAYER_SEGMENT_NAME;
 
 /** A deck song's beat grid as DJ mode needs it. */
 interface DeckGrid {
-  bpm: number;
-  /** First beat on rekordbox's time line (the deck position's). */
-  firstBeatMs: number;
-  /** For linked regions: the beats on the decoded audio's time line. */
-  fit: SongGrid;
+  /** The beats on the decoded audio's time line (the regions'). */
+  fit: SongGrid & { tempo: Tempo };
   /** How much later rekordbox's time line runs than the decoded audio's (ms). */
   encoderDelayMs: number;
 }
+
+/** How fast the deck plays its song (1 = as recorded): its tempo against the song's own at `t` (ms). */
+const speedOf = (deck: DeckState, tempo: Tempo, t: number) =>
+  (deck.bpm * beatMsAt(tempo, t)) / 60000;
 
 /**
  * DJ mode: both rekordbox decks drive the strips at once. Each deck's song
@@ -109,7 +111,7 @@ export class DeckMixService implements OnModuleDestroy {
   private loaded: (string | null)[] = [];
   /** Effect lists of the devices, for the generic look (null while asked, or the time to ask again). */
   private readonly catalogs = new Map<string, WledCatalog | null | number>();
-  /** Songs without a readable grid: since when each plays at `deckBpm`, and its tempo (songBpmOf). */
+  /** Songs without a readable grid: since when each plays at `deckBpm`, and its tempo (guessedBpm). */
   private readonly tempos = new Map<
     string,
     { since: number; seen: number; deckBpm: number; bpm?: number }
@@ -190,8 +192,6 @@ export class DeckMixService implements OnModuleDestroy {
       .then(({ beatGrid, encoderDelayMs }) => {
         if (beatGrid.bpm > 0)
           this.grids.set(songId, {
-            bpm: beatGrid.bpm,
-            firstBeatMs: beatGrid.startOffsetMs,
             fit: songGrid({ ...beatGrid, encoderDelayMs }),
             encoderDelayMs
           });
@@ -217,9 +217,13 @@ export class DeckMixService implements OnModuleDestroy {
    * tempo and speed, once that has settled, and then kept: the measured speed is noisy,
    * and any change moves the position in the song's beats.
    */
-  private songBpmOf(deck: DeckState): number {
+  private tempoOf(deck: DeckState): Tempo {
     const grid = deck.songId ? this.gridOf(deck.songId) : null;
-    if (grid || !deck.songId) return grid?.bpm ?? deck.bpm;
+    return grid?.fit.tempo ?? steadyTempo(60000 / this.guessedBpm(deck));
+  }
+
+  private guessedBpm(deck: DeckState): number {
+    if (!deck.songId) return deck.bpm;
     const now = performance.now();
     const known = this.tempos.get(deck.songId) ?? { since: now, seen: now, deckBpm: deck.bpm };
     this.tempos.set(deck.songId, known);
@@ -327,7 +331,7 @@ export class DeckMixService implements OnModuleDestroy {
           playing: deck.fader > 0,
           level: deckLevel(deck),
           songMs: deckT - grid.encoderDelayMs,
-          rate: deck.bpm / grid.bpm
+          rate: speedOf(deck, grid.fit.tempo, deckT - grid.encoderDelayMs)
         });
         for (const id of show.segIds) shown.add(id);
         return;
@@ -429,7 +433,7 @@ export class DeckMixService implements OnModuleDestroy {
         effects: this.wled.cachedCatalog(device.host)?.effects,
         windows: this.wled.takesWindows(device.host),
         glides: this.wled.takesGlides(device.host),
-        songBpm: grid.bpm,
+        tempo: grid.fit.tempo,
         variation: device.variation ?? undefined,
         capacity,
         layerId: (segId, layer) => {
@@ -516,8 +520,13 @@ export class DeckMixService implements OnModuleDestroy {
     const effect = genericEffect(catalog, drop);
     if (!effect?.period) return;
     const grid = this.gridOf(deck.songId);
-    const songBeatMs = 60000 / this.songBpmOf(deck);
-    const position = (t - (grid?.firstBeatMs ?? 0)) / songBeatMs / effect.period;
+    const tempo = this.tempoOf(deck);
+    const songMs = t - (grid?.encoderDelayMs ?? 0);
+    const clock = {
+      position: beatsAt(tempo, songMs) / effect.period,
+      periodMs: beatMsAt(tempo, songMs) * effect.period,
+      hold: false
+    };
     if (index > 0) this.overlays.ensure(device, LAYER_NAME);
     for (const seg of catalog.segments) {
       if (isAppSegment(seg.name)) continue;
@@ -526,11 +535,7 @@ export class DeckMixService implements OnModuleDestroy {
         out.set(
           layerId,
           onStrip(
-            this.mixed(layerId, effect, deck, this.cfxOf(index, deck), () => ({
-              position,
-              periodMs: songBeatMs * effect.period!,
-              hold: false
-            })),
+            this.mixed(layerId, effect, deck, this.cfxOf(index, deck), songMs, () => clock),
             undefined,
             this.show.placeOf(device, seg.id) ?? { flip: false },
             device.variation ?? undefined
@@ -565,8 +570,8 @@ export class DeckMixService implements OnModuleDestroy {
   ): StreamSegment {
     const tRel = Math.max(0, t - region.startMs);
     const e = effectAt(region.effect, region.automation, tRel);
-    const segment = this.mixed(layerId, e, deck, cfx, (songBeatMs) =>
-      regionClockAt(region, songBeatMs, tRel)
+    const segment = this.mixed(layerId, e, deck, cfx, t, () =>
+      regionClockAt(region, this.tempoOf(deck), tRel)
     );
     const multiply = layerBlendMode(region) === MULTIPLY_BLEND_MODE || undefined;
     return { ...segment, multiply };
@@ -575,24 +580,27 @@ export class DeckMixService implements OnModuleDestroy {
   /**
    * An effect dimmed by its deck's channel fader and EQ (deckLevel) and colored
    * by its CFX knob.
-   * Clock effects get their cycle clock (from the length of one of the song's
-   * beats), its period turned into wall time at the deck's pitched tempo.
+   * Clock effects get their cycle clock at song time `t` (ms), its period turned into
+   * wall time at the deck's speed.
    */
   private mixed(
     layerId: number,
     e: WledEffect,
     deck: DeckState,
     cfx: number,
-    clockAt: (songBeatMs: number) => ClockState
+    t: number,
+    clockAt: () => ClockState
   ): StreamSegment {
     const effect = withCfx({ ...e, bri: Math.round((e.bri ?? 255) * deckLevel(deck)) }, cfx);
     if (!effect.clock || !effect.period) return { segId: layerId, effect };
-    const songBpm = this.songBpmOf(deck);
-    const clock = clockAt(60000 / songBpm);
+    const clock = clockAt();
     return {
       segId: layerId,
       effect,
-      clock: { periodMs: (clock.periodMs * songBpm) / deck.bpm, position: clock.position },
+      clock: {
+        periodMs: clock.periodMs / speedOf(deck, this.tempoOf(deck), t),
+        position: clock.position
+      },
       hold: clock.hold || deckHeld(deck) || undefined,
       reverse: clock.mirrored || undefined
     };

@@ -1,4 +1,5 @@
 import { alignToBars, fitAutomation, fitPeriod } from "./automation";
+import { bpmOver, tempoOf, type Tempo } from "./tempo";
 import type { ChildRegion, ParentRegion, Region, StoredRegion } from "./led.types";
 
 /**
@@ -13,7 +14,9 @@ import type { ChildRegion, ParentRegion, Region, StoredRegion } from "./led.type
 
 /** A song's beat grid, as the region fitting needs it (song ms, encoder delay removed). */
 export interface SongGrid {
+  /** At the first beat. */
   bpm: number | null;
+  tempo?: Tempo;
   beatTimesMs: number[];
   /** First downbeat. */
   firstBarMs?: number;
@@ -25,13 +28,15 @@ export const NO_GRID: SongGrid = { bpm: null, beatTimesMs: [] };
 /** The grid of a rekordbox beat grid (beat times minus the encoder delay, like the waveform's). */
 export function songGrid(grid: {
   bpm: number;
-  beats: { offsetMs: number; beatWithinBar: number }[];
+  startOffsetMs?: number;
+  beats: { offsetMs: number; beatWithinBar: number; bpm?: number }[];
   encoderDelayMs: number;
-}): SongGrid {
+}): SongGrid & { tempo: Tempo } {
   const beatTimesMs = grid.beats.map((b) => b.offsetMs - grid.encoderDelayMs);
   const firstBar = grid.beats.find((b) => b.beatWithinBar === 1);
   return {
     bpm: grid.bpm || null,
+    tempo: tempoOf(grid),
     beatTimesMs,
     firstBarMs: firstBar ? firstBar.offsetMs - grid.encoderDelayMs : undefined
   };
@@ -62,7 +67,7 @@ export function copyParent(
 export function resolveChild(child: ChildRegion, parent: ParentRegion, grid: SongGrid): Region {
   const length = child.endMs - child.startMs;
   const effect = alignToBars(
-    fitPeriod(parent.effect, length, grid.bpm),
+    fitPeriod(parent.effect, length, bpmOver(grid, child)),
     child.startMs,
     grid.beatTimesMs,
     grid.firstBarMs
@@ -106,7 +111,7 @@ export function resolveRegions(
     if (!isChild(r)) {
       // fitted like its copies: the grid may have been corrected since it was made
       const region = r as Region;
-      const fitted = fitPeriod(region.effect, region.endMs - region.startMs, grid.bpm);
+      const fitted = fitPeriod(region.effect, region.endMs - region.startMs, bpmOver(grid, region));
       const effect = alignToBars(fitted, region.startMs, grid.beatTimesMs, grid.firstBarMs);
       regions.push(effect === region.effect ? region : { ...region, effect });
       continue;

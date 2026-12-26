@@ -104,6 +104,49 @@ describe("restoring a backup", () => {
     expect(after).toEqual(["a", "b", "c"]);
   });
 
+  it("takes the playlist of a set newer than the backup out of rekordbox, not the DJ's own", async () => {
+    const db = new sqlite3.Database(":memory:");
+    await new Promise<void>((res, rej) => db.exec(REKORDBOX, (e) => (e ? rej(e) : res())));
+    fs.writeFileSync(file("master.db"), "");
+    const rekordbox = {
+      databasePath: file("master.db"),
+      withOwnConnection: <T>(fn: (d: sqlite3.Database) => Promise<T>) => fn(db)
+    } as never;
+    const sync = (sets: SqliteSetRepository) =>
+      (
+        new RekordboxSyncService(rekordbox, sets) as unknown as {
+          sync(manual: boolean): Promise<number>;
+        }
+      ).sync(false);
+    const names = async () => (await readSyncFolder(db)).map((p) => p.name);
+
+    const shows = openShows();
+    let sets = openSets();
+    sets.saveTracks(sets.create("Friday", 1).id, ["a"]);
+    await sync(sets);
+    await createBackup(env.userData);
+    sets.saveTracks(sets.create("Saturday", 2).id, ["b"]);
+    await sync(sets);
+    // the DJ's own playlist in the same folder
+    await new Promise<void>((res, rej) =>
+      db.exec(
+        `INSERT INTO djmdPlaylist (ID, Seq, Name, Attribute, ParentID, rb_local_deleted)
+         SELECT 'own', 9, 'Mine', 0, ID, 0 FROM djmdPlaylist WHERE Attribute = 1`,
+        (e) => (e ? rej(e) : res())
+      )
+    );
+    expect(await names()).toEqual(["Saturday", "Friday", "Mine"]);
+
+    requestRestore(env.userData, listBackups(env.userData)[0].name, true);
+    close(shows);
+    close(sets);
+    applyRestore(env.userData);
+    sets = openSets();
+    await sync(sets);
+    close(sets);
+    expect(await names()).toEqual(["Friday", "Mine"]);
+  });
+
   it("without the sets, does not make a second Navidrome playlist of a newer set", async () => {
     const playlists = new Map<string, string>();
     vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {

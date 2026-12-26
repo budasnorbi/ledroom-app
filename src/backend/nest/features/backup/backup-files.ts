@@ -174,7 +174,8 @@ export function requestRestore(userData: string, name: string, sets: boolean, sh
  * What LEDroom knows about the playlists it synced stays as it is now, as they do not go back in
  * time with the restored databases (`file`.restoring): with the backup's, the next sync would take
  * a set's older playlist for an edit made in rekordbox and undo the restore, and make a second
- * Navidrome playlist of every newer set.
+ * Navidrome playlist of every newer set. The rekordbox playlists of sets newer than the backup
+ * are to be removed there, like those of deleted sets.
  */
 function keepSyncState(userData: string, file: string): void {
   const Database = require("better-sqlite3") as DbConstructor;
@@ -214,6 +215,11 @@ function keepSyncState(userData: string, file: string): void {
         remove.run(id);
         unlink.run(id);
       }
+      const kept = new Set(
+        (restored.prepare("SELECT id FROM sets").all() as { id: string }[]).map((s) => s.id)
+      );
+      for (const s of sets)
+        if (s.rekordboxPlaylistId && !kept.has(s.id)) remove.run(s.rekordboxPlaylistId);
     }
   } catch {
     // the present database cannot be read (why it is replaced), or is of an older version

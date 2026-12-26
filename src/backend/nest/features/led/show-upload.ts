@@ -4,6 +4,7 @@ import { layerBlendMode, MULTIPLY_BLEND_MODE } from "./led.constants";
 import type { Region } from "./led.types";
 import type { StripPlace } from "./canvas";
 import { withEffectName } from "./effect-names";
+import { type Tempo, tempoChanges } from "./tempo";
 import { onStrip, StripVariation } from "./variation";
 import { glideFrames } from "./show-glide";
 import {
@@ -46,8 +47,8 @@ export interface ShowTarget {
   glides?: boolean;
   /** The WLED segment a region plays on: deck 2 and region layers use overlay segments (undefined: not set up yet). */
   layerId: (segId: number, layer: number) => number | undefined;
-  /** The song's own tempo: region periods count its beats. */
-  songBpm: number;
+  /** The song's own tempo (region periods count its beats), on the regions' time line. */
+  tempo: Tempo;
   variation?: StripVariation;
   /** The most bytes the device takes (none: no limit). */
   capacity?: number;
@@ -76,7 +77,6 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
       else lanes.set(id, { base: segId, lane: [r] });
     }
   }
-  const beatMs = 60000 / target.songBpm;
   const state = (
     segId: number,
     base: number,
@@ -91,7 +91,7 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
     const multiply = layerBlendMode(region) === MULTIPLY_BLEND_MODE || undefined;
     if (!effect.clock || !effect.period)
       return onStrip({ segId, effect, multiply }, region.spread, place, target.variation);
-    const clock = regionClockAt(region, beatMs, tRel);
+    const clock = regionClockAt(region, target.tempo, tRel);
     return onStrip(
       {
         segId,
@@ -125,8 +125,11 @@ export function buildShow(regions: Region[], target: ShowTarget): BuiltShow | nu
       // on overlap the region that started last wins (regions come in start order)
       const owner = lane.filter((r) => r.startMs <= t && t < r.endMs).at(-1);
       emit(t, state(segId, base, owner, t));
+      const until = times[i + 1] ?? owner?.endMs ?? t;
+      if (owner?.effect.clock && !owner.automation)
+        for (const s of tempoChanges(target.tempo, t, until))
+          emit(s, state(segId, base, owner, s), true);
       if (owner?.automation) {
-        const until = times[i + 1] ?? owner.endMs;
         for (let s = t + SHOW_SAMPLE_MS; s < until; s += SHOW_SAMPLE_MS)
           emit(s, state(segId, base, owner, s), true);
       }
@@ -179,15 +182,18 @@ function buildGlideShow(
         return block;
       };
       const curves = Object.values(owner?.automation ?? {}).flat();
-      const stretch = curves.length
-        ? glideFrames(
-            t,
-            times[i + 1] ?? owner!.endMs,
-            curves.map((k) => owner!.startMs + k.t),
-            at,
-            !!owner!.automation?.dir?.length
-          )
-        : [{ ms: t, block: at(t) }];
+      const until = times[i + 1] ?? owner?.endMs ?? t;
+      const retimed = owner?.effect.clock ? tempoChanges(target.tempo, t, until) : [];
+      const stretch =
+        curves.length || retimed.length
+          ? glideFrames(
+              t,
+              until,
+              [...curves.map((k) => owner!.startMs + k.t), ...retimed],
+              at,
+              !!owner!.automation?.dir?.length
+            )
+          : [{ ms: t, block: at(t) }];
       for (const frame of stretch) frames.push({ ...frame, segments });
       if (frames.length > maxFrames) return tooBig;
     }

@@ -1,6 +1,5 @@
 import { Injectable } from "@nestjs/common";
 import { performance } from "perf_hooks";
-import { BeatGrid } from "../rekordbox-analysis-parser/rekordbox-analysis.type";
 import { TransportState, TransportStatus } from "./led.types";
 
 /**
@@ -12,7 +11,7 @@ import { TransportState, TransportStatus } from "./led.types";
  * monotonic time between renderer updates.
  *
  * All times are in the AUDIO domain (ms of decoded playback, i.e. wavesurfer
- * currentTime * 1000) so beat-grid offsets must be encoder-delay corrected.
+ * currentTime * 1000).
  */
 /** Sync differences (ms) up to this are corrected gradually; larger ones at once. */
 const SYNC_SNAP_MS = 50;
@@ -27,14 +26,6 @@ export class TransportService {
   private anchorTimeMs = 0;
   /** performance.now() captured at the last anchor point. */
   private anchorWallMs = 0;
-
-  private bpm = 120;
-
-  /** Load the beat grid for the active song. Resets the clock to stopped@0. */
-  loadGrid(grid: BeatGrid): void {
-    this.bpm = grid.bpm || 120;
-    this.stop();
-  }
 
   play(fromMs?: number): void {
     if (fromMs !== undefined) this.anchorTimeMs = fromMs;
@@ -82,10 +73,6 @@ export class TransportService {
       return this.anchorTimeMs + (performance.now() - this.anchorWallMs);
     }
     return this.anchorTimeMs;
-  }
-
-  getBpm(): number {
-    return this.bpm;
   }
 
   getState(): TransportState {

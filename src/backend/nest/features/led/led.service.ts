@@ -49,6 +49,7 @@ import {
   type SongGrid
 } from "./region-links";
 import { TimelineRepository } from "./timeline.repository";
+import { beatMsAt, steadyTempo, type Tempo } from "./tempo";
 import { TransportService } from "./transport.service";
 import { onStrip } from "./variation";
 import { CycleClock, WledClient } from "./wled.client";
@@ -196,7 +197,6 @@ export class LedService implements OnModuleDestroy {
     this.playLoop = null;
     this.songId = songId;
     this.grid = songGrid(grid);
-    this.transport.loadGrid(grid);
     this.refreshRegions();
     // play arrived before the song finished loading: the new song plays on from there
     if (playing) this.play(atMs);
@@ -1027,9 +1027,17 @@ export class LedService implements OnModuleDestroy {
   // --- scheduler ---
 
   private refreshDevices(): void {
+    // a strip without the state stream gets a region once: again as it is set up now
+    const look = (d: WledDevice) => {
+      const own = this.wled.ownSegmentIds(d.host);
+      // the direction comes from its object's lines, when it is in one
+      const flips = (own.length ? own : [0]).map((id) => !!this.placeOf(d, id)?.flip);
+      return JSON.stringify([d.host, flips, d.variation ?? null]);
+    };
+    const before = this.devices;
+    const looked = new Map([...before.values()].map((d) => [d.id, look(d)]));
     const stage = this.activeStage();
     this.stage = stage;
-    const before = this.devices;
     const saved = new Map(this.timeline.listDevices().map((d) => [d.id, d]));
     // in the stage's order: the canvas lays the strips out like this
     this.devices = new Map(
@@ -1050,10 +1058,8 @@ export class LedService implements OnModuleDestroy {
       // a new connection knows nothing of the live view asked for earlier
       if (old?.host !== device.host && this.liveDeviceIds.has(device.id))
         this.wled.setLive(device.host, true);
-      // a strip without the state stream gets a region once: again as it is set up now
-      const look = ({ host, flip, variation }: WledDevice) =>
-        JSON.stringify([host, !!flip, variation ?? null]);
-      if (!old || look(old) === look(device) || this.wled.canStream(device.host)) continue;
+      if (!old || looked.get(device.id) === look(device) || this.wled.canStream(device.host))
+        continue;
       for (const [key, regionId] of this.applied)
         if (regionId !== null && this.splitKey(key)[0] === device.id) this.applied.set(key, STALE);
     }
@@ -1101,10 +1107,15 @@ export class LedService implements OnModuleDestroy {
     }
   }
 
-  /** Cycle clock for clock-driven effects: `period` beats at the song's BPM. */
+  /** The open song's tempo. */
+  private get tempo(): Tempo {
+    return this.grid.tempo ?? steadyTempo(60000 / 120);
+  }
+
+  /** Cycle clock for clock-driven effects: `period` beats at the song's BPM now. */
   private clockFor(effect: WledEffect): CycleClock | undefined {
     if (!effect.clock || !effect.period) return undefined;
-    return { periodMs: (60000 / this.transport.getBpm()) * effect.period };
+    return { periodMs: beatMsAt(this.tempo, this.transport.currentTimeMs()) * effect.period };
   }
 
   /**
@@ -1120,7 +1131,7 @@ export class LedService implements OnModuleDestroy {
     const tRel = Math.max(0, nowMs - region.startMs);
     const current = effectAt(region.effect, region.automation, tRel);
     if (!current.clock || !current.period) return undefined;
-    const clock = regionClockAt(region, 60000 / this.transport.getBpm(), tRel);
+    const clock = regionClockAt(region, this.tempo, tRel);
     return {
       periodMs: clock.periodMs,
       startMs: nowMs - clock.position * clock.periodMs,
@@ -1534,11 +1545,7 @@ export class LedService implements OnModuleDestroy {
       );
     const multiply = layerBlendMode(region) === MULTIPLY_BLEND_MODE || undefined;
     if (!effect.clock || !effect.period) return place({ segId, effect, multiply });
-    const { position, periodMs, hold, mirrored } = regionClockAt(
-      region,
-      60000 / this.transport.getBpm(),
-      tRel
-    );
+    const { position, periodMs, hold, mirrored } = regionClockAt(region, this.tempo, tRel);
     return place({
       segId,
       effect,
@@ -1575,7 +1582,9 @@ export class LedService implements OnModuleDestroy {
     if (!this.transport.isPlaying()) return;
     const wall = Date.now();
     for (const [key, region] of owners) {
-      if (!region.automation || this.applied.get(key) !== region.id) continue;
+      // the clock also follows a song whose tempo changes
+      const retimed = this.tempo.length > 1 && !!region.effect.clock;
+      if ((!region.automation && !retimed) || this.applied.get(key) !== region.id) continue;
       const last = this.automationSent.get(key);
       if (last && Math.abs(wall - last.at) < AUTOMATION_INTERVAL_MS) continue;
       const [deviceId, segId] = this.splitKey(key);
@@ -1586,8 +1595,8 @@ export class LedService implements OnModuleDestroy {
       // a running clock follows its period and direction curves (phase-continuously);
       // the direction's sign mirrors the segment
       const clock =
-        own.clock && own.period && (region.automation?.period || region.automation?.dir)
-          ? regionClockAt(region, 60000 / this.transport.getBpm(), now - region.startMs)
+        own.clock && own.period && (region.automation?.period || region.automation?.dir || retimed)
+          ? regionClockAt(region, this.tempo, now - region.startMs)
           : undefined;
       const periodMs = clock?.periodMs;
       // colors and direction as this strip varies them

@@ -1,3 +1,4 @@
+import { steadyTempo } from "@backend/nest/features/led/tempo";
 import { SHOW_SAMPLE_MS, buildShow } from "@backend/nest/features/led/show-upload";
 import type { Region } from "@backend/nest/features/led/led.types";
 import { SHOW_HEADER_BYTES, showFrameBytes } from "@backend/nest/features/led/wled.stream";
@@ -26,7 +27,7 @@ const target = {
   ownSegIds: [0],
   placeOf: () => ({ flip: false }),
   windows: false,
-  songBpm: 120,
+  tempo: steadyTempo(500),
   layerId: (segId: number, layer: number) => (layer ? 10 + segId : segId)
 };
 

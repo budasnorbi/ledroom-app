@@ -48,8 +48,8 @@ const kindKey = (kind: Kind) => kind ?? "any";
 
 /** The loaded song's beat grid, as looks are fitted to it. */
 const songGrid = (): SongGrid => {
-  const { bpm, beatTimesMs, barTimesMs } = useWavesurferStore.getState();
-  return { bpm, beatTimesMs, firstBarMs: barTimesMs[0] };
+  const { bpm, tempo, beatTimesMs, barTimesMs } = useWavesurferStore.getState();
+  return { bpm, tempo: tempo ?? undefined, beatTimesMs, firstBarMs: barTimesMs[0] };
 };
 
 /**

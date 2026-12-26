@@ -127,7 +127,10 @@ describe("gig rehearsal (DJ mode soak)", () => {
       {
         getSongDetails: async (songId: string) => {
           gridReads.set(songId, (gridReads.get(songId) ?? 0) + 1);
-          return { beatGrid: { bpm: tempos.get(songId)!, startOffsetMs: 120, beats: [] } };
+          return {
+            beatGrid: { bpm: tempos.get(songId)!, startOffsetMs: 120, beats: [] },
+            encoderDelayMs: 0
+          };
         }
       } as never
     );
