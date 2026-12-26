@@ -178,17 +178,18 @@ interface SegmentList {
 const catalogSegments = (seg: SegmentList["seg"]): WledCatalog["segments"] =>
   seg.map((s) => ({ id: s.id, start: s.start, stop: s.stop, name: s.n }));
 
-/** A new effect list, effect metadata or LED count (the stage plan draws the strip that long). */
+/** A new effect list, effect metadata, palette colors or LED count (the stage plan draws the strip that long). */
 export function catalogChanged(
-  old: Pick<WledCatalog, "effects" | "fxdata" | "ledCount">,
-  fresh: Pick<WledCatalog, "effects" | "fxdata" | "ledCount">
+  old: Pick<WledCatalog, "effects" | "fxdata" | "ledCount" | "paletteDefs">,
+  fresh: Pick<WledCatalog, "effects" | "fxdata" | "ledCount" | "paletteDefs">
 ): boolean {
   const same = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((v, i) => v === b[i]);
   return !(
     same(old.effects, fresh.effects) &&
     same(old.fxdata, fresh.fxdata) &&
-    old.ledCount === fresh.ledCount
+    old.ledCount === fresh.ledCount &&
+    JSON.stringify(old.paletteDefs) === JSON.stringify(fresh.paletteDefs)
   );
 }
 
@@ -702,6 +703,9 @@ export class WledClient implements OnModuleDestroy {
     this.catalogDevices.set(device.host, device);
     try {
       const catalog = await this.fetchCatalog(device);
+      // the palette colors could not be read this time: the ones known stay
+      if (cached && !Object.keys(catalog.paletteDefs).length)
+        catalog.paletteDefs = cached.paletteDefs;
       this.catalogs.set(device.host, catalog);
       this.saveCatalog(device, catalog);
       // checked on every fetch, whoever asks: a refresh that only replaced the cache

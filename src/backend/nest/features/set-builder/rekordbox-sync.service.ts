@@ -249,6 +249,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         if (!edits[set.id]) continue;
         set.trackIds = edits[set.id];
         this.sets.saveTracks(set.id, set.trackIds);
+        // taken: should the write fail, the next sync must not take it again over edits made here
+        this.sets.saveSyncedTracks({ [set.id]: set.trackIds });
       }
       const pulled = Object.keys(edits).length;
       // told before the write, which may fail: the page must not save its old tracks over these

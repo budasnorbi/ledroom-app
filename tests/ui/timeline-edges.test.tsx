@@ -261,6 +261,18 @@ it("S splits the selected region on the beat at the playhead; one undo joins it 
   expect(shown(second)).toBeUndefined();
 });
 
+it("redoing a split saves the second half first, like the split", async () => {
+  await open([region("a", 2000, 6000)]);
+  select("a");
+  act(() => h.ws.setTime(4));
+  press();
+  const second = Object.keys(store().ledRegions).find((id) => id !== "a")!;
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  h.upserts.length = 0;
+  fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+  expect(h.upserts.map((r) => r.id)).toEqual([second, "a"]);
+});
+
 it("Shift + S splits exactly at the playhead, every selected region there", async () => {
   await open([
     region("a", 2000, 6000),

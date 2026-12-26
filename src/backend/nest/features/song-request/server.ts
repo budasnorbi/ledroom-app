@@ -314,6 +314,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       .trim()
       .replace(/\/+$/, "") || null;
   const MAX_DURATION_SEC = Number(s.maxDurationSec);
+  const maxMinutes = Math.round(MAX_DURATION_SEC / 6) / 10; // 500 s: 8.3
   // A hung download (stalled network, yt-dlp waiting) would otherwise freeze the serial queue forever.
   const DOWNLOAD_TIMEOUT_MS = Number(s.downloadTimeoutSec) * 1000;
   const RATE = {
@@ -572,8 +573,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
         if (err) job.error = err;
         else if (SEARCH_SOURCES.has(job.source) && !/ERROR/.test(stderr))
           job.error = "no matching song found on YouTube";
-        else if (/does not pass filter/i.test(all))
-          job.error = `longer than ${MAX_DURATION_SEC / 60} min`;
+        else if (/does not pass filter/i.test(all)) job.error = `longer than ${maxMinutes} min`;
         else if (/larger than max/i.test(all)) job.error = "file too large";
         else
           job.error =
@@ -876,9 +876,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       if (!meta.title)
         return res.status(503).json({ error: `Couldn't reach ${name}, try again in a moment.` });
       if (meta.durationSec && meta.durationSec >= MAX_DURATION_SEC) {
-        return res
-          .status(400)
-          .json({ error: `That song is longer than ${MAX_DURATION_SEC / 60} minutes.` });
+        return res.status(400).json({ error: `That song is longer than ${maxMinutes} minutes.` });
       }
     }
 

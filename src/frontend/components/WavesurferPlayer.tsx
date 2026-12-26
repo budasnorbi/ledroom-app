@@ -1530,10 +1530,15 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
     // Undo / redo of regions: save the step and bring the waveform's regions in line.
     setHistoryApplier((from, to) => {
-      // originals first: the backend plays no copy whose original it doesn't have yet
+      // originals first: the backend plays no copy whose original it doesn't have yet; of those
+      // the new ones first: a split done again shortens its first half once the second is there
       const changed = Object.values(to)
         .filter((r) => from[r.id] !== r)
-        .sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId));
+        .sort(
+          (a, b) =>
+            Number(!!a.parentId) - Number(!!b.parentId) ||
+            Number(a.id in from) - Number(b.id in from)
+        );
       for (const r of changed) api.ledUpsertRegion.mutate(r).catch(saveFailed);
       // An edit's debounced save (editor, curve lanes) may still be pending and would
       // overwrite the undone state: save it again once those have fired.

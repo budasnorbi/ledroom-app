@@ -1,4 +1,4 @@
-import { effectAt, regionClockAt } from "@backend/nest/features/led/automation";
+import { alignToBars, effectAt, regionClockAt } from "@backend/nest/features/led/automation";
 import { applyLook, lookFromRegion } from "@backend/nest/features/led/look-library";
 import { resolveRegions } from "@backend/nest/features/led/region-links";
 import type { Automation, Region, WledEffect } from "@backend/nest/features/led/led.types";
@@ -124,4 +124,13 @@ it("a look saved from the second half still follows the bars of the song it is p
   const put = applyLook(lookFromRegion(right, meta, null), region({}), target)!;
   expect(put.effect.phase).toBe(0.75);
   expect(put.effect.startCycle).toBeUndefined();
+});
+
+it("halves of a region with a fitted period follow the bars again once they get another speed", () => {
+  const halves = splitRegion(region({ period: 16, periodFit: 1, phase: 0 }), 4000, tempo, "b");
+  for (const { effect } of halves) {
+    // as the editor sets it, on a region from the third beat of a bar
+    const faster = { ...effect, period: 4, startCycle: undefined };
+    expect(alignToBars(faster, 1000, grid.beatTimesMs, 0).phase).toBe(0.5);
+  }
 });

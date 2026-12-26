@@ -293,6 +293,31 @@ describe("WledClient", () => {
     expect(told).toEqual([effects]);
   });
 
+  it("tells about an edited custom palette, not about palettes it could not read", async () => {
+    let palx: object | null = { "255": [[0, 255, 0, 0]] };
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: !!palx || !url.includes("palx"),
+      status: palx || !url.includes("palx") ? 200 : 500,
+      json: async () =>
+        url.endsWith("/json/si")
+          ? { state: { seg: [] }, info: { name: "Room", ver: "x", leds: { count: 900 } } }
+          : url.includes("palx")
+            ? { m: 0, p: structuredClone(palx) }
+            : []
+    }));
+    const told: unknown[] = [];
+    client.onCatalogChanged((_host, catalog) => told.push(catalog.paletteDefs));
+    const d = device("10.0.0.9");
+    await client.getCatalog(d, true);
+    await client.getCatalog(d, true);
+    palx = null;
+    expect((await client.getCatalog(d, true)).paletteDefs).toEqual({ "255": [[0, 255, 0, 0]] });
+    expect(told).toEqual([]);
+    palx = { "255": [[0, 0, 0, 255]] };
+    await client.getCatalog(d, true);
+    expect(told).toEqual([palx]);
+  });
+
   it("freezes a held effect without a cycle clock shortly after it started", () => {
     const d = device("10.0.0.3");
     client.connect(d);
