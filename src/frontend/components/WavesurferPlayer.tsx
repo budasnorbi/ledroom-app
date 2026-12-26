@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { alignToBars, fitAutomation, fitPeriod } from "@backend/nest/features/led/automation";
-import { bpmOver, tempoOf } from "@backend/nest/features/led/tempo";
+import { bpmOver, steadyTempo, tempoOf } from "@backend/nest/features/led/tempo";
 import { withEffectName } from "@backend/nest/features/led/effect-names";
 import { MAX_REGION_LAYER } from "@backend/nest/features/led/led.constants";
 import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
@@ -21,6 +21,7 @@ import { curveDrag } from "../utils/timeline-view";
 import { lastPointerArea } from "../utils/pointer-area";
 import { isPicking, isTextField, isTypingTarget } from "../utils/shortcut-target";
 import {
+  asOwnStep,
   redo,
   replaceRegions,
   resetHistory,
@@ -37,6 +38,7 @@ import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
 import { fetchShowCatalog, showCatalog } from "../utils/show-device";
 import { clashes, freeLayer, packLayers } from "../utils/region-clash";
 import { gapOnLayer, laneAtY, laneCount, layerForNewRegion } from "../utils/region-lanes";
+import { splitRegion } from "../utils/region-split";
 import { saveFailed } from "../utils/save-failed";
 import { copyParent, promoteChildren } from "@backend/nest/features/led/region-links";
 import TimelinePatched from "../utils/timeline-patched";
@@ -713,6 +715,64 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       );
     };
 
+    /**
+     * S: the selected regions under the playhead cut in two there, on the nearest beat
+     * (finer when zoomed in; `exact`: right at the playhead). The light stays the same;
+     * the second halves are selected. One undo step.
+     */
+    const splitAtPlayhead = (exact: boolean) => {
+      const nowS = ws.isPlaying() ? heardTimeMs() / 1000 : ws.getCurrentTime();
+      const atS = exact ? nowS : snapTime(nowS, false, subdivisions());
+      const atMs = atS * 1000;
+      const least = MIN_FREE_LENGTH_S * 1000;
+      const cut = selectedData().filter(
+        (r) => atMs - r.startMs >= least && r.endMs - atMs >= least
+      );
+      if (!cut.length) {
+        toast("Nothing to split: select a region and put the playhead inside it", {
+          id: "split",
+          description: exact ? undefined : "The cut goes on the nearest beat; Shift+S cuts exactly."
+        });
+        return;
+      }
+      const { bpm, tempo } = useWavesurferStore.getState();
+      const songTempo = tempo ?? (bpm ? steadyTempo(60000 / bpm) : null);
+      const halves = cut.map((r) => splitRegion(r, atMs, songTempo, crypto.randomUUID()));
+      let unlinked = cut.some((r) => r.parentId);
+      asOwnStep(() => {
+        const store = useWavesurferStore.getState();
+        const next = { ...store.ledRegions };
+        const changed: LedRegion[] = [];
+        const put = (r: LedRegion) => {
+          next[r.id] = r;
+          changed.push(r);
+        };
+        for (const pair of halves) pair.forEach(put);
+        // the copies of a split original keep the whole look: one of them is their original now
+        for (const r of cut) {
+          const copies = promoteChildren(Object.values(next), r.id);
+          if (copies.length) unlinked = true;
+          copies.forEach(put);
+        }
+        store.setLedRegions(next);
+        // originals first: the backend plays no copy whose original it doesn't have yet
+        changed.sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId));
+        for (const r of changed) api.ledUpsertRegion.mutate(r).catch(saveFailed);
+        const added = halves.map(([left, right]) => {
+          const region = regionsPlugin.getRegions().find((r) => r.id === left.id);
+          region?.setOptions({ start: left.startMs / 1000, end: atS });
+          if (region) settle(region);
+          return addRegion(right.id, atS, right.endMs / 1000);
+        });
+        repack();
+        useWavesurferStore.getState().setSelection(
+          added[0],
+          added.map((r) => r.id)
+        );
+      });
+      if (unlinked) toast("Split: both halves have their own look now, not linked to the copies");
+    };
+
     /** Deletes several regions at once; one undo step (and the toast's Undo) brings them back. */
     const deleteRegions = (ids: string[]) => {
       const store = useWavesurferStore.getState();
@@ -860,6 +920,11 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         case "Escape":
           stopLoop();
           setSelectedRegion(null);
+          break;
+        case "KeyS":
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          e.preventDefault();
+          if (!e.repeat) splitAtPlayhead(e.shiftKey);
           break;
         case "KeyL":
           if (e.ctrlKey || e.metaKey || e.altKey) return;

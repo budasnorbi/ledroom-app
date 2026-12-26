@@ -46,6 +46,12 @@ export const WledEffectSchema = z.object({
    */
   phase: z.number().min(0).max(1).optional(),
   /**
+   * App-only: cycles already run at the region start, for the second half of a
+   * split region: it goes on where the first one stops (region-split.ts). Counts
+   * instead of `phase`, and isn't lined up with the bars.
+   */
+  startCycle: z.number().optional(),
+  /**
    * App-only: effect runs on the device's cycle clock (festival_fx usermod), so
    * `period` is sent as an exact cycle length instead of being mapped to `sx`.
    */

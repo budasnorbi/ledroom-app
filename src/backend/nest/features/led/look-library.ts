@@ -178,6 +178,7 @@ export function applyLook(look: SavedLook, region: Region, target: LookTarget): 
         col,
         // the phase is worked out for this region (alignToBars) when the look has one
         phase: look.effect.phase === undefined ? undefined : 0,
+        startCycle: undefined,
         // darkening is for upper layers only
         blend: region.layer ? look.effect.blend : undefined
       },

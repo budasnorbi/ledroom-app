@@ -260,6 +260,7 @@ export class WledClient implements OnModuleDestroy {
       period: _period,
       periodFit: _periodFit,
       phase: _phase,
+      startCycle: _startCycle,
       clock: _clock,
       blend: _blend,
       fxName: _fxName,
