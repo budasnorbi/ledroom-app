@@ -1,4 +1,5 @@
 import { setSavedFolders } from "@backend/nest/features/app-config/folders";
+import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
 import {
   isHandled,
@@ -6,7 +7,9 @@ import {
   ShowAutoGenService,
   songsToGenerate
 } from "@backend/nest/features/led/show-auto-gen.service";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("electron", () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }));
 
 describe("songsToGenerate (background shows for new tracks)", () => {
   it("takes new analysed tracks without a show, once rekordbox had time to finish", () => {
@@ -17,6 +20,30 @@ describe("songsToGenerate (background shows for new tracks)", () => {
     expect(songsToGenerate(analysed, known, withRegions, firstSeen, 0, 1000)).toEqual([]);
     expect(songsToGenerate(analysed, known, withRegions, firstSeen, 999, 1000)).toEqual([]);
     expect(songsToGenerate(analysed, known, withRegions, firstSeen, 1000, 1000)).toEqual(["new"]);
+  });
+
+  it("takes a song a guest asked for first", () => {
+    const seen = new Map([["asked", 0]]);
+    const songs = songsToGenerate(["a", "asked"], new Set(), {}, seen, 5000, 0, new Set(["asked"]));
+    expect(songs).toEqual(["asked", "a"]);
+  });
+
+  it("makes a show for a library song a guest asked for, not for one that has a show", () => {
+    vi.stubEnv("SHOW_GEN_PYTHON", "python");
+    const timeline = new InMemoryTimelineRepository();
+    timeline.saveAppData("autoShowKnown", ["old", "done", "other"]);
+    timeline.upsertRegion({
+      songId: "done",
+      label: "mine",
+      startMs: 0,
+      endMs: 1000,
+      effect: { ...DEFAULT_WLED_EFFECT }
+    });
+    const service = new ShowAutoGenService({} as never, timeline);
+    service.ask("old");
+    service.ask("done");
+    expect(timeline.getAppData("autoShowKnown")).toEqual(["done", "other"]);
+    vi.unstubAllEnvs();
   });
 
   it("leaves the tracks of a newly picked library alone, like those of the first one", async () => {

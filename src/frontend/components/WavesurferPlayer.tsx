@@ -31,7 +31,7 @@ import {
   unrecorded,
   isEditing
 } from "../utils/region-history";
-import { generatedColors } from "../utils/song-colors";
+import { generatedColors } from "@backend/nest/features/led/song-colors";
 import { useSongMainColor } from "../utils/use-song-main-color";
 import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
 import { fetchShowCatalog, showCatalog } from "../utils/show-device";

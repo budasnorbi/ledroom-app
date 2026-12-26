@@ -8,7 +8,7 @@ import {
   hueOf,
   LED_HUES,
   MIN_PAIR_GAP_DEG
-} from "@render/utils/song-palette";
+} from "@backend/nest/features/led/song-palette";
 import { describe, expect, it } from "vitest";
 
 const hue = (c: Rgb) => Math.round(hueOf(c).h);

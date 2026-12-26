@@ -5,6 +5,7 @@ import { DJ_LAYER_SEGMENT_NAME } from "@backend/nest/features/led/led.constants"
 import type { LedService } from "@backend/nest/features/led/led.service";
 import type { Region, WledDevice } from "@backend/nest/features/led/led.types";
 import type { StreamSegment } from "@backend/nest/features/led/wled.stream";
+import type { Phrase } from "@backend/nest/features/rekordbox-analysis-parser/anlz-phrases";
 import { performance } from "perf_hooks";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -55,6 +56,10 @@ const deck = (songId: string, timeMs: number, over: Partial<DeckState> = {}): De
 const segment = (id: number, start: number, stop: number, name = "") => ({ id, start, stop, name });
 
 describe("DeckMixService", () => {
+  const palette = [
+    [255, 0, 0],
+    [0, 0, 255]
+  ];
   let decks: (DeckState | null)[];
   let catalog: {
     segments: ReturnType<typeof segment>[];
@@ -64,6 +69,8 @@ describe("DeckMixService", () => {
   };
   /** Beat grids the fake rekordbox library has (others can't be read). */
   let grids: Record<string, { bpm: number; startOffsetMs: number; encoderDelayMs?: number }>;
+  /** Phrases rekordbox has per song. */
+  let phrases: Record<string, Partial<Phrase>[]>;
   let sent: StreamSegment[][];
   let showEnabled: boolean;
   let placeOf: LedService["placeOf"];
@@ -114,13 +121,17 @@ describe("DeckMixService", () => {
       fxdata: ["", "", ""]
     };
     grids = {};
+    phrases = {};
     sent = [];
     showEnabled = true;
     placeOf = () => ({ flip: false });
     wled.streamSegments.mockClear();
     wled.setLayerSegments.mockClear();
     const reader = { getDecks: () => decks, deckTimeMs: (i: number) => decks[i]?.timeMs ?? null };
-    const timeline = { listRegions: (songId: string) => regions[songId] ?? [] };
+    const timeline = {
+      listRegions: (songId: string) => regions[songId] ?? [],
+      getSongSettings: () => ({ palette })
+    };
     const show = {
       isEnabled: () => showEnabled,
       holdScans: () => undefined,
@@ -139,7 +150,11 @@ describe("DeckMixService", () => {
           const grid = grids[String(id)];
           if (!grid) throw new Error("not found");
           const { encoderDelayMs = 0, ...beatGrid } = grid;
-          return { beatGrid: { beats: [], ...beatGrid }, encoderDelayMs };
+          return {
+            beatGrid: { beats: [], ...beatGrid },
+            encoderDelayMs,
+            phrases: phrases[id] && { phrases: phrases[id] }
+          };
         }
       } as never
     );
@@ -271,12 +286,12 @@ describe("DeckMixService", () => {
       await vi.advanceTimersByTimeAsync(0);
     };
 
-    it("plays the calm generic look on every segment of the strip", async () => {
+    it("plays a pulse on the beat on every segment of the strip", async () => {
       decks = [deck("songX", 1000), null];
       await settle();
       const segs = tick();
       expect(segs.map((s) => s.segId).sort()).toEqual([0, 1]);
-      expect(segs[0].effect).toMatchObject({ fx: 1, clock: true, period: 2 });
+      expect(segs[0].effect).toMatchObject({ fx: 2, clock: true, period: 2 });
       // no beat grid: the deck's tempo, from the song start (1000 ms = 2 beats = 1 cycle)
       expect(segs[0].clock).toEqual({ periodMs: 1000, position: 1 });
     });
@@ -318,19 +333,48 @@ describe("DeckMixService", () => {
     it("guesses a drop when the bass comes back after a build-up, not after a quick swipe", async () => {
       decks = [deck("songX", 1000), null];
       await settle();
-      const fx = () => tick()[0].effect!.fx;
+      const period = () => tick()[0].effect!.period;
       decks[0] = deck("songX", 1000, { low: 0.1 });
-      expect(fx()).toBe(1);
+      expect(period()).toBe(2);
       vi.mocked(performance.now).mockImplementation(() => 1000);
       decks[0] = deck("songX", 1000, { low: 0.5 });
-      expect(fx()).toBe(1); // a 1 s cut: a swipe
+      expect(period()).toBe(2); // a 1 s cut: a swipe
       decks[0] = deck("songX", 1000, { low: 0.1 });
-      fx();
+      period();
       vi.mocked(performance.now).mockImplementation(() => 4000);
       decks[0] = deck("songX", 1000, { low: 0.5 });
-      expect(fx()).toBe(2); // a 3 s build-up: the drop
+      expect(period()).toBe(1); // a 3 s build-up: the drop
       decks[0] = deck("songX", 1000, { low: 0.1 });
-      expect(fx()).toBe(1); // the bass cut again ends it
+      expect(period()).toBe(2); // the bass cut again ends it
+    });
+
+    it("follows rekordbox's phrases in the song's colors", async () => {
+      grids.songX = { bpm: 120, startOffsetMs: 0 };
+      phrases.songX = [
+        { kind: "up", beat: 1, endBeat: 33 },
+        { kind: "chorus", beat: 33, endBeat: 65 }
+      ];
+      decks = [deck("songX", 15_000), null];
+      await settle();
+      // no meter on this strip: the groove look, in the build's accent color
+      expect(tick()[0].effect).toMatchObject({
+        period: 2,
+        col: [
+          [0, 0, 255],
+          [0, 0, 0],
+          [0, 0, 0]
+        ]
+      });
+      decks = [deck("songX", 16_000), null]; // beat 33, by 120 BPM
+      expect(tick()[0].effect).toMatchObject({
+        period: 1,
+        bri: 255,
+        col: [
+          [255, 0, 0],
+          [0, 0, 0],
+          [0, 0, 0]
+        ]
+      });
     });
 
     it("plays deck 2's generic look on its layer segments", async () => {

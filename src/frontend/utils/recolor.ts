@@ -1,6 +1,6 @@
 import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
 import { COLOR_PARAMS } from "@backend/nest/features/led/automation";
-import { hueOf } from "./song-palette";
+import { hueOf } from "@backend/nest/features/led/song-palette";
 
 /** Colors less saturated than this are black, white or grey: not one of the song's two colors. */
 const MIN_SAT = 0.15;

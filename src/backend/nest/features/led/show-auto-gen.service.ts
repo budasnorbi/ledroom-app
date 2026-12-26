@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/commo
 import { spawn, type ChildProcess } from "child_process";
 import { app } from "electron";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { rekordboxDir } from "../rekordbox-db/rekordbox-paths";
@@ -37,7 +38,7 @@ export const isHandled = (run: Pick<Run, "ok" | "tries">) =>
   run.ok || (run.tries ?? 1) >= MAX_TRIES;
 
 /**
- * The songs to generate a show for now: analysed, not handled before, without regions
+ * The songs to generate a show for now, `asked` ones first: analysed, not handled before, without regions
  * (the DJ's own shows are never replaced), and analysed at least `settleMs` ago.
  */
 export function songsToGenerate(
@@ -46,13 +47,15 @@ export function songsToGenerate(
   withRegions: Record<string, number>,
   firstSeen: Map<string, number>,
   now: number,
-  settleMs = SETTLE_MS
+  settleMs = SETTLE_MS,
+  asked: ReadonlySet<string> = new Set()
 ): string[] {
-  return analysed.filter((id) => {
+  const songs = analysed.filter((id) => {
     if (known.has(id) || withRegions[id]) return false;
     if (!firstSeen.has(id)) firstSeen.set(id, now);
     return now - firstSeen.get(id)! >= settleMs;
   });
+  return songs.sort((a, b) => Number(asked.has(b)) - Number(asked.has(a)));
 }
 
 /** The generator, null where it can't run: an installed LEDroom, or its Python not set up. */
@@ -71,7 +74,7 @@ export function showGenScript(): string | null {
  * started (song requests, new set tracks), one at a time, with tools/show-gen. Only
  * while developing: the generator, its Python venv and GPU models live in the repo.
  * The library already there on the first run is left alone, and so are the songs that come
- * while the plugin is off.
+ * while the plugin is off, until a guest asks for one (ask()).
  */
 @Injectable()
 export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
@@ -79,6 +82,8 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private running?: ChildProcess;
   private readonly firstSeen = new Map<string, number>();
+  /** Songs guests asked for: they go first. */
+  private readonly asked = new Set<string>();
   private stopping = false;
   private readonly listeners = new Set<(songId: string) => void>();
 
@@ -90,6 +95,20 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   /** Told when a song got its show (written by the generator's own process). */
   onGenerated(listener: (songId: string) => void): void {
     this.listeners.add(listener);
+  }
+
+  /** A guest asked for a song of the library: it gets a show too, if it has none, before the others. */
+  ask(songId: string): void {
+    if (!showGenScript() || !pluginEnabled(this.timeline, "show-generator")) return;
+    if (this.timeline.listRegions(songId).length) return;
+    this.asked.add(songId);
+    const known = this.timeline.getAppData(KNOWN_KEY) as string[] | undefined;
+    if (!known?.includes(songId)) return;
+    this.timeline.saveAppData(
+      KNOWN_KEY,
+      known.filter((id) => id !== songId)
+    );
+    this.firstSeen.set(songId, 0); // analysed long ago: nothing to wait for
   }
 
   onModuleInit() {
@@ -127,12 +146,14 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       known,
       this.timeline.countRegionsBySong(),
       this.firstSeen,
-      Date.now()
+      Date.now(),
+      SETTLE_MS,
+      this.asked
     );
-    if (next) await this.generate(next, known);
+    if (next) await this.generate(next);
   }
 
-  private generate(songId: string, known: Set<string>): Promise<void> {
+  private generate(songId: string): Promise<void> {
     this.logger.log(`Generating a show for new track ${songId}`);
     const started = Date.now();
     let output = "";
@@ -145,6 +166,12 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         windowsHide: true
       });
       this.running = child;
+      // its own processes take this over: a party may be on, rekordbox goes first
+      try {
+        if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+      } catch {
+        // gone already
+      }
       const keep = (chunk: Buffer) => (output = (output + chunk.toString()).slice(-2000));
       child.stdout?.on("data", keep);
       child.stderr?.on("data", keep);
@@ -165,8 +192,9 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         runs[songId] = run;
         this.timeline.saveAppData(RUNS_KEY, runs);
         if (isHandled(run)) {
-          known.add(songId);
-          this.timeline.saveAppData(KNOWN_KEY, [...known]);
+          // read again: a guest may have asked for a song meanwhile
+          const known = (this.timeline.getAppData(KNOWN_KEY) ?? []) as string[];
+          this.timeline.saveAppData(KNOWN_KEY, [...new Set([...known, songId])]);
         } else this.firstSeen.set(songId, Date.now() + RETRY_MS); // other songs go first
         if (ok) {
           this.logger.log(`Show generated for ${songId}`);

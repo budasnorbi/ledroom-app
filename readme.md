@@ -21,7 +21,7 @@ Three tabs (top left):
 **DJ mode** (top bar) drives the lights from the rekordbox decks themselves instead of the
 in-app player: it follows both decks (fader, EQ, Color FX, position) through the
 StemMixer reader, so deck 2's show mixes over deck 1's on the same LEDs. Songs without a
-show get a generic look.
+show get a generic look in their own colors that follows rekordbox's phrases.
 
 ## Requirements
 
@@ -105,14 +105,14 @@ Features not every DJ needs, each with its own switch in Settings > Plugins: off
 install, on where LEDroom was already in use. They are part of the app; LEDroom loads no
 plugins from elsewhere.
 
-| Plugin         | What it does                                                                          |
-| -------------- | ------------------------------------------------------------------------------------- |
-| Show generator | a show for every newly analysed song; only from the project folder (`tools/show-gen`) |
-| Show feedback  | `M` marks moments that feel off, notes about a region to copy                         |
-| Show log       | keeps finished shows as training data                                                 |
-| WAV to FLAC    | converts WAV songs, keeping their rekordbox entry                                     |
-| Navidrome sync | mirrors the DJ sets as playlists on a Navidrome server                                |
-| Set phases     | songs in the rekordbox playlists Warmup, Building, Peak and Hard                      |
+| Plugin         | What it does                                                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Show generator | a show for every newly analysed song and every library song a guest asks for; only from the project folder (`tools/show-gen`) |
+| Show feedback  | `M` marks moments that feel off, notes about a region to copy                                                                 |
+| Show log       | keeps finished shows as training data                                                                                         |
+| WAV to FLAC    | converts WAV songs, keeping their rekordbox entry                                                                             |
+| Navidrome sync | mirrors the DJ sets as playlists on a Navidrome server                                                                        |
+| Set phases     | songs in the rekordbox playlists Warmup, Building, Peak and Hard                                                              |
 
 To add one: list it in `src/backend/nest/features/plugins/plugins.ts`, put its UI in
 `src/frontend/plugins/` and name its place in the `VIEWS` there; backend work it does by

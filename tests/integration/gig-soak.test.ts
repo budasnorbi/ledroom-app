@@ -113,7 +113,8 @@ describe("gig rehearsal (DJ mode soak)", () => {
         listRegions: (songId: string) => {
           listReads++;
           return shows.get(songId) ?? [];
-        }
+        },
+        getSongSettings: () => null
       } as never,
       wled as never,
       {
