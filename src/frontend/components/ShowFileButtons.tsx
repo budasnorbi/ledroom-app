@@ -88,7 +88,7 @@ export const ShowFileButtons: FC<Props> = ({ songId, title, artist }) => {
       missing.effects.length &&
         `Your strip doesn't have ${missing.effects.join(", ")}: pick another effect there.`
     ].filter(Boolean);
-    toast(`Show loaded: ${regions.length} regions`, {
+    toast(`Show loaded: ${regions.length} region${regions.length === 1 ? "" : "s"}`, {
       description: notes.join(" ") || undefined,
       duration: TOAST_MS,
       action: {
