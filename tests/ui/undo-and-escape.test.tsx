@@ -95,6 +95,7 @@ import { SongPalette } from "@render/components/SongPalette";
 import { LayoutSplitter } from "@render/components/LayoutSplitter";
 import { WavesurferPlayer } from "@render/components/WavesurferPlayer";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
+import { replaceRegions } from "@render/utils/region-history";
 import { queryClient } from "@render/utils/trpc";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -332,4 +333,14 @@ it("arrow keys move the selected region, but not after a click on the stage", as
   await userEvent.click(screen.getByText("the timeline"));
   await userEvent.keyboard("{ArrowRight}");
   expect(store().ledRegions.a.startMs).toBe(2500);
+});
+
+it("saves an original before its copy: the backend plays no copy without its original", async () => {
+  await openSong(() => []);
+  const saved: string[] = [];
+  h.api.ledUpsertRegion = (r) => void saved.push(r.id);
+  const copy = { ...region("copy"), startMs: 0, endMs: 1000, parentId: "a" };
+  act(() => replaceRegions({ copy, a: region("a") } as never));
+  await wait(50);
+  expect(saved).toEqual(["a", "copy"]);
 });

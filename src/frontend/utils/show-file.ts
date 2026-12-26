@@ -20,7 +20,10 @@ const ShowFileSchema = z.object({
   beatTimesMs: z.array(z.number()),
   /** The strip groups its regions play on: found by name in the other DJ's. */
   groups: z.array(StripGroupSchema),
-  regions: z.array(RegionSchema.omit({ songId: true })).min(1)
+  regions: z
+    .array(RegionSchema.omit({ songId: true }))
+    .min(1)
+    .refine((regions) => new Set(regions.map((r) => r.id)).size === regions.length)
 });
 export type ShowFile = z.infer<typeof ShowFileSchema>;
 
@@ -128,6 +131,7 @@ export function placeShow(
     return endMs > startMs ? [{ region, startMs, endMs, cut: endMs < wholeEnd }] : [];
   });
   const ids = new Map(placed.map((p) => [p.region.id, crypto.randomUUID()]));
+  const originals = new Set(placed.flatMap((p) => (p.region.parentId ? [] : [p.region.id])));
   const together = new Map<string, string>();
 
   const regions = placed.map(({ region, startMs, endMs, cut }): Region => {
@@ -143,8 +147,8 @@ export function placeShow(
       startMs,
       endMs,
       groupId: groupId && together.get(groupId),
-      // its original is past the end of this song: on its own then, with the look it has
-      parentId: parentId && ids.get(parentId),
+      // no original here (past the end of this song): on its own then, with the look it has
+      parentId: parentId && originals.has(parentId) ? ids.get(parentId) : undefined,
       stripGroup: groupOf(stripGroup),
       automation:
         cut && automation

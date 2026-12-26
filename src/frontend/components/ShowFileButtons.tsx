@@ -1,7 +1,7 @@
 import type { Region } from "@backend/nest/features/led/led.types";
 import { useQuery } from "@tanstack/react-query";
 import { LucideDownload, LucideUpload } from "lucide-react";
-import { FC, useRef, useState } from "react";
+import { FC, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { isRecording, replaceRegions, undoOfLast } from "../utils/region-history";
@@ -27,6 +27,7 @@ import {
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 
+const TOAST_ID = "show-file";
 /** Long enough to read what the strips are missing and to undo (ms). */
 const TOAST_MS = 10_000;
 
@@ -42,6 +43,9 @@ export const ShowFileButtons: FC<Props> = ({ songId, title, artist }) => {
   const empty = useWavesurferStore((s) => !Object.keys(s.ledRegions).length);
   const input = useRef<HTMLInputElement>(null);
   const [asked, setAsked] = useState<{ file: ShowFile; why: string } | null>(null);
+
+  // its Undo is for this song
+  useEffect(() => () => void toast.dismiss(TOAST_ID), []);
 
   const song = (): ShowSong => {
     const { ws, bpm, tempo, beatTimesMs, barTimesMs } = useWavesurferStore.getState();
@@ -90,6 +94,7 @@ export const ShowFileButtons: FC<Props> = ({ songId, title, artist }) => {
     ].filter(Boolean);
     toast(`Show loaded: ${regions.length} region${regions.length === 1 ? "" : "s"}`, {
       description: notes.join(" ") || undefined,
+      id: TOAST_ID,
       duration: TOAST_MS,
       action: {
         label: "Undo",
