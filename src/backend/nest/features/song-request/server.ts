@@ -919,8 +919,10 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       status: "queued"
     };
 
-    // Skip the download if the file is already in the folder (e.g. from an earlier run).
-    const existing = findExistingFile(song.tag);
+    // Skip the download if the file is already in the folder (e.g. from an earlier run); not one
+    // still being made: the DJ removed that request, its download goes on.
+    const making = requests.some((x) => x.tag === song.tag && x.status === "downloading");
+    const existing = making ? null : findExistingFile(song.tag);
     if (existing) {
       r.status = "done";
       r.file = existing;

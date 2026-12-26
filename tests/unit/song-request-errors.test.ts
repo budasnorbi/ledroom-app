@@ -1,3 +1,5 @@
+import type ChildProcess from "child_process";
+import { EventEmitter } from "events";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -8,16 +10,35 @@ import {
   type SongRequestServer
 } from "@backend/nest/features/song-request/server";
 
-const PORT = 4724;
+const downloads: EventEmitter[] = [];
+/** "converting-yt-dlp" is a download that stays in its conversion. */
+vi.mock("child_process", async (original) => {
+  const real = await original<typeof ChildProcess>();
+  const stream = () => Object.assign(new EventEmitter(), { setEncoding: () => undefined });
+  return {
+    ...real,
+    spawn: (cmd: string, args: string[], opts: ChildProcess.SpawnOptions) => {
+      if (cmd !== "converting-yt-dlp") return real.spawn(cmd, args, opts);
+      const proc = new EventEmitter();
+      downloads.push(proc);
+      return Object.assign(proc, {
+        ...{ stdout: stream(), stderr: stream() },
+        ...{ pid: undefined, exitCode: null }
+      });
+    }
+  };
+});
+
+const PORT = 4718; // guests-evening.test.ts, run at the same time, counts up from 4722
 const base = `http://127.0.0.1:${PORT}`;
 const realFetch = globalThis.fetch;
 let dir: string;
 let servers: SongRequestServer[] = [];
 let alerts: RequestAlert[] = [];
 
-function make(): SongRequestServer {
+function make(ytdlp = process.execPath): SongRequestServer {
   const s = createSongRequestServer({
-    settings: { guestPort: PORT, outDir: path.join(dir, "out"), ytdlp: process.execPath },
+    settings: { guestPort: PORT, outDir: path.join(dir, "out"), ytdlp, rateMax: 5 },
     partyKey: "fixed-key",
     onPartyKey: () => undefined,
     dataFile: path.join(dir, "requests.json"),
@@ -122,3 +143,25 @@ it("a link looked up while the server restarts leaves the new server's list alon
     alertsNotInList: []
   });
 });
+
+it("a song sent again while its removed request still downloads does not get the work file", async () => {
+  const server = make("converting-yt-dlp");
+  await server.start();
+  vi.stubGlobal("fetch", async () => Response.json({}));
+  const send = () =>
+    realFetch(`${base}/api/request`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: "party_key=fixed-key" },
+      body: JSON.stringify({ url: "https://youtu.be/dQw4w9WgXcQ" })
+    });
+  await send();
+  expect(server.listRequests().requests[0].status).toBe("downloading");
+  // ffmpeg reads the downloaded sound and writes the song: neither is finished
+  fs.writeFileSync(path.join(dir, "out", "Song [dQw4w9WgXcQ].webm"), "");
+  server.hide(1);
+  await send();
+  expect(server.listRequests().requests).toMatchObject([{ id: 2, status: "queued" }]);
+  const stopping = server.stop();
+  downloads[0].emit("close"); // killed
+  await stopping;
+}, 15_000);

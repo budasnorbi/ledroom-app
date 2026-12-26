@@ -22,8 +22,8 @@ const DEBOUNCE_MS = 2000;
 /** How often to look whether rekordbox has quit. */
 const POLL_MS = 3000;
 const KEEP_BACKUPS = 5;
-/** A failed start-up (database locked, not there yet) tries again after this. */
-const STARTUP_RETRY_MS = 30_000;
+/** A failed start-up or sync (database locked, not there yet) tries again after this. */
+const RETRY_MS = 30_000;
 
 export interface SyncStatus {
   state: "synced" | "pending" | "waiting" | "syncing" | "error";
@@ -207,7 +207,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     this.pending = false;
     const manual = this.manual;
     this.manual = false;
-    this.status = { ...this.status, state: "syncing" };
+    // a retry by itself keeps showing the failure: the page would announce it again each time
+    if (manual || this.status.state !== "error") this.status = { ...this.status, state: "syncing" };
     try {
       const skipped = await this.sync(manual);
       if (skipped === null) {
@@ -220,6 +221,11 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     } catch (error) {
       this.logger.error(`Syncing the sets to rekordbox failed: ${(error as Error).message}`);
       this.status = { ...this.status, state: "error", error: (error as Error).message };
+      // else edits made in rekordbox wait for the next edit here, and undo it
+      if (!this.pending) {
+        this.pending = true;
+        return RETRY_MS;
+      }
     }
     return this.pending ? 0 : POLL_MS;
   }
@@ -255,16 +261,15 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       const pulled = Object.keys(edits).length;
       // told before the write, which may fail: the page must not save its old tracks over these
       if (pulled) this.setsChanged();
-      return {
-        result: await writeSyncFolder(db, sets, this.sets.removedPlaylistIds()),
-        pulled
-      };
+      const result = await writeSyncFolder(db, sets, this.sets.removedPlaylistIds());
+      // before the slow close: killed in between, the next start would make the playlists again
+      this.sets.savePlaylistIds(result.playlistIds);
+      const skipped = new Set(result.skipped);
+      this.sets.saveSyncedTracks(
+        Object.fromEntries(sets.map((s) => [s.id, s.trackIds.filter((id) => !skipped.has(id))]))
+      );
+      return { result, pulled };
     });
-    this.sets.savePlaylistIds(result.playlistIds);
-    const skipped = new Set(result.skipped);
-    this.sets.saveSyncedTracks(
-      Object.fromEntries(sets.map((s) => [s.id, s.trackIds.filter((id) => !skipped.has(id))]))
-    );
     if (pulled) this.logger.log(`Took ${pulled} playlist(s) edited in rekordbox into the sets`);
     if (result.changed) this.logger.log(`Synced ${sets.length} sets to rekordbox`);
     return result.skipped.length;
@@ -334,7 +339,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       // rekordbox's quit is not watched until a start-up passes: a wrong master.db must not
       // be pulled from
       if (!this.destroyed)
-        this.startupTimer = setTimeout(() => void this.track(this.startup()), STARTUP_RETRY_MS);
+        this.startupTimer = setTimeout(() => void this.track(this.startup()), RETRY_MS);
       return;
     } finally {
       if (changed) this.setsChanged();

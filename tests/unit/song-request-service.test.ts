@@ -185,7 +185,7 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
     expect(forget).toHaveBeenCalledWith("42");
   });
 
-  it("keeps the show of tonight's request when last week's of the same song is removed", () => {
+  it("keeps the show of tonight's request when last week's of the same song is removed", async () => {
     const pick = { source: "library", tag: "rb-42", url: "", status: "done", createdAt: "x" };
     withLegacy(`OUT_DIR=${root}`, [
       { ...pick, id: 1 },
@@ -201,10 +201,24 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
       hide: (id: number) => hidden.add(id),
       stop: async () => undefined
     } as never;
-    service.hide(1);
+    await service.hide(1);
     expect(forget).not.toHaveBeenCalled();
-    service.hide(2);
+    await service.hide(2);
     expect(forget).toHaveBeenCalledWith("42");
+  });
+
+  it("removes a request also while new settings restart the server", async () => {
+    const done = { source: "youtube", tag: "abc", url: "u", createdAt: "x", status: "done" };
+    withLegacy(`TUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`, [
+      { id: 1, ...done },
+      { id: 2, ...done, tag: "def" }
+    ]);
+    service = new SongRequestService();
+    await service.start();
+    const saving = service.saveSettings({ rateMax: 3 });
+    while (service["server"]) await null;
+    await Promise.all([service.hide(1), saving]);
+    expect(service.list().requests.map((r) => r.id)).toEqual([2]);
   });
 
   it("still shows the tab when yt-dlp's file can't run", async () => {

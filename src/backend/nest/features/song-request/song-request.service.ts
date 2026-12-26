@@ -669,7 +669,7 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     return this.server ? this.server.qr(ip) : Promise.resolve(null);
   }
 
-  hide(id: number): void {
+  hide(id: number): Promise<void> {
     const { requests } = this.rawList();
     const songIdOf = this.songIds();
     const made = requests.find((r) => r.id === id);
@@ -677,8 +677,9 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     // another request of the same song (an old one is tidied away) still wants its show
     if (songId && !requests.some((r) => r.id !== id && songIdOf(r) === songId))
       this.shows?.forget(songId);
-    this.server?.hide(id);
     this.rekordbox.forget(id);
+    // in line: while new settings restart the server there is none to tell
+    return this.serial(async () => this.server?.hide(id));
   }
 
   /** Pause: the guest page stays up, nothing new is searched or sent. Kept across restarts. */
@@ -693,8 +694,8 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     this.overlay.clear();
   }
 
-  retry(id: number): void {
-    this.server?.retry(id);
+  retry(id: number): Promise<void> {
+    return this.serial(async () => this.server?.retry(id));
   }
 
   rotateKey(): void {

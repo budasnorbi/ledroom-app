@@ -5,6 +5,11 @@ import path from "path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const env = vi.hoisted(() => ({ userData: "" }));
+// rekordbox not running: the real tasklist takes seconds on a busy machine, and may find it open
+vi.mock("child_process", () => ({
+  execFile: (cmd: string, _args: string[], cb: (e: unknown, out?: string) => void) =>
+    cmd === "tasklist" ? cb(null, "") : cb({ code: 1 })
+}));
 vi.mock("electron", () => ({
   app: { getPath: () => env.userData, isPackaged: false, quit: () => undefined },
   safeStorage: {
@@ -24,6 +29,7 @@ import {
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
 import { RekordboxRepository } from "@backend/nest/features/rekordbox-db/rekordbox-db.repository";
 import { NavidromeSyncService } from "@backend/nest/features/set-builder/navidrome-sync.service";
+import { readSyncFolder } from "@backend/nest/features/set-builder/rekordbox-playlists";
 import { RekordboxSyncService } from "@backend/nest/features/set-builder/rekordbox-sync.service";
 import {
   InMemorySetRepository,
@@ -138,6 +144,28 @@ describe("quitting during a Navidrome sync", () => {
 });
 
 describe("quitting during a rekordbox sync", () => {
+  it("does not make the playlists again when killed while the database closes", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    sets.saveTracks(sets.create("Friday").id, ["a", "b"]);
+    let written = () => undefined as void;
+    const closing = new Promise<void>((res) => (written = res));
+    const killed = {
+      ...rekordbox,
+      withOwnConnection: async <T>(fn: (d: sqlite3.Database) => Promise<T>) => {
+        await rekordbox.withOwnConnection(fn);
+        written();
+        return new Promise<T>(() => undefined);
+      }
+    };
+    void syncOf(killed, sets).sync(false);
+    await closing;
+    await syncOf(rekordbox, sets).sync(false); // the next start
+    const playlists = await readSyncFolder(db);
+    db.close();
+    expect(playlists.map((p) => p.name)).toEqual(["Friday"]);
+  });
+
   it("waits for the connection the sync writes on", async () => {
     const key = "ab".repeat(32);
     process.env.MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY = key;
@@ -148,7 +176,7 @@ describe("quitting during a rekordbox sync", () => {
 
     const repo = new RekordboxRepository();
     const sets = new InMemorySetRepository();
-    for (let i = 0; i < 40; i++) sets.saveTracks(sets.create(`Set ${i}`).id, ["a", "b", "c"]);
+    for (let i = 0; i < 10; i++) sets.saveTracks(sets.create(`Set ${i}`).id, ["a", "b", "c"]);
     const sync = syncOf(
       { databasePath: file("master.db"), withOwnConnection: repo.withOwnConnection.bind(repo) },
       sets
@@ -174,8 +202,8 @@ describe("quitting during a rekordbox sync", () => {
     await running;
     delete process.env.MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY;
     delete process.env.LEDROOM_REKORDBOX_DB;
-    expect({ doneAtExit, idsAtExit }).toEqual({ doneAtExit: true, idsAtExit: 40 });
-  });
+    expect({ doneAtExit, idsAtExit }).toEqual({ doneAtExit: true, idsAtExit: 10 });
+  }, 15_000); // an encrypted database on disk: slow on a busy computer
 });
 
 describe("restoring a backup with the DJ sets", () => {

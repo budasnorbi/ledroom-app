@@ -174,15 +174,16 @@ it("the full-screen QR code is the one picked on the card", async () => {
     options: ["172.20.0.1", "192.168.1.5"].map((x) => ({ label: `WiFi ${x}`, ip: x }))
   });
   await show(<SongRequestsPage />);
-  await userEvent.click(screen.getByRole("button", { name: "WiFi 192.168.1.5" }));
-  await settle();
-  expect(screen.getByText("http://192.168.1.5:3000")).toBeInTheDocument();
+  // the first address shown must be the right one, however long the answer takes
+  const slow = { timeout: 5000 };
+  await userEvent.click(await screen.findByRole("button", { name: "WiFi 192.168.1.5" }, slow));
+  await screen.findByText("http://192.168.1.5:3000", {}, slow);
   await userEvent.click(screen.getByRole("button", { name: "Show" }));
-  await settle();
-  expect(within(screen.getByRole("dialog")).getByText(/^http:/)).toHaveTextContent(
+  const dialog = await screen.findByRole("dialog", {}, slow);
+  expect(await within(dialog).findByText(/^http:/, {}, slow)).toHaveTextContent(
     "http://192.168.1.5:3000"
   );
-});
+}, 15_000); // several clicks through a real page: slow on a busy computer
 
 it("a playlist holding a track twice still lists only what matches the search", async () => {
   const { default: App } = await import("@render/App");
