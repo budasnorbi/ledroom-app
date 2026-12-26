@@ -64,6 +64,10 @@ def ranked(pool, used, taken, seed, taste={}, recent={}):
     return sorted(free, key=lambda n: (near.get(fx_family(n), 0), recent.get(n, 0), used.get(n, 0) - taste.get(n, 0)))
 
 
+# On and off this often a beat at most, or a look reads as a strobe (3 a second, at 120 BPM): 31
+# copies swinging over the strip blink every LED 4 to 6 times a beat, though light and movement
+# look fine (Bars Sway Out Hue, 30 % of a simulated batch's beat looks). The DJ's own stay under 1
+MAX_BLINKS = 1.5
 ALIVE = 0.3  # least movement or beat dip (share of the light, per cycle) of a look that is not static
 
 
@@ -789,9 +793,10 @@ ROLES = {
     "hats": (pool("", "Fest Twinkle", "Fest Shimmer", "Fest Sparkle Base", "Fest Sparks", "Fest Glitter",
                   "Fest Sparks Mix"), 0.5, "W", "Hats"),
     # something growing from empty to full over the build, its first slider (ix) automated:
-    # Level, Width (Ends close in, Center Burst rings up to a solid fill) or more Stripes
-    "build": (pool("", "Fest Meter", "Fest Spotlight", "Fest Ends", "Fest Center Burst", "Fest Pulse Wave",
-                   "Fest Stripes"), 1, "A", "Build"),
+    # Level, Width (Ends close in, Center Burst rings up to a solid fill) or more Stripes. No Pulse
+    # Wave: fully open it gives 20 % light, the others 50-80 % (111332310 bars 49-55 never rose)
+    "build": (pool("", "Fest Meter", "Fest Spotlight", "Fest Ends", "Fest Center Burst", "Fest Stripes"),
+              1, "A", "Build"),
     # ix = Density (Sparks: Count): denser towards the drop
     "build_top": (pool(r"Fest Sparks(?!.*Swell)( .*)?", "Fest Glitter", "Fest Twinkle", "Fest Chase Sparkle",
                        "Fest Sparkle Base"), 1, "W", "Glitter"),
@@ -800,10 +805,11 @@ ROLES = {
     # quick sparkle-like, never a solid flash (the DJ's bar-32 edit)
     "drop_fill": (pool(r"Fest Sparks(?!.*Swell)( .*)?", "Fest Glitter", "Fest Chase Sparkle", "Fest Twinkle",
                        "Fest Sparkle Base", "Fest Ripple"), 0.25, "MA", "Drop fill"),
-    # rising into what follows: Comet and Meteor land on the far end at the cycle end
+    # rising into what follows: Comet lands on the far end at the cycle end
     "fillup": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Shake Fill", "Fest Comet"), None, "A",
                "Fill"),
-    "rise": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Comet", "Fest Meteor"), 8, "W", "Rise"),
+    # no Comet or Meteor: at half the light a drop still full of drums went nearly dark (27108009, bar 97)
+    "rise": (pool("", "Fest Fill Up", "Fest Ramp"), 8, "W", "Rise"),
     "break": (OPEN, 8, "MA", "Break"),
     "heartbeat": (pool("", "Fest Heartbeat"), 1, "M", "Heartbeat"),  # the DJ's own pick, not rotated
     # the riff's accents: a plain color whose brightness curve carries the notes
@@ -877,6 +883,13 @@ def role_setting(role, name):
     if role == "pulse" and not pulses or role in ("motion", "drop_base") and not moves:
         return None
     return found
+
+
+def strobes(role, name):
+    """The look blinks too fast at this role's period. No wider setting instead: there the copies
+    merge into one still wall (Dots Swing, 14780634)."""
+    p = PROFILES.get(name, {}).get(role_setting(role, name), {})
+    return role in LIGHT and p.get("blinks", 0) > MAX_BLINKS * ROLES[role][1]
 
 
 def bri(key, role, values, k=1):
@@ -1021,7 +1034,12 @@ def pick(key, role):
         avoid = {fx_family(n) for n in AVOID}
         suited = [n for n in ROLES[role][0] if role_setting(role, n) and fx_family(n) not in avoid]
         recent = recent_now()
-        order = ranked(suited, USED, taken, SEED + zlib.crc32(key.encode()), TASTE, recent)
+        rank = lambda names: ranked(names, USED, taken, SEED + zlib.crc32(key.encode()), TASTE, recent)
+        order = rank(suited)
+        # left out only now, not from the pool: a smaller pool turns the seed's order, and with it
+        # the looks of songs that had no strobing one (25433969, approved)
+        calm = [n for n in suited if not strobes(role, n)]
+        order = [n for n in order[:FIT_TOP] if n in calm] or rank(calm)
         # different means looks different: one too close to a look of this show or of the song
         # before goes behind the rest (stable sort keeps the variety ranking otherwise)
         # beat roles keep fit's choice: there visual distance cost fit 0.07 and brought looks
@@ -1250,6 +1268,21 @@ def riff(key, role, a, b, src, top, why, layer=1, col=None, decay=0.5):
     return True
 
 
+DROP_HOLD, SUNG_HOLD = 32, LONG  # beats one drop look may run on; longer where a voice carries it
+# the drop look on air; "other": the patterns now on their other look
+held = {"name": None, "beats": 0, "end": 0, "other": set()}
+
+
+def next_drop_look(key, x, coming, lead):
+    """`key`, or its other look when that one has carried the drop long enough: 58 of the
+    batch's 207 drop runs ran 16 to 32 bars on one effect (117927501), and the DJ's own drop
+    (236069467) changes every 8 bars. Sung ones hold for 16: approved in 25433969, bars 65-80."""
+    now = picked.get(key + ("_other" if key in held["other"] else ""))
+    if x - held["end"] < 4 and now == held["name"] \
+            and held["beats"] + min(32, coming) > (SUNG_HOLD if lead == "vocal" else DROP_HOLD):
+        held["other"] ^= {key}
+
+
 def drop(s, base):
     """A drop by its own music: its units (the motif, 2 to 8 bars) each take the look of their
     pattern (alike units the same look, the direction flipped when one repeats), the
@@ -1270,16 +1303,23 @@ def drop(s, base):
         return
     if s["last_run"]:
         why += ", the song's last drop: brighter"
+    if s["run_i"] == 0:  # every run starts on its sound's own look
+        held.update(name=None, other=set())
     for pa, pb in pieces(s):
         prev = None
         for x, y, lab in units(pa, pb):
             key = f"drop{c}_{0 if lab < 2 else lab}"  # B answers A with A's look: not a new one
+            if (x - a) % 32 == 0:
+                next_drop_look(key, x, body(s) - x, lead)
+            key += "_other" if key in held["other"] else ""
             # backwards only a look that moves without pulsing: a pulse played backwards peaks
             # between the beats (Laser on 39226353)
             turnable = can_turn(key, "drop_base")
             rev = lab == prev and turnable
             prev = None if rev else lab  # every other repeat flips
             level = bri(key, "drop_base", [255], k)[0]
+            on_air = picked[key] == held["name"] and x - held["end"] < 4
+            held.update(name=picked[key], beats=(held["beats"] if on_air else 0) + y - x, end=y)
             turns = melody_dir(x, y) if lead == "lead" and turnable else None
             flip = rev != (lab == 1 and turnable)  # the answer runs the other way; a repeat flips it again
             label, mk = make(key, "drop_base", col=answer("drop_base") if lab == 1 else None, bri=level,
