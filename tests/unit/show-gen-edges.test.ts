@@ -10,6 +10,9 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 type Key = { t: number; v: number };
 type Made = {
+  id: string;
+  parentId?: string;
+  layer?: number;
   startMs: number;
   endMs: number;
   label?: string;
@@ -27,7 +30,9 @@ function makeShow(
   gridOffsetMs: number,
   missingBeats = 0,
   other = (_beat: number) => 0.5,
-  plays?: (beat: number) => boolean
+  plays?: (beat: number) => boolean,
+  /** Main looks: how often each blinks over a cycle (light.ts). */
+  looks: Record<string, number> = { "Fest Bars Run": 0 }
 ): Made[] {
   let beat = 1;
   const cut = phrases.map(([kind, bars, fill]) => {
@@ -84,20 +89,26 @@ function makeShow(
       }
     }),
     file("catalog.json", {
-      effects: ["Solid", ...POOL, "Fest Bars Run"],
-      fxdata: new Array(9).fill("")
+      effects: ["Solid", ...POOL, ...Object.keys(looks)],
+      fxdata: new Array(1 + POOL.length + Object.keys(looks).length).fill("")
     }),
     "strip",
     out,
     file("used.json", {}),
-    file("profiles.json", {
-      "Fest Bars Run": Object.fromEntries(
-        ["stock", "copies", "wide", "full", "tuned"].map((v) => [
-          v,
-          { light: 0.6, motion: 1, depth: 0, peak: 0 }
+    file(
+      "profiles.json",
+      Object.fromEntries(
+        Object.entries(looks).map(([name, blinks]) => [
+          name,
+          Object.fromEntries(
+            ["stock", "copies", "wide", "full", "tuned"].map((v) => [
+              v,
+              { light: 0.6, motion: 1, depth: 0, peak: 0, blinks }
+            ])
+          )
         ])
       )
-    })
+    )
   ]);
   return JSON.parse(fs.readFileSync(out, "utf8")).regions;
 }
@@ -240,6 +251,36 @@ describe("show generator", () => {
     );
     const values = show.flatMap((r) => (r.automation?.bri ?? []).map((k) => k.v));
     expect(Math.max(...values)).toBeLessThanOrEqual(255);
+  });
+  /** The looks of a 32-bar drop's first beats of each 8 bars (a copy has its original's). */
+  const dropLooks = (looks: Record<string, number>) => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      looks
+    );
+    return [64, 96, 128, 160].map((b) => {
+      const at = show.find((r) => r.startMs === b * BEAT_MS && !r.layer)!;
+      return (show.find((r) => r.id === at.parentId) ?? at).label;
+    });
+  };
+  it("a long drop's look changes every 8 bars, and comes back", () => {
+    const [a, b, ...rest] = dropLooks({ "Fest Bars Run": 0, "Fest Dots Orbit": 0 });
+    expect(a).not.toBe(b);
+    expect(rest).toEqual([a, b]);
+  });
+  it("a look that blinks the strip several times a beat is no drop look", () => {
+    const looks = dropLooks({ "Fest Bars Run": 0, "Fest Beams Sway": 4, "Fest Dots Swing": 4 });
+    expect(new Set(looks)).toEqual(new Set(["Drop: Bars Run"]));
   });
 });
 

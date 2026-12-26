@@ -29,6 +29,8 @@ const LEDS = 120;
 /** Frames per cycle, and cycles (some looks change from cycle to cycle). */
 const STEPS = 32;
 const CYCLES = 4;
+/** Share of full brightness an LED must rise or fall to count as going on or off. */
+const BLINK = 0.35;
 /** Frames per beat a show is measured at. */
 const PER_BEAT = 12;
 
@@ -48,6 +50,32 @@ const light = (rgb: Uint8Array) => {
   return sum / (rgb.length / 3) / 255;
 };
 const round = (v: number) => Math.round(v * 1000) / 1000;
+
+/**
+ * How often an LED goes on and off over a cycle (the strip's mean): a whole strip of fast ones
+ * reads as a strobe. In two colors, as shows play it: one color turning into the other blinks too.
+ */
+function blinks(name: string, white: WledEffect) {
+  const col: WledEffect["col"] = [[255, 0, 0], [0, 0, 0], [0, 0, 255]]; // prettier-ignore
+  const effect = { ...white, col };
+  // per LED and color: the last brightest or darkest value, and which way it goes from there
+  const extreme = new Float32Array(LEDS * 3);
+  const way = new Int8Array(LEDS * 3);
+  const turns = [0, 0, 0];
+  for (let f = 0; f < CYCLES * STEPS; f++) {
+    const at = { cycle: Math.floor(f / STEPS), frac: (f % STEPS) / STEPS };
+    const input = { name, effect, len: LEDS, ...at, palette: null, newCycle: f % STEPS === 0 };
+    renderFest(input)?.forEach((v, i) => {
+      const d = v / 255 - extreme[i];
+      const on = Math.sign(d) === way[i];
+      if (!d || (!on && Math.abs(d) <= BLINK)) return;
+      if (way[i] && !on) turns[i % 3]++;
+      way[i] = Math.sign(d);
+      extreme[i] = v / 255;
+    });
+  }
+  return round(Math.max(...turns) / 2 / CYCLES / LEDS);
+}
 
 function profile(name: string, effect: WledEffect) {
   const perStep = new Array<number>(STEPS).fill(0);
@@ -76,6 +104,7 @@ function profile(name: string, effect: WledEffect) {
     depth: round(max ? 1 - Math.min(...perStep) / max : 0),
     /** Share of the strip's light that changes over a cycle. */
     motion: round(motion / CYCLES / LEDS / 3),
+    blinks: blinks(name, effect),
     /** The light over one cycle (STEPS frames, 1 = its brightest): what fits it to a region's hits. */
     env: perStep.map((v) => Math.round((max ? v / max : 0) * 100) / 100),
     /** How much the strip changes into each frame of the cycle (1 = the most): movement on the beat. */
