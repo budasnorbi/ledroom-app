@@ -54,7 +54,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    colors swapped, the other way. Intro and a loud "Up" after it: groove, by what plays
    (kick alone: a restrained pulse; bass in: beat-locked motion; synth-led: slow flow), an
    accent look flashing softly on the lead's riff on top. Up: a build growing with what
-   rises (a drum roll, whose own hits flash; a riser, which the opening follows; the voice)
+   rises (a drum roll, whose own hits flash; a riser, which the opening follows where it really swells; the voice)
    from where it starts climbing (at most 16 bars: of a longer Up, a verse rekordbox calls Up
    too, only the climb from the biggest change of the music in its last 16 bars is the build,
    and what plays before it is a groove or a break of its own); a voice in it glows at half its light, so the drop stays

@@ -157,13 +157,19 @@ const deep = path.join(work, "deep.json");
 const show = path.join(work, "show.json");
 // --reuse: the last run's analysis, for trying generator changes in seconds
 // not one from before the generator listened to the lead, the melody and the loudness
-const complete = () => {
-  if (!fs.existsSync(song) || !fs.existsSync(deep)) return false;
-  const { facts } = JSON.parse(fs.readFileSync(deep, "utf8"));
-  return !!(facts.melody && facts.sound && facts.hits.lead);
+// a file cut short when LEDroom quit during its writing counts as missing: else every later run fails on it
+const saved = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return undefined;
+  }
 };
-const beats = () =>
-  fs.existsSync(song) && JSON.stringify(JSON.parse(fs.readFileSync(song, "utf8")).beats);
+const complete = () => {
+  const facts = saved(deep)?.facts;
+  return !!(facts?.melody && facts.sound && facts.hits.lead);
+};
+const beats = () => JSON.stringify(saved(song)?.beats);
 const beatsBefore = beats();
 // always: the grid, phrases or cues may have been corrected in rekordbox since
 console.log(`1/4 reading the song from rekordbox`);

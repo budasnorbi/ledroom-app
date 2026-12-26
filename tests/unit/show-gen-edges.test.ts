@@ -16,7 +16,8 @@ type Made = {
   startMs: number;
   endMs: number;
   label?: string;
-  automation?: { bri?: Key[] };
+  automation?: { bri?: Key[]; ix?: Key[] };
+  effect?: { fxName: string; c2: number };
 };
 
 const BEAT_MS = 500;
@@ -32,7 +33,9 @@ function makeShow(
   other = (_beat: number) => 0.5,
   plays?: (beat: number) => boolean,
   /** Main looks: how often each blinks over a cycle (light.ts). */
-  looks: Record<string, number> = { "Fest Bars Run": 0 }
+  looks: Record<string, number> = { "Fest Bars Run": 0 },
+  /** How loud drums and bass play at a beat, where that is not `plays`. */
+  level: { drums?: (beat: number) => number; bass?: (beat: number) => number } = {}
 ): Made[] {
   let beat = 1;
   const cut = phrases.map(([kind, bars, fill]) => {
@@ -68,8 +71,8 @@ function makeShow(
       bands: { low: per(1, 0.3), mid: per(1, 0.5), high: per(1, 0.3) },
       stems: {
         vocals: per(0, 0),
-        drums: per(1, 0.2),
-        bass: per(1, 0.2),
+        drums: per(1, 0.2).map((v, b) => level.drums?.(b) ?? v),
+        bass: per(1, 0.2).map((v, b) => level.bass?.(b) ?? v),
         other: Array.from({ length: n }, (_, b) => other(b))
       },
       facts: {
@@ -277,6 +280,148 @@ describe("show generator", () => {
     const [a, b, ...rest] = dropLooks({ "Fest Bars Run": 0, "Fest Dots Orbit": 0 });
     expect(a).not.toBe(b);
     expect(rest).toEqual([a, b]);
+  });
+  const within = (r: Made, from: number, to: number) =>
+    r.startMs >= from * BEAT_MS && r.startMs < to * BEAT_MS;
+  it("one bar rekordbox calls Up between two drops is a down bar, not a build with its strobe", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["up", 1],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10
+    );
+    const labels = show.filter((r) => within(r, 96, 100)).map((r) => r.label);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatch(/^Fill: (?!Strobe)/);
+  });
+  it("down bars in a row get one fill, not one each", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      (b) => b >= 64 && b < 128 && !(b >= 92 && b < 112)
+    );
+    const bars = show.filter((r) => within(r, 92, 112) && !r.layer);
+    const label = (r: Made) => r.label || show.find((p) => p.id === r.parentId)!.label!;
+    expect(bars.filter((r) => label(r).startsWith("Fill"))).toHaveLength(1);
+  });
+  it("a build with a short peak in it climbs once", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 4],
+        ["up", 4],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10
+    );
+    expect(starts(show, "Build")).toHaveLength(1);
+  });
+  it("a build under a bed as loud from the start still opens from empty to full", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      (b) => Math.min(1, b / 64) // the lead grows, the whole bed (`sound`) does not
+    );
+    const { ix } = show.find((r) => r.label?.startsWith("Build"))!.automation!;
+    expect(ix![0].v).toBeLessThan(50);
+    expect(ix!.at(-1)!.v).toBeGreaterThan(200);
+  });
+  it("drums running on into the outro are no build", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["down", 8],
+        ["up", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      undefined,
+      { drums: (b) => ((b >= 64 && b < 96) || b >= 128 ? 1 : 0.2) }
+    );
+    expect(starts(show, "Build").filter((b) => b >= 128)).toEqual([]);
+  });
+  it("a breakdown of kicks alone pulses with them, it does not follow the silent synths", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["down", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      () => 0,
+      undefined,
+      { "Fest Bars Pulse": 0 },
+      { drums: (b) => (b >= 64 ? 1 : 0.2) }
+    );
+    expect(show.find((r) => r.startMs === 96 * BEAT_MS)!.label).toMatch(/^Kick pulse/);
+  });
+  it("a drop whose bass is only just softer stays a drop", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      undefined,
+      { bass: (b) => (b < 64 ? 0.2 : b < 96 || b % 16 >= 12 ? 0.95 : 0.84) }
+    );
+    expect(starts(show, "Rise")).toEqual([]);
+  });
+  const breakLook = (looks: Record<string, number>) =>
+    makeShow(
+      [
+        ["intro", 8],
+        ["down", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      looks
+    ).find((r) => r.label?.startsWith("Break"))!.effect!;
+  it("Sparkle Base as a break's own look keeps its base glow", () => {
+    expect(breakLook({ "Fest Sparkle Base": 0 }).c2).toBeGreaterThan(0);
+  });
+  it("Beat Dynamic's random hues are no break look", () => {
+    expect(breakLook({ "Beat Dynamic": 0, "Fest Plasma": 0 }).fxName).toBe("Fest Plasma");
+    expect(breakLook({ "Fest Plasma": 0, "Beat Dynamic": 0 }).fxName).toBe("Fest Plasma");
   });
   it("a look that blinks the strip several times a beat is no drop look", () => {
     const looks = dropLooks({ "Fest Bars Run": 0, "Fest Beams Sway": 4, "Fest Dots Swing": 4 });
