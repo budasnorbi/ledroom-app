@@ -116,6 +116,11 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     const next = { ...region, ...patch, ...(unlinks && { parentId: undefined }) };
     // a new period needs a new phase to stay on the bars
     if (patch.effect) {
+      const { fx, period, periodFit } = region.effect;
+      const { effect } = patch;
+      // another effect or speed doesn't go on from the other half of a split region
+      if (effect.fx !== fx || effect.period !== period || effect.periodFit !== periodFit)
+        next.effect = { ...effect, startCycle: undefined };
       const { beatTimesMs, barTimesMs } = useWavesurferStore.getState();
       next.effect = alignToBars(next.effect, next.startMs, beatTimesMs, barTimesMs[0]);
     }

@@ -210,7 +210,7 @@ export function fitAutomation(automation: Automation, from: Span, to: Span): Aut
 const DIR_STEPS = 8;
 
 /**
- * Cycle position (cycles since the region start, plus the effect's start `phase`)
+ * Cycle position (cycles since the region start, plus the effect's `phase` or `startCycle`)
  * at `t` ms into the region, for a clock effect whose period and direction may be
  * automated. A changing period or direction changes the speed, not the phase, so
  * the position is the integral of direction / period over time. A mirroring
@@ -231,7 +231,7 @@ export function cyclePosition(
   const tempo = typeof beat === "number" ? steadyTempo(beat) : beat;
   const periodLane = automation?.period?.length ? automation.period : undefined;
   const dirLane = automation?.dir?.length ? automation.dir : undefined;
-  const start = effect.phase ?? 0;
+  const start = effect.startCycle ?? effect.phase ?? 0;
   const reverses = directionMode(effect.fxName, effect) === "reverse";
   const speed = (dir: number) => (reverses ? dir : Math.abs(dir));
   const baseDir = speed(effect.dir ?? 1);

@@ -232,3 +232,83 @@ it("the frame around a region group follows an undo of its move", async () => {
   expect(shown("a").start).toBe(6);
   expect(frame.style.left).toBe(before);
 });
+
+const press = (more = {}) => fireEvent.keyDown(window, { code: "KeyS", key: "s", ...more });
+const spans = () =>
+  Object.values(store().ledRegions)
+    .sort((a, b) => a.startMs - b.startMs)
+    .map((r) => [r.startMs, r.endMs]);
+
+it("S splits the selected region on the beat at the playhead; one undo joins it again", async () => {
+  await open([region("a", 2000, 6000)]);
+  select("a");
+  act(() => h.ws.setTime(3.6));
+  h.upserts = [];
+  press();
+  expect(spans()).toEqual([
+    [2000, 3500],
+    [3500, 6000]
+  ]);
+  expect(shown("a").end).toBe(3.5);
+  const second = Object.keys(store().ledRegions).find((id) => id !== "a")!;
+  expect(shown(second).start).toBe(3.5);
+  expect(store().selectedIds).toEqual([second]);
+  expect(h.upserts.map((r) => r.id)).toEqual(["a", second]);
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  expect(spans()).toEqual([[2000, 6000]]);
+  expect(shown("a").end).toBe(6);
+  expect(shown(second)).toBeUndefined();
+});
+
+it("Shift + S splits exactly at the playhead, every selected region there", async () => {
+  await open([
+    region("a", 2000, 6000),
+    region("b", 3000, 5000, { layer: 1 }),
+    region("c", 7000, 9000)
+  ]);
+  act(() => store().setSelection(shown("a"), ["a", "b", "c"]));
+  act(() => h.ws.setTime(3.6));
+  press({ shiftKey: true });
+  expect(spans()).toEqual([
+    [2000, 3600],
+    [3000, 3600],
+    [3600, 6000],
+    [3600, 5000],
+    [7000, 9000]
+  ]);
+});
+
+it("S leaves a region alone when the playhead is not inside it, and with Ctrl", async () => {
+  await open([region("a", 2000, 6000)]);
+  select("a");
+  for (const s of [2.1, 6, 8]) {
+    act(() => h.ws.setTime(s));
+    select("a");
+    press();
+  }
+  act(() => h.ws.setTime(4));
+  press({ ctrlKey: true });
+  expect(spans()).toEqual([[2000, 6000]]);
+});
+
+it("copies of a split original keep their whole look, a split copy is unlinked", async () => {
+  await open([
+    region("a", 2000, 6000),
+    region("b", 10000, 14000, { parentId: "a" }),
+    region("c", 20000, 24000, { parentId: "a" })
+  ]);
+  select("a");
+  act(() => h.ws.setTime(4));
+  h.upserts = [];
+  press();
+  expect(store().ledRegions.b.parentId).toBeUndefined();
+  expect(store().ledRegions.c.parentId).toBe("b");
+  // the new original is saved before the copy that links to it
+  const ids = h.upserts.map((r) => r.id);
+  expect(ids.indexOf("b")).toBeLessThan(ids.indexOf("c"));
+  act(() => h.ws.setTime(22));
+  select("c");
+  press();
+  expect(Object.values(store().ledRegions).every((r) => !r.parentId)).toBe(true);
+  expect(spans()).toHaveLength(5);
+});

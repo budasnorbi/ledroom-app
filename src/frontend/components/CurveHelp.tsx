@@ -80,6 +80,10 @@ const SHORTCUTS: { keys: ReactNode; action: string }[] = [
     action: "Move every selected region along, on the beat grid"
   },
   { keys: <Key>Delete</Key>, action: "Delete the selected regions" },
+  {
+    keys: <Key>S</Key>,
+    action: "Split the selected regions at the playhead, on the beat (Shift: exactly there)"
+  },
   { keys: <Key>L</Key>, action: "Fit the selected region to the view and loop it (again: stop)" },
   { keys: <Key>Esc</Key>, action: "Stop the loop and deselect" },
   {
