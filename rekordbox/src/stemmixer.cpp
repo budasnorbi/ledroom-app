@@ -1586,10 +1586,12 @@ void ShiftStripsWithOwner(HWND owner) {
 // middle of the running one; its db and importer are not built for that. Such a command
 // waits here and is posted again once the running one is done. Message thread only.
 bool g_inCommand = false;
+// Window property: the procedure a hooked window had, as several can be hooked at once.
+constexpr wchar_t kOwnProcProp[] = L"StemMixerProc";
 std::vector<MSG> g_deferred;
 
 LRESULT CALLBACK OwnerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-  if (m == WM_WINDOWPOSCHANGED && !(reinterpret_cast<WINDOWPOS*>(l)->flags & SWP_NOMOVE)) ShiftStripsWithOwner(h);
+  if (h == g_owner && m == WM_WINDOWPOSCHANGED && !(reinterpret_cast<WINDOWPOS*>(l)->flags & SWP_NOMOVE)) ShiftStripsWithOwner(h);
   if ((m == g_wmImport && g_wmImport) || (m == g_wmRequest && g_wmRequest)) {
     if (g_inCommand) {
       g_deferred.push_back({h, m, w, l});
@@ -1602,25 +1604,34 @@ LRESULT CALLBACK OwnerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     g_inCommand = false;
     std::vector<MSG> waiting;
     waiting.swap(g_deferred);
-    for (const MSG& d : waiting) PostMessageW(h, d.message, d.wParam, d.lParam);
+    for (const MSG& d : waiting)
+      if (!PostMessageW(h, d.message, d.wParam, d.lParam))  // the window went away meanwhile
+        PostMessageW(g_owner, d.message, d.wParam, d.lParam);
     return 0;
   }
   if (m == g_wmWave && g_wmWave) {
     RepaintWidget(reinterpret_cast<char*>(l), int(uint32_t(w)), int(uint32_t(uint64_t(w) >> 32)));
     return 0;
   }
-  return CallWindowProcW(g_ownerProc, h, m, w, l);
+  auto own = reinterpret_cast<WNDPROC>(GetPropW(h, kOwnProcProp));
+  return CallWindowProcW(own ? own : g_ownerProc, h, m, w, l);
 }
 
 // Subclasses g_owner with OwnerProc. g_ownerProc is set before the swap, so a
 // message that arrives in between still reaches rekordbox's own procedure.
 bool SubclassOwner() {
+  // a window that came back: hooked again, OwnerProc would call itself forever
+  if (GetPropW(g_owner, kOwnProcProp)) return true;
   auto prev = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_owner, GWLP_WNDPROC));
   if (!prev) return false;
-  if (prev == &OwnerProc) return true;  // a window that came back: hooked again, OwnerProc would call itself forever
   WNDPROC old = g_ownerProc;
   g_ownerProc = prev;
+  if (!SetPropW(g_owner, kOwnProcProp, reinterpret_cast<HANDLE>(prev))) {
+    g_ownerProc = old;
+    return false;
+  }
   if (SetWindowLongPtrW(g_owner, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&OwnerProc))) return true;
+  RemovePropW(g_owner, kOwnProcProp);
   g_ownerProc = old;  // windows hooked earlier still need it
   return false;
 }
@@ -2527,7 +2538,8 @@ bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
           }
           return true;
         }
-        if (!hm.down) return g_modifierTap != 1;
+        // its press went to rekordbox (it made this controller the active one): so must its release
+        if (!hm.down) return false;
         hm.down = false;
         LogJogStats(d, s);
         if (hm.usedJog || g_modifierTap == 0) return true;
@@ -2864,14 +2876,15 @@ DeckStateBlock* g_deckState = nullptr;
 // mutex abandoned, which the next writer simply takes over. Called on UiThread,
 // which lives as long as the process, so the mutex stays owned.
 void CreateDeckStateMapping() {
+  static bool logged = false;  // tried again every second
   g_deckStateWriter = CreateMutexW(nullptr, FALSE, kDeckStateWriterMutexName);
   if (!g_deckStateWriter) {
-    Log("deck state: CreateMutexW failed (%lu)", GetLastError());
+    if (!logged) Log("deck state: CreateMutexW failed (%lu)", GetLastError());
+    logged = true;
     return;
   }
   DWORD w = WaitForSingleObject(g_deckStateWriter, 0);
   if (w != WAIT_OBJECT_0 && w != WAIT_ABANDONED) {
-    static bool logged = false;  // tried again every second
     if (!logged) Log("deck state: another StemMixer already publishes - this instance stays read-only until it ends");
     logged = true;
     CloseHandle(g_deckStateWriter);
