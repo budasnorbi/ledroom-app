@@ -195,17 +195,50 @@ describe.skipIf(!ffmpeg || !findTool("ffprobe"))("with ffmpeg", () => {
     const out = path.join(dir, "out.flac");
     expect(await convertToFlac(wav, out, { title: "Ő", artist: null })).toEqual({
       bitDepth,
-      energy: 8
+      energy: 8,
+      loweredDb: 0
     });
     const head = fs.readFileSync(out).toString("utf8", 0, 4000);
     expect(head).toContain("COMMENT=8");
     expect(head).toMatch(/title=Ő/i);
   });
 
+  it.each(["pcm_f32le", "pcm_f64le"])(
+    "turns a %s WAV over full scale down, uncut",
+    async (codec) => {
+      execFileSync(ffmpeg!, [
+        ...["-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=2*sin(2*PI*441*t):s=44100:d=12"],
+        ...["-c:a", codec, wav]
+      ]);
+      const out = path.join(dir, "out.flac");
+      const { loweredDb } = await convertToFlac(wav, out);
+      expect(loweredDb).toBeCloseTo(6.03, 5); // 2 is 6.02 dB over
+      const raw = execFileSync(ffmpeg!, ["-v", "error", "-i", out, "-f", "f32le", "-"], {
+        maxBuffer: 1 << 26
+      });
+      const gain = 10 ** (-loweredDb / 20);
+      let off = 0;
+      for (let i = 0; i < raw.length / 4; i++)
+        off = Math.max(
+          off,
+          Math.abs(raw.readFloatLE(i * 4) - 2 * gain * Math.sin((2 * Math.PI * 441 * i) / 44100))
+        );
+      expect(off).toBeLessThan(1e-6);
+    }
+  );
+
+  it("converts a silent float WAV", async () => {
+    execFileSync(ffmpeg!, [
+      ...["-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=d=0.5"],
+      ...["-c:a", "pcm_f32le", wav]
+    ]);
+    expect((await convertToFlac(wav, path.join(dir, "out.flac"))).loweredDb).toBe(0);
+  });
+
   it("converts a song of the collection and switches its entry; the WAV stays", async () => {
     makeWav("pcm_s16le");
     expect(await service().convert([wav.replaceAll("/", "\\")])).toEqual([
-      { path: wav, error: null, energy: null, inRekordbox: true }
+      { path: wav, error: null, energy: null, loweredDb: 0, inRekordbox: true }
     ]);
     expect(await all("SELECT FolderPath, BitDepth, Commnt FROM djmdContent")).toEqual([
       { FolderPath: flac(), BitDepth: 16, Commnt: "" }

@@ -23,8 +23,14 @@ vi.mock("@render/utils/trpc", async () =>
       useMutation: () => ({
         mutate: backend.convert,
         data: [
-          { path: "D:/a/x.wav", error: null, energy: 7, inRekordbox: true },
-          { path: "D:/a/y.wav", error: "Close rekordbox first", energy: null, inRekordbox: false }
+          { path: "D:/a/x.wav", error: null, energy: 7, loweredDb: 1.5, inRekordbox: true },
+          {
+            path: "D:/a/y.wav",
+            error: "Close rekordbox first",
+            energy: null,
+            loweredDb: 0,
+            inRekordbox: false
+          }
         ]
       })
     }
@@ -47,6 +53,6 @@ it("converts only the ticked songs, picked files included once", async () => {
   expect(backend.convert).toHaveBeenCalledWith({
     paths: ["D:/a/one.wav", "D:/a/two.wav", "D:/new.wav"]
   });
-  expect(screen.getByText(/x\.wav: converted, energy 7/)).toBeTruthy();
+  expect(screen.getByText(/x\.wav: converted, energy 7; 1\.5 dB quieter/)).toBeTruthy();
   expect(screen.getByText(/y\.wav: Close rekordbox first/)).toBeTruthy();
 });
