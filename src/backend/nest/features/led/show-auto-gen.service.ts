@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { rekordboxDir } from "../rekordbox-db/rekordbox-paths";
+import { killTree } from "../dependencies/kill-tree";
 import { pluginEnabled } from "../plugins/plugins";
 import { TimelineRepository } from "./timeline.repository";
 
@@ -100,12 +101,12 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     this.stopping = true;
     clearInterval(this.timer);
-    this.running?.kill();
+    if (this.running) killTree(this.running); // its Python too
   }
 
   private async tick() {
     if (this.running) {
-      if (!pluginEnabled(this.timeline, "show-generator")) this.running.kill();
+      if (!pluginEnabled(this.timeline, "show-generator")) killTree(this.running);
       return;
     }
     const analysed = await this.rekordbox.getAnalysedIds();

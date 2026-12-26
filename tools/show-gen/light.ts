@@ -18,6 +18,7 @@ import type {
 } from "../../src/backend/nest/features/led/led.types";
 import { effectAt, regionClockAt } from "../../src/backend/nest/features/led/automation";
 import { resolveRegions } from "../../src/backend/nest/features/led/region-links";
+import { steadyTempo, tempoOf, type Tempo } from "../../src/backend/nest/features/led/tempo";
 import { effectWithDefaults } from "../../src/backend/nest/features/led/effect-defaults";
 import { paletteLut, renderFest } from "../../src/frontend/utils/fest-render";
 import { screenOver } from "../../src/frontend/utils/stage-frames";
@@ -109,17 +110,22 @@ const median = (beats: number[]) =>
     .map((ms, i) => ms - beats[i])
     .sort((a, b) => a - b)[beats.length >> 1];
 
-const resolved = (beats: number[], stored: Region[], beatMs: number) =>
-  resolveRegions(stored, { beatTimesMs: beats, firstBarMs: beats[0], bpm: 60000 / beatMs }).regions;
+const resolved = (beats: number[], stored: Region[], tempo: Tempo) =>
+  resolveRegions(stored, {
+    beatTimesMs: beats,
+    firstBarMs: beats[0],
+    bpm: 60000 / tempo[0].beatMs,
+    tempo
+  }).regions;
 const beatLen = (beats: number[], b: number) =>
   (beats[b + 1] ?? beats[b] + (beats[b] - beats[b - 1])) - beats[b];
 
 /** Light of the given regions (all layers screened together) at time t. */
-function lightAt(catalog: WledCatalog, regions: Region[], t: number, beatMs: number) {
-  return light(stripAt(catalog, regions, t, beatMs));
+function lightAt(catalog: WledCatalog, regions: Region[], t: number, tempo: Tempo) {
+  return light(stripAt(catalog, regions, t, tempo));
 }
 
-function stripAt(catalog: WledCatalog, regions: Region[], t: number, beatMs: number) {
+function stripAt(catalog: WledCatalog, regions: Region[], t: number, tempo: Tempo) {
   const strip = new Uint8Array(LEDS * 3);
   const on = regions.filter((r) => !r.hidden && r.startMs <= t && t < r.endMs);
   for (const r of on.sort((x, y) => (x.layer ?? 0) - (y.layer ?? 0))) {
@@ -128,7 +134,7 @@ function stripAt(catalog: WledCatalog, regions: Region[], t: number, beatMs: num
     if (effect.fx === 0)
       rgb = Uint8Array.from({ length: LEDS * 3 }, (_, i) => effect.col[0][i % 3]);
     else {
-      const { position } = regionClockAt(r, beatMs, t - r.startMs);
+      const { position } = regionClockAt(r, tempo, t - r.startMs);
       const cycle = Math.floor(position);
       const palette = paletteLut(effect.pal, catalog.paletteDefs[`${effect.pal}`], effect.col);
       const name = effect.fxName ?? catalog.effects[effect.fx];
@@ -146,25 +152,22 @@ function stripAt(catalog: WledCatalog, regions: Region[], t: number, beatMs: num
   return strip;
 }
 
-/**
- * PER_BEAT frames of light per beat. `beatMs`: the one beat length the app's cycle clocks
- * count in (the song's bpm), also where the grid's own beats are longer or shorter.
- */
+/** PER_BEAT frames of light per beat; the cycles follow the song's `tempo`, as the app's do. */
 const beatFrames = (
   catalog: WledCatalog,
   regions: Region[],
   beats: number[],
   b: number,
-  beatMs: number
+  tempo: Tempo
 ) =>
   Array.from({ length: PER_BEAT }, (_, k) =>
-    lightAt(catalog, regions, beats[b] + (beatLen(beats, b) * k) / PER_BEAT, beatMs)
+    lightAt(catalog, regions, beats[b] + (beatLen(beats, b) * k) / PER_BEAT, tempo)
   );
 
-function showLight(catalog: WledCatalog, beats: number[], stored: Region[], beatMs: number) {
-  const regions = resolved(beats, stored, beatMs);
+function showLight(catalog: WledCatalog, beats: number[], stored: Region[], tempo: Tempo) {
+  const regions = resolved(beats, stored, tempo);
   return beats.map((_, b) =>
-    round(beatFrames(catalog, regions, beats, b, beatMs).reduce((a, v) => a + v, 0) / PER_BEAT)
+    round(beatFrames(catalog, regions, beats, b, tempo).reduce((a, v) => a + v, 0) / PER_BEAT)
   );
 }
 
@@ -202,11 +205,11 @@ export function timingCheck(
     bands: Record<string, number[]>;
     facts: { hits: { kick: number[] } };
   },
-  beatMs = median(beats)
+  tempo: Tempo = steadyTempo(median(beats), beats[0])
 ) {
   // rounded like make_show.py writes the regions: else a region misses its own first beat
   beats = beats.map((b) => Math.round(b * 1000) / 1000);
-  const regions = resolved(beats, stored, beatMs);
+  const regions = resolved(beats, stored, tempo);
   const at = (ms: number) => beats.findIndex((b, i) => ms < (beats[i + 1] ?? Infinity) && ms >= b);
   const findings: string[] = [];
   const kick = (b: number) => (deep.facts.hits.kick[4 * b] ?? 0) > 0.4;
@@ -225,7 +228,7 @@ export function timingCheck(
     let off = 0;
     for (let b = a; b <= z; b++) {
       if (!kick(b) || beats[b] < r.startMs || beats[b + 1] > r.endMs) continue;
-      const f = beatFrames(catalog, [r], beats, b, beatMs);
+      const f = beatFrames(catalog, [r], beats, b, tempo);
       const max = Math.max(...f);
       if (max < 0.02 || 1 - Math.min(...f) / max < 0.25) continue;
       pulsing++;
@@ -283,7 +286,7 @@ export function timingCheck(
   }
 
   // 3. Drops brighter than their builds (by the generator's reasons)
-  const perBeat = showLight(catalog, beats, stored, beatMs);
+  const perBeat = showLight(catalog, beats, stored, tempo);
   const runs: { kind: "build" | "drop"; a: number; b: number }[] = [];
   for (const r of reasons.filter((x) => x.layer <= 1).sort((x, y) => x.beats[0] - y.beats[0])) {
     const kind =
@@ -342,12 +345,12 @@ export function timingCheck(
     for (let b = a; b <= z; b++) {
       if (beats[b] < r.startMs || (beats[b + 1] ?? Infinity) > r.endMs) continue;
       const len = beatLen(beats, b);
-      let prev = stripAt(catalog, [r], beats[b] - len / PER_BEAT, beatMs);
+      let prev = stripAt(catalog, [r], beats[b] - len / PER_BEAT, tempo);
       for (let q = 0; q < 4; q++) {
         let l = 0;
         let d = 0;
         for (let k = 3 * q; k < 3 * q + 3; k++) {
-          const strip = stripAt(catalog, [r], beats[b] + (len * k) / PER_BEAT, beatMs);
+          const strip = stripAt(catalog, [r], beats[b] + (len * k) / PER_BEAT, tempo);
           l += light(strip) / 3;
           for (let i = 0; i < strip.length; i++) d += Math.abs(strip[i] - prev[i]);
           prev = strip;
@@ -382,12 +385,15 @@ export function timingCheck(
 const [command, catalogPath, ...files] = process.argv.slice(2);
 const read = (path: string) => JSON.parse(fs.readFileSync(path, "utf8"));
 const catalog = read(catalogPath) as WledCatalog;
-/**
- * The beat length the app plays the song's cycles at. Analyses before 2026-12-24 lack the bpm:
- * the mean beat of an even grid (its beats are whole ms, so the median is up to half a ms off).
- */
-const beatMsOf = (song: { bpm?: number }, beats: number[]) => {
-  if (song.bpm) return 60000 / song.bpm;
+/** The tempo the app plays the song's cycles at. Analyses before 2026-12-24 lack the bpm. */
+const songTempo = (song: { bpm?: number }, beats: number[]) =>
+  tempoOf({
+    bpm: song.bpm ?? 60000 / usualBeat(beats),
+    beats: beats.map((offsetMs) => ({ offsetMs })),
+    encoderDelayMs: 0
+  });
+/** The mean beat of an even grid (its beats are whole ms, so the median is up to half a ms off). */
+const usualBeat = (beats: number[]) => {
   const mean = (beats[beats.length - 1] - beats[0]) / (beats.length - 1);
   return Math.abs(mean - median(beats)) < 1 ? mean : median(beats);
 };
@@ -395,7 +401,7 @@ if (command === "profiles") fs.writeFileSync(files[0], JSON.stringify(profiles(c
 else if (command === "show") {
   const song = read(files[0]);
   const beats = (song.beats as { ms: number }[]).map((b) => b.ms);
-  const perBeat = showLight(catalog, beats, read(files[1]).regions, beatMsOf(song, beats));
+  const perBeat = showLight(catalog, beats, read(files[1]).regions, songTempo(song, beats));
   if (files[2]) fs.writeFileSync(files[2], JSON.stringify(perBeat));
   for (const p of song.phrases.phrases as { beat: number; endBeat: number; label: string }[]) {
     const part = perBeat.slice(p.beat - 1, p.endBeat - 1);
@@ -417,7 +423,7 @@ else if (command === "show") {
     show.regions,
     show.reasons ?? [],
     read(deepFile),
-    beatMsOf(song, beats)
+    songTempo(song, beats)
   );
   console.log(JSON.stringify(result));
 } else if (command === "report") {
@@ -436,12 +442,12 @@ else if (command === "show") {
         return { songId, by, problem: "no analysis on this computer" };
       const song = read(file("song.json"));
       const beats = (song.beats as { ms: number }[]).map((b) => b.ms);
-      const beatMs = beatMsOf(song, beats);
+      const tempo = songTempo(song, beats);
       // most regions start on a beat: if not, the beat grid changed since the analysis
       const onBeat = regions.filter((r) => beats.some((b) => Math.abs(b - r.startMs) < 25));
       if (onBeat.length < regions.length / 2)
         return { songId, by, title: song.title, problem: "analysed on another beat grid" };
-      const check = timingCheck(catalog, beats, regions, reasons, read(file("deep.json")), beatMs);
+      const check = timingCheck(catalog, beats, regions, reasons, read(file("deep.json")), tempo);
       return { songId, by, title: song.title, ...check };
     });
   console.log(JSON.stringify(results));

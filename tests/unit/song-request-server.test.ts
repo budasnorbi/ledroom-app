@@ -211,13 +211,18 @@ describe("song request server", () => {
   it("marks a failed download, retries it, and hides it", async () => {
     // node rejects yt-dlp's options and exits at once: a failed download
     await make({ ytdlp: process.execPath }).start();
-    await request(await cookie(), LINK);
+    const failedGuest = await cookie();
+    await request(failedGuest, LINK);
     await waitFor(() => server!.listRequests().requests[0]?.status === "failed");
     const failed = server!.listRequests().requests[0];
     expect(failed.error).toBeTruthy();
     server!.retry(failed.id);
     await waitFor(() => server!.listRequests().requests[0]?.status === "failed");
-    server!.hide(failed.id);
+    // the guest did not get their song: another one may be sent, one per guest or not
+    const again = await request(failedGuest, LINK.replace(VIDEO, "bbbbbbbbbbb"));
+    expect(again.status).toBe(200);
+    await waitFor(() => server!.listRequests().requests.every((r) => r.status === "failed"));
+    for (const r of server!.listRequests().requests) server!.hide(r.id);
     expect(server!.listRequests().requests).toHaveLength(0);
   });
 

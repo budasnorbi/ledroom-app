@@ -1029,7 +1029,7 @@ def use(key, role, a, b, automation=None, layer=0, why="", at="", **params):
 def ramp(a, b, A_, B_, lo, hi):
     """Keyframes for [a, b) of a straight lo..hi line over [A_, B_) (numbers or colors)."""
     def at(x):
-        u = (x - A_) / max(1, B_ - A_)
+        u = max(0, x - A_) / max(1, B_ - A_)
         if isinstance(lo, list):
             return [round(l + (h - l) * u) for l, h in zip(lo, hi)]
         return round(lo + (hi - lo) * u)
@@ -1140,7 +1140,7 @@ def build(s, base):
                     why=base + f": build, before it rises: {played} (pattern {'ABC'[lab]})")
         if y <= rise:
             continue
-        sx = max(x, rise)
+        sx = rise if rise - x >= 4 else x  # too short for a look of its own: the build starts there
         label, mk = make("build", "build")
         opening = ramp(sx, y, rise, end, 10, 255)
         if what == "lead" and "sound" in FACTS:  # opens as far as the riser has swelled

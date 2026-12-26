@@ -2,6 +2,7 @@ import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { tempoOf } from "@backend/nest/features/led/tempo";
 import { afterAll, describe, expect, it } from "vitest";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "show-gen-"));
@@ -20,13 +21,13 @@ const POOL = ["Meter", "Fill Up", "Ramp", "Comet", "Sparks", "Glitter", "Strobe"
   (n) => `Fest ${n}`
 );
 
-/** make_show.py's regions for a song of these phrases ([kind, bars]), kick and bass in every chorus. */
-function makeShow(phrases: [string, number][], gridOffsetMs: number): Made[] {
+/** make_show.py's regions for a song of these phrases ([kind, bars, beats of fill at the end]), kick and bass in every chorus. */
+function makeShow(phrases: [string, number, number?][], gridOffsetMs: number): Made[] {
   let beat = 1;
-  const cut = phrases.map(([kind, bars]) => {
+  const cut = phrases.map(([kind, bars, fill]) => {
     const from = beat;
     beat += 4 * bars;
-    return { kind, label: kind, beat: from, endBeat: beat, fillBeat: null };
+    return { kind, label: kind, beat: from, endBeat: beat, fillBeat: fill ? beat - fill : null };
   });
   const n = beat - 1;
   const kindAt = (b: number) => cut.find((p) => b + 1 >= p.beat && b + 1 < p.endBeat)!.kind;
@@ -117,6 +118,20 @@ describe("show generator", () => {
   it("a drop's first note flashes when the kicks sit exactly on the grid", () => {
     expect(hitsIn(0)[0]).toBeLessThan(50);
   });
+  it.each([8, 9, 10])("a build of %i bars where nothing rises has no dark start", (bars) => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", bars, 4],
+        ["down", 8]
+      ],
+      10
+    );
+    for (let b = 32; b < 32 + 4 * bars; b++) {
+      const ms = (b + 0.5) * BEAT_MS;
+      expect(show.some((r) => r.startMs <= ms && ms < r.endMs)).toBe(true);
+    }
+  });
   it("an intro phrase rekordbox names later in the song keeps valid brightness", () => {
     const show = makeShow(
       [
@@ -136,7 +151,7 @@ describe("show generator", () => {
 describe("timing check", () => {
   // one bar of a look dark on the beat and brightest halfway to the next, a kick on every beat,
   // the region's edges rounded to 3 decimals as make_show.py's place() writes them
-  const offBeat = async (shiftMs: number) => {
+  const offBeat = async (shiftMs: number, stretch = 1) => {
     const name = "Beat Breathe";
     const file = path.join(dir, "look.json");
     const catalog = { effects: ["Solid", name], fxdata: ["", ""], paletteDefs: {} };
@@ -146,7 +161,15 @@ describe("timing check", () => {
     process.argv = [argv[0], "light", "profiles", file, path.join(dir, "look-out.json")];
     const { timingCheck } = await import("../../tools/show-gen/light");
     process.argv = argv;
-    const beats = Array.from({ length: 12 }, (_, b) => 1000 + shiftMs + b * BEAT_MS);
+    const beats = Array.from({ length: 12 }, (_, b) => {
+      const late = Math.max(0, b - 2); // from the third beat on they may be longer
+      return 1000 + shiftMs + (b - late + late * stretch) * BEAT_MS;
+    });
+    const tempo = tempoOf({
+      bpm: 60000 / BEAT_MS,
+      beats: beats.map((offsetMs) => ({ offsetMs })),
+      encoderDelayMs: 0
+    });
     const ms = (b: number) => Math.round(beats[b] * 1000) / 1000;
     const effect = { fx: 1, fxName: name, sx: 200, ix: 128, c1: 128, c2: 128, c3: 16, pal: 0 };
     const region = {
@@ -174,7 +197,7 @@ describe("timing check", () => {
       bands: {},
       facts: { hits: { kick: Array.from({ length: 48 }, (_, s) => (s % 4 ? 0 : 1)) } }
     };
-    return timingCheck(catalog as never, beats, [region] as never, [], deep, BEAT_MS).summary
+    return timingCheck(catalog as never, beats, [region] as never, [], deep, tempo).summary
       .offBeatLooks;
   };
 
@@ -183,5 +206,8 @@ describe("timing check", () => {
   });
   it("finds the same look when the region's start was rounded up past its beat", async () => {
     expect(await offBeat(0.938775510204)).toBe(1);
+  });
+  it("finds it in a song whose tempo changes: the look follows the beats there", async () => {
+    expect(await offBeat(0, 1.25)).toBe(1);
   });
 });
