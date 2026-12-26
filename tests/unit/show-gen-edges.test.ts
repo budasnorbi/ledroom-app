@@ -1,4 +1,4 @@
-import { execFileSync } from "child_process";
+import { execFileSync, spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -123,6 +123,44 @@ function makeShow(
   ]);
   return JSON.parse(fs.readFileSync(out, "utf8")).regions;
 }
+
+describe("deep_analyse.py", () => {
+  it("takes no half-written stems of a run LEDroom stopped, and leaves none when it fails", () => {
+    const work = path.join(dir, "stopped");
+    const stubs = path.join(dir, "stubs");
+    const left = ["demix/htdemucs/a/vocals.wav", "spec/a.npy"].map((f) => path.join(work, f));
+    for (const f of left) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, "half");
+    }
+    fs.mkdirSync(path.join(stubs, "scipy"), { recursive: true });
+    for (const name of ["torch", "librosa", "scipy/__init__", "scipy/signal"])
+      fs.writeFileSync(path.join(stubs, `${name}.py`), "");
+    // allin1 skips what is there; then the graphics card runs out of memory
+    fs.writeFileSync(
+      path.join(stubs, "allin1.py"),
+      `import os
+def analyze(path, demix_dir, spec_dir, **_):
+    print("reused" if os.path.exists(demix_dir) or os.path.exists(spec_dir) else "fresh", flush=True)
+    os.makedirs(demix_dir, exist_ok=True)
+    raise RuntimeError("CUDA out of memory")
+`
+    );
+    const song = path.join(dir, "stopped.json");
+    fs.writeFileSync(song, JSON.stringify({ path: "a.mp3", beats: [{ ms: 0 }, { ms: 500 }] }));
+    const { stdout, stderr } = spawnSync(
+      "python",
+      ["tools/show-gen/deep_analyse.py", song, path.join(work, "deep.json"), work],
+      {
+        env: { ...process.env, PYTHONPATH: stubs, PYTHONDONTWRITEBYTECODE: "1" },
+        encoding: "utf8"
+      }
+    );
+    expect(stderr).toContain("CUDA out of memory");
+    expect(stdout.trim()).toBe("fresh");
+    expect(fs.existsSync(path.join(work, "demix"))).toBe(false);
+  });
+});
 
 describe("show generator", () => {
   // ms after the drop's start of its white hits

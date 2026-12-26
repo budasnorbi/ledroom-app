@@ -16,6 +16,13 @@ import librosa  # noqa: E402
 import numpy as np  # noqa: E402
 import music_facts  # noqa: E402
 
+
+def clear(work):
+    """The stems and spectrograms: 200 MB a song, and --reuse needs only the JSON."""
+    for name in ("demix", "spec"):
+        shutil.rmtree(os.path.join(work, name), ignore_errors=True)
+
+
 def main():
     song = json.load(open(sys.argv[1], encoding="utf-8"))  # paths can hold any letter
     out_path, work = sys.argv[2], sys.argv[3]
@@ -80,11 +87,12 @@ def main():
         "stems": stems,
         "facts": music_facts.facts(stem_dir, beat_s),
     }, open(out_path, "w"))
-    # 200 MB a song, and --reuse needs only the JSON
-    for name in ("demix", "spec"):
-        shutil.rmtree(os.path.join(work, name), ignore_errors=True)
     print("segments:", [(round(s.start, 1), s.label) for s in res.segments])
 
 
 if __name__ == "__main__":
-    main()
+    clear(sys.argv[3])  # a stopped run's: allin1 takes files that are there, also half-written ones
+    try:
+        main()
+    finally:
+        clear(sys.argv[3])
