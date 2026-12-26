@@ -15,6 +15,7 @@ import {
   type SongRequestSettings
 } from "./server";
 import { DeckReaderService } from "../led/deck-reader.service";
+import { ShowAutoGenService } from "../led/show-auto-gen.service";
 import { TimelineRepository } from "../led/timeline.repository";
 import { writeFileAtomic } from "../song-analysis/data-dir";
 import { findTool, toolBinDir } from "../dependencies/tool-bin";
@@ -177,7 +178,8 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly setBuilder?: SetBuilderService,
     private readonly decks?: DeckReaderService,
-    private readonly store?: TimelineRepository
+    private readonly store?: TimelineRepository,
+    private readonly shows?: ShowAutoGenService
   ) {
     this.stored = this.load();
     this.played = new PlayedTonight(this.stored.played);
@@ -488,6 +490,10 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
         const made = this.server?.listRequests().requests.find((r) => r.id === alert.id);
         if (made?.file && (alert.source === "library" || made.skipped))
           this.rekordbox.add(alert.id, made.file);
+        // a song of the library gets its show before it is played; a download is a new track
+        // there and gets one by itself
+        const songId = made && this.songIds()(made);
+        if (songId) this.shows?.ask(songId);
       },
       paused: this.stored.paused ?? false
     });
@@ -604,20 +610,22 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
    */
   list(): RequestList & { requests: { played?: boolean }[] } {
     const list = this.rawList();
-    const byPath = new Map(
-      (this.library ?? []).map((t) => [t.filePath.replace(/\\/g, "/").toLowerCase(), t.id])
-    );
+    const songIdOf = this.songIds();
     return {
       ...list,
       requests: list.requests.map((r) => {
-        const id = r.tag.startsWith("rb-")
-          ? r.tag.slice(3)
-          : r.file
-            ? byPath.get(r.file.replace(/\\/g, "/").toLowerCase())
-            : undefined;
+        const id = songIdOf(r);
         return id && this.played.has(id) ? { ...r, played: true } : r;
       })
     };
+  }
+
+  /** Finds a request's track in rekordbox: a library pick's own, a download's by its file. */
+  private songIds(): (r: { tag: string; file?: string | null }) => string | undefined {
+    const slashes = (file: string) => file.replace(/\\/g, "/").toLowerCase();
+    const byPath = new Map((this.library ?? []).map((t) => [slashes(t.filePath), t.id]));
+    return (r) =>
+      r.tag.startsWith("rb-") ? r.tag.slice(3) : r.file ? byPath.get(slashes(r.file)) : undefined;
   }
 
   private rawList(): RequestList {

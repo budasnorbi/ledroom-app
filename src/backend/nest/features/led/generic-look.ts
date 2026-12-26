@@ -1,36 +1,112 @@
+import type { Phrase } from "../rekordbox-analysis-parser/anlz-phrases";
 import type { EffectName } from "./effect-catalog";
 import { DEFAULT_WLED_EFFECT, effectWithDefaults } from "./effect-defaults";
 import { Rgb, WledCatalog, WledEffect } from "./led.types";
 
-interface GenericLook {
-  name: EffectName;
-  period: number;
-  bri: number;
+/**
+ * DJ mode look for a song without a show. It follows rekordbox's phrases: slow clouds in the
+ * quiet parts, a pulse on the beat in grooves, a meter filling up over a build, hits on every
+ * beat in the drop. Without phrases it is a groove, and a drop while one is guessed (DropGuess).
+ */
+export type SectionKind = "intro" | "quiet" | "groove" | "build" | "drop" | "outro";
+
+/** A part of the song, in beats of the grid (0 = the first). */
+export interface Section {
+  kind: SectionKind;
+  from: number;
+  to: number;
 }
 
-/**
- * DJ mode look for a song without a show: a calm pulse on the beat, and a drop
- * look while a drop is guessed (see DropGuess).
- */
-export const GENERIC_CALM: GenericLook = { name: "Fest Pulse Wave", period: 2, bri: 150 };
-export const GENERIC_DROP: GenericLook = { name: "Fest Bump", period: 1, bri: 255 };
-const GENERIC_COLORS: [Rgb, Rgb, Rgb] = [
-  [0, 90, 255],
-  [0, 0, 0],
-  [170, 0, 255]
-];
+const KIND_OF: Record<Phrase["kind"], SectionKind> = {
+  intro: "intro",
+  down: "quiet",
+  bridge: "quiet",
+  verse: "groove",
+  up: "groove",
+  chorus: "drop",
+  outro: "outro"
+};
 
-/** The generic calm or drop effect on a device's effect list (null when it lacks it). */
+/**
+ * The song's sections from its phrases; neighbours of one kind are one section. "Up" phrases
+ * that lead into a chorus are one build, others a groove.
+ */
+export function sectionsOf(phrases: readonly Phrase[]): Section[] {
+  const out: Section[] = [];
+  phrases.forEach((p, i) => {
+    const next = phrases.slice(i).find((n) => n.kind !== "up");
+    const kind = p.kind === "up" && next?.kind === "chorus" ? "build" : KIND_OF[p.kind];
+    const last = out.at(-1);
+    if (last?.kind === kind) last.to = p.endBeat - 1;
+    else out.push({ kind, from: p.beat - 1, to: p.endBeat - 1 });
+  });
+  return out;
+}
+
+/** The section at `beat`; before the first and after the last one it is theirs. */
+export function sectionAt(sections: readonly Section[], beat: number): Section | undefined {
+  return sections.findLast((s) => beat >= s.from) ?? sections[0];
+}
+
+/** The drop's two colors change places this often (beats), so a long one is not one look. */
+const DROP_SWAP_BEATS = 32;
+
+interface GenericLook {
+  name: EffectName;
+  /** Beats per cycle. */
+  period: number;
+  bri: number;
+  set?: Partial<WledEffect>;
+}
+
+/** The look at `done` (0..1) of its section. Brightness: quiet parts about 20 % light, drops most. */
+function lookOf(kind: SectionKind, done: number): GenericLook {
+  const clouds = (bri: number): GenericLook => ({ name: "Fest Clouds", period: 8, bri });
+  switch (kind) {
+    case "intro":
+      return clouds(80 * done);
+    case "outro":
+      return clouds(80 * (1 - done));
+    case "quiet":
+      return clouds(80);
+    case "groove":
+      return GROOVE;
+    case "build":
+      return {
+        name: "Fest Meter",
+        period: 1,
+        bri: 110 + 60 * done,
+        set: { ix: Math.round(40 + 215 * done), c1: 40, c2: 120 }
+      };
+    case "drop":
+      return { name: "Fest Bump", period: 1, bri: 255, set: { ix: 24 } };
+  }
+}
+const GROOVE: GenericLook = { name: "Fest Bump", period: 2, bri: 150, set: { ix: 32 } };
+
+/**
+ * The generic effect at `beat` of `section` on a device's effect list, in the song's two
+ * colors (null when the device lacks it).
+ */
 export function genericEffect(
   catalog: Pick<WledCatalog, "effects" | "fxdata">,
-  drop: boolean
+  section: Section,
+  beat: number,
+  [main, accent]: readonly [Rgb, Rgb]
 ): WledEffect | null {
-  const look = drop ? GENERIC_DROP : GENERIC_CALM;
+  const { kind, from, to } = section;
+  const done = Math.max(0, Math.min(1, (beat - from) / (to - from)));
+  let look = lookOf(kind, done);
+  if (!catalog.effects.includes(look.name)) look = GROOVE; // an older firmware
   const id = catalog.effects.indexOf(look.name);
   if (id < 0) return null;
+  const swapped = kind === "drop" && Math.floor((beat - from) / DROP_SWAP_BEATS) % 2 === 1;
+  const color = swapped || kind === "build" ? accent : main;
+  const col: WledEffect["col"] = [color, [0, 0, 0], [0, 0, 0]];
   return {
-    ...effectWithDefaults(catalog.fxdata[id], id, { ...DEFAULT_WLED_EFFECT, col: GENERIC_COLORS }),
-    bri: look.bri,
+    ...effectWithDefaults(catalog.fxdata[id], id, { ...DEFAULT_WLED_EFFECT, col }),
+    ...look.set,
+    bri: Math.round(look.bri),
     clock: true,
     period: look.period
   };

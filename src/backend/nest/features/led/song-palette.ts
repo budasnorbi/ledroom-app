@@ -1,4 +1,4 @@
-import type { Rgb } from "@backend/nest/features/led/led.types";
+import type { Rgb } from "./led.types";
 
 /**
  * A song's two LED colors (main + accent), cleaned up whatever chose them (the

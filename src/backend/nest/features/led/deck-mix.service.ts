@@ -1,12 +1,16 @@
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { nativeImage } from "electron";
+import path from "path";
 import { performance } from "perf_hooks";
 import { type ClockState, effectAt, regionClockAt } from "./automation";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
+import { shareDir } from "../rekordbox-db/rekordbox-paths";
 import { withCfx } from "./cfx";
+import { COVER_SIZE, dominantColors } from "./cover-colors";
 import { deckLevel } from "./deck-level";
 import { deckHeld, DeckReaderService, DeckState } from "./deck-reader.service";
 import { LedService } from "./led.service";
-import { DropGuess, genericEffect } from "./generic-look";
+import { DropGuess, genericEffect, sectionAt, sectionsOf, type Section } from "./generic-look";
 import { LayerSegments } from "./layer-segments";
 import {
   DJ_LAYER_SEGMENT_NAME,
@@ -16,8 +20,9 @@ import {
   regionLayerSegmentName,
   WLED_STREAM_INTERVAL_MS
 } from "./led.constants";
-import { Region, WledCatalog, WledDevice, WledEffect } from "./led.types";
+import { Region, Rgb, WledCatalog, WledDevice, WledEffect } from "./led.types";
 import { NO_GRID, resolveRegions, songGrid, type SongGrid } from "./region-links";
+import { songPair } from "./song-colors";
 import { TimelineRepository } from "./timeline.repository";
 import { WledClient } from "./wled.client";
 import { onStrip } from "./variation";
@@ -75,6 +80,29 @@ interface DeckGrid {
   fit: SongGrid & { tempo: Tempo };
   /** How much later rekordbox's time line runs than the decoded audio's (ms). */
   encoderDelayMs: number;
+  /** rekordbox's phrases, for a song without a show. */
+  sections: Section[];
+  /** The song's two colors, read for a song without a show only. */
+  colors?: [Rgb, Rgb];
+}
+
+/** A song's two colors as the editor shows them: picked by the DJ, else its cover's. */
+function songColors(
+  songId: string,
+  imagePath: string | null | undefined,
+  palette: [Rgb, Rgb] | null | undefined
+): [Rgb, Rgb] {
+  let cover: [Rgb, Rgb] | null = null;
+  if (imagePath && !palette) {
+    const image = nativeImage.createFromPath(path.join(shareDir(), imagePath));
+    if (!image.isEmpty()) {
+      const pixels = image.resize({ width: COVER_SIZE, height: COVER_SIZE }).toBitmap(); // BGRA
+      for (let i = 0; i < pixels.length; i += 4)
+        [pixels[i], pixels[i + 2]] = [pixels[i + 2], pixels[i]];
+      cover = dominantColors(new Uint8ClampedArray(pixels));
+    }
+  }
+  return songPair(songId, cover, palette);
 }
 
 /** How fast the deck plays its song (1 = as recorded): its tempo against the song's own at `t` (ms). */
@@ -188,12 +216,16 @@ export class DeckMixService implements OnModuleDestroy {
   private readGrid(songId: string): void {
     this.rekordbox
       .getSongDetails(songId)
-      .then(({ beatGrid, encoderDelayMs }) => {
-        if (beatGrid.bpm > 0)
-          this.grids.set(songId, {
-            fit: songGrid({ ...beatGrid, encoderDelayMs }),
-            encoderDelayMs
-          });
+      .then(({ beatGrid, encoderDelayMs, phrases, ImagePath }) => {
+        if (!(beatGrid.bpm > 0)) return;
+        this.grids.set(songId, {
+          fit: songGrid({ ...beatGrid, encoderDelayMs }),
+          encoderDelayMs,
+          sections: sectionsOf(phrases?.phrases ?? []),
+          colors: this.timeline.listRegions(songId).length
+            ? undefined
+            : songColors(songId, ImagePath, this.timeline.getSongSettings(songId)?.palette)
+        });
       })
       .catch(() => {
         // read again for a newly loaded song: the grid known so far stays
@@ -499,8 +531,8 @@ export class DeckMixService implements OnModuleDestroy {
   }
 
   /**
-   * A song without a show: the generic look on every segment of the strip (deck 2
-   * on its overlay segments), its cycles on the song's beat grid.
+   * A song without a show: the generic look of the phrase playing on every segment of the
+   * strip (deck 2 on its overlay segments), its cycles on the song's beat grid.
    */
   private genericState(
     device: WledDevice,
@@ -516,13 +548,19 @@ export class DeckMixService implements OnModuleDestroy {
     if (this.drops[index]?.songId !== deck.songId)
       this.drops[index] = { songId: deck.songId, guess: new DropGuess() };
     const drop = this.drops[index].guess.update(deck.low, now, 60000 / deck.bpm);
-    const effect = genericEffect(catalog, drop);
-    if (!effect?.period) return;
     const grid = this.gridOf(deck.songId);
     const tempo = this.tempoOf(deck);
     const songMs = t - (grid?.encoderDelayMs ?? 0);
+    const beat = beatsAt(tempo, songMs);
+    const section = sectionAt(grid?.sections ?? [], beat) ?? {
+      kind: drop ? "drop" : "groove",
+      from: 0,
+      to: Infinity
+    };
+    const effect = genericEffect(catalog, section, beat, grid?.colors ?? songPair(deck.songId));
+    if (!effect?.period) return;
     const clock = {
-      position: beatsAt(tempo, songMs) / effect.period,
+      position: beat / effect.period,
       periodMs: beatMsAt(tempo, songMs) * effect.period,
       hold: false
     };

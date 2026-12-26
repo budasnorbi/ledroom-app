@@ -1,4 +1,4 @@
-import { dominantColors } from "@render/utils/cover-colors";
+import { dominantColors } from "@backend/nest/features/led/cover-colors";
 import { describe, expect, it } from "vitest";
 
 /** RGBA pixels: [count, r, g, b] runs. */

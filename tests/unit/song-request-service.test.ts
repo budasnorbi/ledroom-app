@@ -156,6 +156,32 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
     expect((await service.status()).running).toBe(false);
   });
 
+  it("asks for a show of a song picked from the library", async () => {
+    withLegacy(
+      `PARTY_KEY=k1\nTUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`
+    );
+    const track = { id: "42", title: "T", artist: "A", filePath: "D:/a.mp3" };
+    const ask = vi.fn();
+    service = new SongRequestService(
+      { getLibrary: async () => [track] } as never,
+      undefined,
+      undefined,
+      { ask } as never
+    );
+    vi.spyOn(service["rekordbox"], "add").mockReturnValue(); // never the real rekordbox
+    vi.spyOn(service["overlay"], "notify").mockReturnValue();
+    await service.start();
+    const page = await fetch(`http://127.0.0.1:${port}/?k=k1`, { redirect: "manual" });
+    const cookie = page.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "); // prettier-ignore
+    const r = await fetch(`http://127.0.0.1:${port}/api/request`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ trackId: "42" })
+    });
+    expect(r.status).toBe(200);
+    expect(ask).toHaveBeenCalledWith("42");
+  });
+
   it("says when the port is taken", async () => {
     withLegacy(`TUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`);
     const blocker = net.createServer().listen(port, "0.0.0.0");

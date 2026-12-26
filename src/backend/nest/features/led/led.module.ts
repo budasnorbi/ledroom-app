@@ -63,7 +63,8 @@ const timelineProvider = {
     WledClient,
     TimelineRepository,
     DeckReaderService,
-    DeckMixService
+    DeckMixService,
+    ShowAutoGenService
   ]
 })
 export class LedModule {}

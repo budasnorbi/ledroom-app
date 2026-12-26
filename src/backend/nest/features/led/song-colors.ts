@@ -1,4 +1,4 @@
-import type { Rgb } from "@backend/nest/features/led/led.types";
+import type { Rgb } from "./led.types";
 import { cleanPair } from "./song-palette";
 
 /**
