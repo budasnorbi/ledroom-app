@@ -76,13 +76,6 @@ const TIME_ROUNDING_MS = 0.001;
 const SYNC_INTERVAL_MS = 250;
 /** After undo/redo, its regions are saved once more after this delay (ms), past every edit debounce. */
 const HISTORY_RESAVE_MS = 400;
-/** JSON with sorted keys: the same region from the store and the database reads the same. */
-const canonical = (value: unknown) =>
-  JSON.stringify(value, (_, v) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
-      : v
-  );
 
 /** Pointer travel (px) before a drag on the waveform becomes a selection box. */
 const BOX_SELECT_MIN_PX = 4;
@@ -341,6 +334,25 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const settled = new WeakMap<Region, { start: number; end: number }>();
     const settle = (region: Region) =>
       settled.set(region, { start: region.start, end: region.end });
+
+    /** Saves regions as they are in the store. */
+    const saveNow = (regions: Region[]) => {
+      const { ledRegions } = useWavesurferStore.getState();
+      for (const { id } of regions)
+        if (ledRegions[id]) api.ledUpsertRegion.mutate(ledRegions[id]).catch(saveFailed);
+    };
+
+    /** A move no layer has room for: every region of it back where, and on the layer, it was. */
+    const putBack = (
+      moved: { region: Region; before?: { start: number; end: number }; data?: LedRegion }[]
+    ) => {
+      for (const { region, before, data } of moved) {
+        if (before) region.setOptions(before);
+        if (data) useWavesurferStore.getState().setLedRegion(data);
+        settle(region);
+      }
+      saveNow(moved.map((m) => m.region));
+    };
 
     /** Ids of the regions grouped with `id` (itself included); just it when ungrouped. */
     const groupOf = (id: string): string[] => {
@@ -822,14 +834,15 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       if (delta * steps <= 0) return;
       // from the front of the move: none meets a selected one that is still to be moved
       moved.sort((a, b) => (b.start - a.start) * Math.sign(delta));
-      const before = moved.map((r) => ({ r, start: r.start, end: r.end }));
+      const { ledRegions } = useWavesurferStore.getState();
+      const before = moved.map((r) => ({
+        region: r,
+        before: { start: r.start, end: r.end },
+        data: ledRegions[r.id]
+      }));
       for (const r of moved) r.setOptions({ start: r.start + delta, end: r.end + delta });
-      if (!moved.every((r) => persistRegion(r))) {
-        for (const b of before) {
-          b.r.setOptions({ start: b.start, end: b.end });
-          persistRegion(b.r);
-        }
-      } else repack();
+      if (!moved.every((r) => persistRegion(r))) putBack(before);
+      else repack();
       for (const r of moved) settle(r);
     };
 
@@ -871,6 +884,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // prevented: the bar between timeline and stage took the arrow key
       if (e.defaultPrevented || isTypingTarget(e.target)) return;
+      // a region is in the hand: only its release puts it on a free lane, an edit before that saves it over another
+      if (gesture && e.code !== "Space") return;
       // Undo: Ctrl+Z / Cmd+Z. Redo: Ctrl+Y / Cmd+Y, or with Shift+Z. By key, not
       // physical position, so Z/Y follow the keyboard layout (QWERTZ).
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -1204,24 +1219,16 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const current = store.ledRegions[region.id];
       const lane = ended && !ended.side && !group.length ? laneUnderPointer() : null;
       const toLane = current && lane !== null && lane !== (current.layer ?? 0);
-      if (!toLane && before && before.start === region.start && before.end === region.end) return;
+      if (!toLane && before && before.start === region.start && before.end === region.end) {
+        // an editor's delayed save may have stored where it was in the middle of the drag
+        if (ended) saveNow([region, ...group.map((g) => g.region)]);
+        return;
+      }
       if (toLane) store.setLedRegion({ ...current, layer: lane || undefined });
       groupMoved = group.length > 0;
-      // every layer taken where it was dropped: back to where it was (the whole selection)
-      const back = () => {
-        const store = useWavesurferStore.getState();
-        for (const g of [{ region, before, data: original }, ...group]) {
-          if (g.before) g.region.setOptions(g.before);
-          if (g.data) store.setLedRegion(g.data);
-          settle(g.region);
-        }
-      };
-      if (!persistRegion(region)) back();
-      else if (!group.every((g) => persistRegion(g.region))) {
-        // shortcut: the regions saved before the refused one stay saved until put back here
-        back();
-        for (const g of [region, ...group.map((x) => x.region)]) persistRegion(g);
-      } else repack();
+      if (![region, ...group.map((g) => g.region)].every((r) => persistRegion(r)))
+        putBack([{ region, before, data: original }, ...group]);
+      else repack();
       // dropped on a lane that is taken there: say by what (it went to a free lane)
       const placed = useWavesurferStore.getState().ledRegions[region.id];
       if (toLane && placed && (placed.layer ?? 0) !== lane) {
@@ -1411,8 +1418,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     let disposed = false;
 
     /**
-     * Take the regions as saved now and label them again: loading a device's catalog
-     * moves regions to their effect's number in it (effect-names.ts).
+     * Take the effect numbers as saved now and label the regions again: loading a device's
+     * catalog moves regions to their effect's number in it (effect-names.ts).
      */
     const takeSavedRegions = (): Promise<void> => {
       const asked = useWavesurferStore.getState().ledRegions;
@@ -1430,10 +1437,15 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
             for (const data of fresh) {
               const now = useWavesurferStore.getState().ledRegions[data.id];
               if (!now) continue; // a show made in the background: onShowGenerated draws it
-              if (now.effect.fx !== data.effect.fx) renumbered = true;
+              // only the effect's number and name: an edit whose save failed must not be half taken back
+              const { fx, fxName } = data.effect;
+              if (now.effect.fxName && now.effect.fxName !== fxName) continue;
+              if (now.effect.fx !== fx) renumbered = true;
               // unchanged ones stay the same object: a toast's Undo still knows its change
-              if (canonical(now) !== canonical(data))
-                useWavesurferStore.getState().setLedRegion(data);
+              if (now.effect.fx !== fx || now.effect.fxName !== fxName)
+                useWavesurferStore
+                  .getState()
+                  .setLedRegion({ ...now, effect: { ...now.effect, fx, fxName } });
             }
           });
           // the undo steps hold the numbers of the old effect list

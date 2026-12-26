@@ -3,6 +3,7 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import { WavesurferPlayer } from "@render/components/WavesurferPlayer";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
+import { clashes } from "@render/utils/region-clash";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -340,4 +341,95 @@ it("a region copied before its split is pasted whole", async () => {
   fireEvent.keyDown(window, { key: "v", ctrlKey: true });
   const pasted = Object.values(store().ledRegions).find((r) => r.startMs === 10000)!;
   expect(pasted.automation!.bri).toEqual(bri);
+});
+
+/** 1000 px for the song: presses `el` at `fromX` and moves through `xs`; `release` lets it go. */
+const grab = async (el: HTMLElement, fromX: number, xs: number[]) => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    ...{ left: 0, right: 1000, top: 0, bottom: 200, width: 1000, height: 200 }
+  } as DOMRect);
+  await act(() => new Promise((r) => setTimeout(r, 5))); // the plugin draws the region first
+  const at = (clientX: number) => ({ clientX, clientY: 10, pointerId: 1, button: 0 });
+  fireEvent.pointerDown(el, { ...at(fromX), bubbles: true, composed: true });
+  for (const x of xs) fireEvent.pointerMove(document, at(x));
+  return { release: () => fireEvent.pointerUp(document, at(xs.at(-1)!)) };
+};
+const layered = () => [
+  region("under", 2000, 6000),
+  region("mid", 2000, 6000, { layer: 1 }),
+  region("top", 2000, 6000, { layer: 2 })
+];
+
+it("a drag refused because every layer is taken saves the region where it was", async () => {
+  await open([...layered(), region("a", 12000, 14000)]);
+  const { release } = await grab(shown("a").element!, 215, [205, 65]);
+  expect(store().ledRegions.a.startMs).toBe(3000);
+  // an edit made just before the drag is saved now, with the place it is dragged to
+  h.upserts = [store().ledRegions.a];
+  release();
+  expect(store().ledRegions.a.startMs).toBe(12000);
+  expect(h.upserts.at(-1)).toMatchObject({ id: "a", startMs: 12000, endMs: 14000 });
+});
+
+it("a region dragged out and back is saved where it was", async () => {
+  await open([region("a", 12000, 14000)]);
+  const { release } = await grab(shown("a").element!, 215, [205, 65, 215]);
+  h.upserts = [];
+  release();
+  expect(h.upserts.at(-1)).toMatchObject({ id: "a", startMs: 12000, endMs: 14000 });
+});
+
+it("S pressed while a region is stretched over the next one does not split it onto that one", async () => {
+  await open([region("a", 2000, 6000), region("b", 7000, 10000)]);
+  select("a");
+  act(() => h.ws.setTime(4));
+  const edge = shown("a").element!.querySelector<HTMLElement>('[part*="handle-right"]')!;
+  const { release } = await grab(edge, 100, [105, 150]);
+  press();
+  release();
+  expect(Object.values(store().ledRegions).filter((r) => clashes(store().ledRegions, r))).toEqual(
+    []
+  );
+});
+
+it("Ctrl+Z pressed during a drag leaves no overlap for a redo to bring back", async () => {
+  await open([region("a", 2000, 4000), region("b", 7000, 10000)]);
+  const { release } = await grab(shown("a").element!, 50, [55, 135]);
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  release();
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+  expect(shown("a").start).toBe(7);
+  expect(clashes(store().ledRegions, store().ledRegions.a)).toBe(false);
+});
+
+it("an arrow key refused for one of the selected regions leaves every one on its lane", async () => {
+  await open([
+    ...layered(),
+    region("a", 1000, 2000),
+    region("b", 7000, 8000),
+    region("wall", 8000, 9000)
+  ]);
+  act(() => store().setSelection(shown("a"), ["a", "b"]));
+  fireEvent.keyDown(window, { code: "ArrowRight" });
+  expect(store().ledRegions.a).toMatchObject({ startMs: 1000, endMs: 2000 });
+  expect(store().ledRegions.b).toMatchObject({ startMs: 7000, endMs: 8000 });
+  expect(store().ledRegions.b.layer).toBeUndefined();
+  expect(h.upserts.at(-1)).toMatchObject({ id: "a", startMs: 1000 });
+});
+
+it("an edit whose save failed stays whole when a strip's effect list comes in", async () => {
+  let catalogLoaded = () => {};
+  (window as any).electron = { onWledCatalog: (cb: () => void) => (catalogLoaded = cb) };
+  await open([region("a", 2000, 4000)]);
+  select("a");
+  fireEvent.keyDown(window, { code: "ArrowRight" }); // the database (h.regions) never gets it
+  await act(() => new Promise((r) => setTimeout(r, 450)));
+  h.regions = [region("a", 2000, 4000, { effect: { ...region("a", 0, 1).effect, fx: 7 } })];
+  await act(async () => {
+    catalogLoaded();
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  expect(shown("a").start).toBe(2.5);
+  expect(store().ledRegions.a).toMatchObject({ startMs: 2500, effect: { fx: 7 } });
 });

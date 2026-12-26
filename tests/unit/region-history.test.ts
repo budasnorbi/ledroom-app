@@ -49,6 +49,16 @@ describe("region undo / redo", () => {
     expect(starts()).toEqual([500]);
   });
 
+  it("makes no step of a drag put back where it was, and keeps the redo", () => {
+    store().setLedRegions({ a: region("a", 500) });
+    vi.advanceTimersByTime(SETTLE_MS);
+    undo();
+    for (const t of [100, 0]) store().setLedRegions({ a: region("a", t) });
+    vi.advanceTimersByTime(SETTLE_MS);
+    redo();
+    expect(starts()).toEqual([500]);
+  });
+
   it("merges a burst of changes (a drag) into one step", () => {
     for (const t of [100, 200, 300]) {
       store().setLedRegions({ a: region("a", t) });

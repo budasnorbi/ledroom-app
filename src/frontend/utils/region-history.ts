@@ -81,6 +81,11 @@ function sameIds(a: Snapshot, b: Snapshot): boolean {
   return ids.length === Object.keys(b).length && ids.every((id) => id in b);
 }
 
+/** Same regions with the same data (untouched ones are the same object). */
+const sameRegions = (a: Snapshot, b: Snapshot): boolean =>
+  sameIds(a, b) &&
+  Object.keys(a).every((id) => a[id] === b[id] || JSON.stringify(a[id]) === JSON.stringify(b[id]));
+
 /**
  * `change` as an undo step of its own, never merged with edits right before or after
  * it: for discrete actions (a button), unlike drags and sliders.
@@ -104,10 +109,13 @@ export function unrecorded(change: () => void): void {
 function commit(): void {
   clearTimeout(settleTimer);
   if (!pending) return;
-  past.push(pending);
+  const before = pending;
+  pending = null;
+  // a drag put back (or refused) ends where it began: its undo would seem to do nothing
+  if (sameRegions(before, useWavesurferStore.getState().ledRegions)) return;
+  past.push(before);
   if (past.length > LIMIT) past.shift();
   future = [];
-  pending = null;
   for (const listener of editListeners) listener();
 }
 
