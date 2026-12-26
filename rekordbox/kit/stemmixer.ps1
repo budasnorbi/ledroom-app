@@ -11,6 +11,7 @@ function Stop-WithMessage([string]$msg) {
   Read-Host "Press Enter to close"
   exit 1
 }
+trap { Stop-WithMessage "$_" } # the window would close before the error can be read
 
 # from the exe itself: a folder can have any name
 function Get-RekordboxVersion([string]$dir) {
@@ -52,7 +53,10 @@ try { [IO.File]::WriteAllText($probe, ""); Remove-Item $probe } catch {
 }
 
 if ($Uninstall) {
-  Remove-Item (Join-Path $RekordboxDir "version.dll"), (Join-Path $RekordboxDir "StemMixer.ini") -ErrorAction SilentlyContinue
+  foreach ($name in "version.dll", "StemMixer.ini") {
+    $file = Join-Path $RekordboxDir $name
+    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+  }
   Write-Host "StemMixer removed from $RekordboxDir." -ForegroundColor Green
 } else {
   Copy-Item (Join-Path $PSScriptRoot "version.dll") (Join-Path $RekordboxDir "version.dll") -Force
