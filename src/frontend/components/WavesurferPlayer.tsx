@@ -353,8 +353,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     /** Saves regions as they are in the store. */
     const saveNow = (regions: Region[]) => {
       const { ledRegions } = useWavesurferStore.getState();
-      for (const { id } of regions)
-        if (ledRegions[id]) save(ledRegions[id]);
+      for (const { id } of regions) if (ledRegions[id]) save(ledRegions[id]);
     };
 
     /** A move no layer has room for: every region of it back where, and on the layer, it was. */
@@ -1571,8 +1570,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       // overwrite the undone state: save it again once those have fired.
       setTimeout(() => {
         const now = useWavesurferStore.getState().ledRegions;
-        for (const r of changed)
-          if (now[r.id] === r) save(r);
+        for (const r of changed) if (now[r.id] === r) save(r);
       }, HISTORY_RESAVE_MS);
       for (const id of Object.keys(from)) {
         if (!to[id]) remove(id);

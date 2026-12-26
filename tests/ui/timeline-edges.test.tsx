@@ -34,7 +34,8 @@ vi.mock("@render/utils/trpc", async () =>
           get: (_, proc: string) => ({
             query: async () => (proc === "ledListRegions" ? h.regions : []),
             mutate: async (input: unknown) => {
-              if (proc === "ledSaveRegions") h.edits += h.upserts.push(...(input as any).regions) ? 1 : 0;
+              if (proc === "ledSaveRegions")
+                h.edits += h.upserts.push(...(input as any).regions) ? 1 : 0;
             }
           })
         }
