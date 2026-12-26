@@ -122,7 +122,9 @@ off-beat hats get a light shimmer.
 ### Builds
 - **Must clearly feel like a buildup**: something growing from empty to full by the drop,
   getting brighter, its color moving to the drop's, glitter getting denser when the hats do.
-- **One region for the whole build**; only silent fills and the last fill cut it.
+- **One region for the whole build**; only silent fills and the last fill cut it. A build is
+  the climb, 16 bars at most: a longer "Up" is a verse first, shown by what plays (102289054
+  had 29 bars of one build look over voice, groove and roll). *Awaiting the DJ's verdict.*
 - **A steady period, no artificial speed-ups** (the DJ flattened them all on 236069467).
   The light only speeds up where the music does.
 - **The pre-drop fill**: held in the accent color, then up to full white, ending in the
@@ -133,6 +135,7 @@ off-beat hats get a light shimmer.
   with the drop's own patterns.
 - No vocal glow over a drop unless the voice leads it.
 - Drop runs that sound alike get the same looks; a different-sounding run gets others.
+- A drop repeats its unit; the last 32 beats of a long one bring in something gently rising.
 
 ### Breakdowns
 **Where drums and bass both play, flash on the beat like a heartbeat** (Fest Heartbeat,

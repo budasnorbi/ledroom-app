@@ -51,7 +51,9 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    (kick alone: a restrained pulse; bass in: beat-locked motion; synth-led: slow flow), an
    accent look flashing softly on the lead's riff on top. Up: a build growing with what
    rises (a drum roll, whose own hits flash; a riser, which the opening follows; the voice)
-   from where it starts climbing; a voice in it glows at half its light, so the drop stays
+   from where it starts climbing (at most 16 bars: of a longer Up, a verse rekordbox calls Up
+   too, only the climb from the biggest change of the music in its last 16 bars is the build,
+   and what plays before it is a groove or a break of its own); a voice in it glows at half its light, so the drop stays
    brighter; glitter only when the hats get denser and a layer is free. Only silent fills
    and the last one cut a build; the pre-drop fill is rekordbox's own fill-in. Chorus: led
    by the voice, the lead or the bass; white flashes on the leader's riff accents, and a
@@ -59,7 +61,10 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    kick and bass ease off rises gently instead. Runs that sound alike (stem and band levels)
    share looks.
    Down: a calm break; bars where drums and bass both play beat like a heart
-   (Fest Heartbeat, nothing on top). Fill-ins with silent beats: in a drop quick
+   (Fest Heartbeat, nothing on top). Breaks, heartbeats and outros are cut where what plays
+   changes, and never run over 16 bars on one look: every other part answers (colors swapped,
+   or the other way). A drop run of 16 bars or more brings in gently rising glitter over its
+   last 8 bars, where a layer is free. Fill-ins with silent beats: in a drop quick
    sparkles in the drop's colors fading out over those beats (never a hard black), a stop fill elsewhere; without silence, one fill-up, but none in a drop
    while the drums keep going. A drop bar with 2+ silent beats is a down bar even
    without rekordbox's fill. No strobes (the DJ finds them disturbing). A
@@ -85,6 +90,8 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    look off the beat, no more dim drops; Swing looks with a Fade envelope are left out of beat
    roles, they peak between the beats in color). `SHOW_GEN_FIT_TOP=1` turns it off,
    `SHOW_GEN_DEBUG=1` prints each choice, `--reuse` re-runs a song in seconds.
+   When the timing check still finds a drop no brighter than its build, the show is made again
+   with builds 15% dimmer (`SHOW_GEN_BUILD`).
    Drops aim 15% over their planned light (`SHOW_GEN_DROP_LIFT`): fit's pulsing drop looks dip
    between the kicks, and at the plan 7 of 9 drops came out a hair under their builds. The
    calm roles (flow, break, vocal, hats, glitter; not the build) skip a look that _looks_ like

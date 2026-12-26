@@ -162,6 +162,9 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const withRegions = this.timeline.countRegionsBySong();
+    // a show the DJ makes counts as handled: cleared later, the song stays empty
+    const own = analysed.filter((id) => withRegions[id] && !knownList.includes(id));
+    if (own.length) this.timeline.saveAppData(KNOWN_KEY, [...knownList, ...own]);
     for (const id of this.asked()) if (withRegions[id]) this.forget(id);
     const [next] = songsToGenerate(
       analysed,

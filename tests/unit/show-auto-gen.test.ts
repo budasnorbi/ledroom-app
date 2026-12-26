@@ -90,6 +90,23 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       expect(made).toEqual([]);
     });
 
+    it("leaves a new song empty when the DJ clears the show they made for it", async () => {
+      vi.useFakeTimers();
+      try {
+        const timeline = timelineWith(["old"]);
+        const { made, tick } = start(timeline, ["old", "new"]);
+        timeline.upsertRegion({ ...mine, songId: "new" });
+        await tick();
+        timeline.clearSong("new");
+        await tick();
+        vi.advanceTimersByTime(10 * 60_000);
+        await tick();
+        expect(made).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("tries a song given up on again, with all its tries", () => {
       const timeline = timelineWith(["a"]);
       timeline.saveAppData("autoShowRuns", { a: { ok: false, tries: 3 }, b: { ok: true } });

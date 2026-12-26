@@ -21,15 +21,20 @@ const POOL = ["Meter", "Fill Up", "Ramp", "Comet", "Sparks", "Glitter", "Strobe"
   (n) => `Fest ${n}`
 );
 
-/** make_show.py's regions for a song of these phrases ([kind, bars, beats of fill at the end]), kick and bass in every chorus. */
-function makeShow(phrases: [string, number, number?][], gridOffsetMs: number): Made[] {
+/** make_show.py's regions for a song of these phrases ([kind, bars, beats of fill at the end]), kick and bass in every chorus; the grid ends `missingBeats` before the last phrase does. */
+function makeShow(
+  phrases: [string, number, number?][],
+  gridOffsetMs: number,
+  missingBeats = 0,
+  other = (_beat: number) => 0.5
+): Made[] {
   let beat = 1;
   const cut = phrases.map(([kind, bars, fill]) => {
     const from = beat;
     beat += 4 * bars;
     return { kind, label: kind, beat: from, endBeat: beat, fillBeat: fill ? beat - fill : null };
   });
-  const n = beat - 1;
+  const n = beat - 1 - missingBeats;
   const kindAt = (b: number) => cut.find((p) => b + 1 >= p.beat && b + 1 < p.endBeat)!.kind;
   const per = (loud: number, quiet: number) =>
     Array.from({ length: n }, (_, b) => (kindAt(b) === "chorus" ? loud : quiet));
@@ -59,7 +64,7 @@ function makeShow(phrases: [string, number, number?][], gridOffsetMs: number): M
         vocals: per(0, 0),
         drums: per(1, 0.2),
         bass: per(1, 0.2),
-        other: per(0.5, 0.5)
+        other: Array.from({ length: n }, (_, b) => other(b))
       },
       facts: {
         hits: {
@@ -131,6 +136,38 @@ describe("show generator", () => {
       const ms = (b + 0.5) * BEAT_MS;
       expect(show.some((r) => r.startMs <= ms && ms < r.endMs)).toBe(true);
     }
+  });
+  it("a verse rekordbox calls Up is no 28-bar build: only its last climb is one", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 28],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      (b) => Math.min(1, b / 144) // swelling from the start, as far as the drop
+    );
+    const builds = show.filter((r) => r.label?.startsWith("Build"));
+    const beats = (r: Made) => (r.endMs - r.startMs) / BEAT_MS;
+    expect(builds).toHaveLength(1);
+    expect(beats(builds[0])).toBeGreaterThanOrEqual(12);
+    expect(Math.max(...show.map(beats))).toBeLessThanOrEqual(64);
+  });
+  it("phrases running past the last beat leave no empty regions", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["down", 4, 2],
+        ["outro", 1]
+      ],
+      10,
+      5
+    );
+    expect(show.filter((r) => r.endMs <= r.startMs)).toEqual([]);
   });
   it("an intro phrase rekordbox names later in the song keeps valid brightness", () => {
     const show = makeShow(

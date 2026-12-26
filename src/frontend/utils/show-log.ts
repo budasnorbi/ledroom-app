@@ -145,6 +145,10 @@ export function clockControls(
   return out;
 }
 
+/** The region's effect: its own name counts, the strip may have another effect at its number. */
+const effectName = (region: LedRegion, effects: string[]): string | undefined =>
+  region.effect.fxName ?? effects[region.effect.fx];
+
 /**
  * A region's look: its effect, the settings the effect has (by `controls`) and
  * its curves; null while it is a plain Solid.
@@ -154,7 +158,7 @@ export function regionLook(
   effects: string[],
   controls: Record<string, EffectControlsInfo>
 ): PlanLook | null {
-  const name = effects[region.effect.fx];
+  const name = effectName(region, effects);
   if (!name || (name === "Solid" && !region.automation)) return null;
   const c = controls[name];
   const params: PlanLook["params"] = {};
@@ -219,7 +223,7 @@ export function describeShow(
       bass: mean(bass, from, to),
       ...phraseOf(music.phrases, from, to),
       look: regionLook(r, effects, controls),
-      speed: regionSpeed(r, effects[r.effect.fx])
+      speed: regionSpeed(r, effectName(r, effects))
     };
   });
 }
@@ -244,6 +248,8 @@ export async function saveShowExample(
   music.phrases = song.phrases?.phrases;
   const catalog = await fetchShowCatalog();
   if (!catalog) return; // no strip on the stage: nothing would have a look, which would drop the song's example
+  // a strip without the show's effects can't say their settings: the example logged before stays
+  if (regions.some(({ effect: { fxName } }) => fxName && !catalog.effects.includes(fxName))) return;
   const controls = clockControls(catalog.effects, catalog.fxdata);
   const describe = (rs: LedRegion[]) =>
     examplesOf(describeShow(rs, music, catalog.effects, controls));

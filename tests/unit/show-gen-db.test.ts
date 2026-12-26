@@ -115,9 +115,78 @@ describe("tools/show-gen/db.ts", () => {
     await db("write", file, "--if-empty");
     expect(repo.getSongSettings("s")?.palette).toEqual(mine);
   });
+
+  it.each([["--if-empty"], []])(
+    "colors the DJ picked before the first show stay when all shows are made again (%s)",
+    async (...first) => {
+      const mine: [Rgb, Rgb] = [
+        [0, 255, 0],
+        [255, 255, 0]
+      ];
+      repo.saveSongSettings({ songId: "s", palette: mine });
+      await db("write", file, ...first);
+      await db("write", file, "--if-untouched"); // run.mjs --remake
+      await db("write", file, "--if-untouched");
+      expect(repo.getSongSettings("s")?.palette).toEqual(mine);
+    }
+  );
+
+  it("a new show gets new colors when the DJ picked none", async () => {
+    await db("write", file);
+    const palette = [BLUE, RED];
+    fs.writeFileSync(file, JSON.stringify({ ...show, palette }));
+    await db("write", file);
+    expect(repo.getSongSettings("s")?.palette).toEqual(palette);
+  });
+
+  it("making all shows again leaves one the DJ edited, approved or cleared meanwhile", async () => {
+    await db("write", file);
+    const remade = path.join(path.dirname(file), "remade.json");
+    fs.writeFileSync(remade, JSON.stringify({ ...show, regions: [show.regions[0]] }));
+    const settings = repo.getSongSettings("s")!;
+
+    repo.saveSongSettings({ ...settings, review: "approved" });
+    await db("write", remade, "--if-untouched");
+    expect(repo.listRegions("s")).toHaveLength(2);
+    expect(repo.getSongSettings("s")?.review).toBe("approved");
+
+    repo.saveSongSettings(settings);
+    repo.upsertRegion({ ...show.regions[0], label: "Mine" } as never);
+    await db("write", remade, "--if-untouched");
+    expect(repo.listRegions("s").map((r) => "label" in r && r.label)).toContain("Mine");
+
+    repo.clearSong("s");
+    await db("write", remade, "--if-untouched");
+    expect(repo.listRegions("s")).toEqual([]);
+  });
 });
 
 describe("show log", () => {
+  it("keeps the logged show while the stage's strip lacks its effects", async () => {
+    const { saveShowExample } = await import("@render/utils/show-log");
+    save.mockClear();
+    generatedShow.mockResolvedValue(null);
+    const flat = (v: unknown) => Array.from({ length: 16 }, () => v);
+    await saveShowExample("s", {
+      songEnergy: {
+        beatMs: Array.from({ length: 16 }, (_, i) => i * 500),
+        structure: { kind: flat("drop"), gap: flat(false), energy: flat(1), bass: flat(1) }
+      },
+      // a club's strip: number 1 is another effect there
+      ledRegions: {
+        r: {
+          id: "r",
+          songId: "s",
+          label: "r",
+          startMs: 0,
+          endMs: 4000,
+          effect: { ...effect, fxName: "Fest Beams" }
+        }
+      }
+    } as never);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("logs the generated show under its own effects after new firmware renumbered them", async () => {
     const { saveShowExample } = await import("@render/utils/show-log");
     const region = { id: "r", songId: "s", label: "r", startMs: 0, endMs: 4000 };
