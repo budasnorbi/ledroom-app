@@ -80,8 +80,11 @@ export async function backupRekordbox(source: string): Promise<string> {
     throw error;
   }
   const old = (await fs.promises.readdir(root)).sort().slice(0, -KEEP_BACKUPS);
+  // one that is in use stays: failing here, every retry of the sync would add another copy
   for (const name of old)
-    await fs.promises.rm(path.join(root, name), { recursive: true, force: true });
+    await fs.promises
+      .rm(path.join(root, name), { recursive: true, force: true })
+      .catch(() => undefined);
   return dir;
 }
 
@@ -261,9 +264,9 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       const pulled = Object.keys(edits).length;
       // told before the write, which may fail: the page must not save its old tracks over these
       if (pulled) this.setsChanged();
-      const result = await writeSyncFolder(db, sets, this.sets.removedPlaylistIds());
-      // before the slow close: killed in between, the next start would make the playlists again
-      this.sets.savePlaylistIds(result.playlistIds);
+      const result = await writeSyncFolder(db, sets, this.sets.removedPlaylistIds(), (ids) =>
+        this.sets.savePlaylistIds(ids)
+      );
       const skipped = new Set(result.skipped);
       this.sets.saveSyncedTracks(
         Object.fromEntries(sets.map((s) => [s.id, s.trackIds.filter((id) => !skipped.has(id))]))

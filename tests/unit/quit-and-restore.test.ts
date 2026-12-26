@@ -265,7 +265,69 @@ describe("a playlist edited in rekordbox", () => {
   });
 });
 
+describe("a sync whose playlist ids cannot be saved", () => {
+  it("makes each playlist once, however often it is tried again", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    sets.saveTracks(sets.create("Friday").id, ["a", "b"]);
+    const full = vi.spyOn(sets, "savePlaylistIds").mockImplementation(() => {
+      throw new Error("database or disk is full");
+    });
+    const sync = syncOf(rekordbox, sets);
+    for (let i = 0; i < 3; i++) await expect(sync.sync(false)).rejects.toThrow("full");
+    full.mockRestore();
+    await sync.sync(false); // space again
+    const playlists = await readSyncFolder(db);
+    db.close();
+    expect(playlists.map((p) => [p.name, p.trackIds])).toEqual([["Friday", ["a", "b"]]]);
+  });
+
+  it("makes the playlist when the commit fails after they were saved", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    const { id } = sets.create("Friday");
+    sets.saveTracks(id, ["a", "b"]);
+    const sync = syncOf(rekordbox, sets);
+    const real = db.run.bind(db) as (...args: unknown[]) => unknown;
+    const run = vi
+      .spyOn(db, "run")
+      .mockImplementation(((...args: unknown[]) =>
+        args[0] === "COMMIT"
+          ? (args[2] as (e: Error) => void)(new Error("database is locked"))
+          : real(...args)) as never);
+    await expect(sync.sync(false)).rejects.toThrow("locked");
+    run.mockRestore();
+    sets.saveTracks(id, ["a", "c"]); // the DJ, in LEDroom
+    await sync.sync(false);
+    const playlists = await readSyncFolder(db);
+    db.close();
+    expect(playlists.map((p) => [p.name, p.trackIds])).toEqual([["Friday", ["a", "c"]]]);
+    expect(sets.get(id)?.trackIds).toEqual(["a", "c"]);
+  });
+});
+
 describe("copies of master.db before a sync", () => {
+  it("one that cannot be deleted does not stop the sync", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const backups = file("rekordbox-backups");
+    for (let d = 10; d < 15; d++)
+      fs.mkdirSync(path.join(backups, `2026-12-${d}T10-00-00-000Z`), { recursive: true });
+    const sets = new InMemorySetRepository();
+    sets.create("Friday");
+    // the oldest copy is open in another program
+    const inUse = vi
+      .spyOn(fs.promises, "rm")
+      .mockRejectedValue(Object.assign(new Error("resource busy"), { code: "EBUSY" }));
+    try {
+      await syncOf(rekordbox, sets).sync(false);
+    } finally {
+      inUse.mockRestore();
+    }
+    const playlists = await readSyncFolder(db);
+    db.close();
+    expect(playlists.map((p) => p.name)).toEqual(["Friday"]);
+  });
+
   it("failed ones do not push the good ones out", async () => {
     const { db, rekordbox } = await rekordboxInMemory();
     const backups = file("rekordbox-backups");

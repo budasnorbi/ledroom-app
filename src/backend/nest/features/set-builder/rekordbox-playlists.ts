@@ -154,12 +154,15 @@ async function newId(db: sqlite3.Database, table: string): Promise<string> {
  * into the folder stay, after the sets. One transaction: all or nothing. Rows are
  * written the way rekordbox writes them (checked against its own on 2026-12-08): every
  * changed row takes the next value of agentRegistry's localUpdateCount as rb_local_usn,
- * deletes are real DELETEs that bump the counter once per playlist.
+ * deletes are real DELETEs that bump the counter once per playlist. `saveIds` gets the playlist
+ * ids before the commit: if they cannot be saved, nothing is written, as the next sync would
+ * make the new playlists again.
  */
 export async function writeSyncFolder(
   db: sqlite3.Database,
   sets: SyncSet[],
-  removed: string[]
+  removed: string[],
+  saveIds: (playlistIds: Record<string, string>) => void = () => undefined
 ): Promise<SyncResult> {
   await run(db, "BEGIN IMMEDIATE");
   try {
@@ -286,6 +289,7 @@ export async function writeSyncFolder(
     await run(db, "UPDATE agentRegistry SET int_1 = ? WHERE registry_id = 'localUpdateCount'", [
       usn
     ]);
+    saveIds(playlistIds);
     await run(db, "COMMIT");
     return { changed: true, playlistIds, skipped };
   } catch (error) {
