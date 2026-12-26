@@ -137,6 +137,24 @@ def on_bars(phrases, bar):
     return [dict(phrases[0], beat=down)] + phrases[1:]
 
 
+def slips(starts, change):
+    """How many beats after each phrase start (0-based beats) the music's own start is: 0, a beat
+    or two where the grid slipped (228382043 from bar 39), one or two bars where rekordbox
+    counted a bar wrong (157526586: every phrase from bar 49 on 2 bars early). `change(x)` = how
+    much what plays changes at beat x. The same slip holds until the changes clearly speak for
+    another: one early fill moves nothing."""
+    moves = (0, -1, 1, -2, 2, -4, 4, -8, 8)
+    cost = lambda m, q: 0 if m == q else 0.25 if abs(m - q) < 4 else 0.4
+    best = {0: (0, [])}
+    for x in starts:
+        step = {}
+        for m in moves:
+            q = max(best, key=lambda q: best[q][0] - cost(m, q))
+            step[m] = (best[q][0] - cost(m, q) + change(x + m) - 0.05 * (m != 0), best[q][1] + [m])
+        best = step
+    return max(best.values(), key=lambda way: way[0])[1]
+
+
 def mean(xs, a, b):
     seg = xs[a:b]
     return sum(seg) / len(seg) if seg else 0.0
@@ -168,6 +186,10 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert on_bars(ph(1, 33, 65, 79), four) == ph(1, 33, 65, 79)
     assert on_bars(ph(1, 31, 63, 79), four) == ph(1, 31, 63, 79)  # not understood: as it is
     assert on_bars(ph(1, 35, 79), [3, 4] + four)[0]["beat"] == 3  # an upbeat
+    jumps = lambda *at: lambda x: float(x in at)
+    assert slips([32, 64, 96], jumps(32, 64, 96)) == [0, 0, 0]
+    assert slips([32, 64, 96, 128], jumps(32, 65, 97, 129)) == [0, 1, 1, 1]  # slips on the way
+    assert slips([32, 64, 96], lambda x: {60: 0.6, 64: 0.4}.get(x, x in (32, 96))) == [0, 0, 0]  # a fill
     dim, full = dict(light=0.1, motion=1, depth=1), dict(light=0.6, motion=1, depth=0)
     assert setting({"stock": dim, "copies": full}, 0.05) == "stock"
     assert setting({"stock": dim, "copies": full}, 0.4) == "copies"
@@ -414,6 +436,22 @@ for p in phrases:
 phrases = [dict(p, fill=p["fill"] if p["fill"] is not None and p["fill"] < p["b"] else None)
            for p in merged if p["a"] < p["b"]]  # rekordbox's can run past the grid's last beat
 
+
+def change(x, what=(DRUMS, BASS, VOX, OTHER, KICK)):
+    """How much what plays changes at beat x: the stems and the kick, a bar after it against
+    the bar before."""
+    return sum(abs(mean(c, x, x + 4) - mean(c, x - 4, x)) for c in what) / len(what)
+
+
+# a voice or a synth comes in on its own upbeat: only the drums and the bass tell the slip
+moved = slips([p["a"] for p in phrases[1:]],
+              lambda x: change(x, (DRUMS, BASS, KICK)) if 4 <= x <= N - 4 else 0)
+for prev, p, by in zip(phrases, phrases[1:], moved):
+    p["a"] = prev["b"] = min(N, max(prev["a"], p["a"] + by))
+    prev["fill"] = prev["fill"] and max(prev["a"], prev["fill"] + by)
+phrases = [dict(p, fill=p["fill"] if p["fill"] and p["fill"] < p["b"] else None) for p in phrases if p["a"] < p["b"]]
+
+
 def drop_bar(x):
     return drop_like(KICK, DRUMS, BASS, x, x + 4)
 
@@ -441,9 +479,11 @@ for p in phrases:
     notes = []
     prev_kind = sections[-1]["kind"] if sections else None
     bars = range(a, body_end - 3, 4)
-    if kind == "up" and prev_kind == "chorus" and bars and sum(drop_bar(x) for x in bars) * 2 > len(bars):
-        kind = "chorus"  # a mash-up's "Verse" after a drop, with kick and bass in, is still the drop
-        notes.append("rekordbox calls it Up but kick and bass run on: the drop goes on")
+    if kind == "up" and prev_kind in ("chorus", "down", "up") and bars and sum(drop_bar(x) for x in bars) * 2 > len(bars):
+        # a mash-up's "Verse" after a drop, with kick and bass in, is still the drop; after a break
+        # or a build it is the drop itself (158998567 bar 126, a hot cue: a build look over a drop)
+        kind = "chorus"
+        notes.append("rekordbox calls it Up but kick and bass are in: a drop")
     s = dict(kind=kind, a=a, b=b, label=p["label"], fills=[(p["fill"], b)] if p["fill"] is not None else [],
              notes=notes)
     low = mean(LOW, a, body_end)
@@ -485,13 +525,15 @@ while i < len(sections):
         continue
     i += 1
 
+# After a drop the kick runs on without the bass and no other drop comes: the song's way out, no
+# climb (20419457 bars 109-115 fell from the drop to 5 % light and rose again to nothing).
+for prev, s, nxt in zip(sections, sections[1:], sections[2:]):
+    if (prev["kind"], s["kind"]) == ("chorus", "up") and nxt["kind"] in ("down", "outro") \
+            and mean(KICK, s["a"], s["b"]) >= 0.75:
+        s["kind"] = "groove"
+        s["notes"].append("the kick runs on after the drop and nothing follows to climb to: a groove")
+
 LONG = 64  # beats: 16 bars. No look stays longer than this (a 28-bar groove on one look was "too lazy")
-
-
-def change(x):
-    """How much what plays changes at beat x: the stems and the kick, a bar after it against
-    the bar before."""
-    return sum(abs(mean(c, x, x + 4) - mean(c, x - 4, x)) for c in (DRUMS, BASS, VOX, OTHER, KICK)) / 5
 
 
 def cut_at(a, b, lo, hi):
@@ -504,7 +546,7 @@ def cut_at(a, b, lo, hi):
 def stretches(a, b):
     """[a, b) cut where what plays clearly changes, no piece under 4 bars or over LONG."""
     out = [a]
-    for x in range(a + 16, b - 15, 4):
+    for x in range(a + 16, b - 13, 4):  # the last piece may lack a fill's 2 beats
         if x - out[-1] >= 16 and change(x) >= 0.2 and change(x) >= max(change(x - 4), change(x + 4)):
             out.append(x)
     out.append(b)
@@ -522,7 +564,7 @@ def stretches(a, b):
 # were one build. What plays before the climb is a groove or a break of its own.
 split = []
 for s in sections:
-    if s["kind"] != "up" or s["b"] - s["a"] <= LONG:
+    if s["kind"] != "up" or s["b"] - s["a"] < LONG + 4:  # a slipped grid makes 16 bars a beat longer
         split.append(s)
         continue
     x = cut_at(s["a"], s["b"], max(s["a"] + 16, s["b"] - LONG), s["b"] - 16)

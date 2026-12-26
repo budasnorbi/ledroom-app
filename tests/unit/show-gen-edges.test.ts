@@ -21,12 +21,13 @@ const POOL = ["Meter", "Fill Up", "Ramp", "Comet", "Sparks", "Glitter", "Strobe"
   (n) => `Fest ${n}`
 );
 
-/** make_show.py's regions for a song of these phrases ([kind, bars, beats of fill at the end]), kick and bass in every chorus; the grid ends `missingBeats` before the last phrase does. */
+/** make_show.py's regions for a song of these phrases ([kind, bars, beats of fill at the end]), kick and bass where `plays` says (in every chorus); the grid ends `missingBeats` before the last phrase does. */
 function makeShow(
   phrases: [string, number, number?][],
   gridOffsetMs: number,
   missingBeats = 0,
-  other = (_beat: number) => 0.5
+  other = (_beat: number) => 0.5,
+  plays?: (beat: number) => boolean
 ): Made[] {
   let beat = 1;
   const cut = phrases.map(([kind, bars, fill]) => {
@@ -37,7 +38,7 @@ function makeShow(
   const n = beat - 1 - missingBeats;
   const kindAt = (b: number) => cut.find((p) => b + 1 >= p.beat && b + 1 < p.endBeat)!.kind;
   const per = (loud: number, quiet: number) =>
-    Array.from({ length: n }, (_, b) => (kindAt(b) === "chorus" ? loud : quiet));
+    Array.from({ length: n }, (_, b) => ((plays?.(b) ?? kindAt(b) === "chorus") ? loud : quiet));
   const hits = (at: number[]) =>
     Array.from({ length: 4 * n }, (_, s) => (at.includes(s % 16) ? 1 : 0));
   const curve = { stepMs: 10, level: new Array(n * 50).fill(0.5) };
@@ -154,6 +155,63 @@ describe("show generator", () => {
     expect(builds).toHaveLength(1);
     expect(beats(builds[0])).toBeGreaterThanOrEqual(12);
     expect(Math.max(...show.map(beats))).toBeLessThanOrEqual(64);
+  });
+  const starts = (show: Made[], label: string) =>
+    show.filter((r) => r.label?.startsWith(label)).map((r) => r.startMs / BEAT_MS);
+  it.each([-8, 1, 4, 8])(
+    "a drop starts with the music when it comes %i beats after rekordbox's phrase",
+    (late) => {
+      const show = makeShow(
+        [
+          ["intro", 8],
+          ["up", 8],
+          ["chorus", 16],
+          ["down", 8],
+          ["chorus", 16],
+          ["outro", 8]
+        ],
+        10,
+        0,
+        undefined,
+        (b) => (b >= 64 + late && b < 128 + late) || (b >= 160 + late && b < 224 + late)
+      );
+      const drops = starts(show, "Drop");
+      expect(Math.min(...drops)).toBe(64 + late);
+      expect(drops).toContain(160 + late);
+      expect(drops.filter((b) => b >= 128 + late && b < 160 + late)).toEqual([]);
+    }
+  );
+  it("an Up with kick and bass in after a break is a drop, not a build", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["down", 8],
+        ["up", 16],
+        ["down", 8]
+      ],
+      10,
+      0,
+      undefined,
+      (b) => b >= 64 && b < 128
+    );
+    expect(Math.min(...starts(show, "Drop"))).toBe(64);
+    expect(starts(show, "Build")).toEqual([]);
+  });
+  it("kicks running on after the last drop are no build", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      (b) => b >= 64 && b < 128
+    );
+    expect(starts(show, "Build").filter((b) => b >= 128)).toEqual([]);
   });
   it("phrases running past the last beat leave no empty regions", () => {
     const show = makeShow(
