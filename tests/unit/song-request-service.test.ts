@@ -162,11 +162,12 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
     );
     const track = { id: "42", title: "T", artist: "A", filePath: "D:/a.mp3" };
     const ask = vi.fn();
+    const forget = vi.fn();
     service = new SongRequestService(
       { getLibrary: async () => [track] } as never,
       undefined,
       undefined,
-      { ask } as never
+      { ask, forget } as never
     );
     vi.spyOn(service["rekordbox"], "add").mockReturnValue(); // never the real rekordbox
     vi.spyOn(service["overlay"], "notify").mockReturnValue();
@@ -179,7 +180,9 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
       body: JSON.stringify({ trackId: "42" })
     });
     expect(r.status).toBe(200);
-    expect(ask).toHaveBeenCalledWith("42");
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith("42"));
+    service.hide(service.list().requests[0].id);
+    expect(forget).toHaveBeenCalledWith("42");
   });
 
   it("says when the port is taken", async () => {

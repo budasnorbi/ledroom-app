@@ -7,7 +7,7 @@ import {
   ShowAutoGenService,
   songsToGenerate
 } from "@backend/nest/features/led/show-auto-gen.service";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }));
 
@@ -22,28 +22,80 @@ describe("songsToGenerate (background shows for new tracks)", () => {
     expect(songsToGenerate(analysed, known, withRegions, firstSeen, 1000, 1000)).toEqual(["new"]);
   });
 
-  it("takes a song a guest asked for first", () => {
-    const seen = new Map([["asked", 0]]);
-    const songs = songsToGenerate(["a", "asked"], new Set(), {}, seen, 5000, 0, new Set(["asked"]));
-    expect(songs).toEqual(["asked", "a"]);
+  it("takes the songs guests asked for first, in their order, also handled ones", () => {
+    const asked = ["z", "b"];
+    const songs = songsToGenerate(["a", "b", "z"], new Set(["z"]), {}, new Map(), 5000, 0, asked);
+    expect(songs).toEqual(["z", "b", "a"]);
   });
 
-  it("makes a show for a library song a guest asked for, not for one that has a show", () => {
-    vi.stubEnv("SHOW_GEN_PYTHON", "python");
-    const timeline = new InMemoryTimelineRepository();
-    timeline.saveAppData("autoShowKnown", ["old", "done", "other"]);
-    timeline.upsertRegion({
-      songId: "done",
-      label: "mine",
-      startMs: 0,
-      endMs: 1000,
-      effect: { ...DEFAULT_WLED_EFFECT }
+  describe("songs guests ask for", () => {
+    const timelineWith = (known?: string[]) => {
+      const timeline = new InMemoryTimelineRepository();
+      if (known) timeline.saveAppData("autoShowKnown", known);
+      return timeline;
+    };
+    /** The service with a generator that only notes the songs, and its tick. */
+    const start = (timeline: InMemoryTimelineRepository, analysed: string[]) => {
+      const service = new ShowAutoGenService(
+        { getAnalysedIds: async () => analysed } as never,
+        timeline
+      );
+      const inner = service as unknown as {
+        tick(): Promise<void>;
+        generate(id: string): Promise<void>;
+      };
+      const made: string[] = [];
+      inner.generate = async (id) => void made.push(id);
+      return { service, made, tick: () => inner.tick() };
+    };
+    const mine = { label: "mine", startMs: 0, endMs: 1000, effect: { ...DEFAULT_WLED_EFFECT } };
+    beforeEach(() => {
+      vi.stubEnv("SHOW_GEN_PYTHON", "python");
+      return () => vi.unstubAllEnvs();
     });
-    const service = new ShowAutoGenService({} as never, timeline);
-    service.ask("old");
-    service.ask("done");
-    expect(timeline.getAppData("autoShowKnown")).toEqual(["done", "other"]);
-    vi.unstubAllEnvs();
+
+    it("makes one for a library song without a show, not for one that has it", async () => {
+      const timeline = timelineWith(["old", "done", "other"]);
+      timeline.upsertRegion({ ...mine, songId: "done" });
+      const { service, made, tick } = start(timeline, ["old", "done", "other"]);
+      service.ask("done");
+      await tick();
+      expect(made).toEqual([]);
+      service.ask("old");
+      await tick();
+      expect(made).toEqual(["old"]);
+    });
+
+    it("remembers them over the plugin being off", async () => {
+      const timeline = timelineWith(["a", "b"]);
+      const { service, made, tick } = start(timeline, ["a", "b"]);
+      service.ask("b");
+      timeline.saveAppData("plugins", { "show-generator": false });
+      await tick();
+      timeline.saveAppData("plugins", { "show-generator": true });
+      await tick();
+      expect(made).toEqual(["b"]);
+    });
+
+    it("forgets one that got a show or was taken off the list", async () => {
+      const timeline = timelineWith(["a", "b"]);
+      const { service, made, tick } = start(timeline, ["a", "b"]);
+      service.ask("a");
+      service.ask("b");
+      timeline.upsertRegion({ ...mine, songId: "a" });
+      service.forget("b");
+      await tick();
+      timeline.clearSong("a");
+      await tick();
+      expect(made).toEqual([]);
+    });
+
+    it("tries a song given up on again, with all its tries", () => {
+      const timeline = timelineWith(["a"]);
+      timeline.saveAppData("autoShowRuns", { a: { ok: false, tries: 3 }, b: { ok: true } });
+      start(timeline, ["a"]).service.ask("a");
+      expect(timeline.getAppData("autoShowRuns")).toEqual({ b: { ok: true } });
+    });
   });
 
   it("leaves the tracks of a newly picked library alone, like those of the first one", async () => {

@@ -492,8 +492,10 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
           this.rekordbox.add(alert.id, made.file);
         // a song of the library gets its show before it is played; a download is a new track
         // there and gets one by itself
-        const songId = made && this.songIds()(made);
-        if (songId) this.shows?.ask(songId);
+        if (made)
+          void this.trackOf(made)
+            .then((songId) => songId && this.shows?.ask(songId))
+            .catch((e: Error) => this.logger.warn(`no show asked for #${alert.id}: ${e.message}`));
       },
       paused: this.stored.paused ?? false
     });
@@ -628,6 +630,12 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
       r.tag.startsWith("rb-") ? r.tag.slice(3) : r.file ? byPath.get(slashes(r.file)) : undefined;
   }
 
+  /** The request's track in the library as it is now. */
+  private async trackOf(r: { tag: string; file?: string | null }): Promise<string | undefined> {
+    this.library = (await this.setBuilder?.getLibrary()) ?? this.library;
+    return this.songIds()(r);
+  }
+
   private rawList(): RequestList {
     if (this.server) return this.server.listRequests();
     try {
@@ -657,6 +665,9 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   }
 
   hide(id: number): void {
+    const made = this.rawList().requests.find((r) => r.id === id);
+    const songId = made && this.songIds()(made);
+    if (songId) this.shows?.forget(songId);
     this.server?.hide(id);
     this.rekordbox.forget(id);
   }
