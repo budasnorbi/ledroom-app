@@ -229,11 +229,12 @@ const used = path.join(work, "used.json");
 fs.writeFileSync(used, asNode(path.join(work, "db.cjs"), [timelineDb, "used", songId]));
 // the library's songs by energy, so a song's colors are chosen against the others
 const libraryFile = path.join(userData, "show-gen-library.json");
-const library = fs.existsSync(libraryFile) ? JSON.parse(fs.readFileSync(libraryFile, "utf8")) : {};
+const library = saved(libraryFile) ?? {}; // damaged: starts again, every later run would fail on it
 library[songId] = JSON.parse(fs.readFileSync(deep, "utf8")).facts.energy;
 // renamed into place: a run stopped halfway must not leave a broken file for all songs
-fs.writeFileSync(`${libraryFile}.tmp`, JSON.stringify(library));
-fs.renameSync(`${libraryFile}.tmp`, libraryFile);
+const libraryPart = `${libraryFile}.${songId}.tmp`; // its own: another song's run may write too
+fs.writeFileSync(libraryPart, JSON.stringify(library));
+fs.renameSync(libraryPart, libraryFile);
 // how much light each effect gives and whether it moves: what the looks are picked by
 const light = path.join(work, "light.cjs");
 const profiles = path.join(work, "profiles.json");

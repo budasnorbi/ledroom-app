@@ -55,6 +55,9 @@ async function main() {
     { maxBuffer: 1 << 30 }
   );
   const all = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
+  // the stem split divides by the loudness: it would end in "cannot convert float NaN to integer"
+  if (!all.some((v) => v !== 0))
+    throw new Error(`"${song.Title}" is silent: nothing to make a show from`);
   const n = all.length / 2;
   const left = new Float32Array(n);
   const right = new Float32Array(n);
@@ -89,6 +92,6 @@ async function main() {
 }
 
 main().catch((e: Error) => {
-  console.error(e.message);
+  console.error(`Error: ${e.message}`); // how LEDroom finds the reason in a run's output
   process.exit(1);
 });

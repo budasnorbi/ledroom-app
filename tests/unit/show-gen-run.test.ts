@@ -14,7 +14,10 @@ const write = (file: string, text: string) => {
   fs.writeFileSync(file, text);
 };
 const deepOf = (made: string) =>
-  JSON.stringify({ made, facts: { melody: [], sound: {}, notes: {}, hits: { lead: [] } } });
+  JSON.stringify({
+    made,
+    facts: { melody: [], sound: {}, notes: {}, hits: { lead: [] }, energy: [1] }
+  });
 
 /** run.mjs in a repo of its own: esbuild, Electron, Python and all steps are Node with stand-ins. */
 const run = (args: string[], grid = 0, stopAfterRead = "") =>
@@ -49,8 +52,10 @@ describe.runIf(process.platform === "win32")("tools/show-gen/run.mjs", () => {
       `const out = process.argv.find((a) => a.startsWith("--outfile=")).slice(10);
        require("fs").writeFileSync(out, /analyse.cjs$/.test(out)
          ? 'require("fs").writeFileSync(process.argv[3], JSON.stringify({ beats: [{ ms: +process.env.GRID }] })); if (process.env.STOP) process.kill(process.ppid)'
-         : 'console.log("[]")');`
+         : 'const [, , a, b] = process.argv; console.log(JSON.stringify(b === "devices" ? [{ id: "d", name: "S", mac: "m" }] : a === "check" ? { findings: [], summary: {} } : []))');`
     );
+    write(path.join(dir, "LEDroom/wled-catalogs/m.json"), '{"effects":[]}');
+    write(path.join(repo, "tools/show-gen/make_show.py"), "");
     write(
       path.join(repo, "tools/show-gen/deep_analyse.py"),
       `require("fs").writeFileSync(process.argv[3], ${JSON.stringify(deepOf("GRID"))}.replace("GRID", process.env.GRID))`
@@ -67,6 +72,16 @@ describe.runIf(process.platform === "win32")("tools/show-gen/run.mjs", () => {
     run(["--analyse", "--reuse"], 2, "stop");
     expect(run(["--analyse", "--reuse"], 2).stdout).not.toContain("reused");
     expect(made()).toBe("2");
+  });
+
+  it("makes a show although the library's energies are damaged and another song's run writes them", () => {
+    const library = path.join(dir, "LEDroom/show-gen-library.json");
+    write(library, '{"5": [0.');
+    fs.mkdirSync(`${library}.tmp`); // the other run has it open
+    const made = run([], 1);
+    expect(made.stderr).toBe("");
+    expect(made.stdout).toContain("4/4 not written");
+    expect(Object.keys(JSON.parse(fs.readFileSync(library, "utf8")))).toEqual(["7"]);
   });
 
   it("doesn't start a second run of a song, and starts after one that was killed", () => {
