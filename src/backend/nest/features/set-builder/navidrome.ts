@@ -28,6 +28,9 @@ async function json<T>(res: Response, what: string): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** Trying again does not help: only another password in the server list does. */
+export class LoginRefused extends Error {}
+
 export async function login(
   url: string,
   username: string,
@@ -39,7 +42,7 @@ export async function login(
     body: JSON.stringify({ username, password }),
     signal: AbortSignal.timeout(TIMEOUT_MS)
   });
-  if (res.status === 401) throw new Error("wrong username or password");
+  if (res.status === 401) throw new LoginRefused("wrong username or password");
   const body = await json<Partial<NavidromeSession>>(res, "login");
   if (!body.token) throw new Error("login: no token in the answer (is this a Navidrome server?)");
   // older servers leave the Subsonic token out: make one from the password

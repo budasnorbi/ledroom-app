@@ -7,7 +7,16 @@ import z from "zod";
 import { TimelineRepository } from "../led/timeline.repository";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { writeFileAtomic } from "../song-analysis/data-dir";
-import { base, login, allSongs, playlists, scanLibrary, songMatcher, subsonic } from "./navidrome";
+import {
+  allSongs,
+  base,
+  login,
+  LoginRefused,
+  playlists,
+  scanLibrary,
+  songMatcher,
+  subsonic
+} from "./navidrome";
 import { pluginEnabled } from "../plugins/plugins";
 import { SYNC_FOLDER } from "./rekordbox-playlists";
 import type { DjSet } from "./set-builder.schemas";
@@ -193,6 +202,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     if (this.busy || !this.pending) return;
     this.busy = true;
     this.pending = false;
+    let again = false;
     // a retry by itself keeps showing the failure until it went well
     if (this.status.state !== "error") this.status = { ...this.status, state: "syncing" };
     try {
@@ -212,6 +222,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
           const message = `${server.url}: ${(error as Error).message}`;
           this.logger.error(`Syncing the sets to Navidrome failed: ${message}`);
           errors.push(message);
+          again ||= !(error instanceof LoginRefused);
         } finally {
           this.save(); // playlist ids made before a failure are kept
         }
@@ -224,11 +235,12 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       };
     } catch (error) {
       this.status = { ...this.status, state: "error", error: (error as Error).message };
+      again = true;
     } finally {
       this.busy = false;
       // switched off meanwhile: this shows it
       if (this.pending || this.isOff()) this.request(true);
-      else if (this.status.state === "error" && !this.destroyed) {
+      else if (again && !this.destroyed) {
         this.pending = true;
         this.timer = setTimeout(() => void this.tick(), RETRY_MS);
       }
@@ -240,7 +252,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     sets: DjSet[],
     paths: Map<string, string>
   ): Promise<number> {
-    if (!server.password) throw new Error("no password saved");
+    if (!server.password) throw new LoginRefused("no password saved");
     const { result: password, shouldReEncrypt } = await safeStorage.decryptStringAsync(
       Buffer.from(server.password, "base64")
     );
