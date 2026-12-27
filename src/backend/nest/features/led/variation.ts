@@ -1,13 +1,20 @@
 import { mirrorWindow, type Spread, type StripPlace } from "./canvas";
-import type { WledDevice, WledEffect } from "./led.types";
+import type { Rgb, WledDevice, WledEffect } from "./led.types";
 import type { StreamSegment } from "./wled.stream";
 
 export type StripVariation = NonNullable<WledDevice["variation"]>;
 
-/** Main and accent color swapped; a look without an accent (black) keeps its color, or it would go dark. */
-export function swappedColors(col: WledEffect["col"]): WledEffect["col"] {
-  const [main, second, accent] = col;
-  return accent.some((c) => c > 0) ? [accent, second, main] : col;
+/** An accent color darker than this (brightest channel) is swapped in part only, black not at all. */
+const FULL_SWAP = 32;
+
+/**
+ * Main and accent color swapped. A look without an accent (black) keeps its color, or it
+ * would go dark; on a curve to black the swap goes back gradually, without a jump.
+ */
+export function swappedColors([main, second, accent]: WledEffect["col"]): WledEffect["col"] {
+  const swap = Math.min(1, Math.max(...accent) / FULL_SWAP);
+  const mix = (from: Rgb, to: Rgb) => from.map((c, i) => Math.round(c + (to[i] - c) * swap)) as Rgb;
+  return [mix(main, accent), second, mix(accent, main)];
 }
 
 /**

@@ -61,8 +61,9 @@ const MAX_CANVAS = 0xffff;
  * `group`, on the group's own canvas: null when they are not in it. A group with
  * no strips on this stage counts as none: a show made for another stage plays.
  * shortcut: a segment over several lines is placed from its first line to its last
- * one, evenly, and one partly in lines is squeezed where its window would start below
- * pixel 0; give each line its own WLED segment where gaps or flips lie between.
+ * one, evenly, and one partly in lines is squeezed where its window would run below
+ * pixel 0 (played backwards: past the canvas's end); give each line its own WLED segment
+ * where gaps or flips lie between.
  */
 export function stripPlace(
   scene: SceneLayout,
