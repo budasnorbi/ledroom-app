@@ -250,6 +250,22 @@ export function startProblem(message: string): { damaged: "sets" | "shows" | nul
 }
 
 /**
+ * The newest backup with what an empty or missing database held (a power cut can leave one empty,
+ * and it would open as a new one without a word), and which of the two are to be put back.
+ */
+export function lostData(
+  userData: string
+): { backup: Backup; sets: boolean; shows: boolean } | null {
+  const isEmpty = (file: string) =>
+    !fs.statSync(path.join(userData, file), { throwIfNoEntry: false })?.size;
+  const [shows, sets] = [isEmpty(SHOWS_DB), isEmpty(SETS_DB)];
+  const backup = listBackups(userData).find((b) => (shows && b.songs) || (sets && b.sets));
+  return backup
+    ? { backup, sets: sets && backup.sets > 0, shows: shows && backup.songs > 0 }
+    : null;
+}
+
+/**
  * Has the next start put this backup back (applyRestore): the databases are in use until then.
  * `shows` false: the DJ sets alone.
  */

@@ -1729,6 +1729,13 @@ export class LedService implements OnModuleDestroy {
     await Promise.all([...perHost].map(([host, ids]) => this.wled.segmentsOffNow(host, ids)));
   }
 
+  /** Awake again after shutdown() for the computer's sleep: a song still playing lights the strips. */
+  wake(): void {
+    if (!this.transport.isPlaying()) return;
+    this.resync();
+    this.startLoop();
+  }
+
   onModuleDestroy(): void {
     this.stopLoop();
     this.syncingNames = null; // ends the walk before the database closes

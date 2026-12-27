@@ -3,6 +3,7 @@ import {
   backupsDir,
   createBackup,
   listBackups,
+  lostData,
   requestRestore,
   SETS_DB,
   SHOWS_DB,
@@ -46,6 +47,25 @@ function fakeBackup(name: string) {
   fs.writeFileSync(path.join(folder, "info.json"), '{"songs":1,"sets":2}');
 }
 const NAME = "2026-12-20T10-00-00-000Z";
+
+describe("lostData", () => {
+  it("offers the newest backup that has what an empty or missing database held", () => {
+    expect(lostData(dir)).toBeNull(); // a first start
+    fakeBackup(NAME);
+    fakeBackup("2026-12-21T10-00-00-000Z"); // made after the shows were lost
+    const later = path.join(backupsDir(dir), "2026-12-21T10-00-00-000Z", "info.json");
+    fs.writeFileSync(later, '{"songs":0,"sets":2}');
+    fs.writeFileSync(file(SHOWS_DB), "shows");
+    fs.writeFileSync(file(SETS_DB), "sets");
+    expect(lostData(dir)).toBeNull();
+    fs.writeFileSync(file(SHOWS_DB), ""); // a power cut
+    expect(lostData(dir)).toMatchObject({ backup: { name: NAME }, shows: true, sets: false });
+    requestRestore(dir, NAME, false, true);
+    applyRestore(dir);
+    expect([read(SHOWS_DB), read(SETS_DB)]).toEqual(["old shows", "sets"]);
+    expect(lostData(dir)).toBeNull();
+  });
+});
 
 describe("toKeep", () => {
   it("keeps the newest five and the last one of each of the last 14 days", () => {

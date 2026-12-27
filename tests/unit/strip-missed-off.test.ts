@@ -164,6 +164,22 @@ const playing = async (fest = false) => {
   if (!fest) expect(strip.seg).toMatchObject({ on: true, fx: 2, bri: 200 });
 };
 
+it("goes off when the computer sleeps, and lights again on waking only while the song plays", async () => {
+  await playing();
+  void led.shutdown();
+  await wait(3000);
+  expect(lit()).toBe(false);
+  led.wake();
+  await wait(1000);
+  expect(strip.seg).toMatchObject({ on: true, fx: 2 });
+  led.pause();
+  await wait(1000);
+  void led.shutdown();
+  led.wake();
+  await wait(3000);
+  expect(lit()).toBe(false);
+});
+
 it("a plain strip out of WiFi at the pause goes off once it is back", async () => {
   await playing();
   leave();
