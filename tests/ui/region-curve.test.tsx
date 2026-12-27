@@ -23,7 +23,7 @@ function lane(param: Props["param"], start: Keyframe[], pxPerMs = 0.1) {
       region: { id: "r", songId: "s", startMs: 0, endMs: LEN, automation: { [param]: keys } },
       keys,
       curved: true,
-      caption: "",
+      caption: "Speed",
       x0: 0,
       x1: LEN * pxPerMs,
       keyX: (k: Keyframe) => k.t * pxPerMs,
@@ -87,6 +87,19 @@ it("leaves a point where it is when the mouse trembles in a click", () => {
   fire(point, "pointermove", 263);
   fire(window, "pointerup", 263);
   expect(now.keys[1].t).toBe(2500);
+});
+
+it("the lane's name is drawn over the points, not under them", () => {
+  const { container } = lane("sx", [
+    { t: 0, v: 10, bend: 0 },
+    { t: 500, v: 250, bend: 0 }
+  ]);
+  const name = [...container.querySelectorAll("foreignObject")].find(
+    (e) => e.textContent === "Speed"
+  )!;
+  const over = Node.DOCUMENT_POSITION_FOLLOWING;
+  for (const point of container.querySelectorAll("[data-point]"))
+    expect(point.compareDocumentPosition(name) & over).toBeTruthy();
 });
 
 it("a dense curve shows its points once zoomed in, only those in view", () => {
