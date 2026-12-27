@@ -99,7 +99,8 @@ Measured as light on the strip (mean of the LEDs), since effects differ up to 20
 the same brightness value. *Awaiting the DJ's verdict.*
 - From the DJ's edit of 236069467 and the approved 25433969: intro about 10 %, breaks and
   grooves about 20 %, drops 25-55 %, builds climbing to 45-65 %, outro 15 %.
-- Drops brighter than builds and breakdowns; the last drop 20 % brighter than the others.
+- Drops brighter than builds and breakdowns; the last drop 20 % brighter than the others
+  where there is room: earlier drops are not dimmed for it (the DJ, 2026-12-27).
 - `node tools/show-gen/run.mjs <songId>` prints the light per phrase: check it.
 
 ## Colors
