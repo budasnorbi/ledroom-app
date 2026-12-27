@@ -1,8 +1,14 @@
 import { mirrorWindow, type Spread, type StripPlace } from "./canvas";
-import type { WledDevice } from "./led.types";
+import type { WledDevice, WledEffect } from "./led.types";
 import type { StreamSegment } from "./wled.stream";
 
 export type StripVariation = NonNullable<WledDevice["variation"]>;
+
+/** Main and accent color swapped; a look without an accent (black) keeps its color, or it would go dark. */
+export function swappedColors(col: WledEffect["col"]): WledEffect["col"] {
+  const [main, second, accent] = col;
+  return accent.some((c) => c > 0) ? [accent, second, main] : col;
+}
 
 /**
  * A strip's variation of the show (strips around the booth play the same show,
@@ -15,10 +21,11 @@ export function withVariation(
 ): StreamSegment {
   if (!segment.effect) return segment;
   const { mirror = false, offset = 0, swapColors = false } = variation ?? {};
-  const [c0, c1, c2] = segment.effect.col;
   return {
     ...segment,
-    effect: swapColors ? { ...segment.effect, col: [c2, c1, c0] } : segment.effect,
+    effect: swapColors
+      ? { ...segment.effect, col: swappedColors(segment.effect.col) }
+      : segment.effect,
     clock:
       segment.clock && offset
         ? { ...segment.clock, position: segment.clock.position + offset }

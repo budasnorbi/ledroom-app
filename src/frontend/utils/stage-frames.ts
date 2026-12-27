@@ -13,7 +13,7 @@ import {
 } from "@backend/nest/features/led/canvas";
 import { withEffectName } from "@backend/nest/features/led/effect-names";
 import { isAppSegment } from "@backend/nest/features/led/led.constants";
-import type { StripVariation } from "@backend/nest/features/led/variation";
+import { swappedColors, type StripVariation } from "@backend/nest/features/led/variation";
 
 /** WLED's Solid effect: one color, drawn here so layers over it blend like on the strip. */
 const SOLID_FX = 0;
@@ -179,11 +179,8 @@ export class LocalFest {
       const tRel = Math.max(0, timeMs - r.startMs);
       const curved = effectAt(named, r.automation, tRel);
       const window = r.spread && !solid ? place?.[r.spread] : undefined;
-      const [c0, c1, c2] = curved.col;
       const effect =
-        variation?.swapColors && !window
-          ? { ...curved, col: [c2, c1, c0] as typeof curved.col }
-          : curved;
+        variation?.swapColors && !window ? { ...curved, col: swappedColors(curved.col) } : curved;
       const start = Math.min(seg.start, ledCount);
       const stop = Math.min(seg.stop, ledCount);
       const out = solid

@@ -32,6 +32,17 @@ describe("withVariation", () => {
     ]);
   });
 
+  it("keeps the color of a look without an accent: swapped with black it would go dark", () => {
+    const col = [
+      [255, 255, 255],
+      [0, 0, 0],
+      [0, 0, 0]
+    ] as NonNullable<StreamSegment["effect"]>["col"];
+    const flash = { ...segment, effect: { ...segment.effect!, col } };
+    const v = withVariation(flash, { mirror: true, offset: 0.5, swapColors: true });
+    expect(v.effect!.col).toEqual(col);
+  });
+
   it("leaves switched-off segments alone", () => {
     expect(withVariation({ segId: 2 }, { mirror: true, offset: 0.5, swapColors: true })).toEqual({
       segId: 2
