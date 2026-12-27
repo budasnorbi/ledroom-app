@@ -120,21 +120,26 @@ export const MusicCurvePopover: FC<{
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="absolute top-0 right-0 z-20"
+        <button
+          type="button"
+          className="rounded-sm pointer-events-auto shrink-0 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-primary"
+          // a press here must not reach the lane under it
+          onPointerDown={(e) => e.stopPropagation()}
           aria-label="Curve from the music"
           title="From the music: a curve that follows the voice, the melody, the bass..."
         >
-          <LucideAudioLines />
-        </Button>
+          <LucideAudioLines className="size-3.5" />
+        </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           side="bottom"
           align="end"
           collisionPadding={8}
+          // React passes its events on to the lane it was opened from
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
           aria-label="Curve from the music"
           className="z-50 flex flex-col gap-2 p-3 text-sm border rounded-lg shadow-xl w-80 bg-popover text-popover-foreground"
         >

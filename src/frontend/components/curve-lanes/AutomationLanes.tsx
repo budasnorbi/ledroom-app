@@ -307,6 +307,16 @@ const LaneRow: FC<{
               selected={isSelected(part)}
               onSelect={() => onSelect(part.region.id)}
               onPickColor={setColorTarget}
+              action={
+                takesMusic(param) && (
+                  <MusicCurvePopover
+                    param={param}
+                    region={part.region}
+                    onPreview={setOffered}
+                    onAdd={part.onChange}
+                  />
+                )
+              }
               selectedPoint={
                 point?.param === param && point.regionId === part.region.id ? point.index : null
               }
@@ -328,15 +338,6 @@ const LaneRow: FC<{
           />
         )}
       </svg>
-      {own && takesMusic(param) && (
-        <MusicCurvePopover
-          key={own.region.id}
-          param={param}
-          region={own.region}
-          onPreview={setOffered}
-          onAdd={own.onChange}
-        />
-      )}
       {colorTarget && (
         <ColorPopover
           key={`${colorTarget.x}`}

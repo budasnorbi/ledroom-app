@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { laneValue } from "@backend/nest/features/led/automation";
 import { tempoOf } from "@backend/nest/features/led/tempo";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -37,7 +38,9 @@ function makeShow(
   /** Main looks: how often each blinks over a cycle, or more of its profile (light.ts). */
   looks: Looks = { "Fest Bars Run": 0 },
   /** How loud drums and bass play at a beat, where that is not `plays`. */
-  level: { drums?: (beat: number) => number; bass?: (beat: number) => number } = {}
+  level: { drums?: (beat: number) => number; bass?: (beat: number) => number } = {},
+  /** The bass's note at a beat; the main looks have a Size slider then. */
+  bassNote?: (beat: number) => number
 ): Made[] {
   let beat = 1;
   const cut = phrases.map(([kind, bars, fill]) => {
@@ -87,6 +90,14 @@ function makeShow(
         },
         gridOffsetMs,
         melody: new Array(n).fill(null),
+        ...(bassNote && {
+          notes: {
+            stepMs: 20,
+            lead: new Array(25 * n).fill(null),
+            voice: new Array(25 * n).fill(null),
+            bass: Array.from({ length: 25 * n }, (_, i) => bassNote(Math.floor(i / 25)))
+          }
+        }),
         voice: curve,
         sound: curve,
         stemDb: { vocals: -60, drums: 0, bass: 0, other: -40 },
@@ -95,7 +106,9 @@ function makeShow(
     }),
     file("catalog.json", {
       effects: ["Solid", ...POOL, ...Object.keys(looks)],
-      fxdata: new Array(1 + POOL.length + Object.keys(looks).length).fill("")
+      fxdata: new Array(1 + POOL.length + Object.keys(looks).length).fill(
+        bassNote ? "Rate,Size;;" : ""
+      )
     }),
     "strip",
     out,
@@ -136,6 +149,10 @@ describe("deep_analyse.py", () => {
     fs.mkdirSync(path.join(stubs, "scipy"), { recursive: true });
     for (const name of ["torch", "librosa", "scipy/__init__", "scipy/signal"])
       fs.writeFileSync(path.join(stubs, `${name}.py`), "");
+    fs.appendFileSync(
+      path.join(stubs, "torch.py"),
+      "class cuda:\n    is_available = staticmethod(lambda: True)\n"
+    );
     // allin1 skips what is there; then the graphics card runs out of memory
     fs.writeFileSync(
       path.join(stubs, "allin1.py"),
@@ -177,6 +194,26 @@ describe("show generator", () => {
     const hit = drop.find((r) => r.label?.startsWith("Hit") && r.startMs === 64 * BEAT_MS)!;
     return hit.automation!.bri!.filter((k) => k.v > 0).map((k) => k.t);
   };
+
+  it("a drop's look grows and shrinks with the notes of the bass that leads it", () => {
+    const phrases: [string, number][] = [
+      ["intro", 8],
+      ["up", 8],
+      ["chorus", 16],
+      ["outro", 8]
+    ];
+    const drop = (note?: (beat: number) => number) =>
+      makeShow(phrases, 0, 0, undefined, undefined, undefined, undefined, note).find(
+        (r) => r.label?.startsWith("Drop") && r.startMs === 64 * BEAT_MS
+      )!;
+    // two beats low, two beats high
+    const { ix } = drop((beat) => (beat % 4 < 2 ? 36 : 43)).automation!;
+    const at = (ms: number) => laneValue(ix as never, ms) as number;
+    expect(at(1.5 * BEAT_MS)).toBeGreaterThanOrEqual(at(0));
+    expect(at(3 * BEAT_MS)).toBeGreaterThan(at(BEAT_MS) * 2);
+    expect(at(4.5 * BEAT_MS)).toBe(at(0));
+    expect(drop(() => 36).automation?.ix).toBeUndefined(); // one note: nothing to follow
+  });
 
   it("control: a drop's first note flashes when the kicks sit 10 ms after the grid", () => {
     expect(hitsIn(10).slice(0, 2)).toEqual([10, 760]);

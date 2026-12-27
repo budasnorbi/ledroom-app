@@ -43,9 +43,9 @@ const { toast } = await import("sonner");
 
 Element.prototype.setPointerCapture ??= () => undefined;
 globalThis.ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
 };
 /** 8 s song drawn 800 px wide. */
 const ws = {
