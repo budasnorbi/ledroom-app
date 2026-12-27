@@ -324,6 +324,13 @@ function keepSyncState(userData: string, file: string): void {
       );
       for (const s of sets)
         if (s.rekordboxPlaylistId && !kept.has(s.id)) remove.run(s.rekordboxPlaylistId);
+      // the library these playlists are in
+      const library = now.prepare("SELECT value FROM meta WHERE key = 'library'").get() as
+        { value: string } | undefined;
+      if (library)
+        restored
+          .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('library', ?)")
+          .run(library.value);
     }
   } catch {
     // the present database cannot be read (why it is replaced), or is of an older version

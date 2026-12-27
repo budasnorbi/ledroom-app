@@ -52,6 +52,12 @@ export function rekordboxRunning(platform = process.platform): Promise<boolean> 
   });
 }
 
+/** Whether two paths are one library: Windows does not tell letter case apart, nor "/" and "\\". */
+function sameLibrary(a: string, b: string): boolean {
+  const [x, y] = [path.resolve(a), path.resolve(b)];
+  return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y;
+}
+
 function backupRoot(): string {
   let dir = process.cwd();
   try {
@@ -109,6 +115,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   private backedUp: string | null = null;
   /** Whose tracks count after another library was picked, once the DJ said it. */
   private wins: "sets" | "library" | null = null;
+  /** The library that was asked about: the answer counts for no other one picked since. */
+  private asked: string | null = null;
   private destroyed = false;
   /** The syncs and start-ups under way. */
   private readonly running = new Set<Promise<unknown>>();
@@ -198,6 +206,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     // rekordbox just quit: playlists edited there come into the sets now, before an app
     // edit could meet them (rekordbox has priority, it would undo that edit)
     if (!running && this.rekordboxOpen) this.pending = true;
+    // another one picked, or the old one again: the question on the page is no longer the right one
+    if (this.asked && this.asked !== this.rekordbox.databasePath) this.pending = true;
     this.rekordboxOpen = running;
     if (!this.pending) return POLL_MS; // idle: keep watching for that quit
     if (running) {
@@ -208,6 +218,9 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         )
         .catch(() => false);
       if (matches) {
+        // not noted yet (an update, a first import): else another one picked next asks nothing
+        if (!this.sets.library()) this.sets.saveLibrary(this.rekordbox.databasePath);
+        this.asked = null;
         this.pending = false;
         this.manual = false;
         this.status = { ...this.status, state: "synced", error: null };
@@ -276,15 +289,20 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       ]);
       let edits = rekordboxEdits(sets, folder, synced, known);
       const last = this.sets.library();
-      if (last && last !== source && Object.keys(edits).length) {
+      const moved = !!last && !sameLibrary(last, source);
+      if (moved && Object.keys(edits).length) {
         // an older copy of the library: its older playlists look like edits made in rekordbox
-        if (!this.wins) return null;
+        if (!this.wins || this.asked !== source) {
+          this.wins = null;
+          this.asked = source;
+          return null;
+        }
         if (this.wins === "sets") {
           this.sets.saveSyncedTracks(edits); // seen, not taken
           edits = {};
         }
       }
-      this.wins = null;
+      this.wins = this.asked = null;
       if (last !== source) this.sets.saveLibrary(source);
       for (const set of sets) {
         if (!edits[set.id]) continue;
@@ -301,7 +319,13 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       );
       const skipped = new Set(result.skipped);
       this.sets.saveSyncedTracks(
-        Object.fromEntries(sets.map((s) => [s.id, s.trackIds.filter((id) => !skipped.has(id))]))
+        Object.fromEntries(
+          sets.map((s) => [
+            s.id,
+            // one deleted from this collection since stays noted: the next start drops it from the set
+            s.trackIds.filter((id) => !skipped.has(id) || (!moved && synced[s.id]?.includes(id)))
+          ])
+        )
       );
       return { result, pulled };
     });
@@ -360,7 +384,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       const synced = this.sets.syncedTracks();
       /** This library never had it (an older copy was picked), so it was not deleted there. */
       const neverHere = (id: string, track: string) =>
-        (last && last !== this.rekordbox.databasePath) ||
+        (last && !sameLibrary(last, this.rekordbox.databasePath)) ||
         (synced[id] && !synced[id].includes(track));
       // none of the set tracks found: a wrong or fresh master.db, not tracks deleted by hand
       if (inCollection.size || ![...tracks.values()].some((t) => t.length)) {

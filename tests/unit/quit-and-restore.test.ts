@@ -4,11 +4,13 @@ import os from "os";
 import path from "path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const env = vi.hoisted(() => ({ userData: "" }));
+const env = vi.hoisted(() => ({ userData: "", rekordboxOpen: false }));
 // rekordbox not running: the real tasklist takes seconds on a busy machine, and may find it open
 vi.mock("child_process", () => ({
   execFile: (cmd: string, _args: string[], cb: (e: unknown, out?: string) => void) =>
-    cmd === "tasklist" ? cb(null, "") : cb({ code: 1 })
+    cmd === "tasklist"
+      ? cb(null, env.rekordboxOpen ? "rekordbox.exe" : "")
+      : cb(env.rekordboxOpen ? null : { code: 1 })
 }));
 vi.mock("electron", () => ({
   app: { getPath: () => env.userData, isPackaged: false, quit: () => undefined },
@@ -265,35 +267,36 @@ describe("a playlist edited in rekordbox", () => {
   });
 });
 
-describe("another rekordbox library picked, an older copy", () => {
-  async function picked() {
-    const { db, rekordbox } = await rekordboxInMemory();
-    const sets = openSets();
-    const { id } = sets.create("Friday");
-    sets.saveTracks(id, ["a", "b"]);
-    const sync = syncOf(rekordbox, sets) as ReturnType<typeof syncOf> & {
-      step(): Promise<number>;
-      started: boolean;
-      timer: NodeJS.Timeout | null;
-    };
-    const service = sync as unknown as RekordboxSyncService;
-    sync.started = true;
-    await sync.sync(false);
-    // the copy: its playlist is from before "b" came into the set
-    await exec(db, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'");
-    fs.writeFileSync(file("older.db"), "");
-    rekordbox.databasePath = file("older.db");
-    service.request();
-    await sync.step();
-    const tracks = async () => (await readSyncFolder(db)).map((p) => p.trackIds);
-    const end = () => {
-      sync.onModuleDestroy();
-      close(sets);
-      db.close();
-    };
-    return { sets, id, sync, service, tracks, end };
-  }
+/** Sets synced with one library, then an older copy of it picked. */
+async function picked() {
+  const { db, rekordbox } = await rekordboxInMemory();
+  const sets = openSets();
+  const { id } = sets.create("Friday");
+  sets.saveTracks(id, ["a", "b"]);
+  const sync = syncOf(rekordbox, sets) as ReturnType<typeof syncOf> & {
+    step(): Promise<number>;
+    started: boolean;
+    timer: NodeJS.Timeout | null;
+  };
+  const service = sync as unknown as RekordboxSyncService;
+  sync.started = true;
+  await sync.sync(false);
+  // the copy: its playlist is from before "b" came into the set
+  await exec(db, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'");
+  fs.writeFileSync(file("older.db"), "");
+  rekordbox.databasePath = file("older.db");
+  service.request();
+  await sync.step();
+  const tracks = async () => (await readSyncFolder(db)).map((p) => p.trackIds);
+  const end = () => {
+    sync.onModuleDestroy();
+    close(sets);
+    db.close();
+  };
+  return { db, rekordbox, sets, id, sync, service, tracks, end };
+}
 
+describe("another rekordbox library picked, an older copy", () => {
   it("nothing is taken or written before the DJ says whose tracks count", async () => {
     const { sets, id, sync, service, tracks, end } = await picked();
     expect(service.getStatus().state).toBe("asking");
@@ -317,6 +320,84 @@ describe("another rekordbox library picked, an older copy", () => {
     await sync.step();
     expect(service.getStatus().state).toBe("synced");
     end();
+  });
+});
+
+describe("which library the sets were synced with", () => {
+  it("an answer counts for the library that was asked about, not for one picked after it", async () => {
+    const { rekordbox, sets, id, sync, service, end } = await picked();
+    service.answer("library");
+    fs.writeFileSync(file("third.db"), "");
+    rekordbox.databasePath = file("third.db");
+    await sync.step();
+    expect(service.getStatus().state).toBe("asking");
+    expect(sets.get(id)?.trackIds).toEqual(["a", "b"]);
+    end();
+  });
+
+  it("the question goes away when the first library is picked again", async () => {
+    const { db, rekordbox, sync, service, end } = await picked();
+    rekordbox.databasePath = file("master.db");
+    const [{ id }] = await readSyncFolder(db);
+    await exec(
+      db,
+      `INSERT INTO djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo) VALUES ('x', '${id}', 'b', 2)`
+    );
+    await sync.step(); // no edit, no click
+    expect(service.getStatus().state).toBe("synced");
+    end();
+  });
+
+  it("is noted also while rekordbox stays open and nothing is to be written", async () => {
+    const { db, rekordbox, sets, sync, service, end } = await picked();
+    service.answer("sets");
+    await sync.step();
+    (sets as unknown as { db: { exec(sql: string): void } }).db.exec(
+      "DELETE FROM meta WHERE key = 'library'" // as before the update
+    );
+    env.rekordboxOpen = true;
+    service.request();
+    await sync.step();
+    env.rekordboxOpen = false;
+    expect(service.getStatus().state).toBe("synced");
+    await exec(db, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'");
+    rekordbox.databasePath = file("master.db");
+    service.request();
+    await sync.step();
+    expect(service.getStatus().state).toBe("asking");
+    end();
+  });
+
+  it("stays known when a backup from before is put back", async () => {
+    let sets = openSets();
+    sets.create("Friday");
+    await createBackup(env.userData);
+    sets.saveLibrary(file("master.db"));
+    close(sets);
+    requestRestore(env.userData, listBackups(env.userData)[0].name, true);
+    applyRestore(env.userData);
+    sets = openSets();
+    const library = sets.library();
+    close(sets);
+    expect(library).toBe(file("master.db"));
+  });
+
+  it("a track deleted from it while LEDroom runs leaves the set at the next start", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    const { id } = sets.create("Friday");
+    sets.saveTracks(id, ["a", "b"]);
+    await syncOf(rekordbox, sets).sync(false);
+    await exec(db, "UPDATE djmdContent SET rb_local_deleted = 1 WHERE ID = 'b'");
+    await syncOf(rekordbox, sets).sync(false); // rekordbox quit
+    const next = syncOf(rekordbox, sets) as unknown as {
+      startup(): Promise<void>;
+      onModuleDestroy(): Promise<void>;
+    };
+    await next.startup();
+    await next.onModuleDestroy();
+    db.close();
+    expect(sets.get(id)?.trackIds).toEqual(["a"]);
   });
 });
 

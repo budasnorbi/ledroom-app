@@ -21,6 +21,7 @@ vi.mock("electron", () => ({
   app: { getPath: () => env.userData, commandLine: { hasSwitch: () => false } }
 }));
 
+const MASTER = path.join(os.tmpdir(), "no-such-folder", "master.db");
 const services: RekordboxSyncService[] = [];
 afterEach(() => services.splice(0).forEach((s) => s.onModuleDestroy()));
 
@@ -28,6 +29,7 @@ afterEach(() => services.splice(0).forEach((s) => s.onModuleDestroy()));
 async function startup(sets: InMemorySetRepository, folder: FolderPlaylist[], library: string[]) {
   // the folder read, else the collection check
   const rekordbox = {
+    databasePath: MASTER,
     withOwnConnection: async (fn: unknown) => (fn === readSyncFolder ? folder : new Set(library))
   } as never;
   const service = new RekordboxSyncService(rekordbox, sets);
@@ -80,10 +82,10 @@ describe("RekordboxSyncService start-up", () => {
     const service = await startup(sets, [], []);
     const { id } = sets.create("Mine");
     const s = service as unknown as {
-      backedUp: string | undefined;
+      backedUp: string;
       syncNow(manual: boolean): Promise<unknown>;
     };
-    s.backedUp = undefined; // as the fake library, which has no file to copy
+    s.backedUp = MASTER; // the fake library has no file to copy
     await s.syncNow(false).catch(() => undefined); // the fake library can't be written to
     sets.delete(id);
     await startup(sets, [{ id: "p", name: "Mine", trackIds: [] }], []);
@@ -108,7 +110,8 @@ describe("RekordboxSyncService start-up", () => {
     // nor at the starts after the sync with it, which left "new" out; "b" was there and is deleted
     sets.saveTracks(id, ["a", "new", "b"]);
     sets.saveSyncedTracks({ [id]: ["a", "b"] });
-    sets.saveLibrary(undefined as never); // as the fake library, which has no file
+    // the same library, its folder written another way
+    sets.saveLibrary(process.platform === "win32" ? MASTER.toUpperCase() : `${MASTER}/`);
     await startup(sets, [], ["a"]);
     expect(sets.get(id)?.trackIds).toEqual(["a", "new"]);
   });
