@@ -265,6 +265,61 @@ describe("a playlist edited in rekordbox", () => {
   });
 });
 
+describe("another rekordbox library picked, an older copy", () => {
+  async function picked() {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = openSets();
+    const { id } = sets.create("Friday");
+    sets.saveTracks(id, ["a", "b"]);
+    const sync = syncOf(rekordbox, sets) as ReturnType<typeof syncOf> & {
+      step(): Promise<number>;
+      started: boolean;
+      timer: NodeJS.Timeout | null;
+    };
+    const service = sync as unknown as RekordboxSyncService;
+    sync.started = true;
+    await sync.sync(false);
+    // the copy: its playlist is from before "b" came into the set
+    await exec(db, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'");
+    fs.writeFileSync(file("older.db"), "");
+    rekordbox.databasePath = file("older.db");
+    service.request();
+    await sync.step();
+    const tracks = async () => (await readSyncFolder(db)).map((p) => p.trackIds);
+    const end = () => {
+      sync.onModuleDestroy();
+      close(sets);
+      db.close();
+    };
+    return { sets, id, sync, service, tracks, end };
+  }
+
+  it("nothing is taken or written before the DJ says whose tracks count", async () => {
+    const { sets, id, sync, service, tracks, end } = await picked();
+    expect(service.getStatus().state).toBe("asking");
+    service.request(); // an edit meanwhile
+    await sync.step();
+    expect(service.getStatus().state).toBe("asking");
+    expect([sets.get(id)?.trackIds, await tracks()]).toEqual([["a", "b"], [["a"]]]);
+    service.answer("sets");
+    await sync.step();
+    expect(service.getStatus().state).toBe("synced");
+    expect([sets.get(id)?.trackIds, await tracks()]).toEqual([["a", "b"], [["a", "b"]]]);
+    end();
+  });
+
+  it("takes its playlists when the DJ says so, and does not ask again", async () => {
+    const { sets, id, sync, service, tracks, end } = await picked();
+    service.answer("library");
+    await sync.step();
+    expect([sets.get(id)?.trackIds, await tracks()]).toEqual([["a"], [["a"]]]);
+    service.request();
+    await sync.step();
+    expect(service.getStatus().state).toBe("synced");
+    end();
+  });
+});
+
 describe("a sync whose playlist ids cannot be saved", () => {
   it("makes each playlist once, however often it is tried again", async () => {
     const { db, rekordbox } = await rekordboxInMemory();

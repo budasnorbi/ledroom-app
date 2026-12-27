@@ -349,7 +349,8 @@ const SYNC_LABEL = {
   pending: "Syncing soon…",
   waiting: "Waiting for rekordbox to close…",
   syncing: "Syncing…",
-  error: "Sync failed, retry"
+  error: "Sync failed, retry",
+  asking: "Another library: choose"
 } as const;
 
 /**
@@ -359,6 +360,7 @@ const SYNC_LABEL = {
 const RekordboxSyncButton: FC = () => {
   const status = useQuery(trpc.setsSyncStatus.queryOptions(undefined, { refetchInterval: 1000 }));
   const syncNow = useMutation(trpc.setsSyncNow.mutationOptions());
+  const answer = useMutation(trpc.setsSyncAnswer.mutationOptions());
   const state = status.data?.state ?? "pending";
   const busy = state === "waiting" || state === "syncing" || state === "pending";
 
@@ -370,31 +372,61 @@ const RekordboxSyncButton: FC = () => {
     last.current = now;
     if (!now || !prev || prev.state === now.state) return;
     if (now.state === "error") toast.error(`Syncing the sets to rekordbox failed: ${now.error}`);
+    if (now.state === "asking")
+      toast.warning(
+        "Another rekordbox library was picked: choose which tracks count (next to the set)"
+      );
     if (now.state === "synced" && now.skipped)
       toast.warning(
         `${now.skipped} set tracks are no longer in the rekordbox collection and were left out`
       );
   }, [status.data]);
 
-  return (
+  const button = (
     <button
       type="button"
-      onClick={() => syncNow.mutate()}
+      onClick={state === "asking" ? undefined : () => syncNow.mutate()}
       title={`The rekordbox folder “LedRoom Sets” mirrors these sets, one playlist each (tracks changed there come back into the set, names are overwritten). Click to back up the library and sync now.${status.data?.error ? `\n${status.data.error}` : ""}`}
       className={cn(
         "flex shrink-0 items-center gap-1 px-2 py-1 rounded-md border text-foreground whitespace-nowrap",
         state === "waiting" && "animate-pulse border-amber-500/60",
+        state === "asking" && "border-amber-500/60",
         state === "error" && "border-destructive text-destructive"
       )}
     >
       {state === "synced" ? (
         <LucideCheck className="size-3.5" />
-      ) : state === "error" ? (
+      ) : state === "error" || state === "asking" ? (
         <LucideTriangleAlert className="size-3.5" />
       ) : (
         <LucideRefreshCw className={cn("size-3.5", busy && "animate-spin")} />
       )}
       {SYNC_LABEL[state]}
     </button>
+  );
+  if (state !== "asking") return button;
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>{button}</AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Which tracks count?</AlertDialogTitle>
+          <AlertDialogDescription>
+            You picked another rekordbox library, and its “LedRoom Sets” playlists differ from your
+            sets. If it is an older copy, keep your sets: its playlists are then overwritten.
+            Nothing is synced until you choose.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Not now</AlertDialogCancel>
+          <AlertDialogAction onClick={() => answer.mutate({ wins: "library" })}>
+            Take the playlists
+          </AlertDialogAction>
+          <AlertDialogAction onClick={() => answer.mutate({ wins: "sets" })}>
+            Keep my sets
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 };

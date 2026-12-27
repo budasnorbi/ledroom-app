@@ -28,6 +28,9 @@ export abstract class SetRepository {
   /** Set id → the tracks its rekordbox playlist held after the last sync (to spot hand edits there). */
   abstract syncedTracks(): Record<string, string[]>;
   abstract saveSyncedTracks(tracks: Record<string, string[]>): void;
+  /** The rekordbox library (master.db) the sets were last synced with. */
+  abstract library(): string | null;
+  abstract saveLibrary(file: string): void;
 
   /** A new set with the tracks and energy target of `id`; null for an unknown set. */
   duplicate(id: string, name: string): DjSet | null {
@@ -47,6 +50,7 @@ export class InMemorySetRepository extends SetRepository {
   private synced: Record<string, string[]> = {};
   private removed = new Set<string>();
   private wasImported = false;
+  private syncedLibrary: string | null = null;
 
   list(): DjSetSummary[] {
     return [...this.sets.values()]
@@ -106,6 +110,12 @@ export class InMemorySetRepository extends SetRepository {
   }
   saveSyncedTracks(tracks: Record<string, string[]>): void {
     Object.assign(this.synced, tracks);
+  }
+  library(): string | null {
+    return this.syncedLibrary;
+  }
+  saveLibrary(file: string): void {
+    this.syncedLibrary = file;
   }
 }
 
@@ -228,6 +238,15 @@ export class SqliteSetRepository extends SetRepository {
 
   markImported(): void {
     this.db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('hadSets', '1')").run();
+  }
+
+  library(): string | null {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'library'").get();
+    return (row as { value: string } | undefined)?.value ?? null;
+  }
+
+  saveLibrary(file: string): void {
+    this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('library', ?)").run(file);
   }
 
   rename(id: string, name: string): void {

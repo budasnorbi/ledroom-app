@@ -98,6 +98,21 @@ describe("RekordboxSyncService start-up", () => {
     expect(sets.get(id)?.trackIds).toEqual(["a", "b"]);
   });
 
+  it("keeps set tracks that another library, maybe an older one, does not have", async () => {
+    const sets = new InMemorySetRepository();
+    const { id } = sets.create("Set");
+    sets.saveTracks(id, ["a", "new"]);
+    sets.saveLibrary("D:\\rekordbox\\master.db");
+    await startup(sets, [], ["a"]);
+    expect(sets.get(id)?.trackIds).toEqual(["a", "new"]);
+    // nor at the starts after the sync with it, which left "new" out; "b" was there and is deleted
+    sets.saveTracks(id, ["a", "new", "b"]);
+    sets.saveSyncedTracks({ [id]: ["a", "b"] });
+    sets.saveLibrary(undefined as never); // as the fake library, which has no file
+    await startup(sets, [], ["a"]);
+    expect(sets.get(id)?.trackIds).toEqual(["a", "new"]);
+  });
+
   it("keeps the set tracks when none of them are in the collection (wrong master.db)", async () => {
     const sets = new InMemorySetRepository();
     const { id } = sets.create("Set");
