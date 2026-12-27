@@ -1487,6 +1487,9 @@ def drop(s, base):
     if s["run_last"] and sum(drop_bar(x) for x in bars) * 2 < len(bars) \
             and not drop_like(KICK, DRUMS, BASS, a, body(s)):
         x = next(x for x in bars if not drop_bar(x))
+        # one rise, as a build: a down bar without a kick cut it after two beats (144165591 bar 48)
+        eases = x if x - a >= 8 else a
+        s["fills"] = [f for f in s["fills"] if f[1] <= eases or silent(*f) or f[1] >= b]
         if x - a >= 8:  # still the full drop before it eases off (144165591 bars 41-47)
             drop(dict(s, b=x, fills=[f for f in s["fills"] if f[0] < x], run_last=False, run_long=False), base)
             s = dict(s, a=x, fills=[f for f in s["fills"] if f[1] > x])

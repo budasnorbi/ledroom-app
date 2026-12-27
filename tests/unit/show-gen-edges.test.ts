@@ -184,6 +184,23 @@ describe("sections start where the kick and the bass do", () => {
     expect(at(shows, bar(17))).toMatch(/^Drop/);
   });
 
+  it("a bar without a kick doesn't cut the rise a drop eases off into (144165591 bar 48)", () => {
+    const easy = inBars(21, 32);
+    const song: [string, number][] = [
+      ["intro", 8],
+      ["chorus", 8],
+      ["chorus", 16],
+      ["outro", 8]
+    ];
+    const shows = makeShow(song, 0, 0, undefined, undefined, undefined, {
+      drums: (b) => (easy(b) ? 0.7 : 1),
+      bass: (b) => (easy(b) ? 0.7 : 1),
+      kick: (s) => (s % 4 || inBars(23, 23)(s / 4) ? 0 : 1)
+    });
+    const rises = base(shows).filter((r) => r.label?.startsWith("Rise"));
+    expect(rises.map((r) => [r.startMs, r.endMs])).toEqual([[bar(21), bar(33)]]);
+  });
+
   it("a drop starts with its kick and bass, not where rekordbox's phrase does (62622344 bar 85)", () => {
     const late: [string, number][] = [
       ["intro", 8],
