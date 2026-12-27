@@ -65,7 +65,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    lead-led drop's movement turns with the melody (`melody` in music_facts). In drops, bass
    grooves and still looks the look's Size follows what leads (the voice's loudness, the notes
    of the lead or the bass; `size_curve`, off with `SHOW_GEN_SIZE=0`), only on looks that move
-   without pulsing. A phrase where
+   without pulsing; the first bar of a drop is never smaller than the look itself. A phrase where
    kick and bass ease off rises gently instead. Runs that sound alike (stem and band levels)
    share looks. After 8 bars on one look (16 where the voice leads) a drop takes its sound's
    other look for the next 8, then comes back; a down bar in between does not start the count
@@ -73,10 +73,11 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    Down: a calm break; bars where drums and bass both play beat like a heart
    (Fest Heartbeat, nothing on top). Breaks, heartbeats and outros are cut where what plays
    changes, and never run over 16 bars on one look: every other part answers (colors swapped,
-   or the other way). A drop run of 16 bars or more brings in gently rising glitter over its
+   or the other way), and a break part that sounds clearly different takes the break's other look. A drop run of 16 bars or more brings in gently rising glitter over its
    last 8 bars, where a layer is free. Fill-ins with silent beats: in a drop quick
    sparkles in the drop's colors fading out over those beats (never a hard black), a stop fill elsewhere; without silence, one fill-up, but none in a drop
-   while the drums keep going. A drop bar with 2+ silent beats is a down bar even
+   while the drums keep going; two bars or more of a drop without its kick are one rise, and at its
+   end they belong to the break or build after it. A drop bar with 2+ silent beats is a down bar even
    without rekordbox's fill. No strobes (the DJ finds them disturbing). A
    vocal glow on layer 3 while the vocal stem sings, over the whole phrase when
    it is only a bar short of either edge.

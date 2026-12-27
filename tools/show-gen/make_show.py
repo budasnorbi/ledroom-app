@@ -697,12 +697,13 @@ def silent(fa, fb):
     return any(i in GAPS for i in range(fa, fb))
 
 
-# a drop's last bars without a kick are the break's first: its look ran on for two (246695722 bar 55)
+# a drop's last bars without a kick are the first of the break or build after it: its look ran on for two
+# (246695722 bar 55, 162075258 bars 71-72)
 for s, down in zip(sections, sections[1:]):
     x = s["b"]
     while x - 4 > s["a"] and sum(KICK[x - 4:x]) <= 1:
         x -= 4
-    if s["kind"] == "chorus" and down["kind"] == "down" and s["b"] - x >= 8 and not silent(x, x + 8):
+    if s["kind"] == "chorus" and down["kind"] in ("down", "up") and s["b"] - x >= 8 and not silent(x, x + 8):
         s["b"] = down["a"] = x
         s["fills"] = [(fa, min(fb, x)) for fa, fb in s["fills"] if fa < x]
         down["notes"] = down["notes"] + [f"from bar {x // 4 + 1}, where the drop's kick stops"]
@@ -717,6 +718,13 @@ for s, drop in zip(sections, sections[1:]):
         s["b"] = drop["a"] = x
         s["fills"] = [(fa, min(fb, x)) for fa, fb in s["fills"] if fa < x]
         drop["notes"] = drop["notes"] + [f"kick and bass are in from bar {x // 4 + 1}"]
+
+
+def stands_still(fa, fb):
+    """Two bars or more of a drop without its kick, and the drums or the bass softer too."""
+    return fb - fa >= 8 and all(sum(KICK[i:i + 4]) <= 1 for i in range(fa, fb, 4)) \
+        and (mean(DRUMS, fa, fb) <= 0.88 or mean(BASS, fa, fb) < 0.5)
+
 
 # Fill-ins, corrected by the DJ's edits:
 for s in sections:
@@ -746,8 +754,10 @@ for s in sections:
         # a build stays one region: only its last fill and silent ones cut it
         s["fills"] = [f for f in s["fills"] if silent(*f) or f[1] >= s["b"]]
     # a fill where the music runs on is a 2-beat flash at its end (the DJ's edits): the look
-    # before it plays on through the fill-in's first beats
-    s["fills"] = [f if silent(*f) else (max(f[0], f[1] - 2), f[1]) for f in s["fills"]]
+    # before it plays on through the fill-in's first beats. Not over two bars of a drop without its kick:
+    # the full look ran on over them (68225382 bars 119-120)
+    s["fills"] = [f if silent(*f) or s["kind"] == "chorus" and stands_still(*f)
+                  else (max(f[0], f[1] - 2), f[1]) for f in s["fills"]]
 
 
 def body(s):
@@ -968,10 +978,11 @@ def sound_line(src, a, b):
 MUSIC_SIZE = os.environ.get("SHOW_GEN_SIZE", "1") == "1"
 
 
-def size_curve(key, role, a, b, src):
+def size_curve(key, role, a, b, src, lands=False):
     """Keyframes for `key`'s Size following `src` over beats [a, b) (the DJ, 2026-12-27: the song's
     patterns on more than brightness), around the size the look has; None when it has no such
-    slider, pulses (another size moves its peak off the beat) or `src` gives no line."""
+    slider, pulses (another size moves its peak off the beat) or `src` gives no line. `lands`: a
+    drop starts here, its first bar no smaller than the look is."""
     name = pick(key, role)
     first = CATALOG["fxdata"][FX.index(name)].split(";")[0].split(",")
     if not MUSIC_SIZE or len(first) < 2 or first[1].split("=")[0] not in ("Size", "Width") \
@@ -979,6 +990,9 @@ def size_curve(key, role, a, b, src):
         return None
     size = make(key, role)[1]()["ix"]
     low, high = size * 0.5, min(255, size * 1.4)
+    if lands and size:  # under a voice that comes in later it opened at half its light (255244447 bar 58)
+        bar, own = beat_ms(a + 4) - beat_ms(a), (size - low) / (high - low)
+        pts = [(t, max(v, own * min(1, 2 - t / bar))) for t, v in pts]
     return [kf(t, round(low + v * (high - low))) for t, v in simplify(pts, 0.15)]
 
 
@@ -1382,8 +1396,6 @@ def own_look(key, x, y, part, rising=False):
     clearly different (83114349 bar 9: the kick comes in under the intro's look), and after 32 bars on
     one (193442525 stood 73 bars of break on Plasma). `rising`: the intro keeps its one look."""
     on = key == stays["key"] and x - stays["end"] <= 4
-    if not on:  # breaks have no part: a new one starts on their first look
-        part_looks.pop((key, None), None)
     if (key, part) not in part_looks:
         new = on and stays["part"] != part and unlike(stays["part"], part)
         part_looks[key, part] = stays["other"] ^ new if on else False
@@ -1637,7 +1649,7 @@ def drop(s, base):
                              **({"dir": -1} if flip else {}))
             unit_why = why + f": pattern {'ABC'[lab]} ({(y - x) // 4} bars)" + (
                 ", the answer: A's look, colors swapped, the other way" if lab == 1 else "")
-            size = size_curve(key, "drop_base", x, y, lead)
+            size = size_curve(key, "drop_base", x, y, lead, lands=s["run_i"] == 0 and x == a)
             if turns or size:
                 auto = {"dir": [kf(p["t"], -p["v"] if flip else p["v"]) for p in turns]} if turns else {}
                 place(label, x, y, mk(), auto | ({"ix": size} if size else {}),
@@ -1805,7 +1817,7 @@ def groove(s, base):
                 why=f"{base}: a hat between {high * 100:.0f}% of the beats")
 
 
-broke = {"end": -9, "answer": False}  # the last part on the break's look
+broke = {"end": -9, "answer": False, "key": None}  # the last part on the break's look
 beating = {"end": -9, "answer": False}  # and on the heartbeat
 
 
@@ -1852,9 +1864,11 @@ def breakdown(s, base):
                         continue
                     # every other part answers: the same break, its colors swapped; so does a break
                     # right after another (224261492 stood 40 bars on one, over four phrases)
-                    turn = px - broke["end"] <= 4 and not broke["answer"]
-                    broke.update(end=py, answer=turn)
-                    key = own_look("break", px, py, None)  # parts already answer each other in color
+                    # one that sounds clearly different takes another look: on Plasma, which mixes both
+                    # colors, the swap alone hardly showed (158998567 bar 58)
+                    key = own_look("break", px, py, (px, py))
+                    turn = key == broke["key"] and px - broke["end"] <= 4 and not broke["answer"]
+                    broke.update(end=py, answer=turn, key=key)
                     follow_sound(key, "break", px, py, bri(key, "break", [255, 110, 150])[0],
                                  base + ": break" + (", the answer" if turn else ""),
                                  answer("break") if turn else None)

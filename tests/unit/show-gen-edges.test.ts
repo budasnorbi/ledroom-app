@@ -310,6 +310,22 @@ describe("sections start where the kick and the bass do", () => {
     }
   );
 
+  it("a break that sounds clearly different from the one before it takes another look (158998567 bar 58)", () => {
+    const song = (bass: number) =>
+      sound(
+        [["intro", 8], ["chorus", 16], ["down", 8], ["down", 8], ["outro", 8]],
+        (n) => (n > 8 && n <= 24 ? 1 : n <= 32 ? 0.6 : bass),
+        (n) => (n <= 32 ? 0.2 : bass),
+        { bass: (n) => (n > 8 && n <= 24 ? 1 : 0.2), kick: (n) => n <= 24 }
+      ); // prettier-ignore
+    const other = song(0.9);
+    expect(at(other, bar(25))).toMatch(/^Break/);
+    expect(at(other, bar(33))).toMatch(/^Break/);
+    expect(effectAt(other, 33)).not.toBe(effectAt(other, 25));
+    const alike = song(0.5);
+    expect(effectAt(alike, 33)).toBe(effectAt(alike, 25));
+  });
+
   it("a break after a drop starts on the song's break look, though a long one ended on another", () => {
     const shows = sound(
       [["intro", 8], ["down", 48], ["up", 8], ["chorus", 16], ["down", 8], ["outro", 8]],
@@ -500,6 +516,33 @@ describe("sections start where the kick and the bass do", () => {
     });
     expect(at(shows, bar(22))).toMatch(/^Drop/);
     expect(base(shows).find((r) => r.label?.startsWith("Break"))?.startMs).toBe(bar(23));
+  });
+
+  it("a build takes a drop's last two bars without a kick (162075258 bar 71)", () => {
+    const out = inBars(23, 32);
+    const song: [string, number][] = [["intro", 8], ["chorus", 16], ["up", 8], ["chorus", 8], ["outro", 8]]; // prettier-ignore
+    const shows = makeShow(song, 0, 0, undefined, undefined, undefined, {
+      drums: (b) => (out(b) ? 0.7 : 1),
+      bass: (b) => (out(b) ? 0.2 : 1),
+      kick: (s) => (s % 4 || out(s / 4) ? 0 : 1)
+    });
+    expect(at(shows, bar(22))).toMatch(/^Drop/);
+    expect(at(shows, bar(23))).toMatch(/^Build/);
+  });
+
+  it("two bars without kick and bass inside a drop are one rise, no drop look (68225382 bar 119)", () => {
+    const out = inBars(15, 16);
+    const song = (drums: number, bass: number) =>
+      makeShow(phrases, 0, 0, undefined, undefined, undefined, {
+        drums: (b) => (out(b) ? drums : 1),
+        bass: (b) => (out(b) ? bass : inBars(9, 24)(b) ? 1 : 0.2),
+        kick: (s) => (s % 4 || out(s / 4) ? 0 : 1)
+      });
+    const fill = base(song(0.88, 0.2)).find((r) => r.startMs === bar(15))!;
+    expect(fill.label).toMatch(/^Fill: (?!Strobe)/);
+    expect(fill.endMs).toBe(bar(17));
+    // drums and bass as loud as ever: only the kick was not heard, the drop runs on
+    expect(at(song(1, 1), bar(15))).toMatch(/^Drop/);
   });
 
   it("a drop's bar without a kick is a down bar though the drums stay loud (83114349 bar 24)", () => {
@@ -727,7 +770,7 @@ describe("show generator", () => {
     ];
     const drop = (note?: (beat: number) => number) =>
       makeShow(phrases, 0, 0, undefined, undefined, undefined, undefined, note).find(
-        (r) => r.label?.startsWith("Drop") && r.startMs === 64 * BEAT_MS
+        (r) => r.label?.startsWith("Drop") && r.startMs === 72 * BEAT_MS // after its landing
       )!;
     // two beats low, two beats high
     const { ix } = drop((beat) => (beat % 4 < 2 ? 36 : 43)).automation!;
@@ -766,7 +809,7 @@ describe("show generator", () => {
   });
 
   it("a sung drop's look grows when the voice comes in, not before it", () => {
-    const start = 64 * BEAT_MS;
+    const start = 72 * BEAT_MS; // after the drop's landing
     const line = start + 6.5 * BEAT_MS + 100; // the voice starts between two half beats
     const { ix } = makeShow(
       [
@@ -788,6 +831,19 @@ describe("show generator", () => {
     expect(at(line - 10)).toBe(at(line - 1000));
     expect(at(line)).toBeGreaterThan(at(line - 10) * 2);
     expect(ix!.length).toBeLessThan(12);
+  });
+
+  it("a drop lands at its look's full size though the voice comes in later (255244447 bar 58)", () => {
+    const start = 64 * BEAT_MS;
+    const line = start + 7 * BEAT_MS;
+    const song: [string, number][] = [["intro", 8], ["up", 8], ["chorus", 16], ["outro", 8]]; // prettier-ignore
+    const voice = (ms: number) => (ms >= line && ms < line + 5000 ? 1 : 0);
+    const { ix } = makeShow(song, 0, 0, undefined, undefined, undefined, undefined, undefined, voice)
+      .find((r) => r.label?.startsWith("Drop") && r.startMs === start)!.automation!; // prettier-ignore
+    const at = (beat: number) => laneValue(ix as never, beat * BEAT_MS) as number;
+    for (const beat of [0, 2, 3.9]) expect(at(beat)).toBe(128);
+    expect(at(6.9)).toBeLessThan(90);
+    expect(at(7.1)).toBeGreaterThan(128);
   });
 
   it("control: a drop's first note flashes when the kicks sit 10 ms after the grid", () => {
