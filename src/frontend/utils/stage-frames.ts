@@ -1,7 +1,7 @@
 import type { Region as LedRegion, WledCatalog } from "@backend/nest/features/led/led.types";
 import { useDjStore } from "../store/dj.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
-import { paletteLut, PaletteLut, renderFest } from "./fest-render";
+import { paletteLut, type PaletteDef, type PaletteLut, renderFest } from "./fest-render";
 import { isClockEffect } from "./wled-timing";
 import { effectAt, regionClockAt } from "@backend/nest/features/led/automation";
 import { steadyTempo, type Tempo } from "@backend/nest/features/led/tempo";
@@ -18,7 +18,7 @@ import type { StripVariation } from "@backend/nest/features/led/variation";
 /** WLED's Solid effect: one color, drawn here so layers over it blend like on the strip. */
 const SOLID_FX = 0;
 
-/** Palette lookups cached per palette + colors; cleared when it grows past this. */
+/** Lookups cached per palette, one for each set of colors; cleared when there are more than this. */
 const MAX_CACHED_LUTS = 64;
 
 /** One live LED frame of a device (WLED live view), as pushed by the main process. */
@@ -109,7 +109,10 @@ function reversePixels(rgb: Uint8Array): void {
 /** Renders Fest segments locally on top of the device's live frame. */
 export class LocalFest {
   private lastCycle = new Map<string, number>();
-  private luts = new Map<string, PaletteLut>();
+  /** Per palette definition: strips number their own custom palettes alike. */
+  private luts = new WeakMap<PaletteDef, Map<string, PaletteLut>>();
+  /** A spread region's canvas as drawn last: its segments show windows of the same one. */
+  private canvases = new WeakMap<LedRegion, { key: string; rgb: Uint8Array | null }>();
 
   /**
    * Returns a composed frame, or null when no Fest effect is on air (use the live
@@ -235,6 +238,17 @@ export class LocalFest {
     };
   }
 
+  private palette({ pal, col }: LedRegion["effect"], def: PaletteDef | undefined): PaletteLut {
+    if (!def) return null;
+    let luts = this.luts.get(def);
+    // automated colors make new keys every frame: keep the cache small
+    if (!luts || luts.size > MAX_CACHED_LUTS) this.luts.set(def, (luts = new Map()));
+    const key = `${pal}|${col.join()}`;
+    let lut = luts.get(key);
+    if (lut === undefined) luts.set(key, (lut = paletteLut(pal, def, col)));
+    return lut;
+  }
+
   /**
    * One frame of a region's Fest effect on a segment `len` LEDs long (`track`: its
    * key), at `tRel` ms into the region: the whole effect, or its `window` of the
@@ -262,27 +276,26 @@ export class LocalFest {
     const newCycle = !held && this.lastCycle.get(key) !== cycle;
     this.lastCycle.set(key, cycle);
 
-    const lutKey = `${effect.pal}|${effect.col.join()}`;
-    if (!this.luts.has(lutKey)) {
-      // automated colors make new keys every frame: keep the cache small
-      if (this.luts.size > MAX_CACHED_LUTS) this.luts.clear();
-      this.luts.set(
-        lutKey,
-        paletteLut(effect.pal, catalog.paletteDefs[String(effect.pal)], effect.col)
-      );
+    const def = catalog.paletteDefs[String(effect.pal)];
+    const draw = (total: number) =>
+      renderFest({
+        name,
+        effect,
+        len: total,
+        cycle,
+        frac: pos - cycle,
+        palette: this.palette(effect, def),
+        newCycle
+      });
+    if (window) {
+      const canvasKey = JSON.stringify([tRel, pos, name, window.total, newCycle, def]);
+      let canvas = this.canvases.get(r);
+      if (canvas?.key !== canvasKey)
+        this.canvases.set(r, (canvas = { key: canvasKey, rgb: draw(window.total) }));
+      const shown = clock.mirrored ? mirrorWindow(window) : window;
+      return canvas.rgb && windowPixels(canvas.rgb, shown, len);
     }
-    // shortcut: every segment draws the whole canvas for its window; share one drawing if big stages stutter
-    const out = renderFest({
-      name,
-      effect,
-      len: window?.total ?? len,
-      cycle,
-      frac: pos - cycle,
-      palette: this.luts.get(lutKey) ?? null,
-      newCycle
-    });
-    if (out && window)
-      return windowPixels(out, clock.mirrored ? mirrorWindow(window) : window, len);
+    const out = draw(len);
     // direction below 0: the effect starts from the other end (the device's segment reverse)
     if (out && clock.mirrored) reversePixels(out);
     return out;

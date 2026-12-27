@@ -17,7 +17,7 @@ with regions are never touched. Outcomes are in appData `autoShowRuns`; a failed
 track is tried three times (then remove it from `autoShowKnown` to try again).
 
 The song id is rekordbox's track ID (the app's `getSong` ID). Writing is safe while
-LEDroom runs; open the song afterwards to see it. Every run's files stay in
+LEDroom runs: an open song shows its new show within a second (Ctrl+Z brings the old one back). Every run's files stay in
 `%TEMP%/ledroom-show-gen/<songId>/`: `show.json` holds the regions and a `reasons`
 list (why each region looks as it does), the thing to compare corrections against.
 The separated stems and spectrograms (200 MB a song) are deleted after the analysis.
@@ -33,15 +33,19 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    hits per 16th note (from the drums stem), how far the kicks sit off the beat grid, which
    stems are only bleed, and the song's energy.
 3. `make_show.py`: the rules, cut on rekordbox's phrases and corrected by the stems.
-   Phrases rekordbox put a beat early throughout a song are moved onto the bars. Drums or
+   Phrases rekordbox put a beat early throughout a song are moved onto the bars; where its
+   count slips on the way (1 or 2 beats, 1 or 2 bars), they move to where the drums and bass
+   change (`slips`). Drums or
    bass more than 25 dB under the loudest stem count as not playing. The intro is one rise
    out of the dark, the outro fades until the music has ended.
    A Chorus bar is a drop only with kick (drums stem) and bass together: a Chorus
    without them is still the build, one that gets them later starts its drop there
    (at its first bar with both, or with the kick and both over the next 4 bars together),
    and a single bar without them between two drops is a dip (stop fill). An Up right after
-   a drop with kick and bass still in is the drop going on (mash-ups); an Up with a
-   steady kick but no bass is a groove, not a build. A drop bar where the kick or
+   a drop with kick and bass still in is the drop going on (mash-ups), after a break or a build
+   it is a drop; an Up with a
+   steady kick but no bass is a groove, not a build, and so is a kick running on after a drop
+   towards a break or the outro. A drop bar where the kick or
    the bass pauses is a down bar. Builds
    rekordbox cut into several phrases become one; a Down where the kick comes back is
    a build too. **The show's shape comes from each song's own patterns, no fixed template**:
@@ -50,16 +54,23 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    colors swapped, the other way. Intro and a loud "Up" after it: groove, by what plays
    (kick alone: a restrained pulse; bass in: beat-locked motion; synth-led: slow flow), an
    accent look flashing softly on the lead's riff on top. Up: a build growing with what
-   rises (a drum roll, whose own hits flash; a riser, which the opening follows; the voice)
-   from where it starts climbing; a voice in it glows at half its light, so the drop stays
+   rises (a drum roll, whose own hits flash; a riser, which the opening follows where it really swells; the voice)
+   from where it starts climbing (at most 16 bars: of a longer Up, a verse rekordbox calls Up
+   too, only the climb from the biggest change of the music in its last 16 bars is the build,
+   and what plays before it is a groove or a break of its own); a voice in it glows at half its light, so the drop stays
    brighter; glitter only when the hats get denser and a layer is free. Only silent fills
    and the last one cut a build; the pre-drop fill is rekordbox's own fill-in. Chorus: led
    by the voice, the lead or the bass; white flashes on the leader's riff accents, and a
    lead-led drop's movement turns with the melody (`melody` in music_facts). A phrase where
    kick and bass ease off rises gently instead. Runs that sound alike (stem and band levels)
-   share looks.
+   share looks. After 8 bars on one look (16 where the voice leads) a drop takes its sound's
+   other look for the next 8, then comes back; a down bar in between does not start the count
+   again.
    Down: a calm break; bars where drums and bass both play beat like a heart
-   (Fest Heartbeat, nothing on top). Fill-ins with silent beats: in a drop quick
+   (Fest Heartbeat, nothing on top). Breaks, heartbeats and outros are cut where what plays
+   changes, and never run over 16 bars on one look: every other part answers (colors swapped,
+   or the other way). A drop run of 16 bars or more brings in gently rising glitter over its
+   last 8 bars, where a layer is free. Fill-ins with silent beats: in a drop quick
    sparkles in the drop's colors fading out over those beats (never a hard black), a stop fill elsewhere; without silence, one fill-up, but none in a drop
    while the drums keep going. A drop bar with 2+ silent beats is a down bar even
    without rekordbox's fill. No strobes (the DJ finds them disturbing). A
@@ -74,8 +85,10 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    Only effects that suit the role count: `light.ts` draws every effect with the app's own
    renderer and writes `profiles.json` (light, movement), and an effect must come near the
    role's light (`LIGHT` in `make_show.py`), move or pulse, and on beat-driven roles not be
-   a Swell (dark on the beat). Its Size and Copies go up when it is too dim, and its
-   brightness is set to the role's light; the last drop is 20% brighter.
+   a Swell (dark on the beat) or go on and off more than 1.5 times a beat (`blinks` in
+   `profiles.json`, measured in two colors): that reads as a strobe. A drop look whose LEDs
+   hardly change (`swing` under 0.4, in two colors) is left out: it reads as a still wall. Its
+   Size and Copies go up when it is too dim, and its brightness is set to the role's light; the last drop is 20% brighter.
    **Fit to the music.** For the beat looks (kick pulse, bass groove, drop, accents) the six
    most varied candidates are scored by how well their light over a cycle (`env` in
    `profiles.json`), or for a steady moving look its movement (`flux`), follows the kick
@@ -85,6 +98,8 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    look off the beat, no more dim drops; Swing looks with a Fade envelope are left out of beat
    roles, they peak between the beats in color). `SHOW_GEN_FIT_TOP=1` turns it off,
    `SHOW_GEN_DEBUG=1` prints each choice, `--reuse` re-runs a song in seconds.
+   When the timing check still finds a drop no brighter than its build, the show is made again
+   with builds 15% dimmer (`SHOW_GEN_BUILD`).
    Drops aim 15% over their planned light (`SHOW_GEN_DROP_LIFT`): fit's pulsing drop looks dip
    between the kicks, and at the plan 7 of 9 drops came out a hair under their builds. The
    calm roles (flow, break, vocal, hats, glitter; not the build) skip a look that _looks_ like

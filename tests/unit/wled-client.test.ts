@@ -244,6 +244,15 @@ describe("WledClient", () => {
     expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/json/si"))).toHaveLength(3);
   });
 
+  it("switches off again when WLED was too busy to take it (stage switched, app closed)", async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200 });
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 503 });
+    const off = client.segmentsOffNow("10.0.0.9", [0]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await off;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("asks again when WLED cuts a large catalog answer short (truncated JSON)", async () => {
     let cut = 1;
     fetchMock.mockImplementation(async (url: string) => ({
@@ -291,6 +300,31 @@ describe("WledClient", () => {
     effects = ["Solid", "Fest New", "Fest Clouds Fade Mix"];
     await client.getCatalog(d, true);
     expect(told).toEqual([effects]);
+  });
+
+  it("tells about an edited custom palette, not about palettes it could not read", async () => {
+    let palx: object | null = { "255": [[0, 255, 0, 0]] };
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: !!palx || !url.includes("palx"),
+      status: palx || !url.includes("palx") ? 200 : 500,
+      json: async () =>
+        url.endsWith("/json/si")
+          ? { state: { seg: [] }, info: { name: "Room", ver: "x", leds: { count: 900 } } }
+          : url.includes("palx")
+            ? { m: 0, p: structuredClone(palx) }
+            : []
+    }));
+    const told: unknown[] = [];
+    client.onCatalogChanged((_host, catalog) => told.push(catalog.paletteDefs));
+    const d = device("10.0.0.9");
+    await client.getCatalog(d, true);
+    await client.getCatalog(d, true);
+    palx = null;
+    expect((await client.getCatalog(d, true)).paletteDefs).toEqual({ "255": [[0, 255, 0, 0]] });
+    expect(told).toEqual([]);
+    palx = { "255": [[0, 0, 0, 255]] };
+    await client.getCatalog(d, true);
+    expect(told).toEqual([palx]);
   });
 
   it("freezes a held effect without a cycle clock shortly after it started", () => {
@@ -404,7 +438,7 @@ describe("WledClient", () => {
     const seen = vi.fn();
     client.onSegments(seen);
     socketsOf(d.host)[0].open();
-    await vi.waitFor(() => expect(seen).toHaveBeenCalledWith(d.host, [{ id: 0, name: "" }]));
+    await vi.waitFor(() => expect(seen).toHaveBeenCalledWith(d.host, [{ id: 0, name: "" }], true));
 
     // cut in two in WLED's own page: the list follows, and who asked is told
     const changed = vi.fn();

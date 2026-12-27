@@ -34,10 +34,17 @@ export const trpcClient = createTRPCClient<AppRouter>({
         // POST body. Prefer the body so mutation input isn't dropped.
         const bodyInput = typeof init?.body === "string" ? init.body : null;
         const jsonInput = bodyInput ?? new URL("http://dummy" + path).searchParams.get("input");
-        const data = await window.electron.sendTrpcEvent({
-          procedureName,
-          data: jsonInput ?? "null"
-        });
+        let data: unknown;
+        try {
+          data = await window.electron.sendTrpcEvent({ procedureName, data: jsonInput ?? "null" });
+        } catch (error) {
+          // the DJ reads these: only what the backend said, not Electron's prefix
+          const said = (error as Error).message.replace(
+            /^Error invoking remote method 'trpc': (\w*Error: )?/,
+            ""
+          );
+          throw new Error(said, { cause: error });
+        }
         return new Response(JSON.stringify({ result: { type: "data", data } }));
       }
     })

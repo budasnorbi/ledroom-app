@@ -1,5 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-function -- fakes */
 /** @vitest-environment jsdom */
+import fs from "fs";
+import os from "os";
+import path from "path";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -89,6 +92,7 @@ import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults"
 import { LayerSegments } from "@backend/nest/features/led/layer-segments";
 import { LedService } from "@backend/nest/features/led/led.service";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
+import { SqliteTimelineRepository } from "@backend/nest/features/led/timeline.sqlite";
 import { TransportService } from "@backend/nest/features/led/transport.service";
 import { LedStageEditor } from "@render/components/LedStageEditor";
 import { SongPalette } from "@render/components/SongPalette";
@@ -98,7 +102,7 @@ import { useWavesurferStore } from "@render/store/wavesurfer.store";
 import { replaceRegions } from "@render/utils/region-history";
 import { queryClient } from "@render/utils/trpc";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast, Toaster } from "sonner";
 
@@ -110,7 +114,7 @@ const App = ({ children }: { children?: ReactNode }) => (
   </QueryClientProvider>
 );
 
-let showGenerated: (songId: string) => void = () => undefined;
+let showGenerated: (songId: string | null) => void = () => undefined;
 beforeEach(() => {
   queryClient.clear();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -338,9 +342,147 @@ it("arrow keys move the selected region, but not after a click on the stage", as
 it("saves an original before its copy: the backend plays no copy without its original", async () => {
   await openSong(() => []);
   const saved: string[] = [];
-  h.api.ledUpsertRegion = (r) => void saved.push(r.id);
+  h.api.ledSaveRegions = (e) => void saved.push(...e.regions.map((r: any) => r.id));
   const copy = { ...region("copy"), startMs: 0, endMs: 1000, parentId: "a" };
   act(() => replaceRegions({ copy, a: region("a") } as never));
   await wait(50);
   expect(saved).toEqual(["a", "copy"]);
+});
+
+const sqlite = (() => {
+  try {
+    return SqliteTimelineRepository.tryOpen(":memory:") !== null;
+  } catch {
+    return false;
+  }
+})();
+
+/** Song "s" open with show `old` on a real database; `write` replaces it like tools/show-gen does. */
+async function openWritten() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-outside-"));
+  const file = path.join(dir, "shows.db");
+  const repo = SqliteTimelineRepository.tryOpen(file)!;
+  const wled = new Proxy({ canStream: () => false, ownSegmentIds: () => [0] } as any, {
+    get: (t, k: string) => t[k] ?? (() => undefined)
+  });
+  const led = new LedService(
+    new TransportService(),
+    repo,
+    wled,
+    { onFound: () => undefined } as never,
+    new LayerSegments(wled)
+  );
+  repo.replaceRegions("s", [region("old1"), later("old2")]);
+  led.loadSong("s", { bpm: 120, startOffsetMs: 0, beats: [], encoderDelayMs: 0 } as never);
+  led.onOutsideWrite((id) => act(() => showGenerated(id)));
+  await openSong(() => led.listRegions("s"));
+  const saves = vi.fn((e: any) => void led.saveRegions(e.regions, e.deleteIds));
+  h.api.ledSaveRegions = saves;
+  const other = SqliteTimelineRepository.tryOpen(file)!;
+  const write = (...ids: string[]) =>
+    other.replaceRegions(
+      "s",
+      ids.map((id, i) => (i ? later(id) : region(id)))
+    );
+  const stored = () => repo.listRegions("s").map((r) => r.id);
+  return { led, write, stored, saves };
+}
+const later = (id: string) => ({ ...region(id), startMs: 6000, endMs: 8000 });
+const inEditor = () => Object.keys(store().ledRegions).sort();
+
+it.skipIf(!sqlite)(
+  "a show written in a terminal takes the editor over whole; undo brings the DJ's back, edit included",
+  async () => {
+    const { write, stored, saves } = await openWritten();
+    expect(inEditor()).toEqual(["old1", "old2"]);
+    write("new1", "new2");
+    // the DJ moves an old region before LEDroom looked
+    act(() => store().setSelectedRegion(store().regionsPlugin!.getRegions()[0]));
+    render(<div data-area="timeline">the timeline</div>);
+    await userEvent.click(screen.getByText("the timeline"));
+    await userEvent.keyboard("{ArrowRight}");
+    await wait(100);
+    expect(screen.getByText("Could not save your last change")).toBeTruthy();
+    expect(stored()).toEqual(["new1", "new2"]);
+    expect(inEditor()).toEqual(["new1", "new2"]);
+    expect(drawn().sort()).toEqual(["new1", "new2"]);
+    expect(store().selectedRegion).toBeNull();
+    // the show is not saved back: --remake would take it for one the DJ edited
+    expect(saves.mock.calls.flatMap(([e]) => e.regions.map((r: any) => r.id))).toEqual(["old1"]);
+
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await wait(600); // also the save repeated after an undo
+    expect(stored()).toEqual(["old1", "old2"]);
+    expect(store().ledRegions.old1.startMs).toBe(2500);
+    expect(drawn().sort()).toEqual(["old1", "old2"]);
+    await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+    await wait(600);
+    expect(stored()).toEqual(["new1", "new2"]);
+    expect(inEditor()).toEqual(["new1", "new2"]);
+  }
+);
+
+it.skipIf(!sqlite)("a region held while the show is replaced is put down first", async () => {
+  const { led, write, stored } = await openWritten();
+  act(() => void window.dispatchEvent(new Event("pointerdown")));
+  write("new1");
+  act(() => void led.takeOutsideShow());
+  await wait(600);
+  expect(inEditor()).toEqual(["old1", "old2"]);
+  act(() => void window.dispatchEvent(new Event("pointerup")));
+  await wait(600);
+  expect(inEditor()).toEqual(["new1"]);
+  expect(stored()).toEqual(["new1"]);
+});
+
+it.skipIf(!sqlite)(
+  "a show cleared outside leaves the editor empty, a second word of it changes nothing",
+  async () => {
+    const { led, write, stored } = await openWritten();
+    write();
+    act(() => void led.takeOutsideShow());
+    await wait(100);
+    act(() => showGenerated("s"));
+    await wait(100);
+    expect(inEditor()).toEqual([]);
+    expect(drawn()).toEqual([]);
+    expect(screen.getAllByText("This song's show was removed outside the editor")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await wait(100);
+    expect(stored()).toEqual(["old1", "old2"]);
+  }
+);
+
+it.skipIf(!sqlite)(
+  "a second word of the new show, held up by a drag, keeps an undo of it",
+  async () => {
+    const { led, write, stored } = await openWritten();
+    write("new1");
+    act(() => void led.takeOutsideShow());
+    await wait(100);
+    act(() => void window.dispatchEvent(new Event("pointerdown")));
+    act(() => showGenerated("s"));
+    await wait(50);
+    act(() => void window.dispatchEvent(new Event("pointerup")));
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await wait(1000);
+    expect(stored()).toEqual(["old1", "old2"]);
+    expect(inEditor()).toEqual(["old1", "old2"]);
+  }
+);
+
+it.skipIf(!sqlite)("a deleted region does not come back into the show made since", async () => {
+  const { write, stored } = await openWritten();
+  write("new1", "new2");
+  act(() => store().setSelectedRegion(store().regionsPlugin!.getRegions()[0]));
+  render(<div data-area="timeline">the timeline</div>);
+  await userEvent.click(screen.getByText("the timeline"));
+  await userEvent.keyboard("{Delete}");
+  await wait(200);
+  expect(inEditor()).toEqual(["new1", "new2"]);
+  const old = screen.getByText("Region deleted").closest("li")!;
+  await userEvent.click(within(old).getByRole("button", { name: "Undo" }));
+  await wait(100);
+  expect(inEditor()).toEqual(["new1", "new2"]);
+  expect(stored()).toEqual(["new1", "new2"]);
 });

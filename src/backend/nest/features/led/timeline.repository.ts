@@ -46,6 +46,9 @@ export abstract class TimelineRepository {
    * commit to disk), and a throw keeps none of them.
    */
   abstract inTransaction<T>(fn: () => T): T;
+
+  /** Whether another program wrote to the database since the last call. */
+  abstract changedOutside(): boolean;
 }
 
 /** Volatile fallback used until the native sqlite module is installed/rebuilt. */
@@ -133,5 +136,9 @@ export class InMemoryTimelineRepository extends TimelineRepository {
   /** Writes are instant in memory: `fn` just runs (a throw keeps what it wrote so far). */
   inTransaction<T>(fn: () => T): T {
     return fn();
+  }
+
+  changedOutside(): boolean {
+    return false;
   }
 }

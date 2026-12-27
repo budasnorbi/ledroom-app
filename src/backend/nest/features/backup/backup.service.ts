@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
 import { app } from "electron";
+import { relaunch } from "../../../auto-update";
 import { Backup, createBackup, listBackups, requestRestore } from "./backup-files";
 
 /** Between two looks whether there is something new to back up. */
@@ -56,7 +57,7 @@ export class BackupService implements OnApplicationBootstrap, OnModuleDestroy {
     }
     requestRestore(this.dir(), name, sets);
     setTimeout(() => {
-      if (app.isPackaged) app.relaunch();
+      if (app.isPackaged) relaunch();
       app.quit();
     }, QUIT_DELAY_MS);
   }

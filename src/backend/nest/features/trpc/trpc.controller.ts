@@ -240,6 +240,12 @@ export class TrpcControllerService {
     ledUpsertRegion: this.trpc.procedure
       .input(RegionInputSchema)
       .mutation(({ input }) => this.ledService.upsertRegion(input)),
+    /** One edit of the timeline: saved whole, or not at all. */
+    ledSaveRegions: this.trpc.procedure
+      .input(z.object({ regions: z.array(RegionInputSchema), deleteIds: z.array(z.string()) }))
+      .mutation(({ input }) => {
+        this.ledService.saveRegions(input.regions, input.deleteIds);
+      }),
     ledDeleteRegion: this.trpc.procedure
       .input(z.object({ id: z.string() }))
       .mutation(({ input }) => {
@@ -386,7 +392,7 @@ export class TrpcControllerService {
       .input(z.object({ id: z.string() }))
       .mutation(({ input }) => this.synced(this.sets.delete(input.id))),
     setsSaveTracks: this.trpc.procedure
-      .input(z.object({ id: z.string(), trackIds: z.array(z.string()).max(1000) }))
+      .input(z.object({ id: z.string(), trackIds: z.array(z.string()).max(10_000) }))
       .mutation(({ input }) => this.synced(this.sets.saveTracks(input.id, input.trackIds))),
     wledSetLiveDevices: this.trpc.procedure
       .input(z.object({ deviceIds: z.array(z.string()) }))

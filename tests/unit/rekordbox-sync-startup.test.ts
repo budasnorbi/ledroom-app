@@ -172,6 +172,33 @@ describe("RekordboxSyncService watching rekordbox", () => {
     }
   });
 
+  it("tries a failed sync again by itself, showing the failure until it passes", async () => {
+    const service = new RekordboxSyncService({} as never, new InMemorySetRepository());
+    services.push(service);
+    const s = service as unknown as {
+      started: boolean;
+      rekordboxOpen: boolean;
+      tick(): Promise<void>;
+      sync(): Promise<number>;
+    };
+    const states: string[] = [];
+    const sync = vi.spyOn(s, "sync").mockImplementation(async () => {
+      states.push(service.getStatus().state);
+      if (states.length < 3) throw new Error("database is locked");
+      return 0;
+    });
+    s.started = true;
+    s.rekordboxOpen = true; // just quit, its database still locked for a moment
+    await s.tick();
+    expect(service.getStatus().state).toBe("error");
+    await s.tick();
+    await s.tick();
+    await s.tick(); // synced: nothing more to do
+    expect(sync).toHaveBeenCalledTimes(3);
+    expect(states).toEqual(["syncing", "error", "error"]); // one toast, not one per retry
+    expect(service.getStatus().state).toBe("synced");
+  });
+
   it("runs one sync at a time when a press lands while rekordbox is being looked for", async () => {
     const service = new RekordboxSyncService({} as never, new InMemorySetRepository());
     services.push(service);

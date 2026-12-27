@@ -79,7 +79,16 @@ export const FoldersForm: FC<{ submitLabel: string }> = ({ submitLabel }) => {
   const status = useQuery(trpc.appConfigStatus.queryOptions());
   // null: not edited, the saved folder shows
   const [rekordboxDir, setRekordboxDir] = useState<string | null>(null);
-  const save = useMutation(trpc.appConfigSave.mutationOptions());
+  const save = useMutation(
+    trpc.appConfigSave.mutationOptions({
+      // here, not at mutate(): that one is dropped when Settings closes before the answer
+      onSuccess: (next) => {
+        queryClient.setQueryData(trpc.appConfigStatus.queryKey(), next);
+        setRekordboxDir(null);
+        refetchAfterSetup();
+      }
+    })
+  );
   if (!status.data) return null;
   const folders = status.data.folders;
   const rekordbox = rekordboxDir ?? folders.rekordboxDir;
@@ -89,16 +98,7 @@ export const FoldersForm: FC<{ submitLabel: string }> = ({ submitLabel }) => {
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(
-          { rekordboxDir: rekordbox },
-          {
-            onSuccess: (next) => {
-              queryClient.setQueryData(trpc.appConfigStatus.queryKey(), next);
-              setRekordboxDir(null);
-              refetchAfterSetup();
-            }
-          }
-        );
+        save.mutate({ rekordboxDir: rekordbox });
       }}
     >
       <FolderField

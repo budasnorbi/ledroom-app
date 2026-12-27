@@ -41,6 +41,14 @@ describe("plugins", () => {
     }
   });
 
+  it("stay on after an update where LEDroom was used without strips, for the DJ sets", () => {
+    const store = storeWith({});
+    store.saveAppData("folders", { rekordboxDir: "C:/rekordbox" });
+    store.saveAppData("navidromeServers", { servers: [{ url: "http://nas" }] });
+    initPlugins(store);
+    expect(pluginEnabled(store, "navidrome")).toBe(true);
+  });
+
   it("keep what the user picked at the next start", () => {
     const store = storeWith({ song: 3 });
     initPlugins(store);

@@ -27,13 +27,16 @@ export class WavToFlacService implements OnModuleDestroy {
   private readonly logger = new Logger(WavToFlacService.name);
   /** The conversion under way: one at a time. */
   private running: Promise<unknown> | null = null;
-  private stopping = false;
+  private readonly quit = new AbortController();
 
   constructor(private readonly rekordbox: RekordboxDBService) {}
 
-  /** Quitting waits for the song being converted, not for the rest. */
+  /**
+   * Quitting stops a conversion (a long song's would outlast CLOSE_TIMEOUT_MS, and the services
+   * after this one would not close), but waits for an entry being switched in rekordbox.
+   */
   async onModuleDestroy() {
-    this.stopping = true;
+    this.quit.abort();
     await this.running;
   }
 
@@ -81,7 +84,7 @@ export class WavToFlacService implements OnModuleDestroy {
       };
       results.push(result);
       try {
-        if (this.stopping) throw new Error("LEDroom is closing");
+        if (this.quit.signal.aborted) throw new Error("LEDroom is closing");
         const { energy, loweredDb } = await this.convertOne(wav, song, () => {
           backup ??= backupRekordbox(this.rekordbox.databasePath);
           return backup;
@@ -109,7 +112,8 @@ export class WavToFlacService implements OnModuleDestroy {
       const converted = await convertToFlac(
         wav,
         part,
-        song && { title: song.title, artist: song.artist }
+        song && { title: song.title, artist: song.artist },
+        this.quit.signal
       );
       await fs.promises.rename(part, flac);
       if (song) {
@@ -133,7 +137,8 @@ export class WavToFlacService implements OnModuleDestroy {
       }
       return converted;
     } finally {
-      await fs.promises.rm(part, { force: true });
+      // retried (only with recursive): the other of two stopped readers may still have it open
+      await fs.promises.rm(part, { force: true, recursive: true, maxRetries: 5 });
     }
   }
 }

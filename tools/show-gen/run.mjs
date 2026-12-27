@@ -24,7 +24,7 @@ const ids = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--stri
 const report = args.includes("--report");
 const songId = remake ? "remake" : report ? "report" : ids[0]; // their own work folders
 const write = args.includes("--write");
-const ifEmpty = args.includes("--if-empty");
+const only = args.filter((a) => a === "--if-empty" || a === "--if-untouched");
 const stripName = args.includes("--strip") ? args[args.indexOf("--strip") + 1] : undefined;
 if (!songId)
   throw new Error("Usage: node tools/show-gen/run.mjs <songId> [--write] [--strip name]");
@@ -95,10 +95,12 @@ if (remake) {
   const failed = [];
   const strip = stripName ? ["--strip", stripName] : [];
   songs.forEach((id, i) => {
-    if (!untouched().includes(id)) return; // edited while this runs
+    if (!untouched().includes(id)) return; // edited while the songs before it were made
     console.log(`${i + 1}/${songs.length} ${id}`);
     try {
-      run(process.execPath, [fileURLToPath(import.meta.url), id, "--reuse", "--write", ...strip]);
+      // --if-untouched: the DJ may edit it during its own minutes of analysis too
+      const self = fileURLToPath(import.meta.url);
+      run(process.execPath, [self, id, "--reuse", "--write", "--if-untouched", ...strip]);
     } catch {
       failed.push(id); // its error is printed already
     }
@@ -155,13 +157,19 @@ const deep = path.join(work, "deep.json");
 const show = path.join(work, "show.json");
 // --reuse: the last run's analysis, for trying generator changes in seconds
 // not one from before the generator listened to the lead, the melody and the loudness
-const complete = () => {
-  if (!fs.existsSync(song) || !fs.existsSync(deep)) return false;
-  const { facts } = JSON.parse(fs.readFileSync(deep, "utf8"));
-  return !!(facts.melody && facts.sound && facts.hits.lead);
+// a file cut short when LEDroom quit during its writing counts as missing: else every later run fails on it
+const saved = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return undefined;
+  }
 };
-const beats = () =>
-  fs.existsSync(song) && JSON.stringify(JSON.parse(fs.readFileSync(song, "utf8")).beats);
+const complete = () => {
+  const facts = saved(deep)?.facts;
+  return !!(facts?.melody && facts.sound && facts.hits.lead);
+};
+const beats = () => JSON.stringify(saved(song)?.beats);
 const beatsBefore = beats();
 // always: the grid, phrases or cues may have been corrected in rekordbox since
 console.log(`1/4 reading the song from rekordbox`);
@@ -192,8 +200,10 @@ asNode(light, ["profiles", catalog, profiles]);
 console.log(`3/4 the show for ${device.name}`);
 const fxNames = JSON.parse(fs.readFileSync(catalog, "utf8")).effects;
 // looks the timing check finds peaking between the beats (in the song's real colors, which the
-// profiles cannot foresee) are left out and the show made again, up to 8 times
+// profiles cannot foresee) are left out and the show made again, up to 8 times; a build that
+// outshines its drop is turned down
 const avoid = new Set();
+let build = 1;
 let plan;
 let check;
 for (let attempt = 1; ; attempt++) {
@@ -210,17 +220,23 @@ for (let attempt = 1; ; attempt++) {
       profiles,
       libraryFile
     ],
-    { SHOW_GEN_AVOID: [...avoid].join("|") }
+    { SHOW_GEN_AVOID: [...avoid].join("|"), SHOW_GEN_BUILD: `${build}` }
   );
   check = JSON.parse(asNode(light, ["check", catalog, song, show, deep]));
   const late = check.findings
     .map((f) => f.match(/"[^"]*?: ([^"]+)" peaks off the kick/)?.[1])
     .filter(Boolean)
-    .map((label) => (fxNames.includes(label) ? label : `Fest ${label}`))
+    .map((label) => (fxNames.includes(`Fest ${label}`) ? `Fest ${label}` : label)) // WLED has a Gradient too
     .filter((name) => fxNames.includes(name) && !avoid.has(name));
-  if (!late.length || attempt === 8) break;
+  const dim = check.summary.dimDrops > 0 && build > 0.6;
+  if ((!late.length && !dim) || attempt === 8) break;
   late.forEach((name) => avoid.add(name));
-  console.log(`  between the beats: ${[...new Set(late)].join(", ")}; made again without them`);
+  if (late.length)
+    console.log(`  between the beats: ${[...new Set(late)].join(", ")}; made again without them`);
+  if (dim) {
+    build *= 0.85;
+    console.log(`  a drop no brighter than its build; made again with dimmer builds`);
+  }
 }
 console.log(plan);
 console.log(`Light per phrase:\n${asNode(light, ["show", catalog, song, show])}`);
@@ -231,7 +247,7 @@ console.log(
 
 if (write) {
   console.log(
-    `4/4 ${asNode(path.join(work, "db.cjs"), [timelineDb, "write", show, ...(ifEmpty ? ["--if-empty"] : [])]).trim()}`
+    `4/4 ${asNode(path.join(work, "db.cjs"), [timelineDb, "write", show, ...only]).trim()}`
   );
 } else {
   console.log(`4/4 not written (add --write). Plan and reasons: ${show}`);

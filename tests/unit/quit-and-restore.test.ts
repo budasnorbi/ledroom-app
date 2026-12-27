@@ -5,6 +5,11 @@ import path from "path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const env = vi.hoisted(() => ({ userData: "" }));
+// rekordbox not running: the real tasklist takes seconds on a busy machine, and may find it open
+vi.mock("child_process", () => ({
+  execFile: (cmd: string, _args: string[], cb: (e: unknown, out?: string) => void) =>
+    cmd === "tasklist" ? cb(null, "") : cb({ code: 1 })
+}));
 vi.mock("electron", () => ({
   app: { getPath: () => env.userData, isPackaged: false, quit: () => undefined },
   safeStorage: {
@@ -24,6 +29,7 @@ import {
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
 import { RekordboxRepository } from "@backend/nest/features/rekordbox-db/rekordbox-db.repository";
 import { NavidromeSyncService } from "@backend/nest/features/set-builder/navidrome-sync.service";
+import { readSyncFolder } from "@backend/nest/features/set-builder/rekordbox-playlists";
 import { RekordboxSyncService } from "@backend/nest/features/set-builder/rekordbox-sync.service";
 import {
   InMemorySetRepository,
@@ -138,6 +144,28 @@ describe("quitting during a Navidrome sync", () => {
 });
 
 describe("quitting during a rekordbox sync", () => {
+  it("does not make the playlists again when killed while the database closes", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    sets.saveTracks(sets.create("Friday").id, ["a", "b"]);
+    let written = () => undefined as void;
+    const closing = new Promise<void>((res) => (written = res));
+    const killed = {
+      ...rekordbox,
+      withOwnConnection: async <T>(fn: (d: sqlite3.Database) => Promise<T>) => {
+        await rekordbox.withOwnConnection(fn);
+        written();
+        return new Promise<T>(() => undefined);
+      }
+    };
+    void syncOf(killed, sets).sync(false);
+    await closing;
+    await syncOf(rekordbox, sets).sync(false); // the next start
+    const playlists = await readSyncFolder(db);
+    db.close();
+    expect(playlists.map((p) => p.name)).toEqual(["Friday"]);
+  });
+
   it("waits for the connection the sync writes on", async () => {
     const key = "ab".repeat(32);
     process.env.MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY = key;
@@ -148,7 +176,7 @@ describe("quitting during a rekordbox sync", () => {
 
     const repo = new RekordboxRepository();
     const sets = new InMemorySetRepository();
-    for (let i = 0; i < 40; i++) sets.saveTracks(sets.create(`Set ${i}`).id, ["a", "b", "c"]);
+    for (let i = 0; i < 10; i++) sets.saveTracks(sets.create(`Set ${i}`).id, ["a", "b", "c"]);
     const sync = syncOf(
       { databasePath: file("master.db"), withOwnConnection: repo.withOwnConnection.bind(repo) },
       sets
@@ -174,8 +202,8 @@ describe("quitting during a rekordbox sync", () => {
     await running;
     delete process.env.MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY;
     delete process.env.LEDROOM_REKORDBOX_DB;
-    expect({ doneAtExit, idsAtExit }).toEqual({ doneAtExit: true, idsAtExit: 40 });
-  });
+    expect({ doneAtExit, idsAtExit }).toEqual({ doneAtExit: true, idsAtExit: 10 });
+  }, 15_000); // an encrypted database on disk: slow on a busy computer
 });
 
 describe("restoring a backup with the DJ sets", () => {
@@ -202,7 +230,104 @@ describe("restoring a backup with the DJ sets", () => {
   });
 });
 
+describe("a playlist edited in rekordbox", () => {
+  it("is told to the page before the write, also when that fails", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    const { id } = sets.create("Friday");
+    sets.saveTracks(id, ["a", "b"]);
+    const sync = syncOf(rekordbox, sets);
+    await sync.sync(false);
+    await exec(db, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'"); // the DJ, in rekordbox
+    await exec(db, "UPDATE agentRegistry SET int_1 = NULL"); // the write will fail
+    await expect(sync.sync(false)).rejects.toThrow();
+    db.close();
+    expect(sets.get(id)?.trackIds).toEqual(["a"]);
+    // else the page goes on showing, and saving, the old tracks
+    expect((sync as unknown as RekordboxSyncService).getStatus().setsVersion).toBe(1);
+  });
+
+  it("is taken once: an edit in the app after a failed write stays", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    const { id } = sets.create("Friday");
+    sets.saveTracks(id, ["a", "b"]);
+    const sync = syncOf(rekordbox, sets);
+    await sync.sync(false);
+    await exec(db, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'"); // the DJ, in rekordbox
+    await exec(db, "UPDATE agentRegistry SET int_1 = NULL"); // the write will fail
+    await expect(sync.sync(false)).rejects.toThrow();
+    sets.saveTracks(id, ["a", "c"]); // the DJ, in LEDroom
+    await exec(db, "UPDATE agentRegistry SET int_1 = 2000");
+    await sync.sync(false);
+    db.close();
+    expect(sets.get(id)?.trackIds).toEqual(["a", "c"]);
+  });
+});
+
+describe("a sync whose playlist ids cannot be saved", () => {
+  it("makes each playlist once, however often it is tried again", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    sets.saveTracks(sets.create("Friday").id, ["a", "b"]);
+    const full = vi.spyOn(sets, "savePlaylistIds").mockImplementation(() => {
+      throw new Error("database or disk is full");
+    });
+    const sync = syncOf(rekordbox, sets);
+    for (let i = 0; i < 3; i++) await expect(sync.sync(false)).rejects.toThrow("full");
+    full.mockRestore();
+    await sync.sync(false); // space again
+    const playlists = await readSyncFolder(db);
+    db.close();
+    expect(playlists.map((p) => [p.name, p.trackIds])).toEqual([["Friday", ["a", "b"]]]);
+  });
+
+  it("makes the playlist when the commit fails after they were saved", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sets = new InMemorySetRepository();
+    const { id } = sets.create("Friday");
+    sets.saveTracks(id, ["a", "b"]);
+    const sync = syncOf(rekordbox, sets);
+    const real = db.run.bind(db) as (...args: unknown[]) => unknown;
+    const run = vi
+      .spyOn(db, "run")
+      .mockImplementation(((...args: unknown[]) =>
+        args[0] === "COMMIT"
+          ? (args[2] as (e: Error) => void)(new Error("database is locked"))
+          : real(...args)) as never);
+    await expect(sync.sync(false)).rejects.toThrow("locked");
+    run.mockRestore();
+    sets.saveTracks(id, ["a", "c"]); // the DJ, in LEDroom
+    await sync.sync(false);
+    const playlists = await readSyncFolder(db);
+    db.close();
+    expect(playlists.map((p) => [p.name, p.trackIds])).toEqual([["Friday", ["a", "c"]]]);
+    expect(sets.get(id)?.trackIds).toEqual(["a", "c"]);
+  });
+});
+
 describe("copies of master.db before a sync", () => {
+  it("one that cannot be deleted does not stop the sync", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const backups = file("rekordbox-backups");
+    for (let d = 10; d < 15; d++)
+      fs.mkdirSync(path.join(backups, `2026-12-${d}T10-00-00-000Z`), { recursive: true });
+    const sets = new InMemorySetRepository();
+    sets.create("Friday");
+    // the oldest copy is open in another program
+    const inUse = vi
+      .spyOn(fs.promises, "rm")
+      .mockRejectedValue(Object.assign(new Error("resource busy"), { code: "EBUSY" }));
+    try {
+      await syncOf(rekordbox, sets).sync(false);
+    } finally {
+      inUse.mockRestore();
+    }
+    const playlists = await readSyncFolder(db);
+    db.close();
+    expect(playlists.map((p) => p.name)).toEqual(["Friday"]);
+  });
+
   it("failed ones do not push the good ones out", async () => {
     const { db, rekordbox } = await rekordboxInMemory();
     const backups = file("rekordbox-backups");

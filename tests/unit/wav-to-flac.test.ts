@@ -261,6 +261,21 @@ describe.skipIf(!ffmpeg || !findTool("ffprobe"))("with ffmpeg", () => {
     expect(fs.existsSync(other.replace(/wav$/, "flac"))).toBe(true);
   });
 
+  it("quitting stops a long song's conversion at once and leaves nothing behind", async () => {
+    execFileSync(ffmpeg!, [
+      ...["-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=900:r=44100"],
+      ...["-ac", "2", "-c:a", "pcm_s16le", wav]
+    ]);
+    const wavToFlac = service();
+    const converting = wavToFlac.convert([wav]);
+    await expect.poll(() => fs.existsSync(`${flac()}.part`), { interval: 5 }).toBe(true);
+    await wavToFlac.onModuleDestroy();
+    expect((await converting)[0]).toMatchObject({ inRekordbox: false, error: expect.any(String) });
+    expect(fs.existsSync(`${flac()}.part`)).toBe(false);
+    expect(fs.existsSync(flac())).toBe(false);
+    expect(fs.existsSync(wav)).toBe(true);
+  });
+
   it("a failed switch leaves no FLAC behind, an old FLAC is never replaced", async () => {
     makeWav("pcm_s16le");
     fs.rmSync(file(DAT));

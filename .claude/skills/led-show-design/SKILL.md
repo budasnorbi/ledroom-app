@@ -78,6 +78,7 @@ stems (drums, bass, vocals, other).
 ## Feel
 - **No strobe looks.** The DJ finds them disturbing: no Strobe, Flash, Gate, Stutter,
   Blink or Theater looks, no rainbow looks.
+  Measured too, not only by name: a beat look may go on and off 1.5 times a beat at most.
 - **One short flash into each drop, and no other strobe-like moment** (after 39226353:
   "it can be annoying if strobe like effects or curves are made a lot"). A 2-beat white
   Fest Strobe at a quarter-beat period, faded in over its first quarter beat, ends the
@@ -122,7 +123,9 @@ off-beat hats get a light shimmer.
 ### Builds
 - **Must clearly feel like a buildup**: something growing from empty to full by the drop,
   getting brighter, its color moving to the drop's, glitter getting denser when the hats do.
-- **One region for the whole build**; only silent fills and the last fill cut it.
+- **One region for the whole build**; only silent fills and the last fill cut it. A build is
+  the climb, 16 bars at most: a longer "Up" is a verse first, shown by what plays (102289054
+  had 29 bars of one build look over voice, groove and roll). *Awaiting the DJ's verdict.*
 - **A steady period, no artificial speed-ups** (the DJ flattened them all on 236069467).
   The light only speeds up where the music does.
 - **The pre-drop fill**: held in the accent color, then up to full white, ending in the
@@ -133,6 +136,10 @@ off-beat hats get a light shimmer.
   with the drop's own patterns.
 - No vocal glow over a drop unless the voice leads it.
 - Drop runs that sound alike get the same looks; a different-sounding run gets others.
+- A drop repeats its unit; the last 32 beats of a long one bring in something gently rising.
+- After 8 bars on one look (16 when the voice leads) a long drop takes its second look, then comes
+  back, as in the DJ's own 236069467. *Awaiting the DJ's verdict* (on 2026-12-21 they called a switch
+  to a completely different look halfway bad).
 
 ### Breakdowns
 **Where drums and bass both play, flash on the beat like a heartbeat** (Fest Heartbeat,

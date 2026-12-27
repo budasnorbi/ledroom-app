@@ -238,13 +238,14 @@ bool FourStemsEnabled() {
   return ReadSettingInt(R->kEnable4StemsKey, &v) && v != 0;
 }
 
-// Deck players of one graph, in deck order.
+// Deck players of one graph, in deck order. None for a graph with a single player: rekordbox
+// has a second one of those, and its player is not deck 1.
 int GraphPlayers(void* graph, void** out, int max) {
   void** data = nullptr;
   int n = 0;
   auto g = static_cast<char*>(graph);
   if (!SafeRead(g + R->kGraphPlayersData, &data) || !SafeRead(g + R->kGraphPlayersCount, &n)) return 0;
-  if (!data || n <= 0 || n > 16) return 0;
+  if (!data || n < 2 || n > 16) return 0;
   int k = 0;
   for (int i = 0; i < n && k < max; ++i) {
     void* p = nullptr;
@@ -1427,15 +1428,7 @@ std::wstring FromUtf8(const std::string& s) {
 }
 
 // Message thread (rekordbox's db and importer are single-threaded).
-std::string RunAddToPlaylist(const std::wstring& playlist, const std::wstring& rawPath) {
-  if (playlist.empty() || rawPath.empty()) return "ERR usage: ADD <playlist>\\t<file path>";
-  // master.db's FolderPath (what LEDroom sends for collection tracks) uses '/';
-  // hand rekordbox the native form, the same one File > Import produces
-  std::wstring path = rawPath;
-  std::replace(path.begin(), path.end(), L'/', L'\\');
-  DWORD attr = GetFileAttributesW(path.c_str());
-  if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) return "ERR file not found";
-  if (!IsAudioFile(path.c_str())) return "ERR not an audio file";
+std::string RunAddToPlaylist(const std::wstring& playlist, const std::wstring& path) {
   if (LibraryProtected()) return "ERR library protection is on";
   long long id = PlaylistIdByName(playlist);
   if (id < 0) return "ERR playlist not found";
@@ -1481,6 +1474,14 @@ std::string RunRequestLine(const std::string& line) {
   job->playlist = FromUtf8(line.substr(4, tab - 4));
   job->path = FromUtf8(line.substr(tab + 1));
   if (!job->done) return "ERR no event";
+  if (job->playlist.empty() || job->path.empty()) return "ERR usage: ADD <playlist>\\t<file path>";
+  // master.db's FolderPath (what LEDroom sends for collection tracks) uses '/';
+  // hand rekordbox the native form, the same one File > Import produces
+  std::replace(job->path.begin(), job->path.end(), L'/', L'\\');
+  // here, not on the message thread: a sleeping or missing drive would freeze rekordbox
+  DWORD attr = GetFileAttributesW(job->path.c_str());
+  if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) return "ERR file not found";
+  if (!IsAudioFile(job->path.c_str())) return "ERR not an audio file";
   auto* holder = new std::shared_ptr<RequestJob>(job);
   if (!g_owner || !PostMessageW(g_owner, g_wmRequest, 0, reinterpret_cast<LPARAM>(holder))) {
     delete holder;
@@ -1581,31 +1582,57 @@ void ShiftStripsWithOwner(HWND owner) {
   }
 }
 
+// rekordbox's importer runs a modal message loop, which delivers the next command in the
+// middle of the running one; its db and importer are not built for that. Such a command
+// waits here and is posted again once the running one is done. Message thread only.
+bool g_inCommand = false;
+// Window property: the procedure a hooked window had, as several can be hooked at once.
+constexpr wchar_t kOwnProcProp[] = L"StemMixerProc";
+std::vector<MSG> g_deferred;
+
 LRESULT CALLBACK OwnerProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-  if (m == WM_WINDOWPOSCHANGED && !(reinterpret_cast<WINDOWPOS*>(l)->flags & SWP_NOMOVE)) ShiftStripsWithOwner(h);
-  if (m == g_wmImport && g_wmImport) {
-    if (w == 1) LogImportPlaylist();
+  if (h == g_owner && m == WM_WINDOWPOSCHANGED && !(reinterpret_cast<WINDOWPOS*>(l)->flags & SWP_NOMOVE)) ShiftStripsWithOwner(h);
+  if ((m == g_wmImport && g_wmImport) || (m == g_wmRequest && g_wmRequest)) {
+    if (g_inCommand) {
+      g_deferred.push_back({h, m, w, l});
+      return 0;
+    }
+    g_inCommand = true;
+    if (m == g_wmRequest) HandleRequestMessage(l);
+    else if (w == 1) LogImportPlaylist();
     else HandleImportMessage();
-    return 0;
-  }
-  if (m == g_wmRequest && g_wmRequest) {
-    HandleRequestMessage(l);
+    g_inCommand = false;
+    std::vector<MSG> waiting;
+    waiting.swap(g_deferred);
+    for (const MSG& d : waiting)
+      if (!PostMessageW(h, d.message, d.wParam, d.lParam))  // the window went away meanwhile
+        PostMessageW(g_owner, d.message, d.wParam, d.lParam);
     return 0;
   }
   if (m == g_wmWave && g_wmWave) {
     RepaintWidget(reinterpret_cast<char*>(l), int(uint32_t(w)), int(uint32_t(uint64_t(w) >> 32)));
     return 0;
   }
-  return CallWindowProcW(g_ownerProc, h, m, w, l);
+  auto own = reinterpret_cast<WNDPROC>(GetPropW(h, kOwnProcProp));
+  return CallWindowProcW(own ? own : g_ownerProc, h, m, w, l);
 }
 
 // Subclasses g_owner with OwnerProc. g_ownerProc is set before the swap, so a
 // message that arrives in between still reaches rekordbox's own procedure.
 bool SubclassOwner() {
+  // a window that came back: hooked again, OwnerProc would call itself forever
+  if (GetPropW(g_owner, kOwnProcProp)) return true;
   auto prev = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_owner, GWLP_WNDPROC));
+  if (!prev) return false;
+  WNDPROC old = g_ownerProc;
   g_ownerProc = prev;
-  if (prev && SetWindowLongPtrW(g_owner, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&OwnerProc))) return true;
-  g_ownerProc = nullptr;
+  if (!SetPropW(g_owner, kOwnProcProp, reinterpret_cast<HANDLE>(prev))) {
+    g_ownerProc = old;
+    return false;
+  }
+  if (SetWindowLongPtrW(g_owner, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&OwnerProc))) return true;
+  RemovePropW(g_owner, kOwnProcProp);
+  g_ownerProc = old;  // windows hooked earlier still need it
   return false;
 }
 
@@ -2365,6 +2392,9 @@ void LoadController(const std::wstring& sec, const wchar_t* port) {
   int enc = GetPrivateProfileIntW(sec.c_str(), L"JogEncoding", 64, g_iniPath);
   std::lock_guard<std::mutex> lk(g_midiMx);
   for (int d = 0; d < kDecks; ++d) g_midi[d] = decks[d];
+  // a pad held on the controller before this one is never released here
+  for (auto& row : g_held)
+    for (HeldMod& hm : row) hm = {};
   g_jogSens = std::clamp(_wtof(sens), 0.01, 50.0);
   g_jogEncoding = enc;
   g_controller = sec;
@@ -2508,7 +2538,8 @@ bool HandleMidi(MidiCtx* ctx, HMIDIIN port, DWORD msg, DWORD_PTR time) {
           }
           return true;
         }
-        if (!hm.down) return g_modifierTap != 1;
+        // its press went to rekordbox (it made this controller the active one): so must its release
+        if (!hm.down) return false;
         hm.down = false;
         LogJogStats(d, s);
         if (hm.usedJog || g_modifierTap == 0) return true;
@@ -2845,14 +2876,17 @@ DeckStateBlock* g_deckState = nullptr;
 // mutex abandoned, which the next writer simply takes over. Called on UiThread,
 // which lives as long as the process, so the mutex stays owned.
 void CreateDeckStateMapping() {
+  static bool logged = false;  // tried again every second
   g_deckStateWriter = CreateMutexW(nullptr, FALSE, kDeckStateWriterMutexName);
   if (!g_deckStateWriter) {
-    Log("deck state: CreateMutexW failed (%lu)", GetLastError());
+    if (!logged) Log("deck state: CreateMutexW failed (%lu)", GetLastError());
+    logged = true;
     return;
   }
   DWORD w = WaitForSingleObject(g_deckStateWriter, 0);
   if (w != WAIT_OBJECT_0 && w != WAIT_ABANDONED) {
-    Log("deck state: another StemMixer already publishes - this instance stays read-only");
+    if (!logged) Log("deck state: another StemMixer already publishes - this instance stays read-only until it ends");
+    logged = true;
     CloseHandle(g_deckStateWriter);
     g_deckStateWriter = nullptr;
     return;
@@ -3166,6 +3200,16 @@ DWORD WINAPI DeckStateThread(void*) {
   return 0;
 }
 
+// UiThread. Tried again from its timer: after a quick restart the old rekordbox may still
+// hold the writer mutex, and without a writer LEDroom would see no decks until the next start.
+void StartDeckState() {
+  if (g_deckStateWriter) return;
+  CreateDeckStateMapping();  // after InstallHooks (DllMain only spawns UiThread on success)
+  if (!g_deckState) return;
+  g_deckStateThread = CreateThread(nullptr, 0, DeckStateThread, nullptr, 0, nullptr);
+  if (!g_deckStateThread) Log("deck state: CreateThread failed (%lu)", GetLastError());
+}
+
 void FollowOwnerWindow();
 
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -3221,7 +3265,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       RefreshMixerTargets();
       PollLearn();
       CheckQuietHidden();
-      if (++g_timerTicks % 4 == 0) ReapplyLevels();  // about once a second
+      if (++g_timerTicks % 4 == 0) {  // about once a second
+        ReapplyLevels();
+        StartDeckState();
+      }
       return 0;
     case WM_HOTKEY:
       ShowWindow(h, IsWindowVisible(h) ? SW_HIDE : SW_SHOWNOACTIVATE);
@@ -3274,6 +3321,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   return DefWindowProcW(h, m, w, l);
 }
 
+// True for a JUCE window with the mixer in it: rekordbox's main window, not a detached one.
+bool HasMixer(HWND h) {
+  auto peer = reinterpret_cast<char*>(GetWindowLongPtrW(h, R->kPeerFromHwnd));
+  char* top = nullptr;
+  return peer && SafeRead(peer + R->kPeerComponent, &top) && FindMixerPanel(top, 0);
+}
+
+// The largest window, but one with the mixer before any larger one without it.
 HWND FindRekordboxMainWindow() {
   struct Ctx { DWORD pid; HWND best; LONG area; } ctx{GetCurrentProcessId(), nullptr, 0};
   EnumWindows(
@@ -3285,6 +3340,7 @@ HWND FindRekordboxMainWindow() {
         RECT r;
         GetWindowRect(h, &r);
         LONG a = (r.right - r.left) * (r.bottom - r.top);
+        if (a > 800 * 500 && HasMixer(h)) a += 1 << 28;  // more than any screen has pixels
         if (a > c->area) { c->area = a; c->best = h; }
         return TRUE;
       },
@@ -3297,11 +3353,13 @@ HWND FindRekordboxMainWindow() {
 // imports and waveform repaints posted to it. So when g_owner is gone or hidden,
 // find the main window again, subclass it, re-create the strips (owned popups
 // must be created with their owner to follow it in the z-order) and re-own the
-// panel.
+// panel. A window without the mixer (a large detached one was found first) is also left,
+// every 5 s, once one with the mixer is there.
 void FollowOwnerWindow() {
-  if (IsWindow(g_owner) && IsWindowVisible(g_owner)) return;
+  const bool alive = IsWindow(g_owner) && IsWindowVisible(g_owner);
+  if (alive && (g_mixerPanel || g_timerTicks % 20)) return;
   HWND owner = FindRekordboxMainWindow();
-  if (!owner || owner == g_owner) return;
+  if (!owner || owner == g_owner || (alive && !HasMixer(owner))) return;
   HWND old = g_owner;
   g_owner = owner;
   bool ok = SubclassOwner();
@@ -3311,11 +3369,7 @@ void FollowOwnerWindow() {
 }
 
 DWORD WINAPI UiThread(void*) {
-  CreateDeckStateMapping();  // after InstallHooks (DllMain only spawns us on success)
-  if (g_deckState) {
-    g_deckStateThread = CreateThread(nullptr, 0, DeckStateThread, nullptr, 0, nullptr);
-    if (!g_deckStateThread) Log("deck state: CreateThread failed (%lu)", GetLastError());
-  }
+  StartDeckState();
   // Wait for the main rekordbox window (skips the splash screen by size).
   HWND owner = nullptr;
   while (!(owner = FindRekordboxMainWindow())) Sleep(500);

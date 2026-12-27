@@ -205,4 +205,19 @@ describe("SongRequestsPage", () => {
       settings: { ...settings, outDir: "E:\\Requests" }
     });
   });
+
+  it("a setting typed while the save before restarts the server is kept", async () => {
+    const page = render(<SongRequestsPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Song request settings" }));
+    const folder = screen.getByDisplayValue(settings.outDir);
+    await userEvent.clear(folder);
+    await userEvent.type(folder, "E:\\Requests ");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const ip = screen.getByPlaceholderText("auto");
+    await userEvent.type(ip, "10.0.0.5");
+    m.status = status({ settings: { ...settings, outDir: "E:\\Requests" } }); // the next poll
+    page.rerender(<SongRequestsPage />);
+    expect((ip as HTMLInputElement).value).toBe("10.0.0.5");
+    expect((folder as HTMLInputElement).value).toBe("E:\\Requests");
+  });
 });

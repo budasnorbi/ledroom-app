@@ -185,6 +185,50 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
     expect(forget).toHaveBeenCalledWith("42");
   });
 
+  it("keeps the show of tonight's request when last week's of the same song is removed", async () => {
+    const pick = { source: "library", tag: "rb-42", url: "", status: "done", createdAt: "x" };
+    withLegacy(`OUT_DIR=${root}`, [
+      { ...pick, id: 1 },
+      { ...pick, id: 2 }
+    ]);
+    const forget = vi.fn();
+    service = new SongRequestService(undefined, undefined, undefined, { forget } as never);
+    // the list of a running server, without its port
+    const hidden = new Set<number>();
+    const list = service.list().requests;
+    service["server"] = {
+      listRequests: () => ({ outDir: root, requests: list.filter((r) => !hidden.has(r.id)) }),
+      hide: (id: number) => hidden.add(id),
+      stop: async () => undefined
+    } as never;
+    await service.hide(1);
+    expect(forget).not.toHaveBeenCalled();
+    await service.hide(2);
+    expect(forget).toHaveBeenCalledWith("42");
+  });
+
+  it("removes a request also while new settings restart the server", async () => {
+    const done = { source: "youtube", tag: "abc", url: "u", createdAt: "x", status: "done" };
+    withLegacy(`TUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`, [
+      { id: 1, ...done },
+      { id: 2, ...done, tag: "def" }
+    ]);
+    service = new SongRequestService();
+    await service.start();
+    const saving = service.saveSettings({ rateMax: 3 });
+    while (service["server"]) await null;
+    await Promise.all([service.hide(1), saving]);
+    expect(service.list().requests.map((r) => r.id)).toEqual([2]);
+  });
+
+  it("still shows the tab when yt-dlp's file can't run", async () => {
+    const broken = path.join(root, "yt-dlp.exe");
+    fs.writeFileSync(broken, "");
+    withLegacy(`TUNNEL=none\nOUT_DIR=${root}\nYTDLP=${broken}\n`);
+    service = new SongRequestService();
+    expect((await service.status()).ytdlp).toEqual({ path: broken, version: null });
+  });
+
   it("says when the port is taken", async () => {
     withLegacy(`TUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`);
     const blocker = net.createServer().listen(port, "0.0.0.0");

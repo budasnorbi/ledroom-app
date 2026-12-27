@@ -40,11 +40,14 @@ const library = ["1", "2", "3", "4", "5"].map((id) => ({
 }));
 let sets: InMemorySetRepository;
 let friday: string;
+let setsVersion = 0;
+/** How long the backend takes to say whether rekordbox changed the sets (ms). */
+let statusMs = 2;
 const api: Record<string, (input: never) => unknown> = {
   setsLibrary: () => library,
   setsList: () => sets.list(),
   setsGet: ({ id }: { id: string }) => sets.get(id),
-  setsSyncStatus: () => ({ state: "synced", error: null, skipped: 0, setsVersion: 0 }),
+  setsSyncStatus: () => ({ state: "synced", error: null, skipped: 0, setsVersion }),
   navidromeSyncStatus: () => ({ state: "off", error: null, skipped: 0, servers: 0 }),
   setsCreate: ({ name }: { name: string }) => sets.create(name),
   setsSaveTracks: ({ id, trackIds }: { id: string; trackIds: string[] }) =>
@@ -77,6 +80,8 @@ beforeEach(() => {
   // rows are drawn by the list's height
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   queryClient.clear();
+  setsVersion = 0;
+  statusMs = 2;
   sets = new InMemorySetRepository();
   friday = sets.create("Friday", 2000).id;
   sets.saveTracks(friday, ["1", "2"]);
@@ -84,7 +89,8 @@ beforeEach(() => {
   useSetBuilderStore.setState({ activeSetId: friday });
   window.electron = {
     sendTrpcEvent: async ({ procedureName, data }: { procedureName: string; data: string }) => {
-      await new Promise((resolve) => setTimeout(resolve, 2));
+      const ms = procedureName === "setsSyncStatus" ? statusMs : 2;
+      await new Promise((resolve) => setTimeout(resolve, ms));
       return structuredClone(api[procedureName]?.(JSON.parse(data) as never) ?? null);
     }
   } as never;
@@ -102,6 +108,21 @@ it("keeps an added track after another set or tab was open", async () => {
   await open();
   await add("5");
   expect(sets.get(friday)!.trackIds).toEqual(["1", "2", "3", "4", "5"]);
+});
+
+it("keeps a track added while the backend was busy when the set is opened again meanwhile", async () => {
+  await open();
+  statusMs = 600;
+  await add("3");
+  act(() => useSetBuilderStore.setState({ activeSetId: sets.list()[1].id }));
+  await settle();
+  act(() => useSetBuilderStore.setState({ activeSetId: friday }));
+  await settle();
+  await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+  statusMs = 2;
+  await add("4");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "2", "3", "4"]);
 });
 
 it("stays on a new set, which takes the next track", async () => {
@@ -129,4 +150,15 @@ it("tracks added quickly without a set all land in one new set", async () => {
   expect(trackIds).toHaveLength(2);
   await add("5"); // the page knows the set's tracks: none is lost with the next one
   expect(sets.get(sets.list()[0].id)!.trackIds).toEqual([...trackIds, "5"]);
+});
+
+it("a track added just after rekordbox's edits came in does not undo them", async () => {
+  await open();
+  sets.saveTracks(friday, ["1", "5"]); // the sync took over the playlist edited in rekordbox
+  setsVersion = 1;
+  await add("3"); // before the page asked again
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "5"]);
+  await settle();
+  await add("3");
+  expect(sets.get(friday)!.trackIds).toEqual(["1", "5", "3"]);
 });

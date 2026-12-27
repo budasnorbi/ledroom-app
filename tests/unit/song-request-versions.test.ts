@@ -119,7 +119,12 @@ describe("song requests: search, versions and skipped downloads", () => {
         ])
       );
       const server = createSongRequestServer({
-        settings: { guestPort: 4914, outDir: path.join(dir, "out"), ytdlp: YTDLP },
+        settings: {
+          guestPort: 4914,
+          outDir: path.join(dir, "out"),
+          ytdlp: YTDLP,
+          maxDurationSec: 500
+        },
         partyKey: "k",
         onPartyKey: () => undefined,
         dataFile: path.join(dir, "requests.json"),
@@ -135,7 +140,7 @@ describe("song requests: search, versions and skipped downloads", () => {
         timeout: 25_000,
         interval: 100
       });
-      expect(server.listRequests().requests[0].error).toBe("longer than 10 min");
+      expect(server.listRequests().requests[0].error).toBe("longer than 8.3 min");
     },
     30_000
   );

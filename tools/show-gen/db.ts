@@ -1,7 +1,7 @@
 /**
  * The show generator's access to LEDroom's show database (run under Electron as
- * Node for better-sqlite3). Safe while the app runs: it rereads a song's regions
- * when the song is opened.
+ * Node for better-sqlite3). Safe while the app runs: it sees the write within a second and
+ * takes the open song's new show (LedService.takeOutsideShow).
  *   db.cjs <timeline.db> devices          prints the strips as JSON
  *   db.cjs <timeline.db> used <songId>    prints what the other songs' shows use, and the DJ's taste:
  *                                          {effects: {name: songs}, palettes: {colors: songs},
@@ -13,7 +13,8 @@
  *                                          keeps the show as generated (appData generatedShows)
  *                                          and the DJ's edited one it replaces (showCorrections);
  *                                          refuses a show that breaks the editor's region rules;
- *                                          with --if-empty a song that has regions is left alone
+ *                                          with --if-empty a song that has regions is left alone,
+ *                                          with --if-untouched one that `untouched` does not name
  *   db.cjs <timeline.db> shows <out.json>  writes every song's regions as they are now, with the
  *                                          generator's reasons and whether the DJ edited them
  *   db.cjs <timeline.db> untouched        prints the songs whose generated show the DJ has neither
@@ -108,6 +109,13 @@ function packed(regions: unknown[]): unknown[] {
 const edited = (generated: GeneratedShow, now: unknown[]) =>
   now.length > 0 && canonical(packed(generated.regions.map(asStored))) !== canonical(packed(now));
 
+/** The song has a generated show the DJ has neither edited nor approved. */
+const untouched = (songId: string, generated: GeneratedShow | undefined, now: unknown[]) =>
+  !!generated &&
+  now.length > 0 &&
+  repo!.getSongSettings(songId)?.review !== "approved" &&
+  !edited(generated, now);
+
 /** The effects of a show, each once (linked copies carry none of their own). */
 const effectsOf = (regions: unknown[]) =>
   new Set(
@@ -192,14 +200,7 @@ if (command === "devices") {
   const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
   const songs = Object.keys(repo.countRegionsBySong());
   console.log(
-    JSON.stringify(
-      songs.filter(
-        (id) =>
-          generated[id] &&
-          repo.getSongSettings(id)?.review !== "approved" &&
-          !edited(generated[id], repo.listRegions(id))
-      )
-    )
+    JSON.stringify(songs.filter((id) => untouched(id, generated[id], repo.listRegions(id))))
   );
 } else if (command === "shows") {
   const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
@@ -223,12 +224,14 @@ if (command === "devices") {
   if (breaks.length)
     throw new Error(`Not written, the show breaks the region rules:\n${breaks.join("\n")}`);
   const ifEmpty = process.argv.includes("--if-empty");
+  const ifUntouched = process.argv.includes("--if-untouched");
   // one transaction: the DJ may have started a show, or another run kept its own, meanwhile
   const saved = repo.inTransaction(() => {
     const before = repo.listRegions(show.songId);
     if (ifEmpty && before.length) return null;
     const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
     const last = generated[show.songId];
+    if (ifUntouched && !untouched(show.songId, last, before)) return null;
     if (before.length && !ifEmpty && (!last || edited(last, before))) {
       // the DJ's edits are what the generator learns from: kept before they are replaced
       const corrections = (repo.getAppData("showCorrections") ?? []) as Correction[];
@@ -243,7 +246,8 @@ if (command === "devices") {
     }
     const settings = repo.getSongSettings(show.songId);
     // colors the DJ picked before the show came: it is made in them
-    if (ifEmpty && settings?.palette) {
+    const picked = ifEmpty || !last || !!(last.design as { djColors?: true } | undefined)?.djColors;
+    if (picked && settings?.palette) {
       const looks = (show.regions as Region[]).filter((r) => r.effect);
       const colored = recolorRegions(
         Object.fromEntries(looks.map((r) => [r.id, r])),
@@ -252,6 +256,7 @@ if (command === "devices") {
       );
       show.regions = (show.regions as Region[]).map((r) => colored[r.id] ?? r);
       show.palette = settings.palette;
+      show.design = { ...show.design, djColors: true }; // the next show is made in them too
     }
     // kept for the show log: the generator's version next to what the DJ makes of it
     generated[show.songId] = {
@@ -270,11 +275,11 @@ if (command === "devices") {
     });
     return { before, after: repo.replaceRegions(show.songId, show.regions) };
   });
-  if (!saved) {
-    console.log(`${show.songId}: not written, the song has a show already`);
-    process.exit(0);
-  }
-  console.log(`${show.songId}: ${saved.before.length} regions replaced by ${saved.after.length}`);
+  console.log(
+    saved
+      ? `${show.songId}: ${saved.before.length} regions replaced by ${saved.after.length}`
+      : `${show.songId}: not written, the song has a show of the DJ's`
+  );
 } else {
   throw new Error(`Unknown command ${command}`);
 }

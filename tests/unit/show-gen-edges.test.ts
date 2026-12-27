@@ -1,38 +1,54 @@
-import { execFileSync } from "child_process";
+import { execFileSync, spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { tempoOf } from "@backend/nest/features/led/tempo";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "show-gen-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 type Key = { t: number; v: number };
 type Made = {
+  id: string;
+  parentId?: string;
+  layer?: number;
   startMs: number;
   endMs: number;
   label?: string;
-  automation?: { bri?: Key[] };
+  automation?: { bri?: Key[]; ix?: Key[] };
+  effect?: { fxName: string; c2: number; col: number[][]; dir?: number };
 };
+
+type Looks = Record<string, number | { swing: number }>;
 
 const BEAT_MS = 500;
 const POOL = ["Meter", "Fill Up", "Ramp", "Comet", "Sparks", "Glitter", "Strobe"].map(
   (n) => `Fest ${n}`
 );
 
-/** make_show.py's regions for a song of these phrases ([kind, bars, beats of fill at the end]), kick and bass in every chorus. */
-function makeShow(phrases: [string, number, number?][], gridOffsetMs: number): Made[] {
+/** make_show.py's regions for a song of these phrases ([kind, bars, beats of fill at the end]), kick and bass where `plays` says (in every chorus); the grid ends `missingBeats` before the last phrase does. */
+function makeShow(
+  phrases: [string, number, number?][],
+  gridOffsetMs: number,
+  missingBeats = 0,
+  other = (_beat: number) => 0.5,
+  plays?: (beat: number) => boolean,
+  /** Main looks: how often each blinks over a cycle, or more of its profile (light.ts). */
+  looks: Looks = { "Fest Bars Run": 0 },
+  /** How loud drums and bass play at a beat, where that is not `plays`. */
+  level: { drums?: (beat: number) => number; bass?: (beat: number) => number } = {}
+): Made[] {
   let beat = 1;
   const cut = phrases.map(([kind, bars, fill]) => {
     const from = beat;
     beat += 4 * bars;
     return { kind, label: kind, beat: from, endBeat: beat, fillBeat: fill ? beat - fill : null };
   });
-  const n = beat - 1;
+  const n = beat - 1 - missingBeats;
   const kindAt = (b: number) => cut.find((p) => b + 1 >= p.beat && b + 1 < p.endBeat)!.kind;
   const per = (loud: number, quiet: number) =>
-    Array.from({ length: n }, (_, b) => (kindAt(b) === "chorus" ? loud : quiet));
+    Array.from({ length: n }, (_, b) => ((plays?.(b) ?? kindAt(b) === "chorus") ? loud : quiet));
   const hits = (at: number[]) =>
     Array.from({ length: 4 * n }, (_, s) => (at.includes(s % 16) ? 1 : 0));
   const curve = { stepMs: 10, level: new Array(n * 50).fill(0.5) };
@@ -57,9 +73,9 @@ function makeShow(phrases: [string, number, number?][], gridOffsetMs: number): M
       bands: { low: per(1, 0.3), mid: per(1, 0.5), high: per(1, 0.3) },
       stems: {
         vocals: per(0, 0),
-        drums: per(1, 0.2),
-        bass: per(1, 0.2),
-        other: per(0.5, 0.5)
+        drums: per(1, 0.2).map((v, b) => level.drums?.(b) ?? v),
+        bass: per(1, 0.2).map((v, b) => level.bass?.(b) ?? v),
+        other: Array.from({ length: n }, (_, b) => other(b))
       },
       facts: {
         hits: {
@@ -78,23 +94,73 @@ function makeShow(phrases: [string, number, number?][], gridOffsetMs: number): M
       }
     }),
     file("catalog.json", {
-      effects: ["Solid", ...POOL, "Fest Bars Run"],
-      fxdata: new Array(9).fill("")
+      effects: ["Solid", ...POOL, ...Object.keys(looks)],
+      fxdata: new Array(1 + POOL.length + Object.keys(looks).length).fill("")
     }),
     "strip",
     out,
     file("used.json", {}),
-    file("profiles.json", {
-      "Fest Bars Run": Object.fromEntries(
-        ["stock", "copies", "wide", "full", "tuned"].map((v) => [
-          v,
-          { light: 0.6, motion: 1, depth: 0, peak: 0 }
+    file(
+      "profiles.json",
+      Object.fromEntries(
+        Object.entries(looks).map(([name, blinks]) => [
+          name,
+          Object.fromEntries(
+            ["stock", "copies", "wide", "full", "tuned"].map((v) => [
+              v,
+              {
+                light: 0.6,
+                motion: 1,
+                depth: 0,
+                peak: 0,
+                ...(typeof blinks === "number" ? { blinks } : blinks)
+              }
+            ])
+          )
         ])
       )
-    })
+    )
   ]);
   return JSON.parse(fs.readFileSync(out, "utf8")).regions;
 }
+
+describe("deep_analyse.py", () => {
+  it("takes no half-written stems of a run LEDroom stopped, and leaves none when it fails", () => {
+    const work = path.join(dir, "stopped");
+    const stubs = path.join(dir, "stubs");
+    const left = ["demix/htdemucs/a/vocals.wav", "spec/a.npy"].map((f) => path.join(work, f));
+    for (const f of left) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, "half");
+    }
+    fs.mkdirSync(path.join(stubs, "scipy"), { recursive: true });
+    for (const name of ["torch", "librosa", "scipy/__init__", "scipy/signal"])
+      fs.writeFileSync(path.join(stubs, `${name}.py`), "");
+    // allin1 skips what is there; then the graphics card runs out of memory
+    fs.writeFileSync(
+      path.join(stubs, "allin1.py"),
+      `import os
+def analyze(path, demix_dir, spec_dir, **_):
+    print("reused" if os.path.exists(demix_dir) or os.path.exists(spec_dir) else "fresh", flush=True)
+    os.makedirs(demix_dir, exist_ok=True)
+    raise RuntimeError("CUDA out of memory")
+`
+    );
+    const song = path.join(dir, "stopped.json");
+    fs.writeFileSync(song, JSON.stringify({ path: "a.mp3", beats: [{ ms: 0 }, { ms: 500 }] }));
+    const { stdout, stderr } = spawnSync(
+      "python",
+      ["tools/show-gen/deep_analyse.py", song, path.join(work, "deep.json"), work],
+      {
+        env: { ...process.env, PYTHONPATH: stubs, PYTHONDONTWRITEBYTECODE: "1" },
+        encoding: "utf8"
+      }
+    );
+    expect(stderr).toContain("CUDA out of memory");
+    expect(stdout.trim()).toBe("fresh");
+    expect(fs.existsSync(path.join(work, "demix"))).toBe(false);
+  });
+});
 
 describe("show generator", () => {
   // ms after the drop's start of its white hits
@@ -132,6 +198,95 @@ describe("show generator", () => {
       expect(show.some((r) => r.startMs <= ms && ms < r.endMs)).toBe(true);
     }
   });
+  it("a verse rekordbox calls Up is no 28-bar build: only its last climb is one", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 28],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      (b) => Math.min(1, b / 144) // swelling from the start, as far as the drop
+    );
+    const builds = show.filter((r) => r.label?.startsWith("Build"));
+    const beats = (r: Made) => (r.endMs - r.startMs) / BEAT_MS;
+    expect(builds).toHaveLength(1);
+    expect(beats(builds[0])).toBeGreaterThanOrEqual(12);
+    expect(Math.max(...show.map(beats))).toBeLessThanOrEqual(64);
+  });
+  const starts = (show: Made[], label: string) =>
+    show.filter((r) => r.label?.startsWith(label)).map((r) => r.startMs / BEAT_MS);
+  it.each([-8, 1, 4, 8])(
+    "a drop starts with the music when it comes %i beats after rekordbox's phrase",
+    (late) => {
+      const show = makeShow(
+        [
+          ["intro", 8],
+          ["up", 8],
+          ["chorus", 16],
+          ["down", 8],
+          ["chorus", 16],
+          ["outro", 8]
+        ],
+        10,
+        0,
+        undefined,
+        (b) => (b >= 64 + late && b < 128 + late) || (b >= 160 + late && b < 224 + late)
+      );
+      const drops = starts(show, "Drop");
+      expect(Math.min(...drops)).toBe(64 + late);
+      expect(drops).toContain(160 + late);
+      expect(drops.filter((b) => b >= 128 + late && b < 160 + late)).toEqual([]);
+    }
+  );
+  it("an Up with kick and bass in after a break is a drop, not a build", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["down", 8],
+        ["up", 16],
+        ["down", 8]
+      ],
+      10,
+      0,
+      undefined,
+      (b) => b >= 64 && b < 128
+    );
+    expect(Math.min(...starts(show, "Drop"))).toBe(64);
+    expect(starts(show, "Build")).toEqual([]);
+  });
+  it("kicks running on after the last drop are no build", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      (b) => b >= 64 && b < 128
+    );
+    expect(starts(show, "Build").filter((b) => b >= 128)).toEqual([]);
+  });
+  it("phrases running past the last beat leave no empty regions", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["down", 4, 2],
+        ["outro", 1]
+      ],
+      10,
+      5
+    );
+    expect(show.filter((r) => r.endMs <= r.startMs)).toEqual([]);
+  });
   it("an intro phrase rekordbox names later in the song keeps valid brightness", () => {
     const show = makeShow(
       [
@@ -145,6 +300,253 @@ describe("show generator", () => {
     );
     const values = show.flatMap((r) => (r.automation?.bri ?? []).map((k) => k.v));
     expect(Math.max(...values)).toBeLessThanOrEqual(255);
+  });
+  /** The looks of a 32-bar drop's first beats of each 8 bars (a copy has its original's). */
+  const dropLooks = (looks: Looks) => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      looks
+    );
+    return [64, 96, 128, 160].map((b) => {
+      const at = show.find((r) => r.startMs === b * BEAT_MS && !r.layer)!;
+      return (show.find((r) => r.id === at.parentId) ?? at).label;
+    });
+  };
+  it("a long drop's look changes every 8 bars, and comes back", () => {
+    const [a, b, ...rest] = dropLooks({ "Fest Bars Run": 0, "Fest Dots Orbit": 0 });
+    expect(a).not.toBe(b);
+    expect(rest).toEqual([a, b]);
+  });
+  const within = (r: Made, from: number, to: number) =>
+    r.startMs >= from * BEAT_MS && r.startMs < to * BEAT_MS;
+  it("one bar rekordbox calls Up between two drops is a down bar, not a build with its strobe", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["up", 1],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10
+    );
+    const labels = show.filter((r) => within(r, 96, 100)).map((r) => r.label);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatch(/^Fill: (?!Strobe)/);
+  });
+  it("down bars in a row get one fill, not one each", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      (b) => b >= 64 && b < 128 && !(b >= 92 && b < 112)
+    );
+    const bars = show.filter((r) => within(r, 92, 112) && !r.layer);
+    const label = (r: Made) => r.label || show.find((p) => p.id === r.parentId)!.label!;
+    expect(bars.filter((r) => label(r).startsWith("Fill"))).toHaveLength(1);
+  });
+  it("a build with a short peak in it climbs once", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 4],
+        ["up", 4],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10
+    );
+    expect(starts(show, "Build")).toHaveLength(1);
+  });
+  it("a build under a bed as loud from the start still opens from empty to full", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      (b) => Math.min(1, b / 64) // the lead grows, the whole bed (`sound`) does not
+    );
+    const { ix } = show.find((r) => r.label?.startsWith("Build"))!.automation!;
+    expect(ix![0].v).toBeLessThan(50);
+    expect(ix!.at(-1)!.v).toBeGreaterThan(200);
+  });
+  it("drums running on into the outro are no build", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["down", 8],
+        ["up", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      undefined,
+      { drums: (b) => ((b >= 64 && b < 96) || b >= 128 ? 1 : 0.2) }
+    );
+    expect(starts(show, "Build").filter((b) => b >= 128)).toEqual([]);
+  });
+  it("a breakdown of kicks alone pulses with them, it does not follow the silent synths", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["down", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      () => 0,
+      undefined,
+      { "Fest Bars Pulse": 0 },
+      { drums: (b) => (b >= 64 ? 1 : 0.2) }
+    );
+    expect(show.find((r) => r.startMs === 96 * BEAT_MS)!.label).toMatch(/^Kick pulse/);
+  });
+  it("a drop whose bass is only just softer stays a drop", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      undefined,
+      { bass: (b) => (b < 64 ? 0.2 : b < 96 || b % 16 >= 12 ? 0.95 : 0.84) }
+    );
+    expect(starts(show, "Rise")).toEqual([]);
+  });
+  const breakLook = (looks: Record<string, number>) =>
+    makeShow(
+      [
+        ["intro", 8],
+        ["down", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      looks
+    ).find((r) => r.label?.startsWith("Break"))!.effect!;
+  it("Sparkle Base as a break's own look keeps its base glow", () => {
+    expect(breakLook({ "Fest Sparkle Base": 0 }).c2).toBeGreaterThan(0);
+  });
+  it("Beat Dynamic's random hues are no break look", () => {
+    expect(breakLook({ "Beat Dynamic": 0, "Fest Plasma": 0 }).fxName).toBe("Fest Plasma");
+    expect(breakLook({ "Fest Plasma": 0, "Beat Dynamic": 0 }).fxName).toBe("Fest Plasma");
+  });
+  it("a look that blinks the strip several times a beat is no drop look", () => {
+    const looks = dropLooks({ "Fest Bars Run": 0, "Fest Beams Sway": 4, "Fest Dots Swing": 4 });
+    expect(new Set(looks)).toEqual(new Set(["Drop: Bars Run"]));
+  });
+  it("a look that hardly changes on the strip is no drop look", () => {
+    const still = { swing: 0.2 };
+    const looks = dropLooks({
+      "Fest Bars Run": 0,
+      "Fest Beams Sway": still,
+      "Fest Dots Swing": still
+    });
+    expect(new Set(looks)).toEqual(new Set(["Drop: Bars Run"]));
+  });
+  it.each([
+    ["8 bars and a down bar changes: the bar does not make it new", [8], false],
+    ["3 bars and a down bar stays: it was hardly on", [8, 3], true]
+  ])("a drop's look on for %s", (_, choruses, stays) => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ...choruses.map((bars): [string, number] => ["chorus", bars]),
+        ["up", 1],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      10,
+      0,
+      undefined,
+      undefined,
+      { "Fest Bars Run": 0, "Fest Dots Orbit": 0 }
+    );
+    const label = (b: number) => {
+      const at = show.find((r) => r.startMs === b * BEAT_MS && !r.layer)!;
+      return (show.find((r) => r.id === at.parentId) ?? at).label;
+    };
+    const after = 68 + 4 * choruses.reduce((sum, bars) => sum + bars, 0);
+    const before = after - 4 - 4 * choruses.at(-1)!;
+    expect(label(before)).toMatch(/^Drop/);
+    expect(label(after) === label(before)).toBe(stays);
+  });
+  it("a look drawn from noise never runs backwards in a drop, another may", () => {
+    const back = (name: string) =>
+      makeShow(
+        [
+          ["intro", 8],
+          ["up", 8],
+          ["chorus", 32],
+          ["outro", 8]
+        ],
+        10,
+        0,
+        undefined,
+        undefined,
+        { [name]: 0 }
+      ).some((r) => r.label?.startsWith("Drop") && r.effect?.dir === -1);
+    expect(back("Fest Bars Run")).toBe(true);
+    expect(back("Fest Aurora")).toBe(false);
+  });
+  it("a break right after another one swaps its colors", () => {
+    const show = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 8],
+        ["down", 8],
+        ["down", 8],
+        ["outro", 8]
+      ],
+      10
+    );
+    const colors = [96, 128].map(
+      (b) =>
+        show.find((r) => r.startMs === b * BEAT_MS && r.label?.startsWith("Break"))?.effect?.col
+    );
+    expect(colors[0]).toBeDefined();
+    expect(colors[1]).toBeDefined();
+    expect(colors[1]).not.toEqual(colors[0]);
   });
 });
 
@@ -210,4 +612,20 @@ describe("timing check", () => {
   it("finds it in a song whose tempo changes: the look follows the beats there", async () => {
     expect(await offBeat(0, 1.25)).toBe(1);
   });
+});
+
+it("the profiles tell a still wall from a look that moves, in color", async () => {
+  const file = path.join(dir, "walls.json");
+  const out = path.join(dir, "walls-out.json");
+  const effects = ["Solid", "Fest Glow", "Fest Bars"];
+  const glow = "Rate,Depth,Flicker,Color shift;Fx,Bg;!;1;sx=200,ix=96,c1=48,c2=0"; // as in the firmware
+  fs.writeFileSync(file, JSON.stringify({ effects, fxdata: ["", glow, ""], paletteDefs: {} }));
+  const argv = process.argv;
+  process.argv = [argv[0], "light", "profiles", file, out];
+  vi.resetModules(); // light.ts runs its command when loaded
+  await import("../../tools/show-gen/light");
+  process.argv = argv;
+  const swing = (name: string) => JSON.parse(fs.readFileSync(out, "utf8"))[name].stock.swing;
+  expect(swing("Fest Glow")).toBeLessThan(0.4);
+  expect(swing("Fest Bars")).toBeGreaterThan(0.4);
 });

@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Region, WledCatalog } from "@backend/nest/features/led/led.types";
 import type { StripPlace } from "@backend/nest/features/led/canvas";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
+import * as fest from "@render/utils/fest-render";
 import { fullStrip, LocalFest, type Frame } from "@render/utils/stage-frames";
 
 const LEDS = 40;
@@ -197,5 +198,55 @@ describe("a stock WLED effect on an upper layer", () => {
     };
     const out = new LocalFest().compose("d", both, frame);
     expect([...(out ?? frame).rgb].every((v) => v === 77)).toBe(true);
+  });
+});
+
+describe("LocalFest on two strips with a custom palette each", () => {
+  it("draws each strip in its own palette, though both number it alike", () => {
+    const plain = (rgb: number[]) => ({ ...catalog, paletteDefs: { "255": [[0, ...rgb]] } });
+    useWavesurferStore.setState({
+      bpm: 120,
+      livePreview: true,
+      ledRegions: { r: { ...region, effect: { ...region.effect, pal: 255, o1: true } } },
+      previewClock: { regionId: "r", atMs: 0 }
+    });
+    const local = new LocalFest();
+    const first = (id: string, rgb: number[]) => [
+      ...local.compose(id, plain(rgb), null)!.rgb.subarray(0, 3)
+    ];
+    expect(first("room", [0, 255, 0])).toEqual([0, 255, 0]);
+    expect(first("desk", [0, 0, 255])).toEqual([0, 0, 255]);
+  });
+});
+
+describe("LocalFest with an effect spread over the scene", () => {
+  it("draws the canvas once a frame, not once for every segment of every strip", () => {
+    const drawn = vi.spyOn(fest, "renderFest");
+    const spread: Region = { ...region, spread: "flow" };
+    const show = (atMs: number) =>
+      useWavesurferStore.setState({
+        bpm: 120,
+        livePreview: true,
+        previewClock: { regionId: "r", atMs },
+        ledRegions: { r: spread }
+      });
+    const local = new LocalFest();
+    /** The stage's ten strips, each with palettes of its own as read from it. */
+    const stage = () =>
+      Array.from({ length: 10 }, (_, n) => {
+        const place = ({ start, stop }: { start: number; stop: number }) => ({
+          flip: false,
+          flow: { from: n * LEDS + start, to: n * LEDS + stop, total: 10 * LEDS }
+        });
+        return [...local.compose(`d${n}`, structuredClone(catalog), null, undefined, place)!.rgb];
+      }).flat();
+
+    show(100);
+    const first = stage();
+    expect(drawn).toHaveBeenCalledTimes(1);
+    expect(first).toEqual([...(drawn.mock.results[0].value as Uint8Array)]);
+    show(600); // the next group of LEDs
+    expect(stage()).not.toEqual(first);
+    expect(drawn).toHaveBeenCalledTimes(2);
   });
 });

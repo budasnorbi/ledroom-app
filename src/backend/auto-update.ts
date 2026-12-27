@@ -19,3 +19,12 @@ export function startAutoUpdate(): void {
   // a failed check (offline, token expired) only logs: the app works without updates
   autoUpdater.checkForUpdatesAndNotify().catch(() => undefined);
 }
+
+/**
+ * Opens LEDroom again once it has quit. A downloaded update waits for the next quit: its
+ * installer would close the LEDroom just opened.
+ */
+export function relaunch(): void {
+  autoUpdater.autoInstallOnAppQuit = false;
+  app.relaunch();
+}

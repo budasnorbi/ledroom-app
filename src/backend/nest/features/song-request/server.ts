@@ -3,7 +3,7 @@
 // all interfaces, optionally published by a tunnel). The DJ side is not an HTTP
 // app: LEDroom calls the functions returned by createSongRequestServer.
 
-import { spawn, type ChildProcess } from "child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "child_process";
 import { killTree } from "../dependencies/kill-tree";
 import crypto from "crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -314,6 +314,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       .trim()
       .replace(/\/+$/, "") || null;
   const MAX_DURATION_SEC = Number(s.maxDurationSec);
+  const maxMinutes = Math.round(MAX_DURATION_SEC / 6) / 10; // 500 s: 8.3
   // A hung download (stalled network, yt-dlp waiting) would otherwise freeze the serial queue forever.
   const DOWNLOAD_TIMEOUT_MS = Number(s.downloadTimeoutSec) * 1000;
   const RATE = {
@@ -517,12 +518,23 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     job.status = "downloading";
     save();
 
-    const proc = spawn(s.ytdlp || "yt-dlp", downloadArgs(job), {
-      windowsHide: true,
-      // own process group on macOS/Linux, so killTree reaches ffmpeg too
-      detached: process.platform !== "win32",
-      env: { ...process.env, PYTHONIOENCODING: "utf-8" }
-    });
+    let proc: ChildProcessWithoutNullStreams;
+    try {
+      proc = spawn(s.ytdlp || "yt-dlp", downloadArgs(job), {
+        windowsHide: true,
+        // own process group on macOS/Linux, so killTree reaches ffmpeg too
+        detached: process.platform !== "win32",
+        env: { ...process.env, PYTHONIOENCODING: "utf-8" }
+      });
+    } catch (e) {
+      // a damaged or wrong file is thrown, not reported as an "error" event
+      job.status = "failed";
+      job.error = `yt-dlp can't run, install it again (${errorText(e)})`;
+      log(`[failed] #${job.id} ${job.error}`);
+      save();
+      busy = false;
+      return processQueue();
+    }
     currentProc = proc;
     // Decode as a stream: joining raw chunks breaks accented characters split across two chunks.
     proc.stdout.setEncoding("utf8");
@@ -561,8 +573,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
         if (err) job.error = err;
         else if (SEARCH_SOURCES.has(job.source) && !/ERROR/.test(stderr))
           job.error = "no matching song found on YouTube";
-        else if (/does not pass filter/i.test(all))
-          job.error = `longer than ${MAX_DURATION_SEC / 60} min`;
+        else if (/does not pass filter/i.test(all)) job.error = `longer than ${maxMinutes} min`;
         else if (/larger than max/i.test(all)) job.error = "file too large";
         else
           job.error =
@@ -843,8 +854,8 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     }
     if (ipCapped(ip, now)) return res.status(429).json(ipCappedError);
 
-    if (guestRequests(who, now).length >= RATE.max) return res.status(429).json(guestCappedError());
-
+    // The songs-per-guest limit comes after the duplicate checks: a guest whose answer got lost
+    // sends the same song again and must hear that it is on the list.
     const song = await parseInput(req.body && req.body.url);
     if ("error" in song) return res.status(400).json({ error: song.error });
 
@@ -865,9 +876,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       if (!meta.title)
         return res.status(503).json({ error: `Couldn't reach ${name}, try again in a moment.` });
       if (meta.durationSec && meta.durationSec >= MAX_DURATION_SEC) {
-        return res
-          .status(400)
-          .json({ error: `That song is longer than ${MAX_DURATION_SEC / 60} minutes.` });
+        return res.status(400).json({ error: `That song is longer than ${maxMinutes} minutes.` });
       }
     }
 
@@ -879,7 +888,6 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     // checked again: the same link sent twice quickly passed the first check during the awaits
     if (activeRequest(song.tag))
       return res.json({ ok: true, duplicate: true, message: "Already on the list!" });
-    // and so did other links of the same guest
     if (ipCapped(ip, now)) return res.status(429).json(ipCappedError);
     if (guestRequests(who, now).length >= RATE.max) return res.status(429).json(guestCappedError());
 
@@ -911,8 +919,10 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       status: "queued"
     };
 
-    // Skip the download if the file is already in the folder (e.g. from an earlier run).
-    const existing = findExistingFile(song.tag);
+    // Skip the download if the file is already in the folder (e.g. from an earlier run); not one
+    // still being made: the DJ removed that request, its download goes on.
+    const making = requests.some((x) => x.tag === song.tag && x.status === "downloading");
+    const existing = making ? null : findExistingFile(song.tag);
     if (existing) {
       r.status = "done";
       r.file = existing;

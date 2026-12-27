@@ -32,6 +32,9 @@ const Card: FC<{ title: ReactNode; className?: string; children: ReactNode }> = 
 
 const NO_TRACKS: string[] = [];
 
+/** Tracks edited but not saved yet, by set: a set opened again meanwhile is still read without them. */
+const unsaved = new Map<string, string[]>();
+
 /** The active set as edited here: its tracks, saved as they change. */
 function useActiveSet() {
   const activeSetId = useSetBuilderStore((s) => s.activeSetId);
@@ -46,20 +49,12 @@ function useActiveSet() {
   );
   const [trackIds, setTrackIds] = useState<string[]>([]);
   const loadedFor = useRef<string | null>(null);
-  // the start-up sync imported sets from rekordbox or dropped tracks gone from it: reload
   const setsVersion = useQuery(
     trpc.setsSyncStatus.queryOptions(undefined, {
       refetchInterval: 1000,
       select: (s) => s.setsVersion
     })
   ).data;
-  useEffect(() => {
-    if (!setsVersion) return;
-    loadedFor.current = null;
-    void queryClient.invalidateQueries(trpc.setsList.queryFilter());
-    void queryClient.invalidateQueries(trpc.setsGet.queryFilter());
-  }, [setsVersion]);
-
   // the remembered set was deleted (or none chosen yet): open the newest one
   useEffect(() => {
     if (!sets.data) return;
@@ -68,6 +63,12 @@ function useActiveSet() {
     }
   }, [sets.data, activeSetId]);
 
+  /** The active set's tracks as stored (null: not read yet). */
+  const stored =
+    activeSetId && current.data?.id === activeSetId
+      ? (unsaved.get(activeSetId) ?? current.data.trackIds)
+      : null;
+
   // take the stored tracks once per set; afterwards the edits here are the truth
   useEffect(() => {
     if (!activeSetId) {
@@ -75,11 +76,22 @@ function useActiveSet() {
       setTrackIds([]);
       return;
     }
-    if (current.data && current.data.id === activeSetId && loadedFor.current !== activeSetId) {
+    // not while they are read again: the old ones would hide the edit made in rekordbox
+    if (current.isFetching || !stored) return;
+    if (loadedFor.current !== activeSetId) {
       loadedFor.current = activeSetId;
-      setTrackIds(current.data.trackIds);
+      setTrackIds(stored);
     }
-  }, [activeSetId, current.data]);
+  }, [activeSetId, current.data, current.isFetching]);
+
+  // the start-up sync imported sets from rekordbox or dropped tracks gone from it: reload
+  // (after the effect above, which in the same render still has the old tracks)
+  useEffect(() => {
+    if (!setsVersion) return;
+    loadedFor.current = null;
+    void queryClient.invalidateQueries(trpc.setsList.queryFilter());
+    void queryClient.invalidateQueries(trpc.setsGet.queryFilter());
+  }, [setsVersion]);
 
   const onError = (e: { message: string }) => toast.error(`Saving the set failed: ${e.message}`);
   const saveTracks = useMutation(
@@ -104,22 +116,36 @@ function useActiveSet() {
   );
 
   // the open set's tracks; null while a set just picked still loads (never the last set's)
-  const loaded =
-    loadedFor.current === activeSetId
-      ? trackIds
-      : current.data && current.data.id === activeSetId
-        ? current.data.trackIds
-        : null;
+  const loaded = loadedFor.current === activeSetId ? trackIds : stored;
 
-  const updateTracks = (id: string, next: string[]) => {
-    if (!loaded) {
+  /** Whether edits made in rekordbox came into the sets since they were read: a save here would undo them. */
+  const outdated = async () => {
+    const now = await queryClient
+      .fetchQuery(trpc.setsSyncStatus.queryOptions())
+      .catch(() => undefined);
+    if (!now || setsVersion === undefined || now.setsVersion === setsVersion) return false;
+    toast.info("The sets were just updated from rekordbox: please make that change again");
+    return true;
+  };
+
+  /** False when the change was not taken. */
+  const updateTracks = async (id: string, next: string[]): Promise<boolean> => {
+    // also while it is read again after an edit in rekordbox
+    if (!loaded || (loadedFor.current !== id && current.isFetching)) {
       toast.info("The set is still loading");
-      return;
+      return false;
     }
     loadedFor.current = id;
     setTrackIds(next);
     queryClient.setQueryData(trpc.setsGet.queryKey({ id }), (s) => s && { ...s, trackIds: next });
-    saveTracks.mutate({ id, trackIds: next });
+    unsaved.set(id, next);
+    const done = () => void (unsaved.get(id) === next && unsaved.delete(id));
+    if (await outdated()) {
+      done();
+      return false;
+    }
+    saveTracks.mutateAsync({ id, trackIds: next }).then(done, done);
+    return true;
   };
 
   return {
@@ -149,7 +175,7 @@ function useActiveSet() {
     rename: (name: string) => activeSetId && rename.mutate({ id: activeSetId, name }),
     /** Copies the active set (tracks + energy target) and opens the copy. */
     async duplicate(name: string) {
-      if (!activeSetId || !loaded) return;
+      if (!activeSetId || !loaded || (await outdated())) return;
       // the copy is made from the stored set: let a pending track save land first
       await saveTracks.mutateAsync({ id: activeSetId, trackIds: loaded });
       const copy = await duplicate.mutateAsync({ id: activeSetId, name });
@@ -165,7 +191,7 @@ function useActiveSet() {
       remove.mutate({ id: activeSetId });
       setPrefs({ activeSetId: null });
     },
-    setTracks: (next: string[]) => activeSetId && updateTracks(activeSetId, next)
+    setTracks: async (next: string[]) => !!activeSetId && updateTracks(activeSetId, next)
   };
 }
 
@@ -264,10 +290,17 @@ export const SetBuilderPage: FC = () => {
       }
       return;
     }
-    set.setTracks(insertTrack(set.trackIds, picked ? rowPositions[anchorIndex] : null, id));
+    const added = set.setTracks(
+      insertTrack(set.trackIds, picked ? rowPositions[anchorIndex] : null, id)
+    );
+    if (!picked) return;
     // the added track is the new insert point: the next one goes after it
-    if (picked) setAnchor(id);
+    setAnchor(id);
+    // not taken: made again, it goes in at the same place
+    if (!(await added) && useSetBuilderStore.getState().anchorId === id) setAnchor(anchorId);
   };
+  /** The picked row after an edit: `order` holds the rows as they were, in their new order. */
+  const keepPicked = (order: number[]) => setPickedRow((row) => order.indexOf(row));
 
   if (library.isLoading) {
     return (
@@ -317,9 +350,15 @@ export const SetBuilderPage: FC = () => {
               const next = [...set.trackIds];
               const [moved] = next.splice(rowPositions[from], 1);
               next.splice(rowPositions[to], 0, moved);
-              set.setTracks(next);
+              void set.setTracks(next);
+              const order = tracks.map((_, i) => i).filter((i) => i !== from);
+              order.splice(to, 0, from);
+              keepPicked(order);
             }}
-            onRemove={(i) => set.setTracks(set.trackIds.filter((_, j) => j !== rowPositions[i]))}
+            onRemove={(i) => {
+              void set.setTracks(set.trackIds.filter((_, j) => j !== rowPositions[i]));
+              keepPicked(tracks.map((_, j) => j).filter((j) => j !== i));
+            }}
           />
         </Card>
         <Card title={`Library (${library.data?.length ?? 0})`}>

@@ -1,9 +1,9 @@
 import { steadyTempo } from "@backend/nest/features/led/tempo";
-import { SHOW_SAMPLE_MS, buildShow } from "@backend/nest/features/led/show-upload";
+import { SHOW_SAMPLE_MS, buildShow, showInputs } from "@backend/nest/features/led/show-upload";
 import type { Region } from "@backend/nest/features/led/led.types";
 import { SHOW_HEADER_BYTES, showFrameBytes } from "@backend/nest/features/led/wled.stream";
 import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const region = (
   id: string,
@@ -153,5 +153,17 @@ describe("buildShow (uploaded DJ mode shows)", () => {
       [1000, 2],
       [2000, "off"]
     ]);
+  });
+});
+
+describe("showInputs (whether a show has to be built again)", () => {
+  it("writes a long list of regions out once for all strips, and still tells the strips apart", () => {
+    const toJSON = vi.fn(() => "regions");
+    const regions = Object.assign([region("a", 0, 1000, 1)], { toJSON });
+    const inputs = [0, 1, 0].map((segId) => showInputs(regions, { ...target, ownSegIds: [segId] }));
+    expect(toJSON).toHaveBeenCalledTimes(1);
+    expect(inputs[0]).not.toBe(inputs[1]);
+    expect(inputs[0]).toBe(inputs[2]);
+    expect(showInputs([region("b", 0, 1000, 1)], target)).not.toBe(inputs[0]);
   });
 });

@@ -7,8 +7,11 @@ import {
   ShowAutoGenService,
   songsToGenerate
 } from "@backend/nest/features/led/show-auto-gen.service";
+import { EventEmitter } from "events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock("child_process", async (original) => ({ ...(await original<object>()), spawn }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }));
 
 describe("songsToGenerate (background shows for new tracks)", () => {
@@ -90,11 +93,79 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       expect(made).toEqual([]);
     });
 
+    it("leaves a new song empty when the DJ clears the show they made for it", async () => {
+      vi.useFakeTimers();
+      try {
+        const timeline = timelineWith(["old"]);
+        const { made, tick } = start(timeline, ["old", "new"]);
+        timeline.upsertRegion({ ...mine, songId: "new" });
+        await tick();
+        timeline.clearSong("new");
+        await tick();
+        vi.advanceTimersByTime(10 * 60_000);
+        await tick();
+        expect(made).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("tries a song given up on again, with all its tries", () => {
       const timeline = timelineWith(["a"]);
       timeline.saveAppData("autoShowRuns", { a: { ok: false, tries: 3 }, b: { ok: true } });
       start(timeline, ["a"]).service.ask("a");
       expect(timeline.getAppData("autoShowRuns")).toEqual({ b: { ok: true } });
+    });
+  });
+
+  describe("the generator's process", () => {
+    beforeEach(() => {
+      vi.stubEnv("SHOW_GEN_PYTHON", "python");
+      vi.useFakeTimers();
+      spawn.mockReset().mockImplementation(() => new EventEmitter());
+      return () => {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+      };
+    });
+    const start = (getAnalysedIds: () => Promise<string[]>) => {
+      const timeline = new InMemoryTimelineRepository();
+      timeline.saveAppData("autoShowKnown", []);
+      const service = new ShowAutoGenService({ getAnalysedIds } as never, timeline);
+      return { timeline, service };
+    };
+
+    it("a failed run that cannot be saved (disk full) waits for its next try too", async () => {
+      const { timeline, service } = start(async () => ["new"]);
+      service.onModuleInit();
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      const save = vi.spyOn(timeline, "saveAppData").mockImplementation(() => {
+        throw new Error("database or disk is full");
+      });
+      const child = spawn.mock.results[0].value as EventEmitter;
+      expect(() => child.emit("exit", 1)).not.toThrow();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      save.mockRestore();
+      await vi.advanceTimersByTimeAsync(25 * 60_000);
+      expect(spawn).toHaveBeenCalledTimes(2);
+      service.onModuleDestroy();
+    });
+
+    it("starts none when LEDroom quits while the songs are read", async () => {
+      let answer = (_: string[]) => {};
+      const read = vi.fn(async () => ["new"]);
+      const { service } = start(read);
+      const { tick } = service as unknown as { tick(): Promise<void> };
+      await tick.call(service); // seen, not settled yet
+      vi.advanceTimersByTime(5 * 60_000);
+      read.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      void tick.call(service);
+      service.onModuleDestroy();
+      answer(["new"]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spawn).not.toHaveBeenCalled();
     });
   });
 

@@ -1,3 +1,4 @@
+import fs from "fs";
 import { findTool, toolBinDir } from "./tool-bin";
 import { stemMixerStatus, type StemMixerStatus } from "./stemmixer";
 
@@ -48,6 +49,8 @@ const TOOLS: Omit<ToolCheck, "path">[] = [
 
 /** What LEDroom needs besides itself and rekordbox, and what was found of it. */
 export async function dependenciesStatus(): Promise<DependenciesStatus> {
+  const binDir = toolBinDir();
+  fs.mkdirSync(binDir, { recursive: true }); // the user is told to put files in it
   return {
     // ffmpeg.exe copied without ffprobe.exe is not enough
     tools: TOOLS.map((t) => ({
@@ -55,6 +58,6 @@ export async function dependenciesStatus(): Promise<DependenciesStatus> {
       path: t.id === "ffmpeg" && !findTool("ffprobe") ? null : findTool(t.id)
     })),
     stemMixer: await stemMixerStatus(),
-    binDir: toolBinDir()
+    binDir
   };
 }

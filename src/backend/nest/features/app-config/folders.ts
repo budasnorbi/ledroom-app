@@ -4,6 +4,8 @@ import z from "zod";
 export const FoldersSchema = z.object({
   rekordboxDir: z.string().trim().min(1).max(500).optional()
 });
+/** appData: the saved folders (Folders). */
+export const FOLDERS_KEY = "folders";
 export type Folders = z.infer<typeof FoldersSchema>;
 
 let saved: Folders = {};

@@ -71,7 +71,7 @@ const STALE = "";
 /** Unknown device effects named in the health report (the rest only counted). */
 const MAX_LISTED_UNKNOWN_EFFECTS = 5;
 /** A strip the app stops sending to goes back to Home Assistant after this (firmware). */
-const HANDBACK_MS = 30000;
+export const HANDBACK_MS = 30000;
 /** While a song plays, a strip showing only a kept effect hears from the app this often. */
 const KEEP_ALIVE_MS = 10000;
 /** An edit of several regions is saved one by one: the held frame is sent once after them. */
@@ -102,11 +102,20 @@ export class LedService implements OnModuleDestroy {
   private loopId: NodeJS.Timeout | null = null;
   private songId: string | null = null;
   private regions: Region[] = [];
+  /** A copy of the loaded song was saved before its original was one: `regions` lacks it. */
+  private orphaned = false;
   /** Song time of the still frame held now (previewAt), null when none: a late re-send checks it. */
   private stillAt: number | null = null;
   /** When a still frame was last sent (performance.now()). */
   private stillSentAt = -Infinity;
+  /** The same, not counting frames sent again to a strip that reconnected. */
+  private stillAskedAt = -Infinity;
   private stillTimer: NodeJS.Timeout | null = null;
+  /** Counts previewAt() calls: only the newest one sends its frame again (see there). */
+  private stillRun = 0;
+  private readonly outsideListeners = new Set<(songId: string | null) => void>();
+  /** Regions of shows another program replaced: a late save must not put them into the new show. */
+  private readonly replaced = new Set<string>();
   /** The loaded song's beat grid: linked children are fitted to it. */
   private grid: SongGrid = NO_GRID;
   private devices = new Map<string, WledDevice>();
@@ -172,7 +181,19 @@ export class LedService implements OnModuleDestroy {
         if (this.holdsStill()) this.resendStill(); // its segments or place in the scene changed
       }
     });
-    this.wled.onSegments((host) => {
+    this.wled.onSegments((host, _segments, back) => {
+      // a strip without the state stream gets a region once: again after it was gone, or was
+      // sent one before its effect list was known
+      if (back && !this.wled.canStream(host))
+        for (const key of this.applied.keys())
+          if (this.devices.get(this.splitKey(key)[0])?.host === host) this.applied.set(key, STALE);
+      const askedAt = this.stillAskedAt;
+      if (back && performance.now() - askedAt < HANDBACK_MS) {
+        this.resendStill(); // it may have missed the held frame
+        // the frame goes to every strip: one that keeps reconnecting must not hold them all for ever
+        this.stillAskedAt = askedAt;
+        return;
+      }
       const own = this.wled.ownSegmentIds(host).join();
       const known = this.ownSegments.get(host);
       if (known === own) return;
@@ -187,16 +208,39 @@ export class LedService implements OnModuleDestroy {
     return () => this.catalogListeners.delete(listener);
   }
 
+  /**
+   * Told when another program (tools/show-gen) wrote to the database: the open song's id when
+   * its show was replaced, else null (another song may have a new show).
+   */
+  onOutsideWrite(listener: (songId: string | null) => void): void {
+    this.outsideListeners.add(listener);
+  }
+
+  /** Playback takes the open song's show if another program replaced it; true when it did. */
+  takeOutsideShow(): boolean {
+    if (!this.timeline.changedOutside()) return false;
+    const before = this.regions;
+    this.refreshRegions();
+    const ids = new Set(this.regions.map((r) => r.id));
+    const gone = before.filter((r) => !ids.has(r.id));
+    for (const r of gone) this.replaced.add(r.id);
+    const taken = gone.length > 0 || ids.size !== before.length;
+    for (const listener of this.outsideListeners) listener(taken ? this.songId : null);
+    return taken;
+  }
+
   /** Load a song's beat grid + regions; segments are applied once playback starts. */
   loadSong(songId: string, grid: BeatGrid): void {
     // the old song's segments go off and the loop stops with the transport, so the
     // new regions are never applied by a loop that thinks the clock is stopped
     const playing = this.transport.isPlaying();
     const atMs = this.transport.currentTimeMs();
+    this.takeOutsideShow(); // the old song's last edit may still be on its way
     this.stop();
     this.playLoop = null;
     this.songId = songId;
     this.grid = songGrid(grid);
+    this.orphaned = false;
     this.refreshRegions();
     // play arrived before the song finished loading: the new song plays on from there
     if (playing) this.play(atMs);
@@ -496,34 +540,68 @@ export class LedService implements OnModuleDestroy {
   }
 
   upsertRegion(input: RegionInput): Region {
-    const stored = this.timeline.upsertRegion(isChild(input) ? input : this.namedEffect(input));
-    const loaded = stored.songId === this.songId;
-    if (loaded) {
-      // without reading the whole song again: a selection is saved region by region
-      const others = this.regions.some((r) => r.id === stored.id)
-        ? this.regions.map((r) => (r.id === stored.id ? stored : r))
-        : [...this.regions, stored];
-      this.setRegions(resolveRegions(others, this.grid).regions);
+    const [stored] = this.saveRegions([input]);
+    const regions = stored.songId === this.songId ? this.regions : this.resolved(stored.songId);
+    return regions.find((r) => r.id === stored.id) ?? (stored as Region);
+  }
+
+  /**
+   * Saves one edit of the timeline, all of it or (a throw) nothing. The copies of a deleted
+   * original come with their new one among `inputs`. Throws for an edit of a show another
+   * program has replaced since.
+   */
+  saveRegions(inputs: RegionInput[], deleteIds: string[] = []): StoredRegion[] {
+    const stored = this.timeline.inTransaction(() => {
+      this.refuseReplaced(inputs, deleteIds);
+      for (const id of deleteIds) this.timeline.deleteRegion(id);
+      return inputs.map((r) => this.timeline.upsertRegion(isChild(r) ? r : this.namedEffect(r)));
+    });
+    // without reading the whole song again
+    const regions = new Map<string, StoredRegion | Region>(this.regions.map((r) => [r.id, r]));
+    const changed = new Set(deleteIds.filter((id) => regions.delete(id)));
+    for (const r of stored) {
+      if (r.songId !== this.songId) continue;
+      regions.set(r.id, r);
+      changed.add(r.id);
     }
-    const regions = loaded ? this.regions : this.resolved(stored.songId);
-    const region = regions.find((r) => r.id === stored.id);
-    if (loaded) {
-      // Edits to the region currently on air must reach the strip, and to a parent its children.
-      const changed = new Set([
-        stored.id,
-        ...this.regions.filter((r) => r.parentId === stored.id).map((r) => r.id)
-      ]);
-      for (const [key, regionId] of this.applied) {
-        if (regionId !== null && changed.has(regionId)) this.applied.set(key, STALE);
-      }
-      if (this.transport.isPlaying()) this.tick();
-      else this.refreshStill();
+    if (!changed.size) return stored;
+    const merged = resolveRegions([...regions.values()], this.grid);
+    this.orphaned ||= merged.orphans.length > 0;
+    if (this.orphaned) this.refreshRegions();
+    else this.setRegions(merged.regions);
+    // Edits to the region currently on air must reach the strip, and to a parent its children.
+    for (const r of this.regions) if (r.parentId && changed.has(r.parentId)) changed.add(r.id);
+    for (const [key, regionId] of this.applied) {
+      if (regionId !== null && changed.has(regionId)) this.applied.set(key, STALE);
     }
-    return region ?? (stored as Region);
+    if (this.transport.isPlaying()) this.tick();
+    else if (this.stillAt !== null) this.refreshStill();
+    else if (deleteIds.length) this.endPreview(); // also one that waits for its overlay segments
+    return stored;
+  }
+
+  private refuseReplaced(inputs: RegionInput[], deleteIds: string[]): void {
+    const taken =
+      this.takeOutsideShow() &&
+      inputs.some((r) => r.songId === this.songId) &&
+      // an edit of the new show itself: the editor read it before it was noticed here
+      !inputs.some((r) => this.regions.some((now) => now.id === r.id));
+    const old = inputs.some(
+      (r) => this.replaced.has(r.id ?? "") || (isChild(r) && this.replaced.has(r.parentId))
+    );
+    if (!taken && !old) return;
+    // undo of the replacement: the old show comes back whole, in place of the new one
+    const left = new Set([...deleteIds, ...inputs.map((r) => r.id)]);
+    const whole =
+      inputs.every((r) => r.songId === this.songId) && this.regions.every((r) => left.has(r.id));
+    if (taken || !whole)
+      throw new Error("This song's show was just replaced from outside the editor");
+    this.replaced.clear();
   }
 
   /** Deletes a region; a parent's children stay, its longest child takes over as the parent. */
   deleteRegion(id: string): void {
+    this.takeOutsideShow();
     const gone = this.timeline.getRegion(id);
     this.timeline.deleteRegion(id);
     const loaded = gone?.songId === this.songId;
@@ -733,6 +811,7 @@ export class LedService implements OnModuleDestroy {
         this.syncedNames = list;
         if (moved) this.logger.log(`${moved} regions moved to their effect's new number`);
         if (lost) this.logger.warn(`${lost} regions have an effect the strip no longer has`);
+        this.takeOutsideShow(); // before the refresh, which would hide that it was replaced
         this.refreshRegions();
         return;
       }
@@ -778,7 +857,7 @@ export class LedService implements OnModuleDestroy {
     );
     const keys = new Set(targets.map((t) => segKey(t.device.id, t.seg)));
     const held = this.heldKeys(); // before the new frame counts as sent
-    this.stillSentAt = performance.now();
+    this.stillSentAt = this.stillAskedAt = performance.now();
     this.stillAt = null; // one region previewed (editing): no longer the song's still frame
     this.previewing = { region, anchor };
     this.switchOff(held.filter((k) => !keys.has(k)));
@@ -796,9 +875,10 @@ export class LedService implements OnModuleDestroy {
   previewAt(atMs: number): void {
     if (!this.enabled) return;
     const held = this.heldKeys(); // before the new frame counts as sent
-    this.stillSentAt = performance.now();
+    this.stillSentAt = this.stillAskedAt = performance.now();
     this.stillAt = atMs;
     this.previewing = null;
+    const run = ++this.stillRun;
     const owners = new Map<string, { device: WledDevice; seg: number; region: Region }>();
     /** Strips whose overlay segments for a layer on air are still being set up. */
     const pending = new Map<WledDevice, Region[]>();
@@ -818,6 +898,8 @@ export class LedService implements OnModuleDestroy {
       void this.overlays.idle(device.host).then(() => {
         // set-up failed (strip offline, no free segments): trying again here would never end
         if (!regions.some((region) => this.segmentsOf(region, device).length)) return;
+        // sent again meanwhile: that call waits for the strips left, else each of n strips doubles the calls
+        if (this.stillRun !== run) return;
         if (this.stillAt === atMs && !this.transport.isPlaying()) this.previewAt(atMs);
       });
     this.switchOff(held.filter((k) => !owners.has(k)));
@@ -1032,7 +1114,7 @@ export class LedService implements OnModuleDestroy {
       const own = this.wled.ownSegmentIds(d.host);
       // the direction comes from its object's lines, when it is in one
       const flips = (own.length ? own : [0]).map((id) => !!this.placeOf(d, id)?.flip);
-      return JSON.stringify([d.host, flips, d.variation ?? null]);
+      return JSON.stringify([d.host, flips, d.variation ?? null, d.latencyMs]);
     };
     const before = this.devices;
     const looked = new Map([...before.values()].map((d) => [d.id, look(d)]));

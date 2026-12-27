@@ -1,8 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-function -- a fake WaveSurfer */
 /** @vitest-environment jsdom */
+import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
+import { RegionInputSchema } from "@backend/nest/features/led/led.schemas";
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import { WavesurferPlayer } from "@render/components/WavesurferPlayer";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
+import { clashes } from "@render/utils/region-clash";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -18,6 +21,7 @@ const h = vi.hoisted(() => {
     duration: 60,
     regions: [] as any[],
     upserts: [] as any[],
+    edits: 0,
     song: null as any
   };
 });
@@ -32,7 +36,8 @@ vi.mock("@render/utils/trpc", async () =>
           get: (_, proc: string) => ({
             query: async () => (proc === "ledListRegions" ? h.regions : []),
             mutate: async (input: unknown) => {
-              if (proc === "ledUpsertRegion") h.upserts.push(input);
+              if (proc === "ledSaveRegions")
+                h.edits += h.upserts.push(...(input as any).regions) ? 1 : 0;
             }
           })
         }
@@ -194,6 +199,7 @@ it("regions pasted into a shorter song stay inside it", async () => {
   await open([], "short", 30);
   fireEvent.keyDown(window, { key: "v", ctrlKey: true });
   // the second one starts past the song's end: left out
+  await act(async () => undefined);
   expect(h.upserts).toHaveLength(1);
   expect(h.upserts[0].endMs).toBeLessThanOrEqual(30000);
 });
@@ -205,6 +211,7 @@ it("a region pasted across a shorter song's end is cut there", async () => {
   ui.unmount();
   await open([], "short", 30);
   fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+  await act(async () => undefined);
   expect(h.upserts).toHaveLength(2);
   expect(Math.max(...h.upserts.map((r) => r.endMs))).toBe(30000);
 });
@@ -244,7 +251,10 @@ it("S splits the selected region on the beat at the playhead; one undo joins it 
   select("a");
   act(() => h.ws.setTime(3.6));
   h.upserts = [];
+  h.edits = 0;
   press();
+  await act(async () => undefined);
+  expect(h.edits).toBe(1);
   expect(spans()).toEqual([
     [2000, 3500],
     [3500, 6000]
@@ -253,11 +263,26 @@ it("S splits the selected region on the beat at the playhead; one undo joins it 
   const second = Object.keys(store().ledRegions).find((id) => id !== "a")!;
   expect(shown(second).start).toBe(3.5);
   expect(store().selectedIds).toEqual([second]);
-  expect(h.upserts.map((r) => r.id)).toEqual(["a", second]);
+  // the second half first: saved after the shortened first one, the strip playing it went dark between
+  await act(async () => undefined);
+  expect(h.upserts.map((r) => r.id)).toEqual([second, "a"]);
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(spans()).toEqual([[2000, 6000]]);
   expect(shown("a").end).toBe(6);
   expect(shown(second)).toBeUndefined();
+});
+
+it("redoing a split saves the second half first, like the split", async () => {
+  await open([region("a", 2000, 6000)]);
+  select("a");
+  act(() => h.ws.setTime(4));
+  press();
+  const second = Object.keys(store().ledRegions).find((id) => id !== "a")!;
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  h.upserts.length = 0;
+  fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+  await act(async () => undefined);
+  expect(h.upserts.map((r) => r.id)).toEqual([second, "a"]);
 });
 
 it("Shift + S splits exactly at the playhead, every selected region there", async () => {
@@ -304,6 +329,7 @@ it("copies of a split original keep their whole look, a split copy is unlinked",
   expect(store().ledRegions.b.parentId).toBeUndefined();
   expect(store().ledRegions.c.parentId).toBe("b");
   // the new original is saved before the copy that links to it
+  await act(async () => undefined);
   const ids = h.upserts.map((r) => r.id);
   expect(ids.indexOf("b")).toBeLessThan(ids.indexOf("c"));
   act(() => h.ws.setTime(22));
@@ -311,4 +337,142 @@ it("copies of a split original keep their whole look, a split copy is unlinked",
   press();
   expect(Object.values(store().ledRegions).every((r) => !r.parentId)).toBe(true);
   expect(spans()).toHaveLength(5);
+});
+
+it("a region copied before its split is pasted whole", async () => {
+  const bri = [
+    { t: 0, v: 0, bend: 0 },
+    { t: 4000, v: 200, bend: 0 }
+  ];
+  await open([region("a", 2000, 6000, { automation: { bri } })]);
+  select("a");
+  fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+  act(() => h.ws.setTime(4));
+  press();
+  act(() => h.ws.setTime(10));
+  fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+  const pasted = Object.values(store().ledRegions).find((r) => r.startMs === 10000)!;
+  expect(pasted.automation!.bri).toEqual(bri);
+});
+
+/** 1000 px for the song: presses `el` at `fromX` and moves through `xs`; `release` lets it go. */
+const grab = async (el: HTMLElement, fromX: number, xs: number[]) => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    ...{ left: 0, right: 1000, top: 0, bottom: 200, width: 1000, height: 200 }
+  } as DOMRect);
+  await act(() => new Promise((r) => setTimeout(r, 5))); // the plugin draws the region first
+  const at = (clientX: number) => ({ clientX, clientY: 10, pointerId: 1, button: 0 });
+  fireEvent.pointerDown(el, { ...at(fromX), bubbles: true, composed: true });
+  for (const x of xs) fireEvent.pointerMove(document, at(x));
+  return { release: () => fireEvent.pointerUp(document, at(xs.at(-1)!)) };
+};
+const layered = () => [
+  region("under", 2000, 6000),
+  region("mid", 2000, 6000, { layer: 1 }),
+  region("top", 2000, 6000, { layer: 2 })
+];
+
+it("a drag refused because every layer is taken saves the region where it was", async () => {
+  await open([...layered(), region("a", 12000, 14000)]);
+  const { release } = await grab(shown("a").element!, 215, [205, 65]);
+  expect(store().ledRegions.a.startMs).toBe(3000);
+  // an edit made just before the drag is saved now, with the place it is dragged to
+  h.upserts = [store().ledRegions.a];
+  release();
+  expect(store().ledRegions.a.startMs).toBe(12000);
+  await act(async () => undefined);
+  expect(h.upserts.at(-1)).toMatchObject({ id: "a", startMs: 12000, endMs: 14000 });
+});
+
+it("a region dragged out and back is saved where it was", async () => {
+  await open([region("a", 12000, 14000)]);
+  const { release } = await grab(shown("a").element!, 215, [205, 65, 215]);
+  h.upserts = [];
+  release();
+  await act(async () => undefined);
+  expect(h.upserts.at(-1)).toMatchObject({ id: "a", startMs: 12000, endMs: 14000 });
+});
+
+it("S pressed while a region is stretched over the next one does not split it onto that one", async () => {
+  await open([region("a", 2000, 6000), region("b", 7000, 10000)]);
+  select("a");
+  act(() => h.ws.setTime(4));
+  const edge = shown("a").element!.querySelector<HTMLElement>('[part*="handle-right"]')!;
+  const { release } = await grab(edge, 100, [105, 150]);
+  press();
+  release();
+  expect(Object.values(store().ledRegions).filter((r) => clashes(store().ledRegions, r))).toEqual(
+    []
+  );
+});
+
+it("Ctrl+Z pressed during a drag leaves no overlap for a redo to bring back", async () => {
+  await open([region("a", 2000, 4000), region("b", 7000, 10000)]);
+  const { release } = await grab(shown("a").element!, 50, [55, 135]);
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  release();
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+  expect(shown("a").start).toBe(7);
+  expect(clashes(store().ledRegions, store().ledRegions.a)).toBe(false);
+});
+
+it("an arrow key refused for one of the selected regions leaves every one on its lane", async () => {
+  await open([
+    ...layered(),
+    region("a", 1000, 2000),
+    region("b", 7000, 8000),
+    region("wall", 8000, 9000)
+  ]);
+  act(() => store().setSelection(shown("a"), ["a", "b"]));
+  fireEvent.keyDown(window, { code: "ArrowRight" });
+  expect(store().ledRegions.a).toMatchObject({ startMs: 1000, endMs: 2000 });
+  expect(store().ledRegions.b).toMatchObject({ startMs: 7000, endMs: 8000 });
+  expect(store().ledRegions.b.layer).toBeUndefined();
+  await act(async () => undefined);
+  expect(h.upserts.at(-1)).toMatchObject({ id: "a", startMs: 1000 });
+});
+
+it("an edit whose save failed stays whole when a strip's effect list comes in", async () => {
+  let catalogLoaded = () => {};
+  (window as any).electron = { onWledCatalog: (cb: () => void) => (catalogLoaded = cb) };
+  await open([region("a", 2000, 4000)]);
+  select("a");
+  fireEvent.keyDown(window, { code: "ArrowRight" }); // the database (h.regions) never gets it
+  await act(() => new Promise((r) => setTimeout(r, 450)));
+  h.regions = [region("a", 2000, 4000, { effect: { ...region("a", 0, 1).effect, fx: 7 } })];
+  await act(async () => {
+    catalogLoaded();
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  expect(shown("a").start).toBe(2.5);
+  expect(store().ledRegions.a).toMatchObject({ startMs: 2500, effect: { fx: 7 } });
+});
+
+it("a region held when another window takes over is let go there: the keys work again", async () => {
+  await open([region("a", 12000, 14000)]);
+  await grab(shown("a").element!, 215, [205, 65]);
+  fireEvent.blur(window); // Alt+Tab: the release goes to the other window
+  expect(store().ledRegions.a.startMs).toBe(3000);
+  fireEvent.pointerMove(document, { clientX: 500, clientY: 10, pointerId: 1 });
+  expect(store().ledRegions.a.startMs).toBe(3000);
+  fireEvent.keyDown(window, { code: "ArrowRight" });
+  expect(store().ledRegions.a.startMs).toBe(3500);
+});
+
+it("a group moved to the song's start is saved in one go, as the backend takes it", async () => {
+  const more = { groupId: "g", hidden: true, effect: DEFAULT_WLED_EFFECT };
+  await open([
+    region("a", 100.1, 2000.7, more),
+    region("b", 12300.3, 14000, more),
+    region("c", 20000.9, 22000, { ...more, parentId: "a" })
+  ]);
+  const { release } = await grab(shown("b").element!, 215, [205, 1]);
+  h.edits = 0;
+  h.upserts = [];
+  release();
+  await act(async () => undefined);
+  expect(h.edits).toBe(1);
+  expect(h.upserts.map((r) => r.id).sort()).toEqual(["a", "b", "c"]);
+  for (const r of h.upserts) RegionInputSchema.parse(JSON.parse(JSON.stringify(r)));
 });

@@ -90,6 +90,8 @@ export function GuestApp() {
   // so a stray tap while scrolling sends nothing.
   const [picked, setPicked] = useState<CatalogTrack | null>(null)
   const listScroll = useRef(0)
+  /** The link taken last: still on the clipboard, it is not taken again by itself. */
+  const lastLink = useRef<string | null>(null)
 
   // The DJ's pause switch.
   const info = useQuery({
@@ -141,6 +143,9 @@ export function GuestApp() {
   }
 
   const send = useMutation({
+    // without a connection it fails at once: waiting for one, it would go out later,
+    // also after the guest went back
+    networkMode: "always",
     mutationFn: (song: string | CatalogTrack) =>
       typeof song === "string"
         ? guestApi.request(song)
@@ -206,6 +211,7 @@ export function GuestApp() {
     send.reset()
     setPicked(null)
     const found = findLink(value)
+    if (found) lastLink.current = found
     // Show the clean link instead of the whole shared text.
     setText(found ?? value)
     // With a library, plain words are a search; without one only links work.
@@ -249,7 +255,8 @@ export function GuestApp() {
         })
         if (perm.state !== "granted") return
         const clip = await navigator.clipboard.readText()
-        if (findLink(clip)) handleText(clip)
+        const found = findLink(clip)
+        if (found && found !== lastLink.current) handleText(clip)
       } catch {
         /* not supported (iOS / Firefox): guest taps Paste */
       }

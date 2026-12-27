@@ -259,6 +259,46 @@ describe("song request server", () => {
     expect(await repeat("ccccccccccc")).toBe(true); // tonight's
   });
 
+  it("tells a guest whose answer got lost that the song sent again is on the list", async () => {
+    // both came from this guest a moment ago: the limit of one song is used up
+    const mine = { status: "done", ip: "127.0.0.1", createdAt: new Date().toISOString() };
+    fs.writeFileSync(
+      path.join(dir, "requests.json"),
+      JSON.stringify([
+        { ...mine, id: 1, source: "youtube", tag: "ddddddddddd", url: "u", title: "Sent" },
+        { ...mine, id: 2, source: "library", tag: "rb-1", url: "", title: "Owned" }
+      ])
+    );
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string | URL, init?: RequestInit) =>
+      String(url).startsWith("http://127.0.0.1")
+        ? realFetch(url, init)
+        : Promise.resolve(new Response(JSON.stringify({ title: "Owned", author_name: "A" })))
+    );
+    try {
+      await make({ rateMax: 1 }, "", { ...library(), match: async () => "1" }).start();
+      const c = await cookie();
+      const send = async (id: string) => (await request(c, `https://youtu.be/${id}`)).json();
+      expect(await send("ddddddddddd")).toMatchObject({ duplicate: true });
+      // a link that became a library pick
+      expect(await send("eeeeeeeeeee")).toMatchObject({ duplicate: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a yt-dlp file that can't run fails the download, not the guest page", async () => {
+    // an update cut off half-way: Windows refuses the file, and spawn throws
+    const broken = path.join(dir, "yt-dlp.exe");
+    fs.writeFileSync(broken, "");
+    await make({ ytdlp: broken, rateMax: 5 }).start();
+    const c = await cookie();
+    for (const link of [LINK, LINK.replace(VIDEO, "bbbbbbbbbbb")])
+      expect((await request(c, link)).status).toBe(200);
+    await waitFor(() => server!.listRequests().requests.every((r) => r.status === "failed"));
+    expect(server!.listRequests().requests).toHaveLength(2);
+  });
+
   it("limits the requests per guest", async () => {
     await make({ rateAttempts: 3 }).start();
     const c = await cookie();

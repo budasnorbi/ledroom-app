@@ -31,7 +31,7 @@ afterEach(() => vi.restoreAllMocks());
 function setUp() {
   const sent: string[] = [];
   const strip = { segs: [{ id: 0, start: 0, stop: 900, name: "" }] as Seg[], answers: true };
-  const onSegments: ((host: string, segs: Seg[]) => void)[] = [];
+  const onSegments: ((host: string, segs: Seg[], back?: boolean) => void)[] = [];
   const onOwn: ((host: string) => void)[] = [];
   const wled = {
     connect: () => undefined,
@@ -86,7 +86,9 @@ function setUp() {
     onOwn.forEach((l) => l("h"));
     onSegments.forEach((l) => l("h", strip.segs));
   };
-  return { led, overlays, device, sent, strip, cut };
+  /** The strip connected anew. */
+  const back = () => onSegments.forEach((l) => l("h", strip.segs, true));
+  return { led, overlays, device, sent, strip, cut, back };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -103,6 +105,24 @@ it("puts the held frame on new segments only while the strip is still the app's"
   sent.length = 0;
   now += 31_000;
   cut(900);
+  expect(sent).toEqual([]);
+});
+
+it("a strip that keeps reconnecting gets the held frame again, but not for ever", () => {
+  const { led, sent, back } = setUp();
+  led.upsertRegion(region("a"));
+  back(); // the strip's first report
+  led.previewAt(500);
+  sent.length = 0;
+  now += 20_000;
+  back();
+  expect(sent).toEqual(["lit 0"]);
+  // each frame goes to every strip: Home Assistant would get none of them back
+  sent.length = 0;
+  for (let i = 0; i < 10; i++) {
+    now += 20_000;
+    back();
+  }
   expect(sent).toEqual([]);
 });
 

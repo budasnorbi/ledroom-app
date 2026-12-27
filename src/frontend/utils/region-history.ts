@@ -29,7 +29,7 @@ let idsStep = false;
 /** Called after each step of the user's own edits (not undo / redo or replaced regions). */
 const editListeners = new Set<() => void>();
 /** Applies a step outside the store: saves it and updates the waveform (set by the player). */
-let applier: ((from: Snapshot, to: Snapshot) => void) | null = null;
+let applier: ((from: Snapshot, to: Snapshot, stored: boolean) => void) | null = null;
 
 useWavesurferStore.subscribe((state, prev) => {
   if (!recording || state.ledRegions === prev.ledRegions) return;
@@ -50,6 +50,7 @@ useWavesurferStore.subscribe((state, prev) => {
 
 /** Whether a mouse button (or finger) is down. */
 let held = false;
+export const isHeld = () => held;
 if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", () => (held = true), true);
   const release = () => {
@@ -81,6 +82,11 @@ function sameIds(a: Snapshot, b: Snapshot): boolean {
   return ids.length === Object.keys(b).length && ids.every((id) => id in b);
 }
 
+/** Same regions with the same data (untouched ones are the same object). */
+const sameRegions = (a: Snapshot, b: Snapshot): boolean =>
+  sameIds(a, b) &&
+  Object.keys(a).every((id) => a[id] === b[id] || JSON.stringify(a[id]) === JSON.stringify(b[id]));
+
 /**
  * `change` as an undo step of its own, never merged with edits right before or after
  * it: for discrete actions (a button), unlike drags and sliders.
@@ -104,10 +110,13 @@ export function unrecorded(change: () => void): void {
 function commit(): void {
   clearTimeout(settleTimer);
   if (!pending) return;
-  past.push(pending);
+  const before = pending;
+  pending = null;
+  // a drag put back (or refused) ends where it began: its undo would seem to do nothing
+  if (sameRegions(before, useWavesurferStore.getState().ledRegions)) return;
+  past.push(before);
   if (past.length > LIMIT) past.shift();
   future = [];
-  pending = null;
   for (const listener of editListeners) listener();
 }
 
@@ -117,12 +126,12 @@ export function onUserEdit(listener: () => void): () => void {
   return () => editListeners.delete(listener);
 }
 
-function apply(to: Snapshot): void {
+function apply(to: Snapshot, stored = false): void {
   const store = useWavesurferStore.getState();
   const from = store.ledRegions;
   recording = false;
   store.setLedRegions(to);
-  applier?.(from, to);
+  applier?.(from, to, stored);
   recording = true;
 }
 
@@ -179,13 +188,16 @@ export function redo(): void {
   apply(to);
 }
 
-/** Replace all regions at once (e.g. a generated show) as one undo step. */
-export function replaceRegions(to: Snapshot): void {
+/**
+ * Replace all regions at once (e.g. a show from a file) as one undo step; `stored`: they
+ * come from the database, only what they replace is removed there.
+ */
+export function replaceRegions(to: Snapshot, stored = false): void {
   commit();
   past.push(useWavesurferStore.getState().ledRegions);
   if (past.length > LIMIT) past.shift();
   future = [];
-  apply(to);
+  apply(to, stored);
 }
 
 /** Start a fresh history (a song's regions were loaded) and record from now on. */

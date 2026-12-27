@@ -151,6 +151,25 @@ it("Ctrl+Z after two looks in quick succession takes back only the second", asyn
   expect(stored().a.effect.fxName).toBe("Fest Strobe");
 });
 
+it("a look's key pressed while a region is held waits, like the other keys", async () => {
+  backend.looks = [
+    lookFromRegion(
+      region("x", 0, 4000),
+      { id: "1", name: "S", kind: "drop", effectName: "Fest Strobe" },
+      null
+    )
+  ];
+  load([region("a", 0, 4000)], "a");
+  render(<EffectBank songId="s" />);
+  fireEvent.pointerDown(document.body);
+  fireEvent.keyDown(window, { code: "Digit1" });
+  await act(() => new Promise((r) => setTimeout(r, 5)));
+  expect(stored().a.effect.fxName).toBeUndefined();
+  fireEvent.pointerUp(document.body);
+  fireEvent.keyDown(window, { code: "Digit1" });
+  await waitFor(() => expect(stored().a.effect.fxName).toBe("Fest Strobe"));
+});
+
 it("the color band shows an eased blend, as the strip plays it", () => {
   const eased = [
     { t: 0, v: [255, 0, 0], bend: 1 },

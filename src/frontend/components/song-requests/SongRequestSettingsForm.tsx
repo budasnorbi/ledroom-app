@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import type { AppRouter } from "@backend/trpc-server";
 import type { inferRouterOutputs } from "@trpc/server";
-import { FC, ReactNode, useEffect, useState } from "react";
+import { FC, ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "../../utils/trpc";
 import { Button } from "../ui/button";
@@ -49,10 +49,17 @@ export const SongRequestSettingsForm: FC<{ status: Status; onSaved: () => void }
   onSaved
 }) => {
   const [draft, setDraft] = useState<Settings>(status.settings);
-  // a save elsewhere (or the first load) resets the form
+  /** The settings last read or sent: a field that differs was edited since. */
+  const base = useRef<Settings>(status.settings);
+  // a save (its restart can take a while) or the first load: fields edited meanwhile stay
   const savedJson = JSON.stringify(status.settings);
   useEffect(() => {
-    setDraft(status.settings);
+    const before = base.current;
+    base.current = status.settings;
+    setDraft((d) => {
+      const edited = Object.entries(d).filter(([k, v]) => v !== before[k as keyof Settings]);
+      return { ...status.settings, ...Object.fromEntries(edited) };
+    });
   }, [savedJson]);
   const dirty = JSON.stringify(draft) !== savedJson;
   // what the backend would reject: keep Save off instead of a validation error
@@ -75,6 +82,7 @@ export const SongRequestSettingsForm: FC<{ status: Status; onSaved: () => void }
       className="flex flex-col gap-3 p-3 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
+        base.current = draft;
         save.mutate({ settings: draft });
       }}
     >

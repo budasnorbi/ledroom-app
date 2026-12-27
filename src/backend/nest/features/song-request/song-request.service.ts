@@ -116,14 +116,19 @@ const run = (file: string, args: string[], timeout = 20_000) =>
     // SHLVL: Tailscale.app's binary acts as the CLI only when started from a shell, and LEDroom
     // started from the Dock has none ("The Tailscale GUI failed to start")
     const env = { ...process.env, SHLVL: process.env.SHLVL ?? "1" };
-    execFile(
-      file,
-      args,
-      { timeout, windowsHide: true, encoding: "utf8", env },
-      (err, stdout, stderr) =>
-        // stdout alone for machine-readable output (tailscale status --json warns on stderr)
-        resolve({ ok: !err, out: `${stdout ?? ""}${stderr ?? ""}`.trim(), stdout: stdout ?? "" })
-    );
+    try {
+      execFile(
+        file,
+        args,
+        { timeout, windowsHide: true, encoding: "utf8", env },
+        (err, stdout, stderr) =>
+          // stdout alone for machine-readable output (tailscale status --json warns on stderr)
+          resolve({ ok: !err, out: `${stdout ?? ""}${stderr ?? ""}`.trim(), stdout: stdout ?? "" })
+      );
+    } catch (err) {
+      // a damaged or wrong file is thrown, not passed to the callback
+      resolve({ ok: false, out: (err as Error).message, stdout: "" });
+    }
   });
 
 /**
@@ -664,12 +669,17 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     return this.server ? this.server.qr(ip) : Promise.resolve(null);
   }
 
-  hide(id: number): void {
-    const made = this.rawList().requests.find((r) => r.id === id);
-    const songId = made && this.songIds()(made);
-    if (songId) this.shows?.forget(songId);
-    this.server?.hide(id);
+  hide(id: number): Promise<void> {
+    const { requests } = this.rawList();
+    const songIdOf = this.songIds();
+    const made = requests.find((r) => r.id === id);
+    const songId = made && songIdOf(made);
+    // another request of the same song (an old one is tidied away) still wants its show
+    if (songId && !requests.some((r) => r.id !== id && songIdOf(r) === songId))
+      this.shows?.forget(songId);
     this.rekordbox.forget(id);
+    // in line: while new settings restart the server there is none to tell
+    return this.serial(async () => this.server?.hide(id));
   }
 
   /** Pause: the guest page stays up, nothing new is searched or sent. Kept across restarts. */
@@ -684,8 +694,8 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     this.overlay.clear();
   }
 
-  retry(id: number): void {
-    this.server?.retry(id);
+  retry(id: number): Promise<void> {
+    return this.serial(async () => this.server?.retry(id));
   }
 
   rotateKey(): void {

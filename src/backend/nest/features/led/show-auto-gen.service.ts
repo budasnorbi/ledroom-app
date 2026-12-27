@@ -149,7 +149,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const analysed = await this.rekordbox.getAnalysedIds();
-    if (this.running) return; // a slow read: the next tick was here first
+    if (this.running || this.stopping) return; // a slow read: the next tick was here first, or LEDroom quits
     const knownList = this.timeline.getAppData(KNOWN_KEY) as string[] | undefined;
     const library = rekordboxDir();
     const lastLibrary = this.timeline.getAppData(LIBRARY_KEY) as string | undefined;
@@ -162,6 +162,9 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const withRegions = this.timeline.countRegionsBySong();
+    // a show the DJ makes counts as handled: cleared later, the song stays empty
+    const own = analysed.filter((id) => withRegions[id] && !knownList.includes(id));
+    if (own.length) this.timeline.saveAppData(KNOWN_KEY, [...knownList, ...own]);
     for (const id of this.asked()) if (withRegions[id]) this.forget(id);
     const [next] = songsToGenerate(
       analysed,
@@ -203,21 +206,26 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         // stopped by the app quitting (tried again on the next start) or the plugin going off
         if (this.stopping || (!ok && !pluginEnabled(this.timeline, "show-generator")))
           return resolve();
-        const runs = this.runs();
-        const run: Run = {
-          at: new Date().toISOString(),
-          ok,
-          seconds: (Date.now() - started) / 1000,
-          error,
-          tries: (runs[songId]?.tries ?? 0) + 1
-        };
-        runs[songId] = run;
-        this.timeline.saveAppData(RUNS_KEY, runs);
-        if (isHandled(run)) {
-          const known = (this.timeline.getAppData(KNOWN_KEY) ?? []) as string[];
-          this.timeline.saveAppData(KNOWN_KEY, [...new Set([...known, songId])]);
-          this.forget(songId);
-        } else this.firstSeen.set(songId, Date.now() + RETRY_MS); // other songs go first
+        this.firstSeen.set(songId, Date.now() + RETRY_MS); // other songs go first
+        try {
+          const runs = this.runs();
+          const run: Run = {
+            at: new Date().toISOString(),
+            ok,
+            seconds: (Date.now() - started) / 1000,
+            error,
+            tries: (runs[songId]?.tries ?? 0) + 1
+          };
+          runs[songId] = run;
+          this.timeline.saveAppData(RUNS_KEY, runs);
+          if (isHandled(run)) {
+            const known = (this.timeline.getAppData(KNOWN_KEY) ?? []) as string[];
+            this.timeline.saveAppData(KNOWN_KEY, [...new Set([...known, songId])]);
+            this.forget(songId);
+          }
+        } catch (e) {
+          this.logger.warn(`Show run of ${songId} not saved: ${e}`); // the disk is full
+        }
         if (ok) {
           this.logger.log(`Show generated for ${songId}`);
           for (const listener of this.listeners) listener(songId);

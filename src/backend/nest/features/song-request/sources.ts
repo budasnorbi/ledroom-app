@@ -87,8 +87,9 @@ function findLink(text: unknown): URL | null {
     .slice(0, 2000)
     .match(LINK_RE);
   if (!found) return null;
+  const link = found[0].replace(/[^\w/-]+$/, ""); // the sentence's own ")", "." or "!"
   try {
-    return new URL(/^https?:\/\//i.test(found[0]) ? found[0] : `https://${found[0]}`);
+    return new URL(/^https?:\/\//i.test(link) ? link : `https://${link}`);
   } catch {
     return null;
   }
