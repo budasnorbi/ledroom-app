@@ -1,4 +1,4 @@
-import { MAX_REGION_LAYER } from "./led.constants";
+import { MAX_OBJECT_LINES, MAX_REGION_LAYER } from "./led.constants";
 import z from "zod";
 
 const Byte = z.number().int().min(0).max(255);
@@ -251,7 +251,7 @@ export const StageObjectSchema = z.object({
   x: z.number(),
   y: z.number(),
   rotation: z.number(),
-  lines: z.array(StageLineSchema).min(1).max(32)
+  lines: z.array(StageLineSchema).min(1).max(MAX_OBJECT_LINES)
 });
 
 /** A saved stage (the room, a club): the strips the show plays on there and its plan's objects. */

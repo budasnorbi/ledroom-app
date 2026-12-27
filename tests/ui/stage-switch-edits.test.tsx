@@ -83,31 +83,8 @@ function ledSetUp(canStream: boolean) {
   return { led, sent, add, region, find: (s: { host: string; mac: string }) => found(s) };
 }
 
-// --- the stage editor while another stage loads ---
-
-it("a drag right after picking another stage does not change that stage", async () => {
-  const { led, add } = ledSetUp(true);
-  const strip = add("room-strip");
-  const object = (id: string, deviceId: string) => ({
-    ...{ id, name: id, x: 100, y: 100, rotation: 0 },
-    lines: [{ deviceId, start: 0, count: 10, turn: 0 }]
-  });
-  led.saveStageObjects([object("room-box", strip.id)] as never);
-  const room = led.listStages().activeId;
-  const club = led.createStage("Club").id;
-  const clubStrip = add("club-strip");
-  led.saveStageObjects([object("club-box", clubStrip.id)] as never);
-  led.selectStage(room);
-
-  const api: Record<string, (input: never) => unknown> = {
-    stageList: () => led.listStages(),
-    stageSelect: ({ id }: { id: string }) => led.selectStage(id),
-    stageObjects: () => led.getStageObjects(),
-    stageSaveObjects: ({ objects }: { objects: never }) => led.saveStageObjects(objects),
-    wledListDevices: () => led.listDevices(),
-    wledMeasuredDelays: () => ({}),
-    stripGroups: () => []
-  };
+function openEditor(api: Record<string, (input: never) => unknown>) {
+  queryClient.clear();
   window.electron = {
     onWledLive: () => () => undefined,
     sendTrpcEvent: async ({ procedureName, data }: { procedureName: string; data: string }) => {
@@ -133,6 +110,34 @@ it("a drag right after picking another stage does not change that stage", async 
       <LedStageEditor />
     </QueryClientProvider>
   );
+}
+
+// --- the stage editor while another stage loads ---
+
+it("a drag right after picking another stage does not change that stage", async () => {
+  const { led, add } = ledSetUp(true);
+  const strip = add("room-strip");
+  const object = (id: string, deviceId: string) => ({
+    ...{ id, name: id, x: 100, y: 100, rotation: 0 },
+    lines: [{ deviceId, start: 0, count: 10, turn: 0 }]
+  });
+  led.saveStageObjects([object("room-box", strip.id)] as never);
+  const room = led.listStages().activeId;
+  const club = led.createStage("Club").id;
+  const clubStrip = add("club-strip");
+  led.saveStageObjects([object("club-box", clubStrip.id)] as never);
+  led.selectStage(room);
+
+  const api: Record<string, (input: never) => unknown> = {
+    stageList: () => led.listStages(),
+    stageSelect: ({ id }: { id: string }) => led.selectStage(id),
+    stageObjects: () => led.getStageObjects(),
+    stageSaveObjects: ({ objects }: { objects: never }) => led.saveStageObjects(objects),
+    wledListDevices: () => led.listDevices(),
+    wledMeasuredDelays: () => ({}),
+    stripGroups: () => []
+  };
+  openEditor(api);
   await vi.waitFor(() => expect(screen.getAllByTestId("shape")).toHaveLength(1));
   await userEvent.click(screen.getByRole("combobox", { name: "Stage" }));
   await userEvent.click(await screen.findByRole("option", { name: "Club" }));
@@ -143,6 +148,35 @@ it("a drag right after picking another stage does not change that stage", async 
   if (shape) act(() => shape.click());
   await act(() => new Promise((r) => setTimeout(r, 1200)));
   expect(led.getStageObjects().map((o) => o.id)).toEqual(["club-box"]);
+});
+
+it("a refused save puts the objects back, so that the next one is not refused too", async () => {
+  const { led, add } = ledSetUp(true);
+  const lines = [{ deviceId: add("strip").id, start: 0, count: 10, turn: 0 }];
+  const object = (id: string) => ({ id, name: id, x: 100, y: 100, rotation: 0, lines });
+  led.saveStageObjects([object("one"), object("two")] as never);
+  let saves = 0;
+  openEditor({
+    stageList: () => led.listStages(),
+    stageObjects: () => led.getStageObjects(),
+    stageSaveObjects: ({ objects }: { objects: never }) => {
+      if (saves++ === 0) throw new Error("refused");
+      return led.saveStageObjects(objects);
+    },
+    wledListDevices: () => led.listDevices(),
+    wledMeasuredDelays: () => ({}),
+    stripGroups: () => []
+  });
+  await vi.waitFor(() => expect(screen.getAllByTestId("shape")).toHaveLength(2));
+  act(() => screen.getAllByTestId("shape")[0].click());
+  await act(() => new Promise((r) => setTimeout(r, 100)));
+  expect(saves).toBe(1);
+  act(() => screen.getAllByTestId("shape")[1].click());
+  await vi.waitFor(() => expect(saves).toBe(2));
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  const [one, two] = led.getStageObjects();
+  expect(one).toMatchObject({ x: 100, y: 100 });
+  expect(two.x).not.toBe(100);
 });
 
 // --- Home Assistant's light after a long pause ---

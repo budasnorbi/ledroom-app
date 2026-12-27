@@ -350,7 +350,11 @@ export function LedStageEditor() {
         // a removed line may have been the last one of a group
         queryClient.invalidateQueries(trpc.stripGroups.queryFilter());
       },
-      onError: (error) => toast.error(`Saving the objects failed: ${error.message}`)
+      onError: (error) => {
+        toast.error(`Saving the objects failed: ${error.message}`);
+        // back to how they are saved: the next save would send the refused one again
+        if (savedObjects.data) setObjects(savedObjects.data);
+      }
     })
   );
   const saveObjects = (next: StageObject[]) => {
