@@ -325,7 +325,8 @@ export function GuestApp() {
 
   // the same conditions that render <BottomBar> below
   const barShown = !paused && (!!picked || (!!link && !nothingToSend))
-  // a song's page (picked or pasted): exactly one screen tall, its card fills what the bar leaves
+  // a song's page (picked or pasted): one screen tall, its card fills what the bar leaves;
+  // taller where that is too little for the text (a phone on its side, large text)
   const songPage = !paused && (!!picked || !!link)
   const toastBottom = barShown
     ? "calc(5.5rem + env(safe-area-inset-bottom))"
@@ -334,8 +335,8 @@ export function GuestApp() {
   return (
     <div
       className={cn(
-        "isolate text-white",
-        songPage ? "flex h-svh flex-col" : "min-h-svh"
+        "isolate min-h-svh text-white",
+        songPage && "flex flex-col"
       )}
     >
       {/* the status bar area beside the notch: always dark, the list never shows through it */}
@@ -350,7 +351,7 @@ export function GuestApp() {
       <main
         className={cn(
           "mx-auto flex w-full max-w-md flex-col gap-5 px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]",
-          songPage && "min-h-0 flex-1"
+          songPage && "flex-1"
         )}
       >
         <header className="relative px-1 pt-2">
@@ -481,9 +482,7 @@ export function GuestApp() {
             <p className="text-white/70">{t.pausedText}</p>
           </Glass>
         ) : (
-          <section
-            className={cn("flex flex-col gap-5", songPage && "min-h-0 flex-1")}
-          >
+          <section className={cn("flex flex-col gap-5", songPage && "flex-1")}>
             {picked ? (
               <>
                 <PickedCard track={picked} />
@@ -567,7 +566,7 @@ export function GuestApp() {
 
 function PickedCard({ track }: { track: CatalogTrack }) {
   return (
-    <Glass className="flex min-h-0 flex-1 animate-in flex-col p-3 fade-in">
+    <Glass className="flex flex-1 animate-in flex-col p-3 fade-in">
       {/* the cover takes the height the text and the Back / Send bar leave (cropped to fit) */}
       <Artwork
         src={coverUrl(track)}
@@ -593,7 +592,7 @@ function PreviewCard({ query }: { query: UseQueryResult<Preview> }) {
 
   if (query.isPending) {
     return (
-      <Glass className="flex min-h-0 flex-1 flex-col p-3">
+      <Glass className="flex flex-1 flex-col p-3">
         <Skeleton className="min-h-24 w-full flex-1 rounded-[14px] bg-white/10" />
         <Skeleton className="mt-3 h-4 w-4/5 bg-white/10" />
         <Skeleton className="mt-2 mb-1 h-3 w-1/3 bg-white/10" />
@@ -609,7 +608,7 @@ function PreviewCard({ query }: { query: UseQueryResult<Preview> }) {
 
   const d = query.data
   return (
-    <Glass className="flex min-h-0 flex-1 animate-in flex-col p-3 fade-in">
+    <Glass className="flex flex-1 animate-in flex-col p-3 fade-in">
       {/* the picture takes the height the text and the Back / Send bar leave (cropped to fit) */}
       <Artwork
         src={d.thumb}
