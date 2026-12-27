@@ -1117,6 +1117,8 @@ export class LedService implements OnModuleDestroy {
       return JSON.stringify([d.host, flips, d.variation ?? null, d.latencyMs]);
     };
     const before = this.devices;
+    // while they are still here: a strip given back to Home Assistant isn't lit by the app any more
+    const lit = [...this.litKeys()];
     const looked = new Map([...before.values()].map((d) => [d.id, look(d)]));
     const stage = this.activeStage();
     this.stage = stage;
@@ -1131,7 +1133,7 @@ export class LedService implements OnModuleDestroy {
     // strips of another stage: no connection, nothing sent
     for (const device of before.values()) {
       const now = this.devices.get(device.id);
-      if (!now) this.switchOffRemoved(device);
+      if (!now) this.switchOffRemoved(device, lit);
       if (!now || now.host !== device.host) this.wled.forget(device.host);
     }
     for (const device of this.devices.values()) {
@@ -1173,20 +1175,15 @@ export class LedService implements OnModuleDestroy {
   }
 
   /** A strip that left the stage: what the app lit on it goes off, nothing would do so later. */
-  private switchOffRemoved(device: WledDevice): void {
-    const keys = [...this.litKeys()].filter((key) => this.splitKey(key)[0] === device.id);
+  private switchOffRemoved(device: WledDevice, lit: string[]): void {
+    const isOn = (key: string) => this.splitKey(key)[0] === device.id;
     // over HTTP: its connection closes now
     void this.wled.segmentsOffNow(
       device.host,
-      keys.map((key) => this.splitKey(key)[1])
+      lit.filter(isOn).map((key) => this.splitKey(key)[1])
     );
-    for (const key of keys) {
-      this.applied.delete(key);
-      this.previewed.delete(key);
-      this.kept.delete(key);
-      this.waiting.delete(key);
-      this.automationSent.delete(key);
-    }
+    for (const keys of [this.applied, this.previewed, this.kept, this.waiting, this.automationSent])
+      for (const key of keys.keys()) if (isOn(key)) keys.delete(key);
   }
 
   /** The open song's tempo. */

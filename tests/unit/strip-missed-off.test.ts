@@ -260,6 +260,20 @@ it("a strip that left the stage while changing its address goes off at the new o
   expect(lit()).toBe(false);
 });
 
+it.each([
+  ["held a moment ago goes off", 10_000, false],
+  ["back with Home Assistant for long keeps its light", 60_000, true]
+])("a festival strip leaving the stage, its paused frame %s", async (_what, ms, stays) => {
+  await playing(true);
+  led.pause();
+  led.previewAt(2000);
+  await wait(ms);
+  strip.seg.on = true;
+  led.createStage("Club");
+  await wait(1000);
+  expect(lit()).toBe(stays);
+});
+
 it("a festival strip away for 8 s at the stop goes off, before its own handback", async () => {
   await playing(true);
   strip.seg.on = true;
@@ -285,6 +299,22 @@ it.each([
   strip.got = [];
   strip.away = false;
   await wait(40_000);
+  expect(strip.got.filter((m) => "fmute" in m)).toEqual([]);
+});
+
+it("a festival strip that missed a short play keeps Home Assistant's light", async () => {
+  await playing(true);
+  led.pause();
+  await wait(60_000);
+  leave();
+  await wait(4000);
+  led.play(1000);
+  await wait(3000);
+  led.pause();
+  strip.got = [];
+  await wait(5000);
+  strip.away = false;
+  await wait(20_000);
   expect(strip.got.filter((m) => "fmute" in m)).toEqual([]);
 });
 
