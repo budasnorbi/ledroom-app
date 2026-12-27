@@ -1,3 +1,4 @@
+import sqlite3 from "@journeyapps/sqlcipher";
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
@@ -34,7 +35,10 @@ export interface Backup {
 
 /** The parts of better-sqlite3 used here (native: it may be missing, see timeline.sqlite.ts). */
 interface Db {
-  backup(file: string): Promise<unknown>;
+  backup(
+    file: string,
+    options: { progress(state: { remainingPages: number }): number }
+  ): Promise<unknown>;
   pragma(source: string, options?: { simple: boolean }): unknown;
   prepare(sql: string): {
     get(...values: unknown[]): unknown;
@@ -84,12 +88,75 @@ export function toKeep<T extends { at: number }>(backups: T[]): T[] {
   });
 }
 
-const sameFile = async (a: string, b: string) => {
-  const [x, y] = await Promise.all(
-    [a, b].map((f) => fs.promises.readFile(f).catch(() => Buffer.alloc(0)))
-  );
-  return x.equals(y);
-};
+/** Compared this much at a time: a big database whole would fill the memory and hold up the lights. */
+const COMPARE_BYTES = 1024 * 1024;
+
+/** Whether two files hold the same, or are both missing. */
+async function sameFile(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([a, b].map((f) => fs.promises.open(f).catch(() => null)));
+  try {
+    if (!x || !y) return x === y;
+    const { size } = await x.stat();
+    if ((await y.stat()).size !== size) return false;
+    const [p, q] = [Buffer.alloc(COMPARE_BYTES), Buffer.alloc(COMPARE_BYTES)];
+    for (let at = 0; at < size; at += COMPARE_BYTES) {
+      const [m, n] = await Promise.all([
+        x.read(p, 0, COMPARE_BYTES, at),
+        y.read(q, 0, COMPARE_BYTES, at)
+      ]);
+      if (!p.subarray(0, m.bytesRead).equals(q.subarray(0, n.bytesRead))) return false;
+    }
+    return true;
+  } finally {
+    await x?.close();
+    await y?.close();
+  }
+}
+
+/** Pages copied before the app gets a turn. */
+const COPY_PAGES = 100;
+
+/**
+ * How many pages to copy next. The last ones wait until the others are on the disk: finishing the
+ * copy waits for that on the main thread, which would stop the lights for a big database.
+ */
+function flushedBeforeEnd(copy: string): (state: { remainingPages: number }) => number {
+  let flushed = false;
+  let flushing: Promise<void> | null = null;
+  const flush = async () => {
+    const file = await fs.promises.open(copy, "r+");
+    await file.sync().finally(() => file.close());
+  };
+  return ({ remainingPages }) => {
+    if (flushed || remainingPages > COPY_PAGES) return COPY_PAGES;
+    // failed: the copy's own end finds out
+    flushing ??= flush()
+      .catch(() => undefined)
+      .then(() => void (flushed = true));
+    return 0;
+  };
+}
+
+/**
+ * Checks a copied database and counts what is in it (`count`: a query of one number `n`). With the
+ * rekordbox driver, which works in its own thread: better-sqlite3 would stop the lights for it.
+ */
+async function checkCopy(file: string, count: string): Promise<number> {
+  const db = await new Promise<sqlite3.Database>((res, rej) => {
+    const opened = new sqlite3.Database(file, sqlite3.OPEN_READONLY, (error) =>
+      error ? rej(error) : res(opened)
+    );
+  });
+  const get = <T>(sql: string) =>
+    new Promise<T>((res, rej) => db.get(sql, (error, row) => (error ? rej(error) : res(row as T))));
+  try {
+    const { quick_check: check } = await get<{ quick_check: string }>("PRAGMA quick_check");
+    if (check !== "ok") throw new Error(`${path.basename(file)} is damaged: ${check}`);
+    return (await get<{ n: number }>(count)).n;
+  } finally {
+    await new Promise<void>((res) => db.close(() => res()));
+  }
+}
 
 /**
  * Copies the databases into a new backup (also while they are in use), checks the copies and
@@ -97,6 +164,17 @@ const sameFile = async (a: string, b: string) => {
  * the newest one.
  */
 export async function createBackup(userData: string, keep?: string): Promise<void> {
+  try {
+    await copyDatabases(userData, keep);
+  } finally {
+    // a failed copy too: left behind on a full disk, no show could be saved any more
+    await fs.promises
+      .rm(path.join(backupsDir(userData), PARTIAL), { recursive: true, force: true })
+      .catch(() => undefined);
+  }
+}
+
+async function copyDatabases(userData: string, keep?: string): Promise<void> {
   const Database = require("better-sqlite3") as DbConstructor;
   const root = backupsDir(userData);
   // under its name only once complete: an interrupted copy must not count as a backup
@@ -111,7 +189,7 @@ export async function createBackup(userData: string, keep?: string): Promise<voi
     const copy = path.join(partial, file);
     const source = new Database(path.join(userData, file), { readonly: true, fileMustExist: true });
     try {
-      await source.backup(copy);
+      await source.backup(copy, { progress: flushedBeforeEnd(copy) });
     } finally {
       source.close();
     }
@@ -123,7 +201,6 @@ export async function createBackup(userData: string, keep?: string): Promise<voi
     }
   }
 
-  // before the check, which holds up the lights for a moment
   const [newest] = listBackups(userData);
   if (newest) {
     const same = await Promise.all(
@@ -131,23 +208,13 @@ export async function createBackup(userData: string, keep?: string): Promise<voi
         sameFile(path.join(partial, f), path.join(root, newest.name, f))
       )
     );
-    if (same.every(Boolean)) {
-      await fs.promises.rm(partial, { recursive: true, force: true });
-      return;
-    }
+    if (same.every(Boolean)) return;
   }
   for (const file of files) {
-    const db = new Database(path.join(partial, file));
-    try {
-      const check = db.pragma("quick_check", { simple: true });
-      if (check !== "ok") throw new Error(`${file} is damaged: ${String(check)}`);
-      const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
-      if (file === SHOWS_DB)
-        counts.songs = count("SELECT COUNT(DISTINCT songId) AS n FROM regions");
-      else counts.sets = count("SELECT COUNT(*) AS n FROM sets");
-    } finally {
-      db.close();
-    }
+    const copy = path.join(partial, file);
+    if (file === SHOWS_DB)
+      counts.songs = await checkCopy(copy, "SELECT COUNT(DISTINCT songId) AS n FROM regions");
+    else counts.sets = await checkCopy(copy, "SELECT COUNT(*) AS n FROM sets");
   }
 
   await fs.promises.writeFile(path.join(partial, "info.json"), JSON.stringify(counts));
@@ -157,7 +224,8 @@ export async function createBackup(userData: string, keep?: string): Promise<voi
   const backups = listBackups(userData);
   const kept = new Set(toKeep(backups));
   for (const old of backups)
-    if (!kept.has(old) && old.name !== keep)
+    // nor the one just made: with the clock set back it is not among the newest
+    if (!kept.has(old) && old.name !== keep && old.name !== name)
       await fs.promises.rm(path.join(root, old.name), { recursive: true, force: true });
 }
 
