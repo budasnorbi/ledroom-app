@@ -318,7 +318,7 @@ export async function getMeta(s: ParsedSong): Promise<SongMeta> {
   if (meta.title) meta.title = String(meta.title).slice(0, 200);
   if (meta.author) meta.author = String(meta.author).slice(0, 200);
   if (metaCache.size > 500) metaCache.clear();
-  metaCache.set(key, meta);
+  if (!meta.notFound) metaCache.set(key, meta); // a page without the song's data may be a hiccup
   return meta;
 }
 

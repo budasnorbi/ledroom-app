@@ -33,7 +33,12 @@ import { matchLibrary, searchCatalog } from "@backend/nest/features/song-request
 import { NIGHT_MS, PlayedTonight } from "@backend/nest/features/song-request/played-tonight";
 import { RekordboxPlaylist } from "@backend/nest/features/song-request/rekordbox-playlist";
 import { RequestOverlay } from "@backend/nest/features/song-request/request-overlay";
-import { getMeta, searchArgs } from "@backend/nest/features/song-request/sources";
+import {
+  getMeta,
+  parseInput,
+  searchArgs,
+  type ParsedSong
+} from "@backend/nest/features/song-request/sources";
 import type { LibraryTrack } from "@backend/nest/features/set-builder/set-builder.schemas";
 
 const track = (id: string, artist: string, title: string) =>
@@ -133,6 +138,20 @@ describe("song requests: links, plays and alerts", () => {
     vi.stubGlobal("fetch", fetch);
     await getMeta(song);
     expect(await getMeta(song)).toMatchObject({ title: "Levels" });
+  });
+
+  it("finds a Spotify song again after one answer without its data", async () => {
+    const id = "4uLU6hMCjMI75M1A2tKUQC";
+    const entity = { name: "Song", artists: [{ name: "A" }] };
+    const page = (e?: object) =>
+      new Response(
+        `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { state: { data: { entity: e } } } } })}</script>`
+      );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page()).mockResolvedValue(page(entity)));
+    const song = (await parseInput(`https://open.spotify.com/track/${id}`)) as ParsedSong;
+    expect(await getMeta(song)).toEqual({ notFound: true });
+    expect(await getMeta(song)).toMatchObject({ title: "Song" });
+    vi.unstubAllGlobals();
   });
 
   it("finds a song with a typographic apostrophe", () => {

@@ -144,6 +144,77 @@ it("a link looked up while the server restarts leaves the new server's list alon
   });
 });
 
+it("downloads a song again whose conversion a crash cut off", async () => {
+  const saved = {
+    id: 1,
+    source: "youtube",
+    tag: "dQw4w9WgXcQ",
+    url: "https://youtu.be/dQw4w9WgXcQ"
+  };
+  const list = [{ ...saved, status: "downloading", createdAt: new Date().toISOString() }];
+  fs.writeFileSync(path.join(dir, "requests.json"), JSON.stringify(list));
+  fs.mkdirSync(path.join(dir, "out"));
+  const half = path.join(dir, "out", "Song [dQw4w9WgXcQ].m4a");
+  fs.writeFileSync(half, "half");
+  const before = downloads.length;
+  const server = make("converting-yt-dlp");
+  await server.start();
+  await vi.waitFor(() => expect(downloads.length).toBe(before + 1));
+  expect(fs.existsSync(half)).toBe(false);
+  expect(server.listRequests().requests).toMatchObject([{ id: 1, status: "downloading" }]);
+  const stopping = server.stop();
+  downloads.at(-1)!.emit("close");
+  await stopping;
+});
+
+it("a download that ends long after its server was stopped leaves the new server's list alone", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({}));
+  const send = (id: string) =>
+    realFetch(`${base}/api/request`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: "party_key=fixed-key" },
+      body: JSON.stringify({ url: `https://youtu.be/${id}` })
+    });
+  const first = make("converting-yt-dlp");
+  await first.start();
+  await send("dQw4w9WgXcQ");
+  const stuck = downloads.at(-1)!;
+  await first.stop(); // gives up on it after 5 s
+  const second = make("converting-yt-dlp");
+  await second.start();
+  await send("aaaaaaaaaaa");
+  stuck.emit("close");
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, "requests.json"), "utf8")) as object[];
+  expect(saved).toHaveLength(2);
+  const stopping = second.stop();
+  downloads.at(-1)!.emit("close");
+  await stopping;
+}, 15_000);
+
+it("the queue goes on when the download folder goes away during a clean-up", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({}));
+  const server = make("converting-yt-dlp");
+  await server.start();
+  for (const id of ["dQw4w9WgXcQ", "aaaaaaaaaaa"])
+    await realFetch(`${base}/api/request`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: "party_key=fixed-key" },
+      body: JSON.stringify({ url: `https://youtu.be/${id}` })
+    });
+  const before = downloads.length;
+  const read = vi.spyOn(fs, "readdirSync");
+  read.mockReturnValueOnce([]).mockImplementation(() => {
+    throw new Error("ENOENT: the USB drive is gone");
+  });
+  downloads.at(-1)!.emit("close");
+  await vi
+    .waitFor(() => expect(downloads.length).toBe(before + 1))
+    .finally(() => read.mockRestore());
+  const stopping = server.stop();
+  downloads.at(-1)!.emit("close");
+  await stopping;
+}, 15_000);
+
 it("a song sent again while its removed request still downloads does not get the work file", async () => {
   const server = make("converting-yt-dlp");
   await server.start();
