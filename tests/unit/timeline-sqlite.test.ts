@@ -372,6 +372,16 @@ describe.skipIf(!sqliteAvailable)(
       expect(ids()).toEqual(newIds);
     });
 
+    it("a whole show put in place of the one just replaced does not mix with the new one", () => {
+      const { other, ids } = open();
+      other.replaceRegions("s", newShow);
+      led.takeOutsideShow();
+      // a show from a file, sent before the editor heard of the new one
+      const save = () => led.saveRegions([region("file1", 0, 1)], ["old1", "old2", "copy"]);
+      expect(save).toThrow("replaced");
+      expect(ids()).toEqual(["new1", "new2"]);
+    });
+
     it("an edit of the new show is saved, also when the editor read that show before LEDroom looked", () => {
       const { other, repo, ids } = open();
       other.replaceRegions("s", newShow);

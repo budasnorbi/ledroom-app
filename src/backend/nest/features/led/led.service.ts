@@ -585,9 +585,12 @@ export class LedService implements OnModuleDestroy {
       inputs.some((r) => r.songId === this.songId) &&
       // an edit of the new show itself: the editor read it before it was noticed here
       !inputs.some((r) => this.regions.some((now) => now.id === r.id));
-    const old = inputs.some(
-      (r) => this.replaced.has(r.id ?? "") || (isChild(r) && this.replaced.has(r.parentId))
-    );
+    const old =
+      inputs.some(
+        (r) => this.replaced.has(r.id ?? "") || (isChild(r) && this.replaced.has(r.parentId))
+      ) ||
+      // a whole show in place of the gone one (from a file, a redo): it would mix with the new one
+      (inputs.length > 0 && deleteIds.some((id) => this.replaced.has(id)));
     if (!taken && !old) return;
     // undo of the replacement: the old show comes back whole, in place of the new one
     const left = new Set([...deleteIds, ...inputs.map((r) => r.id)]);

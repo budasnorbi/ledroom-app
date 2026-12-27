@@ -25,7 +25,7 @@ import { effectIssue, effectIssueText } from "../utils/effect-status";
 import { Popover } from "radix-ui";
 import { FC, ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { useWavesurferStore } from "../store/wavesurfer.store";
+import { regionsOf, useWavesurferStore } from "../store/wavesurfer.store";
 import { previewRegion } from "../utils/preview-anchor";
 import { cn } from "../utils/cn";
 import { focusPlayer } from "../utils/player-focus";
@@ -140,11 +140,9 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
     if (waiting.current) clearTimeout(waiting.current.timer);
     const player = useWavesurferStore.getState().ws;
     const save = () => {
-      const { ws: playerNow, ledRegions: now } = useWavesurferStore.getState();
-      // the song was closed meanwhile: the region as edited
-      if (!player || playerNow !== player) return upsert.mutate(next);
       // as it is now (other edits may have been saved since); not when deleted
-      if (now[next.id]) upsert.mutate(now[next.id]);
+      const now = player ? regionsOf(player)[next.id] : next;
+      if (now) upsert.mutate(now);
     };
     const timer = setTimeout(() => {
       waiting.current = null;

@@ -15,7 +15,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import type WaveSurfer from "wavesurfer.js";
 import { toast } from "sonner";
 import { undoOfEdit } from "../../utils/region-history";
-import { useWavesurferStore } from "../../store/wavesurfer.store";
+import { regionsOf, useWavesurferStore } from "../../store/wavesurfer.store";
 import { useShowCatalog } from "../../utils/show-device";
 import { useTimelineView } from "../../utils/timeline-view";
 import { previewRegion } from "../../utils/preview-anchor";
@@ -114,14 +114,13 @@ export const AutomationLanes: FC = () => {
       id,
       setTimeout(() => {
         timers.delete(id);
-        const state = useWavesurferStore.getState();
-        const sameSong = state.ws === ws;
-        if (sameSong && !state.ledRegions[id]) return; // deleted meanwhile
         // as it is now: other edits may have been saved since
-        upsert.mutate(sameSong ? state.ledRegions[id] : next);
+        const now = regionsOf(ws)[id];
+        if (!now) return; // deleted meanwhile
+        upsert.mutate(now);
         // live preview of the edit while paused (the backend owns the strip while playing)
-        const { livePreview } = useWavesurferStore.getState();
-        if (sameSong && livePreview && !ws.isPlaying()) {
+        const { ws: playerNow, livePreview } = useWavesurferStore.getState();
+        if (playerNow === ws && livePreview && !ws.isPlaying()) {
           previewRegion(next);
         }
       }, SAVE_DEBOUNCE_MS)
