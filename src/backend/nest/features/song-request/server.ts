@@ -1208,7 +1208,14 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
   const sockets = new Set<Socket>();
 
   function start(): Promise<void> {
-    fs.mkdirSync(OUT_DIR, { recursive: true });
+    try {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+    } catch (e) {
+      throw new Error(
+        `The download folder ${OUT_DIR} can't be used: connect its drive, or pick another folder in the settings (${errorText(e)})`,
+        { cause: e }
+      );
+    }
     if (!fs.existsSync(path.join(webDist, "index.html"))) {
       log(`[warn] guest page not built (${webDist}): run \`pnpm --filter song-request-web build\``);
     }
