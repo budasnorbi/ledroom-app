@@ -61,7 +61,8 @@ const MAX_CANVAS = 0xffff;
  * `group`, on the group's own canvas: null when they are not in it. A group with
  * no strips on this stage counts as none: a show made for another stage plays.
  * shortcut: a segment over several lines is placed from its first line to its last
- * one, evenly; give each line its own WLED segment where gaps or flips lie between.
+ * one, evenly, and one partly in lines is squeezed where its window would start below
+ * pixel 0; give each line its own WLED segment where gaps or flips lie between.
  */
 export function stripPlace(
   scene: SceneLayout,
@@ -79,8 +80,16 @@ export function stripPlace(
     const slots = lines.filter((l) => l.deviceId).length;
     let total = 0;
     let slot = 0;
-    let found: { from: number; to: number; slot: number; lastSlot: number; flip: boolean } | null =
-      null;
+    let found: {
+      from: number;
+      to: number;
+      /** The LEDs that are in lines: `first` up to `end`. */
+      first: number;
+      end: number;
+      slot: number;
+      lastSlot: number;
+      flip: boolean;
+    } | null = null;
     for (const line of lines) {
       const end = line.start + line.count;
       if (line.deviceId === deviceId && line.start < stop && start < end) {
@@ -90,19 +99,35 @@ export function stripPlace(
         found ??= {
           from: position(Math.max(start, line.start)),
           to: 0,
+          first: Math.max(start, line.start),
+          end: 0,
           slot,
           lastSlot: slot,
           flip: !!line.flip
         };
         found.lastSlot = slot;
+        found.first = Math.min(found.first, Math.max(start, line.start));
+        found.end = Math.max(found.end, Math.min(stop, end));
         found.to = position(Math.min(stop, end));
       }
       if (line.deviceId) slot++;
       total += line.count;
     }
     if (!found) continue;
+    // the window is spread over the whole segment: LEDs of it in no line lie past the lines'
+    // ends, so that those in one keep their size and place
+    const perLed = (found.to - found.from) / (found.end - found.first);
+    const past = (from: number, leds: number) =>
+      Math.max(0, Math.min(MAX_CANVAS, Math.round(from + (leds && leds * perLed))));
     return {
-      flow: total <= MAX_CANVAS ? { from: found.from, to: found.to, total } : undefined,
+      flow:
+        total <= MAX_CANVAS
+          ? {
+              from: past(found.from, start - found.first),
+              to: past(found.to, stop - found.end),
+              total
+            }
+          : undefined,
       // a single strip has nowhere to step to: it plays the effect itself
       step: slots > 1 ? { from: found.slot, to: found.lastSlot + 1, total: slots } : undefined,
       flip: found.flip
@@ -113,8 +138,8 @@ export function stripPlace(
 
 /** The window on the canvas played backwards. */
 export const mirrorWindow = ({ from, to, total }: StripWindow): StripWindow => ({
-  from: total - from,
-  to: total - to,
+  from: Math.max(0, total - from),
+  to: Math.max(0, total - to),
   total
 });
 
