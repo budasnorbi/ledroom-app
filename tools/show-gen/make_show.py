@@ -314,6 +314,14 @@ beside = [[FACTS["hits"]["kick"][4 * i + j] > 0.4 for i in range(N)] for j in (1
 off_grid = [x for x in range(N - 7) if sum(KICK[x:x + 8]) <= 2 and any(sum(k[x:x + 8]) >= 7 for k in beside)]
 for x in off_grid:
     KICK[x:x + 8] = [1.0] * 8
+HALF_TIME = set()
+# half time (dubstep, trap): kick about once a bar under full drums and bass is a drop too (the DJ,
+# 2026-12-27). Four bars of it, so that no single kick makes one, and not under a voice (39226353 bar 73)
+for x in [x for x in range(N - 15) if KICK[x] and sum(KICK[x:x + 16]) < 8
+          and sum(any(KICK[y:y + 4]) for y in range(x, x + 16, 4)) >= 3
+          and mean(DRUMS, x, x + 16) > 0.88 and mean(BASS, x, x + 16) > 0.85 and mean(VOX, x, x + 16) < 0.5]:
+    HALF_TIME.update(range(x, x + 16))
+KICK = [float(k or i in HALF_TIME) for i, k in enumerate(KICK)]
 HAT = [float(FACTS["hits"]["hat"][4 * i + 2] > 0.4) for i in range(N)]
 
 

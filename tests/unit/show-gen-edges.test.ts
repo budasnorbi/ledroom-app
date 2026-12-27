@@ -469,6 +469,41 @@ describe("sections start where the kick and the bass do", () => {
     expect(rises.map((r) => [r.startMs, r.endMs])).toEqual([[bar(21), bar(33)]]);
   });
 
+  it("a half-time drop is a drop, a half-time beat under a voice or a softer one is none", () => {
+    const song = (kickIn: (b: number) => boolean, voice?: (ms: number) => number, drums = 1) =>
+      makeShow(
+        [["intro", 8], ["up", 8], ["chorus", 16], ["down", 8], ["outro", 8]],
+        0, 0, undefined, undefined, undefined,
+        {
+          drums: (b) => (inBars(17, 32)(b) ? drums : 0.2),
+          kick: (s) => (s % 4 === 0 && (inBars(17, 32)(s / 4) ? kickIn(s / 4) : s < 256) ? 1 : 0)
+        },
+        undefined,
+        voice
+      ); // prettier-ignore
+    const once = (b: number) => b % 4 === 0;
+    for (const n of [17, 25, 32]) expect(at(song(once), bar(n))).toMatch(/^Drop/);
+    expect(
+      at(
+        song((b) => once(b) && b % 16 !== 12),
+        bar(17)
+      )
+    ).toMatch(/^Drop/); // a bar without it
+    expect(
+      at(
+        song((b) => b % 16 === 0),
+        bar(17)
+      )
+    ).not.toMatch(/^Drop/);
+    expect(
+      at(
+        song(once, () => 1),
+        bar(17)
+      )
+    ).not.toMatch(/^Drop/);
+    expect(at(song(once, undefined, 0.85), bar(17))).not.toMatch(/^Drop/);
+  });
+
   it("a drop starts with its kick and bass, not where rekordbox's phrase does (62622344 bar 85)", () => {
     const late: [string, number][] = [
       ["intro", 8],
