@@ -815,31 +815,39 @@ def melody_dir(a, b):
 
 
 def sound_line(src, a, b):
-    """How `src` (vocal, lead, bass) goes over beats [a, b), 0..1 per half beat: how loud the voice
-    sings, how high the notes go between the lowest and highest there. None when it hardly plays
-    or stays on one note."""
-    half = [beat_ms(i) + j * (beat_ms(i + 1) - beat_ms(i)) / 2 for i in range(a, b) for j in (0, 1)]
-    ends = half[1:] + [beat_ms(b)]
+    """How `src` (vocal, lead, bass) goes over beats [a, b), as (ms from a, 0..1) points: how loud the
+    voice sings, how high the notes go between the lowest and highest there. None when it hardly
+    plays or stays on one note."""
+    s0 = beat_ms(a)
     if src == "vocal":
+        # up exactly when the voice comes in, as its glow (per half beat the size rose up to a beat
+        # before it: 29982795 bar 164), then falling over a beat: it swells with a line, not a syllable
         step, level = FACTS["voice"]["stepMs"], FACTS["voice"]["level"]
-        vals = [mean(level, round(t / step), max(round(t / step) + 1, round(e / step))) for t, e in zip(half, ends)]
-        return vals if max(vals) - min(vals) >= 0.3 else None
+        fall, pts = step / (beat_ms(a + 1) - s0), []
+        for i in range(math.ceil(s0 / step), math.floor(beat_ms(b) / step) + 1):
+            v = level[i] if i < len(level) else 0
+            pts.append((i * step - s0, max(v, pts[-1][1] - fall) if pts else v))
+        vals = [v for _, v in pts]
+        return pts if max(vals) - min(vals) >= 0.3 else None
+    # a value per beat, not per half: a bass between the kicks made Bars Jump brightest there, and the
+    # timing check's next try threw out the look (25433969, 153295592, with notes made from their hits)
+    times = [beat_ms(i) for i in range(a, b + 1)]
     vals, least = [], 0.2
     if notes := FACTS.get("notes"):
-        for t, e in zip(half, ends):
+        for t, e in zip(times, times[1:]):
             heard = sorted(n for n in notes[src][round(t / notes["stepMs"]):round(e / notes["stepMs"])] if n is not None)
             vals.append(heard[len(heard) // 2] if heard else None)
         least = 3  # semitones
-    if src == "lead" and sum(v is not None for v in vals) * 2 < len(half):  # chords: how bright it sounds
-        vals, least = [MELODY[i] for i in range(a, b) for _ in (0, 1)], 0.2
+    if src == "lead" and sum(v is not None for v in vals) * 2 < b - a:  # chords: how bright it sounds
+        vals, least = MELODY[a:b], 0.2
     known = [v for v in vals if v is not None]
-    if len(known) * 2 < len(half) or max(known) - min(known) < least:
+    if len(known) * 2 < b - a or max(known) - min(known) < least:
         return None
     low, high, last, out = min(known), max(known), known[0], []
-    for v in vals:
+    for t, v in zip(times, vals):
         last = last if v is None else v  # a rest holds the note before it
-        out.append((last - low) / (high - low))
-    return out
+        out.append((t - s0, (last - low) / (high - low)))
+    return out + [(beat_ms(b) - s0, out[-1][1])]
 
 
 MUSIC_SIZE = os.environ.get("SHOW_GEN_SIZE", "1") == "1"
@@ -852,13 +860,10 @@ def size_curve(key, role, a, b, src):
     name = pick(key, role)
     first = CATALOG["fxdata"][FX.index(name)].split(";")[0].split(",")
     if not MUSIC_SIZE or len(first) < 2 or first[1].split("=")[0] not in ("Size", "Width") \
-            or not can_turn(key, role) or not (vals := sound_line(src, a, b)):
+            or not can_turn(key, role) or not (pts := sound_line(src, a, b)):
         return None
     size = make(key, role)[1]()["ix"]
     low, high = size * 0.5, min(255, size * 1.4)
-    s0 = beat_ms(a)
-    pts = [(beat_ms(a + i // 2) + i % 2 * (beat_ms(a + i // 2 + 1) - beat_ms(a + i // 2)) / 2 - s0, v)
-           for i, v in enumerate(vals)] + [(beat_ms(b) - s0, vals[-1])]
     return [kf(t, round(low + v * (high - low))) for t, v in simplify(pts, 0.15)]
 
 

@@ -40,7 +40,9 @@ function makeShow(
   /** How loud drums and bass play at a beat, where that is not `plays`. */
   level: { drums?: (beat: number) => number; bass?: (beat: number) => number } = {},
   /** The bass's note at a beat; the main looks have a Size slider then. */
-  bassNote?: (beat: number) => number
+  bassNote?: (beat: number) => number,
+  /** How loud the voice sings (0..1) at a time in ms; it leads the drops then. */
+  voice?: (ms: number) => number
 ): Made[] {
   let beat = 1;
   const cut = phrases.map(([kind, bars, fill]) => {
@@ -75,7 +77,7 @@ function makeShow(
       allin1: { segments: [] },
       bands: { low: per(1, 0.3), mid: per(1, 0.5), high: per(1, 0.3) },
       stems: {
-        vocals: per(0, 0),
+        vocals: per(voice ? 1 : 0, 0),
         drums: per(1, 0.2).map((v, b) => level.drums?.(b) ?? v),
         bass: per(1, 0.2).map((v, b) => level.bass?.(b) ?? v),
         other: Array.from({ length: n }, (_, b) => other(b))
@@ -95,19 +97,21 @@ function makeShow(
             stepMs: 20,
             lead: new Array(25 * n).fill(null),
             voice: new Array(25 * n).fill(null),
-            bass: Array.from({ length: 25 * n }, (_, i) => bassNote(Math.floor(i / 25)))
+            bass: Array.from({ length: 25 * n }, (_, i) => bassNote(i / 25))
           }
         }),
-        voice: curve,
+        voice: voice
+          ? { stepMs: 10, level: Array.from({ length: n * 50 }, (_, i) => voice(i * 10)) }
+          : curve,
         sound: curve,
-        stemDb: { vocals: -60, drums: 0, bass: 0, other: -40 },
+        stemDb: { vocals: voice ? 0 : -60, drums: 0, bass: 0, other: -40 },
         energy: { tempo: 120 }
       }
     }),
     file("catalog.json", {
       effects: ["Solid", ...POOL, ...Object.keys(looks)],
       fxdata: new Array(1 + POOL.length + Object.keys(looks).length).fill(
-        bassNote ? "Rate,Size;;" : ""
+        bassNote || voice ? "Rate,Size;;" : ""
       )
     }),
     "strip",
@@ -213,6 +217,35 @@ describe("show generator", () => {
     expect(at(3 * BEAT_MS)).toBeGreaterThan(at(BEAT_MS) * 2);
     expect(at(4.5 * BEAT_MS)).toBe(at(0));
     expect(drop(() => 36).automation?.ix).toBeUndefined(); // one note: nothing to follow
+    // a bass between the kicks: the size turns on the beats only, never between them
+    const offBeat = drop((beat) => (beat % 1 < 0.6 ? 36 + 6 * (Math.floor(beat) % 2) : 50));
+    expect(offBeat.automation!.ix!.length).toBeGreaterThan(8);
+    for (const { t } of offBeat.automation!.ix!) expect(t % BEAT_MS).toBe(0);
+  });
+
+  it("a sung drop's look grows when the voice comes in, not before it", () => {
+    const start = 64 * BEAT_MS;
+    const line = start + 6.5 * BEAT_MS + 100; // the voice starts between two half beats
+    const { ix } = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      0,
+      0,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (ms) => (ms < start + 500 || (ms >= line && ms < line + 5000) ? 1 : 0)
+    ).find((r) => r.label?.startsWith("Drop") && r.startMs === start)!.automation!;
+    const at = (ms: number) => laneValue(ix as never, ms - start) as number;
+    expect(at(line - 10)).toBe(at(line - 1000));
+    expect(at(line)).toBeGreaterThan(at(line - 10) * 2);
+    expect(ix!.length).toBeLessThan(12);
   });
 
   it("control: a drop's first note flashes when the kicks sit 10 ms after the grid", () => {
