@@ -49,6 +49,18 @@ describe.skipIf(!sqliteAvailable)("SqliteTimelineRepository", () => {
     ).toEqual(["r1"]);
   });
 
+  it("finishes adding the stage columns when that was cut off after the first", () => {
+    const file = path.join(tmpDir, "stage-columns.db");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded like the store loads it
+    const Database = require("better-sqlite3");
+    new Database(file).exec(
+      "CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, latencyMs INTEGER NOT NULL, idle TEXT NOT NULL, x REAL)"
+    );
+    SqliteTimelineRepository.tryOpen(file);
+    const columns = new Database(file).pragma("table_info(devices)") as { name: string }[];
+    expect(columns.map((c) => c.name)).toEqual(expect.arrayContaining(["x", "y", "rotation"]));
+  });
+
   describe("song data an earlier version kept under one key", () => {
     const example = (songId: string, title = songId) => ({ songId, title, regions: [] });
     const mark = (at: string) => ({ at, ms: 1, regions: [] });

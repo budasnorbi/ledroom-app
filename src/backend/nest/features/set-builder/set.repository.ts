@@ -156,9 +156,12 @@ export class SqliteSetRepository extends SetRepository {
     if (!columns.some((c) => c.name === "rekordboxTracks"))
       this.db.exec("ALTER TABLE sets ADD COLUMN rekordboxTracks TEXT"); // JSON array of content IDs
     const marked = this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'meta'").get();
-    this.db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-    // a store from before the marker: holding sets is proof enough
-    if (!marked && this.db.prepare("SELECT 1 FROM sets LIMIT 1").get()) this.markImported();
+    // both or neither: cut off in between, every set would be taken over from rekordbox a second time
+    this.db.transaction(() => {
+      this.db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      // a store from before the marker: holding sets is proof enough
+      if (!marked && this.db.prepare("SELECT 1 FROM sets LIMIT 1").get()) this.markImported();
+    })();
   }
 
   /** Null when better-sqlite3 can't be loaded; a file that fails to open throws. */
