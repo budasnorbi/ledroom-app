@@ -117,6 +117,24 @@ describe("LocalFest on a downsampled live frame", () => {
   });
 });
 
+describe("LocalFest on strips that vary the show", () => {
+  it("keeps a hit on the beat, as the strips do (cycleOffset)", () => {
+    const draw = (period: number, offset: number) => {
+      useWavesurferStore.setState({
+        bpm: 120,
+        livePreview: true,
+        previewClock: { regionId: "r", atMs: 450 * period },
+        ledRegions: { r: { ...region, effect: { ...region.effect, period } } }
+      });
+      const varied = { mirror: false, offset, swapColors: false };
+      return new LocalFest().compose("d", catalog, halfFrame, varied)!.rgb;
+    };
+    expect(draw(1, 0.25)).toEqual(draw(1, 0));
+    expect(draw(2, 0.25)).toEqual(draw(2, 0.5));
+    expect(draw(2, 0.25)).not.toEqual(draw(2, 0));
+  });
+});
+
 describe("LocalFest over the scene canvas", () => {
   /** What strips of 40 LEDs show of the region, one after the other, given their places. */
   const draw = (leds: number, places: (StripPlace | undefined)[], spread?: Region["spread"]) => {

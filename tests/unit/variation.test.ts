@@ -26,6 +26,23 @@ describe("withVariation", () => {
     expect(withVariation(segment, undefined)).toEqual({ ...segment, reverse: false });
   });
 
+  it.each([
+    ["one beat per cycle: the strips hit together", "Fest Bump", { period: 1 }, 0.25, 0],
+    ["half beats too", "Fest Strobe", { period: 0.5 }, 0.5, 0],
+    ["two beats per cycle: one beat apart", "Fest Bump", { period: 2 }, 0.25, 0.5],
+    ["three strips over four beats", "Fest Hit Hold", { period: 4 }, 1 / 3, 0.25],
+    ["a pulse from the middle", "Fest Pulse Wave", { period: 1 }, 0.25, 0],
+    ["a moving look that flashes", "Fest Beams Sweep Flash Mix", { period: 1 }, 0.25, 0],
+    ["an effect whose name isn't known", undefined, { period: 1 }, 0.25, 0],
+    ["a chase runs around the booth", "Fest Step Chase", { period: 1 }, 0.25, 0.25],
+    ["a calm look drifts on", "Fest Aurora", { period: 1 }, 0.25, 0.25],
+    ["a cycle as long as its region", "Fest Ramp", { period: 7, periodFit: 1 }, 0.25, 0.25]
+  ])("shifts a hit by whole beats only: %s", (_what, fxName, set, offset, shift) => {
+    const hit = { ...segment, effect: { ...segment.effect!, clock: true, fxName, ...set } };
+    const v = withVariation(hit, { mirror: false, offset, swapColors: false });
+    expect(v.clock!.position).toBeCloseTo(3.25 + shift, 6);
+  });
+
   it("mirrors, shifts the cycles and swaps main and accent", () => {
     const v = withVariation(segment, { mirror: true, offset: 0.5, swapColors: true });
     expect(v.reverse).toBe(true);
