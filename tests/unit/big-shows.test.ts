@@ -160,6 +160,20 @@ it("saves a region of the open song without reading the song again, copies follo
   expect((led as unknown as { regions: unknown[] }).regions).toEqual(inMemory);
 });
 
+it("plays a copy saved just before its original was one (a linked copy edited, then duplicated)", () => {
+  const { repo, led } = setUp();
+  repo.replaceRegions("s", [
+    region({ id: "parent" }),
+    { id: "copy", songId: "s", startMs: 8000, endMs: 16_000, parentId: "parent" }
+  ]);
+  led.loadSong("s", grid as never);
+  // the edit that unlinks "copy" is saved a moment after the duplicate made of it
+  led.saveRegions([{ id: "dup", songId: "s", startMs: 16_000, endMs: 24_000, parentId: "copy" }]);
+  led.saveRegions([region({ id: "copy", startMs: 8000, endMs: 16_000 })]);
+  const playing = () => (led as unknown as { regions: { id: string }[] }).regions.map((r) => r.id);
+  expect(playing()).toEqual(["parent", "copy", "dup"]);
+});
+
 it("deletes regions of the open song without reading the song again", () => {
   const { repo, led } = setUp();
   repo.replaceRegions("s", [

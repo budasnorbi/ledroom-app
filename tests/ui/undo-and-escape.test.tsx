@@ -102,7 +102,7 @@ import { useWavesurferStore } from "@render/store/wavesurfer.store";
 import { replaceRegions } from "@render/utils/region-history";
 import { queryClient } from "@render/utils/trpc";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast, Toaster } from "sonner";
 
@@ -452,3 +452,37 @@ it.skipIf(!sqlite)(
     expect(stored()).toEqual(["old1", "old2"]);
   }
 );
+
+it.skipIf(!sqlite)(
+  "a second word of the new show, held up by a drag, keeps an undo of it",
+  async () => {
+    const { led, write, stored } = await openWritten();
+    write("new1");
+    act(() => void led.takeOutsideShow());
+    await wait(100);
+    act(() => void window.dispatchEvent(new Event("pointerdown")));
+    act(() => showGenerated("s"));
+    await wait(50);
+    act(() => void window.dispatchEvent(new Event("pointerup")));
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await wait(1000);
+    expect(stored()).toEqual(["old1", "old2"]);
+    expect(inEditor()).toEqual(["old1", "old2"]);
+  }
+);
+
+it.skipIf(!sqlite)("a deleted region does not come back into the show made since", async () => {
+  const { write, stored } = await openWritten();
+  write("new1", "new2");
+  act(() => store().setSelectedRegion(store().regionsPlugin!.getRegions()[0]));
+  render(<div data-area="timeline">the timeline</div>);
+  await userEvent.click(screen.getByText("the timeline"));
+  await userEvent.keyboard("{Delete}");
+  await wait(200);
+  expect(inEditor()).toEqual(["new1", "new2"]);
+  const old = screen.getByText("Region deleted").closest("li")!;
+  await userEvent.click(within(old).getByRole("button", { name: "Undo" }));
+  await wait(100);
+  expect(inEditor()).toEqual(["new1", "new2"]);
+  expect(stored()).toEqual(["new1", "new2"]);
+});

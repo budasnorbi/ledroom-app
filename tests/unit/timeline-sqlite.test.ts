@@ -265,6 +265,14 @@ describe.skipIf(!sqliteAvailable)(
       expect(ids()).toEqual(newIds);
     });
 
+    it("an edit of the new show is saved, also when the editor read that show before LEDroom looked", () => {
+      const { other, repo, ids } = open();
+      other.replaceRegions("s", newShow);
+      led.saveRegions([region("new1", 100, 2)]);
+      expect(ids()).toEqual(["new1", "new2"]);
+      expect(repo.getRegion("new1")?.startMs).toBe(100);
+    });
+
     it("a show cleared outside: playback goes dark on it, undo brings it back", () => {
       const { other, told, ids } = open();
       other.clearSong("s");

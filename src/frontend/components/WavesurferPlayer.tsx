@@ -77,6 +77,7 @@ const TIME_ROUNDING_MS = 0.001;
 const SYNC_INTERVAL_MS = 250;
 /** After undo/redo, its regions are saved once more after this delay (ms), past every edit debounce. */
 const HISTORY_RESAVE_MS = 400;
+const EDITS_AFTER = "Other edits came after it: go back with Ctrl+Z";
 
 /** Pointer travel (px) before a drag on the waveform becomes a selection box. */
 const BOX_SELECT_MIN_PX = 4;
@@ -290,15 +291,20 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     // --- region persistence ---
     /** Regions to save (null: to delete), by id. */
     const unsaved = new Map<string, LedRegion | null>();
+    /** A show made outside is on its way here: what is edited until then is of the old one. */
+    let replacing = false;
+    /** How many such shows replaced the open one. */
+    let replacements = 0;
+    const flush = () => {
+      if (replacing || !unsaved.size) return;
+      const regions = [...unsaved.values()].filter((r) => r !== null);
+      const deleteIds = [...unsaved.keys()].filter((id) => !unsaved.get(id));
+      unsaved.clear();
+      api.ledSaveRegions.mutate({ regions, deleteIds }).catch(saveFailed);
+    };
     /** What one edit changes is saved as one: half of a split alone would overlap the whole. */
     const saveSoon = (id: string, data: LedRegion | null) => {
-      if (!unsaved.size)
-        queueMicrotask(() => {
-          const regions = [...unsaved.values()].filter((r) => r !== null);
-          const deleteIds = [...unsaved.keys()].filter((id) => !unsaved.get(id));
-          unsaved.clear();
-          api.ledSaveRegions.mutate({ regions, deleteIds }).catch(saveFailed);
-        });
+      if (!unsaved.size) queueMicrotask(flush);
       unsaved.set(id, data);
     };
     const save = (region: LedRegion) => saveSoon(region.id, region);
@@ -578,7 +584,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const undoAction = () => {
       const undoIt = undoOfLast();
       return () => {
-        if (!disposed && !undoIt()) toast("Other edits came after it: go back with Ctrl+Z");
+        if (!disposed && !undoIt()) toast(EDITS_AFTER);
       };
     };
 
@@ -602,12 +608,15 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       }
       remove(region.id);
 
+      const before = replacements;
       toast("Region deleted", {
         duration: UNDO_TOAST_MS,
         action: {
           label: "Undo",
           onClick: () => {
             if (disposed) return; // another song is loaded by now
+            // its show was replaced: the region would be mixed into the new one
+            if (replacements !== before) return void toast(EDITS_AFTER);
             if (useWavesurferStore.getState().ledRegions[id]) return; // back already (Ctrl+Z)
             // regions that moved down when it went go back up (unless edited since), so
             // the restored region is under them again, not blended over them
@@ -1486,16 +1495,26 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     // or in a terminal): taken whole as one undo step, else the next edit would mix two shows
     let regionsLoaded = false;
     let announced = 0;
-    const takeShow = (show: LedRegion[], nth: number) => {
+    const takeShow = async (nth: number): Promise<void> => {
       if (disposed || nth !== announced) return;
+      const { ledRegions } = useWavesurferStore.getState();
+      const show = regionsLoaded ? await api.ledListRegions.query({ songId }) : null;
+      if (disposed || nth !== announced) return;
+      const had = Object.keys(ledRegions).length;
+      // edited or undone meanwhile: `show` may be from before that, and is read again
+      const current = useWavesurferStore.getState().ledRegions === ledRegions;
+      if (current && show?.length === had && show.every((r) => ledRegions[r.id])) {
+        replacing = false; // loaded with it
+        return flush();
+      }
       // a region in the hand is put down first: undo brings it back as it was left
-      if (!regionsLoaded || isHeld()) {
-        setTimeout(() => takeShow(show, nth), HISTORY_RESAVE_MS);
+      if (!show || !current || isHeld()) {
+        setTimeout(() => takeShow(nth).catch(takeFailed), HISTORY_RESAVE_MS);
         return;
       }
-      const { ledRegions } = useWavesurferStore.getState();
-      const had = Object.keys(ledRegions).length;
-      if (show.length === had && show.every((r) => ledRegions[r.id])) return; // loaded with it
+      replacing = false;
+      replacements++;
+      unsaved.clear(); // edits of the old show: undo brings them back with it
       replaceRegions(Object.fromEntries(show.map((r) => [r.id, r])), true);
       toast(
         !show.length
@@ -1506,15 +1525,18 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         { action: { label: "Undo", onClick: undoAction() } }
       );
     };
+    const takeFailed = (error: unknown) => {
+      logError(error);
+      replacing = false;
+      flush();
+    };
     const stopShowWatch = window.electron.onShowGenerated?.((id) => {
       if (id !== songId) return;
       const nth = ++announced;
       void queryClient.invalidateQueries(trpc.songSettings.queryFilter({ songId }));
       void queryClient.invalidateQueries(trpc.generatedShow.queryFilter({ songId }));
-      api.ledListRegions
-        .query({ songId })
-        .then((show) => takeShow(show, nth))
-        .catch(logError);
+      replacing = true;
+      takeShow(nth).catch(takeFailed);
     });
 
     const addRegion = (id: string, start: number, end: number) => {

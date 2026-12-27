@@ -102,6 +102,8 @@ export class LedService implements OnModuleDestroy {
   private loopId: NodeJS.Timeout | null = null;
   private songId: string | null = null;
   private regions: Region[] = [];
+  /** A copy of the loaded song was saved before its original was one: `regions` lacks it. */
+  private orphaned = false;
   /** Song time of the still frame held now (previewAt), null when none: a late re-send checks it. */
   private stillAt: number | null = null;
   /** When a still frame was last sent (performance.now()). */
@@ -238,6 +240,7 @@ export class LedService implements OnModuleDestroy {
     this.playLoop = null;
     this.songId = songId;
     this.grid = songGrid(grid);
+    this.orphaned = false;
     this.refreshRegions();
     // play arrived before the song finished loading: the new song plays on from there
     if (playing) this.play(atMs);
@@ -562,7 +565,10 @@ export class LedService implements OnModuleDestroy {
       changed.add(r.id);
     }
     if (!changed.size) return stored;
-    this.setRegions(resolveRegions([...regions.values()], this.grid).regions);
+    const merged = resolveRegions([...regions.values()], this.grid);
+    this.orphaned ||= merged.orphans.length > 0;
+    if (this.orphaned) this.refreshRegions();
+    else this.setRegions(merged.regions);
     // Edits to the region currently on air must reach the strip, and to a parent its children.
     for (const r of this.regions) if (r.parentId && changed.has(r.parentId)) changed.add(r.id);
     for (const [key, regionId] of this.applied) {
@@ -575,7 +581,11 @@ export class LedService implements OnModuleDestroy {
   }
 
   private refuseReplaced(inputs: RegionInput[], deleteIds: string[]): void {
-    const taken = this.takeOutsideShow() && inputs.some((r) => r.songId === this.songId);
+    const taken =
+      this.takeOutsideShow() &&
+      inputs.some((r) => r.songId === this.songId) &&
+      // an edit of the new show itself: the editor read it before it was noticed here
+      !inputs.some((r) => this.regions.some((now) => now.id === r.id));
     const old = inputs.some(
       (r) => this.replaced.has(r.id ?? "") || (isChild(r) && this.replaced.has(r.parentId))
     );
