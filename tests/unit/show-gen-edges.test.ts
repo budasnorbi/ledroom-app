@@ -200,6 +200,150 @@ describe("sections start where the kick and the bass do", () => {
     expect(at(ends("down"), bar(17))).not.toMatch(/^Drop/);
   });
 
+  // one kick a beat, drums and the lead as given per bar: what a part sounds like
+  const sound = (
+    parts: [string, number][],
+    drums: (bar: number) => number,
+    lead: (bar: number) => number,
+    level: { bass?: (bar: number) => number; kick?: (bar: number) => boolean } = {},
+    plays?: (beat: number) => boolean
+  ) => {
+    const inBar = (b: number) => Math.floor(b / 4) + 1;
+    return makeShow(
+      parts,
+      0,
+      0,
+      (b) => lead(inBar(b)),
+      plays,
+      {
+        "Fest Bars Run": 0,
+        "Fest Dots Orbit": 0,
+        "Fest Waves Drift": 0,
+        "Fest Plasma": 0,
+        "Fest Heartbeat": 0
+      },
+      {
+        drums: (b) => drums(inBar(b)),
+        bass: (b) => level.bass?.(inBar(b)) ?? 0.2,
+        kick: (s) => (s % 4 === 0 && (level.kick?.(inBar(s / 4)) ?? true) ? 1 : 0)
+      }
+    );
+  };
+  const effectAt = (shows: Made[], n: number) => at(shows, bar(n))!.split(": ")[1];
+
+  it("an Outro or Intro in the middle of a mash-up is no way out: what plays there", () => {
+    const song = (middle: string, full: boolean) =>
+      sound(
+        [["intro", 8], ["chorus", 16], ["down", 8], [middle, 8], ["down", 8], ["chorus", 8], ["outro", 8]],
+        (n) => ((n > 8 && n <= 24) || (full && n > 32 && n <= 40) || n > 48 ? 1 : 0.75),
+        () => 0.5,
+        { bass: (n) => ((n > 8 && n <= 24) || (full && n > 32 && n <= 40) || n > 48 ? 1 : 0.2) }
+      ); // prettier-ignore
+    for (const middle of ["outro", "intro"]) {
+      expect(at(song(middle, false), bar(33))).toMatch(/^Kick pulse/);
+      expect(at(song(middle, true), bar(33))).toMatch(/^Drop/);
+    }
+  });
+
+  it("an outro of two phrases is one fade, not two", () => {
+    const shows = makeShow([["intro", 8], ["chorus", 16], ["outro", 8], ["outro", 8]], 0); // prettier-ignore
+    const fade = base(shows).filter((r) => r.startMs >= bar(25));
+    const light = fade.flatMap((r) => r.automation!.bri!.map((k) => k.v));
+    expect(light).toEqual([...light].sort((a, b) => b - a));
+    expect(fade.at(-1)!.endMs).toBe(bar(41));
+  });
+
+  it.each([
+    [
+      "a build's start after the intro (83114349 bar 9)",
+      [
+        ["intro", 8],
+        ["up", 16],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      9
+    ],
+    [
+      "a breakdown of kicks after the intro",
+      [
+        ["intro", 8],
+        ["down", 8],
+        ["outro", 8]
+      ],
+      9
+    ],
+    [
+      "the outro of a song without a drop",
+      [
+        ["intro", 8],
+        ["down", 8],
+        ["outro", 8]
+      ],
+      17
+    ],
+    [
+      "the second half of a long Up",
+      [
+        ["intro", 4],
+        ["up", 40],
+        ["chorus", 8],
+        ["outro", 8]
+      ],
+      17
+    ]
+  ] as [string, [string, number][], number][])(
+    "%s takes a look of its own when it sounds different",
+    (_, parts, from) => {
+      const inDrop = parts.flatMap(([kind, n]) => Array<boolean>(n).fill(kind === "chorus"));
+      const bass = { bass: (n: number) => (inDrop[n - 1] ? 1 : 0.2) };
+      const drums = (quiet: number) => (n: number) => (n < from ? quiet : 1);
+      const shows = sound(parts, drums(0.3), (n) => (n < from ? 0.45 : 0), bass);
+      expect(effectAt(shows, from)).not.toBe(effectAt(shows, from - 2));
+      const same = sound(
+        parts,
+        (n) => (inDrop[n - 1] ? 1 : 0.8),
+        () => 0.3,
+        bass
+      );
+      expect(effectAt(same, from)).toBe(effectAt(same, from - 2));
+    }
+  );
+
+  it("a break after a drop starts on the song's break look, though a long one ended on another", () => {
+    const shows = sound(
+      [["intro", 8], ["down", 48], ["up", 8], ["chorus", 16], ["down", 8], ["outro", 8]],
+      (n) => (n > 56 && n <= 80 ? 1 : 0.2),
+      () => 0.5,
+      { bass: (n) => (n > 64 && n <= 80 ? 1 : 0.2), kick: (n) => n > 56 && n <= 80 }
+    ); // prettier-ignore
+    expect(effectAt(shows, 54)).not.toBe(effectAt(shows, 9));
+    expect(effectAt(shows, 81)).toBe(effectAt(shows, 9));
+  });
+
+  it("a voice without a kick keeps no look of the groove after it (114538624 bar 53)", () => {
+    const shows = sound(
+      [["intro", 8], ["up", 8], ["chorus", 16], ["up", 8], ["up", 8], ["outro", 8]],
+      (n) => (n > 16 && n <= 32 ? 1 : n > 32 && n <= 40 ? 0.3 : 0.9),
+      () => 0.5,
+      { bass: (n) => (n > 16 && n <= 32 ? 1 : 0.7), kick: (n) => n <= 32 || n > 40 }
+    ); // prettier-ignore
+    expect(at(shows, bar(33))).toMatch(/^Break/);
+    expect(at(shows, bar(41))).toMatch(/^Bass groove/);
+  });
+
+  it("a breakdown's heartbeat answers the one before it (238810097 bar 159)", () => {
+    const shows = sound(
+      [["intro", 8], ["chorus", 16], ["down", 8], ["down", 8], ["outro", 8]],
+      (n) => (n > 8 ? 1 : 0.2),
+      () => 0.5,
+      { bass: (n) => (n > 8 && n <= 24 ? 1 : 0.7) }
+    ); // prettier-ignore
+    const beats = shows.filter((r) => r.label?.startsWith("Heartbeat"));
+    expect(beats.map((r) => r.startMs)).toEqual([bar(25), bar(33)]);
+    expect(beats[1].effect!.col).not.toEqual(beats[0].effect!.col);
+  });
+
   it("a last part with no drop after it does not climb (193442525 bar 154)", () => {
     const calm = { kick: () => 0 };
     const parts: [string, number][] = [

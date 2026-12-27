@@ -58,6 +58,10 @@ stems (drums, bass, vocals, other).
 - **An "Outro" right after a build, with kick and bass in for most of its bars, is the last drop**;
   the outro is what fades after it (136719516 bar 81, a hot cue). After a drop or a break it stays
   the outro. *Awaiting the DJ's verdict.*
+- **An "Outro" or "Intro" in the middle of the song** (mash-ups) is shown as what plays there; only
+  the closing outro phrases fade, as one fade. *Awaiting the DJ's verdict.*
+- **Neighbouring parts that clearly sound different do not share one look** (114538624 bar 53: a voice
+  without a kick kept the groove's look). *Awaiting the DJ's verdict.*
 - **A last "Up" with no drop after it is no build**: nothing follows to climb to (193442525 bar
   154). *Awaiting the DJ's verdict.*
 - **Two or more bars without a kick at a drop's end belong to the break after it**, unless they
