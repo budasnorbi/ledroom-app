@@ -276,6 +276,12 @@ if FACTS["stemDb"].get("bass", 0) < -25:
     FACTS["hits"]["bass"] = [0.0] * (4 * N)
 # per beat: the kick lands on it, a hat between it and the next
 KICK = [float(FACTS["hits"]["kick"][4 * i] > 0.4) for i in range(N)]
+# where rekordbox's grid runs beside a steady kick the kick still plays: 260325100's second drop (32
+# bars, half a beat off) was a groove, 45819389's first (bars 9-16, a 16th off) a build
+beside = [[FACTS["hits"]["kick"][4 * i + j] > 0.4 for i in range(N)] for j in (1, 2, 3)]
+off_grid = [x for x in range(N - 7) if sum(KICK[x:x + 8]) <= 2 and any(sum(k[x:x + 8]) >= 7 for k in beside)]
+for x in off_grid:
+    KICK[x:x + 8] = [1.0] * 8
 HAT = [float(FACTS["hits"]["hat"][4 * i + 2] > 0.4) for i in range(N)]
 
 
@@ -604,6 +610,27 @@ def silent(fa, fb):
     return any(i in GAPS for i in range(fa, fb))
 
 
+# a drop's last bars without a kick are the break's first: its look ran on for two (246695722 bar 55)
+for s, down in zip(sections, sections[1:]):
+    x = s["b"]
+    while x - 4 > s["a"] and sum(KICK[x - 4:x]) <= 1:
+        x -= 4
+    if s["kind"] == "chorus" and down["kind"] == "down" and s["b"] - x >= 8 and not silent(x, x + 8):
+        s["b"] = down["a"] = x
+        s["fills"] = [(fa, min(fb, x)) for fa, fb in s["fills"] if fa < x]
+        down["notes"] = down["notes"] + [f"from bar {x // 4 + 1}, where the drop's kick stops"]
+
+# a build whose last bars have the full kick and bass: the drop is in already (62622344 bar 85: a
+# climb and a dark strobe over its first two bars)
+for s, drop in zip(sections, sections[1:]):
+    x = s["b"]
+    while x - 4 > s["a"] and drop_bar(x - 4):
+        x -= 4
+    if (s["kind"], drop["kind"]) == ("up", "chorus") and x < s["b"]:
+        s["b"] = drop["a"] = x
+        s["fills"] = [(fa, min(fb, x)) for fa, fb in s["fills"] if fa < x]
+        drop["notes"] = drop["notes"] + [f"kick and bass are in from bar {x // 4 + 1}"]
+
 # Fill-ins, corrected by the DJ's edits:
 for s in sections:
     if s["kind"] == "chorus":
@@ -613,7 +640,8 @@ for s in sections:
         taken = {i for fa, fb in s["fills"] for i in range(fa, fb)}
         for x in range(s["a"], s["b"] - 3, 4):
             stops = sum(i in GAPS for i in range(x, x + 4)) >= 2
-            drops_out = mean(DRUMS, x, x + 4) < 0.6 or mean(BASS, x, x + 4) < 0.5  # kick or bass pause
+            # kick or bass pause; a drum fill or the voice's bleed can hide the missing kick (83114349 bar 24)
+            drops_out = mean(DRUMS, x, x + 4) < 0.6 or mean(BASS, x, x + 4) < 0.5 or not any(KICK[x:x + 4])
             if x not in taken and (stops or drops_out) and not drop_bar(x):
                 s["fills"].append((x, x + 4))
         # down bars in a row are one: six had a rise and half a bar of drop look each (157128865
@@ -1777,6 +1805,8 @@ for s in sections:
 doubts = []
 if abs(FACTS["gridOffsetMs"]) >= 60:
     doubts.append(f"the kicks sit {FACTS['gridOffsetMs']} ms off rekordbox's beat grid: check the grid")
+if off_grid:
+    doubts.append(f"from bar {off_grid[0] // 4 + 1} the kick runs beside rekordbox's beat grid: check the grid")
 bar_ms = (END_MS - BEAT[0]) / max(1, N) * 4
 marks = CUES + [x["start"] * 1000 for x in DEEP["allin1"]["segments"]]
 for s, prev in zip(sections[1:], sections):

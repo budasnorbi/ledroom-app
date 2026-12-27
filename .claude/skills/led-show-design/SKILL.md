@@ -55,6 +55,8 @@ stems (drums, bass, vocals, other).
   (236069467 bars 14-16).
 - **A single bar without kick and bass between two drops is a down bar**, not a new section.
   So is a drop bar with 2+ silent beats, or where the kick or the bass pauses.
+- **Two or more bars without a kick at a drop's end belong to the break after it**, unless they
+  are silent (*awaiting the DJ's verdict*).
 - **A non-silent fill in a drop with the drums running is no break**: the drop runs through.
 - **An "Up" right after a drop with kick and bass still in is the drop going on** (mash-ups).
 - **An "Up" with a steady kick but no bass is a groove, not a build.**

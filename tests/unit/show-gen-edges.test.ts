@@ -37,8 +37,12 @@ function makeShow(
   plays?: (beat: number) => boolean,
   /** Main looks: how often each blinks over a cycle, or more of its profile (light.ts). */
   looks: Looks = { "Fest Bars Run": 0 },
-  /** How loud drums and bass play at a beat, where that is not `plays`. */
-  level: { drums?: (beat: number) => number; bass?: (beat: number) => number } = {},
+  /** How loud drums and bass play at a beat, where that is not `plays`; the kick per 16th note. */
+  level: {
+    drums?: (beat: number) => number;
+    bass?: (beat: number) => number;
+    kick?: (sixteenth: number) => number;
+  } = {},
   /** The bass's note at a beat; the main looks have a Size slider then. */
   bassNote?: (beat: number) => number,
   /** How loud the voice sings (0..1) at a time in ms; it leads the drops then. */
@@ -84,7 +88,7 @@ function makeShow(
       },
       facts: {
         hits: {
-          kick: hits([0, 4, 8, 12]),
+          kick: hits([0, 4, 8, 12]).map((v, s) => level.kick?.(s) ?? v),
           snare: hits([]),
           hat: hits([]),
           bass: hits([0, 6]),
@@ -140,6 +144,68 @@ function makeShow(
   ]);
   return JSON.parse(fs.readFileSync(out, "utf8")).regions;
 }
+
+describe("sections start where the kick and the bass do", () => {
+  const bar = (n: number) => (n - 1) * 4 * BEAT_MS;
+  const base = (shows: Made[]) =>
+    shows.filter((r) => (r.layer ?? 0) === 0).sort((a, b) => a.startMs - b.startMs);
+  const at = (shows: Made[], ms: number) => {
+    const on = base(shows).find((r) => r.startMs <= ms && ms < r.endMs);
+    return on?.label ?? shows.find((r) => r.id === on?.parentId)?.label;
+  };
+  /** Beats of bars `from` to `to`, 1-based. */
+  const inBars = (from: number, to: number) => (beat: number) =>
+    beat >= 4 * (from - 1) && beat < 4 * to;
+  const phrases: [string, number][] = [
+    ["intro", 8],
+    ["chorus", 16],
+    ["down", 8],
+    ["outro", 8]
+  ];
+
+  it("a break takes a drop's last two bars without a kick (246695722 bar 55)", () => {
+    const out = inBars(23, 32);
+    const shows = makeShow(phrases, 0, 0, undefined, undefined, undefined, {
+      drums: (b) => (out(b) ? 0.7 : 1),
+      bass: (b) => (inBars(9, 24)(b) ? 1 : 0.2),
+      kick: (s) => (s % 4 || out(s / 4) ? 0 : 1)
+    });
+    expect(at(shows, bar(22))).toMatch(/^Drop/);
+    expect(base(shows).find((r) => r.label?.startsWith("Break"))?.startMs).toBe(bar(23));
+  });
+
+  it("a drop's bar without a kick is a down bar though the drums stay loud (83114349 bar 24)", () => {
+    const out = inBars(16, 16);
+    const shows = makeShow(phrases, 0, 0, undefined, undefined, undefined, {
+      drums: (b) => (out(b) ? 0.7 : 1),
+      kick: (s) => (s % 4 || out(s / 4) ? 0 : 1)
+    });
+    expect(at(shows, bar(17) - BEAT_MS)).toMatch(/^Fill/);
+    expect(at(shows, bar(17))).toMatch(/^Drop/);
+  });
+
+  it("a drop starts with its kick and bass, not where rekordbox's phrase does (62622344 bar 85)", () => {
+    const late: [string, number][] = [
+      ["intro", 8],
+      ["down", 8],
+      ["up", 8],
+      ["chorus", 16],
+      ["outro", 8]
+    ];
+    const full = inBars(22, 40);
+    const shows = makeShow(late, 0, 0, undefined, full, undefined, {
+      kick: (s) => (s % 4 || !full(s / 4) ? 0 : 1)
+    });
+    expect(base(shows).find((r) => r.label?.startsWith("Drop"))?.startMs).toBe(bar(22));
+  });
+
+  it("a drop on a grid half a beat off its kick is still one (260325100 bar 77)", () => {
+    const shows = makeShow(phrases, 0, 0, undefined, undefined, undefined, {
+      kick: (s) => (s % 4 === 2 ? 1 : 0)
+    });
+    expect(at(shows, bar(9))).toMatch(/^Drop/);
+  });
+});
 
 describe("deep_analyse.py", () => {
   it("takes no half-written stems of a run LEDroom stopped, and leaves none when it fails", () => {
