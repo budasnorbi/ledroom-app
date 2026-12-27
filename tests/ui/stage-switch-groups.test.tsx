@@ -22,10 +22,12 @@ vi.mock("react-konva", () => {
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import { LayerSegments } from "@backend/nest/features/led/layer-segments";
 import { LedService } from "@backend/nest/features/led/led.service";
+import { StripGroupSchema } from "@backend/nest/features/led/led.schemas";
 import type { Region } from "@backend/nest/features/led/led.types";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
 import { TransportService } from "@backend/nest/features/led/transport.service";
 import { LedStageEditor } from "@render/components/LedStageEditor";
+import { StripGroupsDialog } from "@render/components/StripGroupsDialog";
 import { queryClient } from "@render/utils/trpc";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -135,6 +137,21 @@ it("Groups opened while another stage loads and saved after it does not overwrit
   if (saveButton) await userEvent.click(saveButton);
   await act(() => new Promise((r) => setTimeout(r, 200)));
   expect(led.getStageObjects().map((o) => o.id)).toEqual(["club-box"]);
+});
+
+it("takes no more of a group's name than can be saved", async () => {
+  queryClient.clear();
+  window.electron = {
+    sendTrpcEvent: async () => [{ id: "g", name: "Left", onStage: true }]
+  } as never;
+  render(
+    <QueryClientProvider client={queryClient}>
+      <StripGroupsDialog objects={[]} strips={[]} onClose={() => undefined} />
+    </QueryClientProvider>
+  );
+  const name = await screen.findByLabelText<HTMLInputElement>("Group name");
+  await userEvent.type(name, "x".repeat(70));
+  expect(StripGroupSchema.safeParse({ id: "g", name: name.value }).success).toBe(true);
 });
 
 it("a generated fill moved and put back with Ctrl+Z still counts as not edited", async () => {

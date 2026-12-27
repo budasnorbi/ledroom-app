@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { StageSchema } from "@backend/nest/features/led/led.schemas";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -112,6 +113,16 @@ describe("StageSelector", () => {
     await user.tab();
     expect(backend.rename).not.toHaveBeenCalled();
     expect(name).toHaveValue("Room");
+  });
+
+  it("takes no more of a name than can be saved", async () => {
+    const user = userEvent.setup();
+    render(<StageSelector editing />);
+    const name = screen.getByLabelText("Stage name");
+    await user.clear(name);
+    await user.type(name, `${"x".repeat(70)}{Enter}`);
+    const saved = backend.rename.mock.calls[0][0].name;
+    expect(StageSchema.shape.name.safeParse(saved).success).toBe(true);
   });
 
   it("deletes the active stage only after confirming", async () => {

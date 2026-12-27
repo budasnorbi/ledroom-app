@@ -1,4 +1,4 @@
-import { MAX_OBJECT_LINES, MAX_REGION_LAYER } from "./led.constants";
+import { MAX_OBJECT_LINES, MAX_REGION_LAYER, MAX_STAGE_NAME } from "./led.constants";
 import z from "zod";
 
 const Byte = z.number().int().min(0).max(255);
@@ -257,7 +257,7 @@ export const StageObjectSchema = z.object({
 /** A saved stage (the room, a club): the strips the show plays on there and its plan's objects. */
 export const StageSchema = z.object({
   id: z.string(),
-  name: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(MAX_STAGE_NAME),
   /** In order: strips in no object are laid end to end like this (canvas.ts). */
   deviceIds: z.array(z.string()),
   /** Where each strip hangs on this stage's plan (a strip on several stages has a place on each). */
@@ -283,7 +283,7 @@ export const StageSchema = z.object({
  */
 export const StripGroupSchema = z.object({
   id: z.string(),
-  name: z.string().trim().min(1).max(60)
+  name: z.string().trim().min(1).max(MAX_STAGE_NAME)
 });
 
 /** The saved stages and the one the app plays on. */
