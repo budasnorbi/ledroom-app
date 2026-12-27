@@ -26,6 +26,9 @@ const SHOWN = 4;
 const STEP_MS = 20;
 /** How often a running analysis is looked at. */
 const POLL_MS = 3000;
+// out here: the query cache keeps it for minutes, and inside it would hold the closed song's player
+const pollInterval = (query: { state: { data?: { analysis: { running: boolean } } } }) =>
+  query.state.data?.analysis.running ? POLL_MS : false;
 const PREVIEW = { width: 120, height: 24 };
 
 /** A sound's course as a small line. */
@@ -68,7 +71,7 @@ export const MusicCurvePopover: FC<{
   const { data, isError } = useQuery(
     trpc.musicPatterns.queryOptions(where, {
       enabled: open,
-      refetchInterval: (query) => (query.state.data?.analysis.running ? POLL_MS : false)
+      refetchInterval: pollInterval
     })
   );
   const analyse = useMutation(
