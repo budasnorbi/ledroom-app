@@ -150,8 +150,11 @@ export class LedService implements OnModuleDestroy {
   private readonly deviceListeners = new Set<() => void>();
   /** Told when a device's effect list changes (new firmware), with the device's id. */
   private readonly catalogListeners = new Set<(deviceId: string) => void>();
-  /** The active stage, as last read (its strips' order and objects are the scene canvas). */
-  private stage: Stage | null = null;
+  /**
+   * The active stage, as last read (its strips' order and objects are the scene canvas):
+   * another object after every change of the stage or its strips.
+   */
+  stage: Stage | null = null;
   /** The effect list the regions were last synced to (syncEffectNames). */
   private syncedNames: string | null = null;
   /** The effect list a syncEffectNames walk is on its songs for right now. */

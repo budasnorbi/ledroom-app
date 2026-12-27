@@ -140,6 +140,8 @@ export class DeckMixService implements OnModuleDestroy {
   private readonly lit = new Map<string, Map<number, number>>();
   /** When a deck last played (performance.now()). */
   private playedAt = 0;
+  /** The stage at the last tick. */
+  private stage: LedService["stage"] = null;
   /**
    * Beat grid per song (tempo, first beat, beats for linked regions, the MP3
    * encoder delay), null while it is read or when it has none, a time to ask again after an error.
@@ -347,6 +349,11 @@ export class DeckMixService implements OnModuleDestroy {
     const decks = this.reader.getDecks();
     this.followLoads(decks);
     const devices = this.show.listDevices();
+    // strips moved or another stage: uploaded shows hold the old places, built again at once
+    if (this.stage !== this.show.stage) {
+      this.stage = this.show.stage;
+      this.regions.clear();
+    }
     // strips that left the stage (another stage picked); they may restart until they are back
     for (const key of this.shows.keys())
       if (!devices.some((d) => key.startsWith(`${d.host}#`))) this.shows.delete(key);
