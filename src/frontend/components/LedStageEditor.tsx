@@ -11,6 +11,7 @@ import {
   clampToPlan,
   ledSlot,
   placeDevices,
+  STRIP_GAP,
   STRIP_THICKNESS,
   stripLedCount,
   stripsBounds,
@@ -65,6 +66,8 @@ function clampStagePos(x: number, y: number, scale: number, viewW: number, viewH
       : Math.min(0, Math.max(view - world * scale, v));
   return { x: clampAxis(x, viewW, WORLD_WIDTH), y: clampAxis(y, viewH, WORLD_HEIGHT) };
 }
+
+type Place = { x: number; y: number };
 
 /** Live LED colors per device, shared by all strip shapes and refreshed every frame. */
 type LiveFrames = { current: Map<string, Frame> };
@@ -504,7 +507,11 @@ export function LedStageEditor() {
       y: view.h / 2 - ((bounds.minY + bounds.maxY) / 2) * s
     };
   })();
-  const minScale = Math.min(coverScale, fitted.scale);
+  // the widest fit at this block size: a strip moved nearer to the others must not zoom the view in
+  const widest = useRef({ view, scale: Infinity });
+  if (widest.current.view !== view) widest.current = { view, scale: Infinity };
+  widest.current.scale = Math.min(widest.current.scale, fitted.scale);
+  const minScale = Math.min(coverScale, widest.current.scale);
   /** Zoom and pan set by the user; null = fitted to the strips. */
   const [scale, setScale] = useState<number | null>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
@@ -543,11 +550,27 @@ export function LedStageEditor() {
     upsert.mutate(device);
   };
 
+  /** Where the shape turned last hung before: on its way to 180° it only passes 90°, moved or not. */
+  const turning = useRef<{ id: string; from: Place; to: Place } | null>(null);
+  const turnFrom = <T extends Place & { id: string }>(
+    shape: T,
+    rotation: number,
+    size: { length: number; height?: number }
+  ) => {
+    const last = turning.current;
+    const still = last?.id === shape.id && last.to.x === shape.x && last.to.y === shape.y;
+    const from = still ? last.from : { x: shape.x, y: shape.y };
+    const to = turned({ ...shape, ...from }, rotation, size);
+    turning.current = { id: shape.id, from, to };
+    return to;
+  };
   const turnStrip = (device: PlacedDevice, rotation: number) =>
-    save(turned(device, rotation, { length: stripLedCount(catalogs.get(device.id)) * LED_PITCH }));
+    save(
+      turnFrom(device, rotation, { length: stripLedCount(catalogs.get(device.id)) * LED_PITCH })
+    );
   const turnObject = (object: StageObject, rotation: number) => {
     const { width, height } = objectLines(object.lines);
-    saveObject(turned(object, rotation, { length: width, height }));
+    saveObject(turnFrom(object, rotation, { length: width, height }));
   };
 
   /**
@@ -620,7 +643,13 @@ export function LedStageEditor() {
   const addStrip = async () => {
     if (!adding || !adding.name.trim() || !adding.host.trim()) return;
     // below the lower end of a strip that hangs upright, not across it
-    const lowest = bounds ? bounds.maxY - STRIP_THICKNESS / 2 : 0;
+    const below = nextStripY(bounds ? bounds.maxY - STRIP_THICKNESS / 2 : 0);
+    // no room there: the first row from the top that no strip is on
+    const rows = Array.from(
+      { length: WORLD_HEIGHT / STRIP_GAP - 1 },
+      (_, i) => (i + 1) * STRIP_GAP
+    );
+    const isFree = (y: number) => !strips.some((s) => Math.abs(s.y - y) < GRID_SIZE);
     const created = await upsert.mutateAsync({
       name: adding.name.trim(),
       host: adding.host.trim(),
@@ -628,7 +657,7 @@ export function LedStageEditor() {
       latencyMs: DEFAULT_LATENCY_MS,
       idle: "off",
       x: snapToGrid(WORLD_WIDTH / 2),
-      y: nextStripY(lowest),
+      y: [below, ...rows].find(isFree) ?? below,
       rotation: 0
     });
     setAdding(null);

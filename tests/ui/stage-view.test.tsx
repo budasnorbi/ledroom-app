@@ -10,6 +10,10 @@ const { plan, view3d } = vi.hoisted(() => ({
     scaleX: number;
     scaleY: number;
     onDragEnd: (e: unknown) => void;
+    /** Drops the strip drawn at this height. */
+    drop: Record<number, (e: unknown) => void>;
+    /** Clicks the strip drawn at this height. */
+    click: Record<number, () => void>;
   },
   view3d: {} as {
     fitCount: number;
@@ -34,10 +38,16 @@ vi.mock("@render/components/Stage3D", () => ({
 vi.mock("react-konva", () => {
   const none = () => null;
   return {
-    ...{ Layer: none, Group: none, Line: none, Rect: none, Shape: none, Text: none },
+    ...{ Line: none, Rect: none, Shape: none, Text: none },
+    Layer: (props: { children?: ReactNode }) => props.children,
+    Group: (props: { y: number; onDragEnd: (e: unknown) => void; onClick: () => void }) => {
+      (plan.drop ??= {})[props.y] = props.onDragEnd;
+      (plan.click ??= {})[props.y] = props.onClick;
+      return null;
+    },
     Stage: (props: { children?: ReactNode }) => {
       Object.assign(plan, props);
-      return null;
+      return props.children;
     }
   };
 });
@@ -68,11 +78,15 @@ const objects: Record<string, unknown[]> = {
 };
 let activeId = "room";
 let blockHeight = 400;
+let ledCount = 100;
+let onSave: (device: object) => object = (device) => device;
 let sendFrame: (frame: unknown) => void = () => undefined;
 
 beforeEach(() => {
   activeId = "room";
   blockHeight = 400;
+  ledCount = 100;
+  onSave = (device) => device;
   delete view3d.aimedAt;
   queryClient.clear();
   const api: Record<string, (input: never) => unknown> = {
@@ -80,8 +94,9 @@ beforeEach(() => {
     stageSelect: ({ id }: { id: string }) => void (activeId = id),
     stageObjects: () => objects[activeId],
     wledListDevices: () => devices[activeId],
-    wledGetCatalog: () => ({ ledCount: 100, effects: [], segments: [], paletteDefs: {} }),
+    wledGetCatalog: () => ({ ledCount, effects: [], segments: [], paletteDefs: {} }),
     wledMeasuredDelays: () => ({}),
+    wledUpsertDevice: (device) => onSave(device),
     stripGroups: () => []
   };
   window.electron = {
@@ -171,4 +186,69 @@ it("plan: a strip longer than a flat block is high fits into it whole", async ()
   const ends = [400, 800].map((y) => y * plan.scaleY + plan.y);
   expect(ends[0]).toBeGreaterThan(0);
   expect(ends[1]).toBeLessThan(120);
+});
+
+it("plan: the view stays where it is when a strip is dragged nearer to a long one", async () => {
+  blockHeight = 120;
+  devices.wide = [
+    { ...strip("upright", 1200), y: 600, rotation: 90 },
+    { ...strip("below", 1200), y: 1100 }
+  ];
+  objects.wide = [];
+  activeId = "wide";
+  open("plan");
+  await settle();
+  const before = { scale: plan.scaleX, x: plan.x, y: plan.y };
+  act(() => plan.drop[1100]({ target: { x: () => 1200, y: () => 700 } }));
+  expect({ scale: plan.scaleX, x: plan.x, y: plan.y }).toEqual(before);
+});
+
+it("strips added next to one as high as the plan do not lie on each other", async () => {
+  const saved: { x: number; y: number }[] = [];
+  devices.full = [{ ...strip("full", 1200), y: 600, rotation: 90 }];
+  objects.full = [];
+  ledCount = 300; // 1200 px
+  activeId = "full";
+  onSave = (device) => {
+    const made = { ...device, id: `new${saved.length}` };
+    saved.push(made as never);
+    devices.full = [...devices.full, made];
+    return made;
+  };
+  open("plan");
+  await settle();
+  await userEvent.click(screen.getByRole("button", { name: "Edit stage" }));
+  for (let i = 0; i < 3; i++) {
+    await userEvent.click(screen.getByRole("button", { name: "+ Add strip" }));
+    await userEvent.type(screen.getByPlaceholderText(/or IP/), "10.0.0.1");
+    await userEvent.click(screen.getByRole("button", { name: "Add" }));
+    await settle();
+  }
+  expect(saved).toHaveLength(3);
+  expect(new Set(saved.map((s) => s.y)).size).toBe(3);
+});
+
+it("a long strip at the plan's edge turned upright and further hangs at the edge again", async () => {
+  let last = { x: 0, y: 0 };
+  onSave = (device) => {
+    last = device as typeof last;
+    devices.edge = [device];
+    return device;
+  };
+  devices.edge = [strip("edge", 1200)];
+  objects.edge = [];
+  ledCount = 300; // 1200 px, as high as the plan
+  activeId = "edge";
+  open("plan");
+  await settle();
+  await userEvent.click(screen.getByRole("button", { name: "Edit stage" }));
+  act(() => plan.click[100]());
+  const turn = async (deg: string) => {
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Rotation" }), deg);
+    await settle();
+  };
+  await turn("90");
+  expect(last.y).toBe(600);
+  await turn("180");
+  expect(last).toMatchObject({ x: 1200, y: 100 });
 });
