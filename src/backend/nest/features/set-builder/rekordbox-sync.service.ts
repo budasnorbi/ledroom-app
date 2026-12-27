@@ -104,8 +104,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   private pending = false;
   /** Asked for with the button: backs up first. */
   private manual = false;
-  /** One backup before the first write after each app start. */
-  private backedUp = false;
+  /** The master.db backed up since the app start: one copy before the first write to it. */
+  private backedUp: string | null = null;
   private destroyed = false;
   /** The syncs and start-ups under way. */
   private readonly running = new Set<Promise<unknown>>();
@@ -239,10 +239,12 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   }
 
   private async syncNow(manual: boolean): Promise<number | null> {
-    if (manual || !this.backedUp) {
-      await backupRekordbox(this.rekordbox.databasePath);
-      this.backedUp = true;
-      if (await rekordboxRunning()) return null; // copying a big library takes a while
+    const source = this.rekordbox.databasePath;
+    if (manual || this.backedUp !== source) {
+      await backupRekordbox(source);
+      this.backedUp = source;
+      // copying a big library takes a while: rekordbox opened, or another folder picked, meanwhile
+      if ((await rekordboxRunning()) || this.rekordbox.databasePath !== source) return null;
     }
     const sets = this.syncSets();
     // the folder's playlists are this app's from here on: a set deleted later must stay so
