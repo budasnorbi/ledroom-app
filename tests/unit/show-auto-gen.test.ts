@@ -7,6 +7,7 @@ import {
   ShowAutoGenService,
   songsToGenerate
 } from "@backend/nest/features/led/show-auto-gen.service";
+import { setPlugin } from "@backend/nest/features/plugins/plugins";
 import { EventEmitter } from "events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -150,6 +151,25 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       save.mockRestore();
       await vi.advanceTimersByTimeAsync(25 * 60_000);
       expect(spawn).toHaveBeenCalledTimes(2);
+      service.onModuleDestroy();
+    });
+
+    it("analyses a song when asked, one at a time, and keeps why it failed", async () => {
+      const { service, timeline } = start(async () => ["new"]);
+      setPlugin(timeline, "show-generator", false); // no shows, but the analysis was asked for
+      service.onModuleInit();
+      await service.analyse("a");
+      expect(spawn.mock.calls[0][1].slice(1)).toEqual(["a", "--analyse"]);
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+      await service.analyse("a"); // pressed twice
+      await expect(service.analyse("b")).rejects.toThrow("Another song");
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(service.analysisState("a")).toMatchObject({ running: true, error: null });
+      const child = spawn.mock.results[0].value as EventEmitter;
+      child.emit("error", new Error("no Python"));
+      expect(service.analysisState("a")).toMatchObject({ running: false, error: "no Python" });
+      await service.analyse("a");
+      expect(service.analysisState("a")).toMatchObject({ running: true, error: null });
       service.onModuleDestroy();
     });
 

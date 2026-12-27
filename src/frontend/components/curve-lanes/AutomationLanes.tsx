@@ -7,6 +7,7 @@ import {
 import type {
   Automation,
   AutomationParam,
+  Keyframe,
   Region as LedRegion
 } from "@backend/nest/features/led/led.types";
 import { trpc } from "@render/utils/trpc";
@@ -21,6 +22,8 @@ import { previewRegion } from "../../utils/preview-anchor";
 import { ColorPopover, ColorTarget } from "./ColorPopover";
 import { anchored, snapGrid, snapTo, subdivide } from "./curve-keys";
 import { ALL_PARAMS, baseValue, effectParams, formatValue, laneScale } from "./lane-params";
+import { takesMusic } from "./music-curve";
+import { MusicCurvePopover } from "./MusicCurvePopover";
 import { RegionCurve, RegionPart } from "./RegionCurve";
 
 /** Delay before a curve edit is saved, so drags don't flood the backend. */
@@ -265,6 +268,10 @@ interface SelectedPoint {
   index: number;
 }
 
+/** The points of a straight line through the keys; a staircase's with its corners. */
+const linePoints = (keys: Keyframe[], stepped: boolean): Keyframe[] =>
+  stepped ? keys.flatMap((k, i) => (i ? [{ ...k, v: keys[i - 1].v }, k] : [k])) : keys;
+
 /** One parameter lane across the song: every region's part of it, the selected one on top. */
 const LaneRow: FC<{
   param: AutomationParam;
@@ -277,7 +284,10 @@ const LaneRow: FC<{
 }> = ({ param, width, parts, selectedId, onSelect, point, onPoint }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const [colorTarget, setColorTarget] = useState<ColorTarget | null>(null);
+  /** The curve from the music being chosen, drawn over the lane. */
+  const [offered, setOffered] = useState<Keyframe[] | null>(null);
   const scale = laneScale(param);
+  const own = parts.find((part) => part.region.id === selectedId);
   const isSelected = (part: RegionPart) => part.region.id === selectedId;
 
   return (
@@ -305,7 +315,28 @@ const LaneRow: FC<{
               }
             />
           ))}
+        {offered && own && !isColorParam(param) && (
+          <polyline
+            points={linePoints(offered, isSteppedParam(param))
+              .map((k) => `${own.keyX(k)},${scale.toY(k.v as number)}`)
+              .join(" ")}
+            fill="none"
+            stroke="var(--primary)"
+            strokeWidth={2}
+            strokeDasharray="4 3"
+            className="pointer-events-none"
+          />
+        )}
       </svg>
+      {own && takesMusic(param) && (
+        <MusicCurvePopover
+          key={own.region.id}
+          param={param}
+          region={own.region}
+          onPreview={setOffered}
+          onAdd={own.onChange}
+        />
+      )}
       {colorTarget && (
         <ColorPopover
           key={`${colorTarget.x}`}

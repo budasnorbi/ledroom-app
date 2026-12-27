@@ -10,7 +10,7 @@ import { openFirmwareFolder, openStemMixerKit } from "../dependencies/stemmixer"
 import { DeckMixService } from "../led/deck-mix.service";
 import { DeckReaderService } from "../led/deck-reader.service";
 import { LedService } from "../led/led.service";
-import { showGenScript } from "../led/show-auto-gen.service";
+import { ShowAutoGenService, showGenScript } from "../led/show-auto-gen.service";
 import { TimelineRepository } from "../led/timeline.repository";
 import { PLUGIN_IDS, PLUGINS, pluginEnabled, setPlugin } from "../plugins/plugins";
 import {
@@ -23,6 +23,7 @@ import {
   StripGroupSchema
 } from "../led/led.schemas";
 import { SavedLooksSchema } from "../led/look-library";
+import { isComplete, patternsIn, readPatterns } from "../song-analysis/song-patterns";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { DjmdContentSchema, SongsListSchema } from "../rekordbox-db/table.types";
 import { SetRepository } from "../set-builder/set.repository";
@@ -56,7 +57,8 @@ export class TrpcControllerService {
     private appConfig: AppConfigService,
     private backup: BackupService,
     private wavToFlac: WavToFlacService,
-    private store: TimelineRepository
+    private store: TimelineRepository,
+    private showAutoGen: ShowAutoGenService
   ) {}
 
   /** A set change: the rekordbox and Navidrome playlists follow it. */
@@ -164,6 +166,20 @@ export class TrpcControllerService {
     generatedShow: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .query(({ input }) => this.ledService.getGeneratedShow(input.songId)),
+    /** What plays during a region (voice, melody, bass...), for curves from the music. */
+    musicPatterns: this.trpc.procedure
+      .input(z.object({ songId: z.string(), startMs: z.number().min(0), endMs: z.number().min(0) }))
+      .query(({ input }) => {
+        const stored = readPatterns(input.songId);
+        return {
+          patterns: stored ? patternsIn(stored, input.startMs, input.endMs) : [],
+          complete: isComplete(stored),
+          analysis: this.showAutoGen.analysisState(input.songId)
+        };
+      }),
+    analyseSong: this.trpc.procedure
+      .input(z.object({ songId: z.string() }))
+      .mutation(({ input }) => this.showAutoGen.analyse(input.songId)),
     /** Moments the DJ marked as feeling off (M while a show plays), for fixing the generator. */
     ledOffMarks: this.trpc.procedure
       .input(z.object({ songId: z.string() }))

@@ -13,6 +13,7 @@ HOP = 44  # 2 ms
 DRUMS = {"kick": (35, 150), "snare": (1500, 5000), "hat": (7000, 10500)}  # snare: its crack, under the hats
 SEARCH = 0.09  # the drums may sit this far (s) off rekordbox's grid
 VOICE_MS = 10  # step of the voice curve
+NOTE_MS = 20  # step of the note lines
 
 
 def rises(y, lo, hi):
@@ -72,6 +73,40 @@ def melody(y, beats):
         return [None] * len(beats)
     lo, hi = np.percentile(known, 5), np.percentile(known, 95)
     return [None if v is None else round(float(np.clip((v - lo) / (hi - lo + 1e-9), 0, 1)), 2) for v in out]
+
+
+def notes(y, low, high, clear):
+    """The line a stem plays: its note (MIDI number) every NOTE_MS, None where it is quiet or no
+    single note stands out. The strongest note with its overtones per frame, joined into the
+    smoothest path, so one stray frame does not jump an octave. `clear`: a note counts when every
+    other one is weaker than this share of it (chords: no guess is better than a wrong one)."""
+    hop = SR * NOTE_MS // 1000
+    n = high - low + 1
+    # 24 notes over the highest for the overtones, below half the sample rate
+    c = np.abs(librosa.cqt(y, sr=SR, hop_length=hop, fmin=librosa.midi_to_hz(low), n_bins=n + 24))
+    loud = c[:n].max(0)
+    sal = sum(w * c[k:k + n] for k, w in ((0, 1), (12, 0.6), (19, 0.4), (24, 0.3)))
+    # not the octave below a note either, which has all of that note's overtones as its own
+    sal[:n - 12] -= 0.5 * np.maximum(0, sal[12:] - 2 * c[:n - 12])
+    sal = np.clip(sal / (sal.max(0) + 1e-9), 0.01, 1)
+    # a step costs more the wider it is, up to an octave
+    jump = np.abs(np.arange(n)[:, None] - np.arange(n))
+    move = -0.35 * (jump > 0) - 0.03 * np.minimum(jump, 12)
+    score, back = np.log(sal[:, 0]), np.zeros(sal.shape, int)
+    for t in range(1, sal.shape[1]):
+        way = score[:, None] + move
+        back[:, t] = way.argmax(0)
+        score = way.max(0) + np.log(sal[:, t])
+    path = np.zeros(sal.shape[1], int)
+    path[-1] = score.argmax()
+    for t in range(len(path) - 1, 0, -1):
+        path[t - 1] = back[path[t], t]
+    own = sal[path, np.arange(len(path))]
+    # the strongest other note, not counting the note's own overtones: in a chord it is as strong
+    apart = np.abs(np.arange(n)[:, None] - path)
+    rival = np.where((apart < 2) | (apart % 12 == 0) | (apart % 12 == 7) | (apart % 12 == 5), 0, sal).max(0)
+    heard = (loud > np.percentile(loud, 90) * 0.12) & (own > 0.5) & (rival < clear * own)
+    return [int(low + p) if h else None for p, h in zip(path, heard)]
 
 
 def voice_curve(y):
@@ -134,6 +169,9 @@ def facts(stem_dir, beats):
         "gridOffsetMs": offset,
         "voice": {"stepMs": VOICE_MS, "level": voice_curve(y["vocals"])},
         "melody": melody(y["other"], beats),
+        # the notes played and sung, for the app's "From the music" curves
+        "notes": {"stepMs": NOTE_MS, "lead": notes(y["other"], 52, 88, 0.6),
+                  "bass": notes(y["bass"], 28, 60, 0.85), "voice": notes(y["vocals"], 45, 81, 0.75)},
         # the music bed without drums and voice (they have their own looks): pads, synths, bass
         "sound": {"stepMs": VOICE_MS, "level": sound_curve(y["other"] + y["bass"])},
         # dB under the song's loudest stem: a stem far down is only bleed from the others
@@ -189,4 +227,14 @@ if __name__ == "__main__":
     mel = melody(lead, np.arange(0, 10, 0.5))
     assert mel[2] < mel[8] < mel[14], mel  # rising
     assert mel[17] is None and mel[19] is None, mel  # silent
+    # a lead of four notes over quiet chords is followed; loud chords alone give no line
+    def tone(note, s):
+        t = np.arange(int(s * SR)) / SR
+        return sum(np.sin(2 * np.pi * librosa.midi_to_hz(note) * h * t) / h for h in range(1, 6))
+    tune = [72, 76, 74, 79] * 4
+    riff = np.concatenate([tone(n, 0.5) for n in tune])
+    chord = sum(tone(n, 8) for n in (60, 64, 67))
+    line = notes(riff + 0.15 * chord, 52, 88, 0.6)
+    assert [line[int((i * 0.5 + 0.25) * 1000 / NOTE_MS)] for i in range(len(tune))] == tune
+    assert np.mean([n is not None for n in notes(chord, 52, 88, 0.6)]) < 0.3
     print("selfcheck ok, offset", offset)
