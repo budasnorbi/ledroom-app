@@ -6,7 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const { plan, view3d } = vi.hoisted(() => ({
   plan: {} as {
     x: number;
+    y: number;
     scaleX: number;
+    scaleY: number;
     onDragEnd: (e: unknown) => void;
   },
   view3d: {} as {
@@ -65,10 +67,12 @@ const objects: Record<string, unknown[]> = {
   club: [object("club-box", "club-wall", 2200)]
 };
 let activeId = "room";
+let blockHeight = 400;
 let sendFrame: (frame: unknown) => void = () => undefined;
 
 beforeEach(() => {
   activeId = "room";
+  blockHeight = 400;
   delete view3d.aimedAt;
   queryClient.clear();
   const api: Record<string, (input: never) => unknown> = {
@@ -90,7 +94,7 @@ beforeEach(() => {
   } as never;
   globalThis.ResizeObserver = class {
     constructor(private readonly on: (e: unknown[]) => void) {}
-    observe = () => this.on([{ contentRect: { width: 800, height: 400 } }]);
+    observe = () => this.on([{ contentRect: { width: 800, height: blockHeight } }]);
     unobserve = () => undefined;
     disconnect = () => undefined;
   } as never;
@@ -155,4 +159,16 @@ it("a strip that lost its power goes dark on the stage", async () => {
   now.mockReturnValue(later);
   await settle();
   expect(view3d.live.current.has("room-strip")).toBe(false);
+});
+
+it("plan: a strip longer than a flat block is high fits into it whole", async () => {
+  blockHeight = 120;
+  devices.tall = [{ ...strip("tall", 1200), y: 600, rotation: 90 }]; // 100 LEDs: 400 px
+  objects.tall = [];
+  activeId = "tall";
+  open("plan");
+  await settle();
+  const ends = [400, 800].map((y) => y * plan.scaleY + plan.y);
+  expect(ends[0]).toBeGreaterThan(0);
+  expect(ends[1]).toBeLessThan(120);
 });

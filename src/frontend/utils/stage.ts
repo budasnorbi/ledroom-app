@@ -163,11 +163,23 @@ export function clampToPlan(
   return { x: fit(x, maxX, WORLD_WIDTH), y: fit(y, maxY, WORLD_HEIGHT) };
 }
 
+/** A strip or object turned to `rotation`, moved back where its ends would leave the plan. */
+export function turned<T extends { x: number; y: number }>(
+  shape: T,
+  rotation: number,
+  size: { length: number; height?: number }
+): T & { rotation: number } {
+  return { ...shape, rotation, ...clampToPlan({ ...size, rotation }, shape.x, shape.y) };
+}
+
 /** Where LED `i` of a strip or line `count` LEDs long hangs along it: from the far end when wired backwards. */
 export const ledSlot = (line: { flip?: boolean }, count: number, i: number): number =>
   line.flip ? count - 1 - i : i;
 
-/** The strips' ids by their angle around the stage's middle, each at the middle of its LEDs. */
+/**
+ * The strips' ids by their angle around the stage's middle, each at the middle of its LEDs;
+ * strips side by side or stacked, with nothing to go around: along the row or column.
+ */
 export function aroundStage(
   strips: Parameters<typeof ledPositions>[0],
   objects: Parameters<typeof ledPositions>[1]
@@ -178,6 +190,11 @@ export function aroundStage(
   });
   const leds = Map.groupBy(ledPositions(strips, objects), (led) => led.deviceId);
   const places = strips.map((s) => ({ id: s.id, ...mean(leds.get(s.id) ?? [s]) }));
+  const range = (of: number[]) => Math.max(...of) - Math.min(...of);
+  if (range(places.map((p) => p.y)) <= GRID_SIZE)
+    return places.sort((a, b) => a.x - b.x).map((p) => p.id);
+  if (range(places.map((p) => p.x)) <= GRID_SIZE)
+    return places.sort((a, b) => a.y - b.y).map((p) => p.id);
   const middle = mean(places);
   const angle = (p: { x: number; y: number }) => Math.atan2(p.y - middle.y, p.x - middle.x);
   return places.sort((a, b) => angle(a) - angle(b)).map((p) => p.id);

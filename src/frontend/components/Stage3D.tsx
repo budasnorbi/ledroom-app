@@ -13,6 +13,10 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 const PX_PER_M = 240;
 /** LED dot radius (m). */
 const LED_RADIUS = 0.01;
+/** An LED smaller than this on screen (px across) is drawn that big: the picture would miss it. */
+const MIN_LED_PX = 1.5;
+/** Room left around the strips when the camera is aimed at them (share of the picture). */
+const FIT_MARGIN = 1.1;
 /** Lit LEDs are drawn this much brighter than white, so the bloom catches them. */
 const HDR_BOOST = 4;
 /** An unlit LED: barely there, so the strips' shapes still show. */
@@ -37,7 +41,10 @@ export function Stage3D({
   fitCount: number;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  /** `fitted`: per scene, as React's dev double-mount builds the scene twice. */
+  /**
+   * `fitted`: aimed at the strips in their real length, or moved by the user since.
+   * Per scene, as React's dev double-mount builds the scene twice.
+   */
   const sceneRef = useRef<{
     scene: THREE.Scene;
     fit: (box: THREE.Box3) => void;
@@ -46,6 +53,8 @@ export function Stage3D({
   const ledsRef = useRef<{
     mesh: THREE.InstancedMesh;
     leds: { deviceId: string; led: number }[];
+    /** Draws the dots with this radius (m). */
+    resize: (radius: number) => void;
   } | null>(null);
 
   // renderer, camera, bloom and the frame loop: once
@@ -70,13 +79,26 @@ export function Stage3D({
 
     const fit = (box: THREE.Box3) => {
       const center = box.getCenter(new THREE.Vector3());
-      const size = Math.max(1, box.getSize(new THREE.Vector3()).length());
-      controls.target.copy(center);
       // from the front, a little above: the strips as the crowd sees them
-      camera.position.set(center.x, center.y + size * 0.3, center.z + size * 0.7);
+      const back = new THREE.Vector3(0, 0.3, 0.7).normalize();
+      const right = new THREE.Vector3(1, 0, 0);
+      const up = new THREE.Vector3().crossVectors(back, right);
+      const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / FIT_MARGIN;
+      // as near as every corner still shows, the ones towards the camera too
+      let distance = 1;
+      for (const x of [box.min.x, box.max.x])
+        for (const z of [box.min.z, box.max.z]) {
+          const p = new THREE.Vector3(x, center.y, z).sub(center);
+          const beside = Math.max(Math.abs(p.dot(right)) / camera.aspect, Math.abs(p.dot(up)));
+          distance = Math.max(distance, p.dot(back) + beside / tan);
+        }
+      controls.target.copy(center);
+      camera.position.copy(center).addScaledVector(back, distance);
       controls.update();
     };
-    sceneRef.current = { scene, fit, fitted: false };
+    const view = { scene, fit, fitted: false };
+    sceneRef.current = view;
+    controls.addEventListener("start", () => (view.fitted = true));
 
     const resize = () => {
       const { clientWidth: w, clientHeight: h } = container;
@@ -97,6 +119,11 @@ export function Stage3D({
       const leds = ledsRef.current;
       if (leds) {
         const { mesh } = leds;
+        const distance = camera.position.distanceTo(controls.target);
+        const pxSize =
+          (2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) /
+          renderer.domElement.height;
+        leds.resize(Math.max(LED_RADIUS, (pxSize * MIN_LED_PX) / 2));
         for (let n = 0; n < leds.leds.length; n++) {
           const { deviceId, led } = leds.leds[n];
           const rgb = live.current.get(deviceId)?.rgb;
@@ -142,6 +169,8 @@ export function Stage3D({
     flip: s.flip,
     ledCount: stripLedCount(catalogs.get(s.id))
   }));
+  /** Until its LED count has come, a strip is drawn at a default length. */
+  const lengthsKnown = strips.length > 0 && strips.every((s) => catalogs.has(s.id));
   const layoutKey = JSON.stringify([layout, objects]);
   useEffect(() => {
     const view = sceneRef.current;
@@ -153,18 +182,26 @@ export function Stage3D({
       Math.max(1, leds.length)
     );
     mesh.count = leds.length;
-    const m = new THREE.Matrix4();
-    leds.forEach((l, n) => {
-      // plan x/y become the floor's x/z
-      m.setPosition(l.x / PX_PER_M, 0, l.y / PX_PER_M);
-      mesh.setMatrixAt(n, m);
-      mesh.setColorAt(n, LED_OFF);
-    });
+    leds.forEach((_, n) => mesh.setColorAt(n, LED_OFF));
+    let drawn = 0;
+    const resize = (radius: number) => {
+      if (Math.abs(radius - drawn) <= drawn * 0.05) return;
+      drawn = radius;
+      const scale = radius / LED_RADIUS;
+      const m = new THREE.Matrix4().makeScale(scale, scale, scale);
+      leds.forEach((l, n) => {
+        // plan x/y become the floor's x/z
+        m.setPosition(l.x / PX_PER_M, 0, l.y / PX_PER_M);
+        mesh.setMatrixAt(n, m);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    };
+    resize(LED_RADIUS);
     mesh.computeBoundingSphere();
     view.scene.add(mesh);
-    ledsRef.current = { mesh, leds };
+    ledsRef.current = { mesh, leds, resize };
     if (!view.fitted && leds.length) {
-      view.fitted = true;
+      view.fitted = lengthsKnown;
       view.fit(new THREE.Box3().setFromObject(mesh));
     }
     return () => {
@@ -181,8 +218,8 @@ export function Stage3D({
     const shown = ledsRef.current;
     if (!fitCount || !view || !shown) return;
     // an empty stage: aimed at its first strip once that is added
-    view.fitted = shown.leds.length > 0;
-    if (view.fitted) view.fit(new THREE.Box3().setFromObject(shown.mesh));
+    view.fitted = lengthsKnown;
+    if (shown.leds.length) view.fit(new THREE.Box3().setFromObject(shown.mesh));
   }, [fitCount]);
 
   return <div ref={containerRef} className="absolute inset-0" />;
