@@ -914,7 +914,8 @@ export function LedStageEditor() {
               defaultValue={selected.host}
               onBlur={(e) => {
                 const host = e.target.value.trim();
-                if (host && host !== selected.host) save({ ...selected, host, mac: null });
+                if (!host) e.target.value = selected.host;
+                else if (host !== selected.host) save({ ...selected, host, mac: null });
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();

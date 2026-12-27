@@ -252,3 +252,13 @@ it("a long strip at the plan's edge turned upright and further hangs at the edge
   await turn("180");
   expect(last).toMatchObject({ x: 1200, y: 100 });
 });
+
+it("an emptied strip address shows the saved one again", async () => {
+  open("plan");
+  await settle();
+  act(() => plan.click[100]());
+  const host = screen.getByRole<HTMLInputElement>("textbox", { name: "IP / host" });
+  await userEvent.clear(host);
+  await userEvent.tab();
+  expect(host.value).toBe("room-strip");
+});

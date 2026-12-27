@@ -221,7 +221,15 @@ export const WledDeviceSchema = z.object({
   variation: StripVariationSchema.nullable().optional()
 });
 
-export const WledDeviceInputSchema = WledDeviceSchema.extend({ id: z.string().optional() });
+/** An address as typed or pasted from a browser ("http://10.0.0.5/settings"): only its host. */
+export const HostSchema = z
+  .string()
+  .transform((typed) => typed.trim().replace(/^\w+:\/\/|\/.*$/g, ""));
+
+export const WledDeviceInputSchema = WledDeviceSchema.extend({
+  id: z.string().optional(),
+  host: HostSchema.pipe(z.string().min(1))
+});
 
 /**
  * One line of a stage object: LEDs `start`..`start + count` of a device's strip,

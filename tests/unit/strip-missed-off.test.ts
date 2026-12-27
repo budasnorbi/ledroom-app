@@ -2,6 +2,7 @@
 import { Logger } from "@nestjs/common";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import { LayerSegments } from "@backend/nest/features/led/layer-segments";
+import { WledDeviceInputSchema } from "@backend/nest/features/led/led.schemas";
 import { LedService } from "@backend/nest/features/led/led.service";
 import type { Region, WledDevice } from "@backend/nest/features/led/led.types";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
@@ -376,4 +377,19 @@ it("a strip busy for five minutes is asked a few times a second, and left alone 
   send.mockClear();
   await wait(5000);
   expect(send).not.toHaveBeenCalled();
+});
+
+it("a plain strip goes off when its entry gets another strip's address by hand", async () => {
+  await playing();
+  led.upsertDevice({ ...device, host: "10.0.0.2", mac: null });
+  await wait(5000);
+  expect(lit()).toBe(false);
+});
+
+it("a strip's address may be pasted from the browser", () => {
+  const host = (typed: string) =>
+    WledDeviceInputSchema.safeParse({ ...PLACE, name: "A", host: typed }).data?.host;
+  expect(host(" http://10.0.0.1/ ")).toBe("10.0.0.1");
+  expect(host("https://wled-bar.local:8080/settings")).toBe("wled-bar.local:8080");
+  expect(host("http://")).toBeUndefined();
 });

@@ -673,7 +673,6 @@ export class LedService implements OnModuleDestroy {
       ...(previous && { x: previous.x, y: previous.y, rotation: previous.rotation })
     });
     const moved = !!previous && previous.host !== stored.host;
-    if (moved) this.wled.forget(previous.host);
     this.changeStages((stages) => {
       const stage = this.activeStage(stages);
       if (!stage.deviceIds.includes(stored.id)) stage.deviceIds.push(stored.id);
@@ -1136,10 +1135,15 @@ export class LedService implements OnModuleDestroy {
         return d ? [[id, { ...d, ...stage.placements[id] }] as const] : [];
       })
     );
+    const hosts = new Set([...this.devices.values()].map((d) => d.host));
     // strips of another stage: no connection, nothing sent
     for (const device of before.values()) {
       const now = this.devices.get(device.id);
       if (!now) this.switchOffRemoved(device, lit);
+      // another address typed in, maybe another strip's (discovery, which follows a strip, gives
+      // its MAC): the one there until now goes off
+      else if (now.host !== device.host && !now.mac && !hosts.has(device.host))
+        this.switchOffAt(device, lit);
       if (!now || now.host !== device.host) this.wled.forget(device.host);
     }
     for (const device of this.devices.values()) {
@@ -1183,13 +1187,18 @@ export class LedService implements OnModuleDestroy {
   /** A strip that left the stage: what the app lit on it goes off, nothing would do so later. */
   private switchOffRemoved(device: WledDevice, lit: string[]): void {
     const isOn = (key: string) => this.splitKey(key)[0] === device.id;
-    // over HTTP: its connection closes now
-    void this.wled.segmentsOffNow(
-      device.host,
-      lit.filter(isOn).map((key) => this.splitKey(key)[1])
-    );
+    this.switchOffAt(device, lit);
     for (const keys of [this.applied, this.previewed, this.kept, this.waiting, this.automationSent])
       for (const key of keys.keys()) if (isOn(key)) keys.delete(key);
+  }
+
+  /** What of `lit` is on at the device's address goes off, over HTTP: its connection closes now. */
+  private switchOffAt(device: WledDevice, lit: string[]): void {
+    const segIds = lit.map((key) => this.splitKey(key)).filter(([id]) => id === device.id);
+    void this.wled.segmentsOffNow(
+      device.host,
+      segIds.map(([, segId]) => segId)
+    );
   }
 
   /** The open song's tempo. */
