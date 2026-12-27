@@ -311,7 +311,8 @@ export const PreviewPlayer: FC<{
 
   return (
     <section aria-label="Pre-listen" className="flex flex-col gap-2 min-w-0">
-      <div className="flex items-center gap-2 min-w-0">
+      {/* too narrow for all of it: volume and output go below, the title stays readable */}
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
         <button
           type="button"
           disabled={!ready}
@@ -326,18 +327,18 @@ export const PreviewPlayer: FC<{
         {track ? (
           <>
             <Cover src={track.imageUrl} className="size-9" />
-            <div className="flex flex-col min-w-0 flex-1">
+            <div className="flex flex-col min-w-36 flex-1">
               <span className="text-sm font-medium truncate">{track.title}</span>
               <span className="text-xs text-muted-foreground truncate">{track.artist}</span>
             </div>
-            <span className="text-xs tabular-nums">{fmtBpm(track.bpm)} BPM</span>
+            <span className="text-xs tabular-nums whitespace-nowrap">{fmtBpm(track.bpm)} BPM</span>
             <KeyBadge camelot={track.camelot} />
             <span className="text-xs tabular-nums" title="Energy">
               E{track.energy ?? "?"}
             </span>
           </>
         ) : (
-          <span className="flex-1 text-sm text-muted-foreground">
+          <span className="flex-1 min-w-36 text-sm text-muted-foreground">
             Click a track to pre-listen (starts at hot cue B)
           </span>
         )}
@@ -421,8 +422,16 @@ export const PreviewPlayer: FC<{
         {ready && duration > 0 && nextIn && nextIn.timeS < duration && (
           <div className="pointer-events-none absolute inset-0 z-10" data-testid="next-marker">
             <div
-              className="absolute inset-y-0 flex flex-col items-start"
-              style={{ left: `${(nextIn.timeS / duration) * 100}%` }}
+              // mostly near the song's end: there the flag points back, or the card cuts it off
+              className={cn(
+                "absolute inset-y-0 flex flex-col",
+                nextIn.timeS > duration / 2 ? "items-end" : "items-start"
+              )}
+              style={
+                nextIn.timeS > duration / 2
+                  ? { right: `${(1 - nextIn.timeS / duration) * 100}%` }
+                  : { left: `${(nextIn.timeS / duration) * 100}%` }
+              }
             >
               <span
                 className="w-0 flex-1 border-l-2 border-dashed border-foreground"
