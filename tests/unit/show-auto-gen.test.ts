@@ -173,6 +173,30 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       service.onModuleDestroy();
     });
 
+    it("says why an analysis failed, not how the programs it runs end their output", async () => {
+      const { service } = start(async () => []);
+      const fail = async (...printed: string[]) => {
+        await service.analyse("a");
+        const child = spawn.mock.results.at(-1)!.value as EventEmitter & { stderr: EventEmitter };
+        for (const text of printed) child.stderr.emit("data", Buffer.from(text));
+        child.emit("exit", 1);
+        return service.analysisState("a").error;
+      };
+      spawn.mockImplementation(() =>
+        Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
+      );
+      const node = (message: string) =>
+        `C:\\x.cjs:1\n  throw new Error();\n  ^\n\nError: ${message}\n    at load (C:\\x.cjs:1:24)\n` +
+        `${"    at Module._compile (node:internal/modules/cjs/loader:1929:14)\n".repeat(30)}\nNode.js v24.22.3\n`;
+      const failed = node("Command failed: python.exe deep_analyse.py");
+      const noPhrases = `"Song" has no phrases: analyse it in rekordbox with Phrase on`;
+      expect(await fail(node(noPhrases), failed)).toBe(`Error: ${noPhrases}`);
+      const python = "Traceback (most recent call last):\r\n  File x\r\n";
+      const full = "torch.cuda.OutOfMemoryError: CUDA out of memory.";
+      expect(await fail(`${python}${full}\r\n`, failed)).toBe(full);
+      expect(await fail(failed)).toMatch(/^Error: Command failed/); // Python itself crashed
+    });
+
     it("starts none when LEDroom quits while the songs are read", async () => {
       let answer = (_: string[]) => {};
       const read = vi.fn(async () => ["new"]);

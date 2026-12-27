@@ -62,6 +62,16 @@ export function songsToGenerate(
   return songs.sort((a, b) => turn(a) - turn(b));
 }
 
+/**
+ * Why a run failed, from what it printed: each program of the chain ends with its stack trace and
+ * version, the ones above only say that the one below failed.
+ */
+function reasonOf(output: string): string {
+  const errors = output.split(/\r?\n/).filter((l) => /^[\w.]*(Error|Exception)\b.*?: \S/.test(l));
+  const own = errors.findLast((l) => !l.startsWith("Error: Command failed"));
+  return own ?? errors.at(-1) ?? output.trim();
+}
+
 /** The generator, null where it can't run: an installed LEDroom, or its Python not set up. */
 export function showGenScript(): string | null {
   if (app.isPackaged) return null;
@@ -147,7 +157,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     let output = "";
     const child = this.start(
       [songId, "--analyse"],
-      (text) => (output = (output + text).slice(-2000))
+      (text) => (output = (output + text).slice(-8000))
     );
     const done = (error?: string) => {
       if (this.running !== child) return; // "error" and "exit" can both come
@@ -155,7 +165,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       this.analysing = null;
       if (error === undefined || this.stopping) return;
       this.logger.warn(`Analysis of ${songId} failed: ${error}`);
-      this.analysisErrors.set(songId, error);
+      this.analysisErrors.set(songId, reasonOf(error));
     };
     child.on("error", (e) => done(e.message));
     child.on("exit", (code) => done(code === 0 ? undefined : output.trim()));

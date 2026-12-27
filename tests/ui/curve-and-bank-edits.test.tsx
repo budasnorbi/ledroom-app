@@ -134,6 +134,30 @@ it("Delete after right-clicking the selected point away does not remove its neig
   expect(stored().a.automation!.ix!.map((p) => p.t)).toEqual([0, 2000, 3000, 4000]);
 });
 
+it("keys in the list of curves from the music leave the selected point alone", () => {
+  backend.music = {
+    patterns: [{ id: "voice", label: "Voice", kind: "level", values: [0, 1, 0] }],
+    complete: true,
+    analysis: { available: true, running: false, error: null }
+  };
+  const bri = [k(0, 0), k(2000, 200), k(4000, 0)];
+  load([region("a", 0, 4000, { automation: { bri } })], "a");
+  const { container } = render(<AutomationLanes />);
+  const svg = lane(container, "bri");
+  fire(svg.querySelector('[data-point="1"]')!, "pointerdown", 200, 20);
+  fire(window, "pointerup", 200, 20);
+  // opened with Tab and Enter: no press lets the point go
+  fireEvent.click(svg.querySelector('button[aria-label="Curve from the music"]')!);
+  fireEvent.click(screen.getByText("Voice"));
+  const slider = screen.getAllByRole("slider")[0];
+  fireEvent.keyDown(slider, { code: "ArrowRight", key: "ArrowRight" });
+  fireEvent.keyDown(screen.getByText("Voice"), { code: "Delete", key: "Delete" });
+  expect(stored().a.automation!.bri).toEqual(bri);
+  // back in the lane they are the point's again
+  fireEvent.keyDown(document.body, { code: "Delete", key: "Delete" });
+  expect(stored().a.automation!.bri).toHaveLength(2);
+});
+
 it("Right on an end point, which can't move sideways, leaves a linked copy linked", () => {
   load([region("a", 0, 4000), region("b", 4000, 8000, { parentId: "a" })], "b");
   const { container } = render(<AutomationLanes />);

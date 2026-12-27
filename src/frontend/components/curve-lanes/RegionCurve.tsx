@@ -18,6 +18,7 @@ import {
 import { LucideRepeat } from "lucide-react";
 import { InfoTip } from "../ui/info-tip";
 import type { ColorTarget } from "./ColorPopover";
+import { isTypingTarget } from "@render/utils/shortcut-target";
 import { curveDrag } from "@render/utils/timeline-view";
 import { addPoint, isAnchor, movePoint, removePoint, setBend, setValue } from "./curve-keys";
 import { CurvePattern, findPattern } from "./curve-pattern";
@@ -195,7 +196,7 @@ export const RegionCurve: FC<{
   useEffect(() => {
     if (picked === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]")) return;
+      if (isTypingTarget(e.target)) return;
       keyDown.current(e);
     };
     window.addEventListener("keydown", onKey, true);
