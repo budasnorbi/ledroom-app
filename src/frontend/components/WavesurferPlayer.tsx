@@ -46,6 +46,7 @@ import TimelinePatched from "../utils/timeline-patched";
 import { LoadError, WaveformSkeleton } from "./ui/loading";
 import { beatSnap, nearestIndex } from "./waveform/beat-snap";
 import { focusLoop } from "./waveform/focus-loop";
+import { drawCoarse } from "./waveform/coarse-wave";
 import { followDeck } from "./waveform/follow-deck";
 import { heardTimeOf } from "./waveform/heard-time";
 import { setupMinimap } from "./waveform/minimap";
@@ -187,6 +188,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     });
 
     // PLUGINS
+    drawCoarse(ws);
     ws.registerPlugin(minimapPlugin);
     ws.registerPlugin(timelinePlugin);
     ws.registerPlugin(regionsPlugin);
