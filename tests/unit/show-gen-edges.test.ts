@@ -21,7 +21,7 @@ type Made = {
   effect?: { fxName: string; c2: number; col: number[][]; dir?: number };
 };
 
-type Looks = Record<string, number | { swing: number }>;
+type Looks = Record<string, number | { swing: number } | { light: number }>;
 
 const BEAT_MS = 500;
 const POOL = ["Meter", "Fill Up", "Ramp", "Comet", "Sparks", "Glitter", "Strobe"].map(
@@ -123,7 +123,7 @@ function makeShow(
         Object.entries(looks).map(([name, blinks]) => [
           name,
           Object.fromEntries(
-            ["stock", "copies", "wide", "full", "tuned"].map((v) => [
+            ["stock", "copies", "wide", "full", "tuned", "open"].map((v) => [
               v,
               {
                 light: 0.6,
@@ -221,6 +221,29 @@ describe("show generator", () => {
     const offBeat = drop((beat) => (beat % 1 < 0.6 ? 36 + 6 * (Math.floor(beat) % 2) : 50));
     expect(offBeat.automation!.ix!.length).toBeGreaterThan(8);
     for (const { t } of offBeat.automation!.ix!) expect(t % BEAT_MS).toBe(0);
+  });
+
+  it.each([
+    [1, 166], // fills the whole strip: 65 % of full light at its end
+    [0.5, 255]
+  ])("a build whose look opens to %d of the strip ends at brightness %i", (light, end) => {
+    const looks = { "Fest Bars Run": 0, "Fest Meter": { light } };
+    const build = makeShow(
+      [
+        ["intro", 8],
+        ["up", 8],
+        ["chorus", 16],
+        ["outro", 8]
+      ],
+      0,
+      0,
+      undefined,
+      undefined,
+      looks
+    ).find((r) => r.label === "Build: Meter")!;
+    const bri = build.automation!.bri!.map((k) => k.v);
+    expect(bri[0]).toBeLessThan(end);
+    expect(bri[bri.length - 1]).toBe(end);
   });
 
   it("a sung drop's look grows when the voice comes in, not before it", () => {

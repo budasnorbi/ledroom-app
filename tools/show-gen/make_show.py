@@ -71,6 +71,7 @@ MAX_BLINKS = 1.5
 ALIVE = 0.3  # least movement or beat dip (share of the light, per cycle) of a look that is not static
 
 
+ONE_JOB = ("tuned", "open")  # light.ts VARIANTS that are no setting to choose
 NEAR = 0.65  # an effect that gets this close to its role's light still suits: variety counts too
 
 
@@ -79,7 +80,7 @@ def setting(variants, target):
     `target` light at full brightness and still moves or pulses, else its brightest one that
     comes near; None when none does."""
     alive = {n: p["light"] for n, p in variants.items()
-             if n != "tuned" and max(p["motion"], p["depth"]) >= ALIVE}
+             if n not in ONE_JOB and max(p["motion"], p["depth"]) >= ALIVE}
     reach = [n for n in alive if alive[n] >= target]
     if reach:
         return reach[0]
@@ -955,6 +956,7 @@ LIGHT = {"pulse": 0.18, "motion": 0.25, "flow": 0.2, "accent": 0.08, "hats": 0.0
          "vocal": 0.2, "drop_base": 0.4, "drop_overlay": 0.32}
 LAST_DROP = 1.2  # the song's last drop run over the ones before it
 OUTRO = 0.16
+BUILD_TOP = 0.65  # the light a build climbs to: Ends and Meter, fully open, lit the whole strip (232476182 bar 114)
 INTRO_TOP = 0.2  # the light an intro's rise ends at
 FILL_LIGHT = 0.1  # least light of a drop's down bar look before its fade
 # Slider settings of light.ts VARIANTS
@@ -972,7 +974,7 @@ picked, taken = {}, set()
 def fill_setting(name):
     """The mildest setting that gives a drop's down bar light to fade from: Ripple's 1 % read as
     the hard black the DJ never wants there. None when the effect has none."""
-    return next((n for n, p in PROFILES.get(name, {}).items() if n != "tuned" and p["light"] >= FILL_LIGHT), None)
+    return next((n for n, p in PROFILES.get(name, {}).items() if n not in ONE_JOB and p["light"] >= FILL_LIGHT), None)
 
 
 def role_setting(role, name):
@@ -1379,10 +1381,12 @@ def build(s, base):
         sx = rise if rise - x >= 8 else x
         label, mk = make("build", "build")
         opening = ramp(sx, y, rise, end, 10, 255)
+        full = PROFILES.get(pick("build", "build"), {}).get("open", {}).get("light", 0)
+        top = 255 * min(1, BUILD_TOP / full if full else 1) * BUILD
         if swells:  # opens as far as the riser has swelled
             opening = [kf(p["t"], 10 + round(p["v"] * 245 / 255)) for p in vocal_bri(sx, y, 255, "sound")[0]]
         place(label, sx, y, mk(), {"ix": opening,
-                                   "bri": out(ramp(sx, y, rise, end, round(110 * BUILD), round(255 * BUILD)), sx, y),
+                                   "bri": out(ramp(sx, y, rise, end, round(110 * BUILD), round(top)), sx, y),
                                    "col0": ramp(sx, y, rise, end, A, M)},
               why=base + f": build from bar {rise // 4 + 1}, where {grows}: opening to full by the drop")
         if what == "drums":
