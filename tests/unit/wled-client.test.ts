@@ -675,6 +675,66 @@ describe("WledClient", () => {
     expect(send).toHaveBeenCalledWith(JSON.stringify({ lv: false }));
   });
 
+  /** A connected strip taking the stream; `on`: its state says it is switched on. */
+  const streaming = (host: string, on = true) => {
+    const d = device(host);
+    client.connect(d);
+    const socket = socketsOf(host)[0];
+    socket.open();
+    socket.emit("message", { data: JSON.stringify({ state: { on, fudp: 21324, seg: [] } }) });
+    (client as unknown as { getUdp(): unknown }).getUdp = () => ({ send: () => undefined });
+    socket.sent = [];
+    const stream = () => client.streamSegments(host, [{ segId: 0, effect: DEFAULT_WLED_EFFECT }]);
+    return {
+      d,
+      stream,
+      sent: () => socket.sent.filter((m) => m !== "ping").map((m) => JSON.parse(m))
+    };
+  };
+
+  it("switches off again after a pause: the packet sent just before can arrive after it", () => {
+    const { d, stream, sent } = streaming("10.0.0.40");
+    stream();
+    client.segmentOff(d, 0);
+    vi.advanceTimersByTime(1000);
+    const off = { id: 0, on: false, frz: false };
+    // out of the stream before it, which puts back the blend a darkening layer had
+    expect(sent().map((m) => m.seg)).toEqual([[off], [{ id: 0 }], [off]]);
+  });
+
+  it("doesn't repeat a command once the stream goes on", () => {
+    const { d, stream, sent } = streaming("10.0.0.41");
+    stream();
+    client.segmentOff(d, 0);
+    vi.advanceTimersByTime(50);
+    stream();
+    vi.advanceTimersByTime(1000);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("switches a strip on that Home Assistant switched off before the stream reaches it", () => {
+    const { stream, sent } = streaming("10.0.0.42", false);
+    stream();
+    stream();
+    expect(sent()).toEqual([{ on: true, tt: 0, v: false, fmute: false }]);
+    client.streamTime("10.0.0.42", []);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("switches a strip on for an uploaded show too", () => {
+    const { sent } = streaming("10.0.0.43", false);
+    const deck = { deck: 0, hash: 1, playing: true, level: 1, songMs: 0, rate: 1 };
+    client.streamTime("10.0.0.43", [deck]);
+    expect(sent()).toMatchObject([{ on: true }]);
+  });
+
+  it("leaves a strip switched off when the packets only end the show", () => {
+    const { sent } = streaming("10.0.0.44", false);
+    client.streamTime("10.0.0.44", []);
+    client.streamSegments("10.0.0.44", [{ segId: 0 }]);
+    expect(sent()).toEqual([]);
+  });
+
   it("splits the state of many segments into packets the ESP32 can read", () => {
     const d = device("10.0.0.8");
     client.connect(d);
