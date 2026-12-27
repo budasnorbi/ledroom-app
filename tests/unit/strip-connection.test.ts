@@ -32,17 +32,19 @@ class FakeSocket {
 const strip = { id: "a", host: "10.0.0.9", mac: null } as unknown as WledDevice;
 let client: WledClient;
 let seg: { id: number; start: number; stop: number }[];
+let ver: string;
 
 beforeEach(() => {
   vi.useFakeTimers();
   seg = [];
+  ver = "1";
   vi.spyOn(Logger.prototype, "log").mockImplementation(() => undefined);
   vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", async (url: string) => {
     const json = async () => {
       if (url.endsWith("/si"))
-        return { state: { seg }, info: { name: "x", ver: "1", leds: { count: 1000, maxseg: 64 } } };
+        return { state: { seg }, info: { name: "x", ver, leds: { count: 1000, maxseg: 64 } } };
       if (url.endsWith("/state")) return { seg };
       if (url.includes("palx")) return { m: 0, p: {} };
       return url.endsWith("/cfg") ? {} : [];
@@ -79,7 +81,7 @@ it.each([16, 17, 20, 32])(
     expect(overlays.get(strip.host, DJ_LAYER_SEGMENT_NAME, 0)).toBe(n); // the app counts them as made
     const sizes = socket.sent.map((s) => s.length);
     expect(sizes.length).toBeGreaterThan(0);
-    expect(Math.max(...sizes)).toBeLessThanOrEqual(1428);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(528); // ESP8266; an ESP32 takes 1428
   }
 );
 
@@ -120,4 +122,20 @@ it("still learns the state stream when WLED was busy for the first 3 s of the co
     for (; answered < socket.sent.length; answered++) answer();
   }
   expect(client.canStream(strip.host)).toBe(true);
+});
+
+// Up to 0.15 WLED draws segments one after the other: one switched off paints black over those under it.
+it.each([
+  ["0.15.5", false],
+  ["0.13.3", false],
+  ["16.0.1", true]
+])("lays segments for layers over a strip with WLED %s: %s", async (version, layered) => {
+  ver = version;
+  seg = [{ id: 0, start: 0, stop: 30 }];
+  const overlays = new LayerSegments(client);
+  const socket = open();
+  overlays.ensure(strip, "LEDroom layer 2");
+  await vi.advanceTimersByTimeAsync(100);
+  await overlays.idle(strip.host);
+  expect(socket.sent.some((s) => s.includes("LEDroom layer 2"))).toBe(layered);
 });

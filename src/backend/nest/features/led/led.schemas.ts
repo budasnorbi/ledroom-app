@@ -157,6 +157,7 @@ export const RegionSchema = ParentRegionSchema.extend({ parentId: z.string().opt
 export const WledCatalogSchema = z.object({
   name: z.string(),
   ver: z.string(),
+  mac: z.string().optional(),
   ledCount: z.number().int().min(0),
   /** Device frame time (1000 / target fps); some effect timings depend on it. */
   frameTimeMs: z.number().positive(),

@@ -66,6 +66,13 @@ export interface SeenSegment {
 /** `back`: the device was connected anew (it may have restarted) and its effect list is read. */
 type SegmentListener = (host: string, segments: SeenSegment[], back?: boolean) => void;
 
+/** A state change for a device: when it was given (performance.now()), and when last sent. */
+interface Command {
+  payload: Record<string, unknown>;
+  at: number;
+  sentAt: number;
+}
+
 /** One persistent WebSocket per device host, with reconnect backoff. */
 interface Connection {
   host: string;
@@ -88,7 +95,10 @@ interface Connection {
   /** Largest show upload the device takes (`fshow`, bytes; 0 = none). */
   showBytes: number;
   /** JSON commands sent over the socket lately, kept to resend when WLED drops one (see resendDropped). */
-  recent: { body: string; at: number }[];
+  recent: Command[];
+  /** Commands on their way over HTTP while the socket is down, oldest first (see post). */
+  posts: Command[];
+  posting: boolean;
   /** Resends in a row without a command going through. */
   resends: number;
   resendTimer: NodeJS.Timeout | null;
@@ -112,15 +122,15 @@ const RESTART_PINGS = 3;
  * WLED answers a WebSocket command with {"error":3} and drops it while its one
  * JSON buffer is busy, e.g. sending a large HTTP JSON reply on the same task.
  * The commands sent within this window are sent again, in order (they set state,
- * so a second copy changes nothing), after a short wait, up to WS_MAX_RESENDS times.
+ * so a second copy changes nothing), after a wait that doubles up to WS_STATE_RETRY_MS,
+ * until it takes them: a plain strip gets a region only once.
  */
 const WS_RESEND_WINDOW_MS = 500;
 const WS_RESEND_DELAY_MS = 30;
 /** Wait before asking for a state WLED was too busy to send (ms): what kept it busy may be a long read. */
 const WS_STATE_RETRY_MS = 300;
-const WS_MAX_RESENDS = 5;
-/** Segments set up per command: WLED refuses WebSocket messages over 1428 bytes. */
-const WS_MAX_NEW_SEGMENTS = 12;
+/** Segments set up per command: WLED refuses WebSocket messages over 1428 bytes, 528 on an ESP8266. */
+const WS_MAX_NEW_SEGMENTS = 4;
 const WS_DROPPED = '{"error":3}';
 
 /**
@@ -148,6 +158,22 @@ function wholeBytes<T extends Record<string, unknown>>(fields: T): T {
   }
   return (out ?? fields) as T;
 }
+
+/** Whether command `next` sets everything `old` did (on the same segments): `old` need not be sent any more. */
+function covers(next: unknown, old: unknown, key?: string): boolean {
+  if (old === undefined) return true;
+  if (typeof old !== "object" || old === null)
+    return key === "id" ? next === old : next !== undefined;
+  if (typeof next !== "object" || next === null) return false;
+  if (Array.isArray(old) && old.length !== (next as unknown[]).length) return false;
+  return Object.entries(old).every(([k, v]) => covers((next as Record<string, unknown>)[k], v, k));
+}
+
+/** `list` with `command` at its end, without those it covers. */
+const withCommand = (list: Command[], command: Command): Command[] => [
+  ...list.filter((c) => !covers(command.payload, c.payload)),
+  command
+];
 
 /** Live view frame as received from WLED, before it is tagged with a device id. */
 export interface LiveLeds {
@@ -468,7 +494,12 @@ export class WledClient implements OnModuleDestroy {
     const slept = this.pingedAt !== null && now - this.pingedAt > WLED_PING_INTERVAL_MS * 10;
     this.pingedAt = now;
     for (const conn of this.connections.values()) {
-      if (conn.streamPort == null) continue;
+      if (conn.streamPort == null) {
+        // a strip whose plug was pulled never closes its socket: once it is back, anything sent
+        // makes it do so, and it gets its region again (WLED answers "pong")
+        if (conn.ws?.readyState === WebSocket.OPEN) conn.ws.send("ping");
+        continue;
+      }
       const token = (this.pingSeq = (this.pingSeq + 1) >>> 0);
       const packet = Buffer.alloc(8);
       packet.write("LRP1", 0);
@@ -512,7 +543,8 @@ export class WledClient implements OnModuleDestroy {
   }
 
   segmentOff(device: WledDevice, segId: number): void {
-    this.send(device.host, { seg: [{ id: segId, on: false }], tt: 0, v: false });
+    // a held frame's freeze too: Home Assistant can't end it, its next effect would stand still
+    this.send(device.host, { seg: [{ id: segId, on: false, frz: false }], tt: 0, v: false });
   }
 
   /**
@@ -533,7 +565,7 @@ export class WledClient implements OnModuleDestroy {
   async segmentsOffNow(host: string, segIds: number[]): Promise<void> {
     if (!segIds.length) return;
     const body = JSON.stringify({
-      seg: segIds.map((id) => ({ id, on: false })),
+      seg: segIds.map((id) => ({ id, on: false, frz: false })),
       tt: 0,
       v: false,
       fmute: this.muted
@@ -782,7 +814,8 @@ export class WledClient implements OnModuleDestroy {
   /** Keeps a strip's effect list on disk, so editing works while the strip is off. */
   private saveCatalog(device: WledDevice, catalog: WledCatalog): void {
     this.savedLedCounts.set(device.id, catalog.ledCount);
-    const file = this.catalogFile(device);
+    // a strip added by its address learns its MAC from this list, and is looked up by it then
+    const file = this.catalogFile({ ...device, mac: device.mac ?? catalog.mac });
     if (!file) return;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -809,13 +842,18 @@ export class WledClient implements OnModuleDestroy {
     const base = `http://${device.host}/json`;
     // one at a time: WLED answers JSON from one buffer and refuses (503) requests that find it busy
     const effects = await this.getJson<string[]>(`${base}/eff`);
-    const fxdata = await this.getJson<string[]>(`${base}/fxdata`);
+    // WLED before 0.14 doesn't have it (501)
+    const fxdata = await this.getJson<string[]>(`${base}/fxdata`).catch((err: Error) => {
+      if (!err.message.endsWith("HTTP 501")) throw err;
+      return effects.map(() => "");
+    });
     const palettes = await this.getJson<string[]>(`${base}/pal`);
     const si = await this.getJson<{
       state: SegmentList;
       info: {
         name: string;
         ver: string;
+        mac?: string;
         leds: { count: number; maxseg?: number; matrix?: { w: number; h: number } };
       };
     }>(`${base}/si`);
@@ -827,6 +865,7 @@ export class WledClient implements OnModuleDestroy {
     const catalog: WledCatalog = {
       name: si.info.name,
       ver: si.info.ver,
+      mac: si.info.mac,
       ledCount: si.info.leds.count,
       // Same as WS2812FX::setTargetFps(); fps 0 = unlimited (MIN_FRAME_DELAY).
       frameTimeMs: fps > 0 ? Math.floor(1000 / fps) : WLED_MIN_FRAME_DELAY_MS,
@@ -856,34 +895,72 @@ export class WledClient implements OnModuleDestroy {
     return this.muted;
   }
 
-  private send(host: string, payload: object): void {
+  private send(host: string, payload: Record<string, unknown>): void {
+    const conn = this.getConnection(host);
+    const now = performance.now();
+    const command = { payload, at: now, sentAt: now };
+    if (conn.ws?.readyState === WebSocket.OPEN) return this.sendOverSocket(conn, conn.ws, command);
+    conn.posts = withCommand(conn.posts, command);
+    void this.post(conn);
+  }
+
+  private bodyOf({ payload, at }: Command): string {
     // master power too: segments switched on light nothing on a device switched off
     // (power button, boot state); the app's own "off" is the mute
-    const body = JSON.stringify({ on: true, ...payload, fmute: this.muted });
-    const conn = this.getConnection(host);
-    const ws = conn.ws;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(body);
-      const now = performance.now();
-      conn.recent = conn.recent.filter((r) => now - r.at < WS_RESEND_WINDOW_MS);
-      conn.recent.push({ body, at: now });
-      return;
-    }
-    fetch(`http://${host}/json/state`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-      signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS)
-    }).then(
-      () => {
-        if (this.postFailing.delete(host)) this.logger.log(`WLED ${host}: reachable again`);
-      },
-      (err: Error) => {
-        if (this.postFailing.has(host)) return;
-        this.postFailing.add(host);
-        this.logger.warn(`WLED ${host}: state POST failed: ${err.message} (offline? not repeated)`);
+    return JSON.stringify({
+      on: true,
+      ...payload,
+      // the song went on while the command waited
+      ...(typeof payload.tb === "number" && {
+        tb: payload.tb + Math.round(performance.now() - at)
+      }),
+      fmute: this.muted
+    });
+  }
+
+  private sendOverSocket(conn: Connection, ws: WebSocket, command: Command): void {
+    ws.send(this.bodyOf(command));
+    const now = performance.now();
+    command.sentAt = now;
+    const recent = conn.recent.filter((r) => now - r.sentAt < WS_RESEND_WINDOW_MS);
+    conn.recent = withCommand(recent, command);
+  }
+
+  /**
+   * Sends the waiting commands over HTTP, one at a time: side by side they can overtake each
+   * other. One the strip is too busy for (503) is sent again; one it didn't take within
+   * WLED_HTTP_TIMEOUT_MS is dropped.
+   */
+  private async post(conn: Connection): Promise<void> {
+    if (conn.posting) return;
+    conn.posting = true;
+    const { host } = conn;
+    while (conn.posts.length && !conn.closed) {
+      const command = conn.posts[0];
+      let busy = false;
+      if (performance.now() - command.at < WLED_HTTP_TIMEOUT_MS) {
+        try {
+          const res = await fetch(`http://${host}/json/state`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: this.bodyOf(command),
+            signal: AbortSignal.timeout(WLED_HTTP_TIMEOUT_MS)
+          });
+          busy = res.status === 503;
+          if (this.postFailing.delete(host)) this.logger.log(`WLED ${host}: reachable again`);
+        } catch (err) {
+          if (!this.postFailing.has(host) && !conn.closed) {
+            this.postFailing.add(host);
+            this.logger.warn(
+              `WLED ${host}: state POST failed: ${(err as Error).message} (offline? not repeated)`
+            );
+          }
+        }
       }
-    );
+      if (busy) await new Promise((resolve) => setTimeout(resolve, WLED_BUSY_RETRY_MS));
+      else conn.posts = conn.posts.filter((c) => c !== command);
+    }
+    conn.posting = false;
   }
 
   private getConnection(host: string): Connection {
@@ -903,6 +980,8 @@ export class WledClient implements OnModuleDestroy {
         glides: false,
         showBytes: 0,
         recent: [],
+        posts: [],
+        posting: false,
         resends: 0,
         resendTimer: null,
         unanswered: 0
@@ -929,6 +1008,11 @@ export class WledClient implements OnModuleDestroy {
       conn.resends = 0;
       this.logger.log(`WLED ${conn.host}: WebSocket connected`);
       if (conn.live) ws.send(JSON.stringify({ lv: true }));
+      // those still waiting go first: sent over HTTP they would undo what follows over the socket
+      const now = performance.now();
+      const waiting = conn.posts.filter((c) => now - c.at < WLED_HTTP_TIMEOUT_MS);
+      conn.posts = [];
+      for (const command of waiting) this.sendOverSocket(conn, ws, command);
       void this.recheckCatalog(conn.host);
     });
     // Text messages are state echoes (read for stream support); binary ones are live LED frames.
@@ -966,27 +1050,22 @@ export class WledClient implements OnModuleDestroy {
     if (conn.resendTimer) return;
     const recent = () =>
       conn.recent.filter(
-        (r) => performance.now() - r.at < WS_RESEND_WINDOW_MS + WS_RESEND_DELAY_MS
+        (r) => performance.now() - r.sentAt < WS_RESEND_WINDOW_MS + WS_RESEND_DELAY_MS
       );
-    // the state is asked for until it came: without it the strip gets no stream
-    const needsState = conn.streamPort === null && !recent().length;
-    if (conn.resends >= WS_MAX_RESENDS && !needsState) return;
+    const delayMs = recent().length
+      ? Math.min(WS_RESEND_DELAY_MS * 2 ** conn.resends, WS_STATE_RETRY_MS)
+      : WS_STATE_RETRY_MS;
     conn.resends++;
-    const delayMs = recent().length ? WS_RESEND_DELAY_MS : WS_STATE_RETRY_MS;
     conn.resendTimer = setTimeout(() => {
       conn.resendTimer = null;
       const ws = conn.ws;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      const now = performance.now();
-      const bodies = recent();
-      if (!bodies.length) return ws.send(JSON.stringify({ v: true }));
+      const dropped = recent();
+      if (!dropped.length) return ws.send(JSON.stringify({ v: true }));
       this.logger.debug(
-        `WLED ${conn.host}: a command was dropped (busy), resending ${bodies.length}`
+        `WLED ${conn.host}: a command was dropped (busy), resending ${dropped.length}`
       );
-      for (const r of bodies) {
-        ws.send(r.body);
-        r.at = now;
-      }
+      for (const command of dropped) this.sendOverSocket(conn, ws, command);
     }, delayMs);
   }
 

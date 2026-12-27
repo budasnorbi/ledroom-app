@@ -28,7 +28,14 @@ class FakeSocket {
   emit(type: string, e: unknown = {}) {
     for (const l of this.listeners[type] ?? []) l(e);
   }
+  /** Its plug was pulled and it is back: it closes the socket on the next thing sent. */
+  dead = false;
   send(body: string) {
+    if (this.dead) {
+      this.readyState = 3;
+      return void setTimeout(() => this.emit("close"), 1);
+    }
+    if (body === "ping") return;
     got.push({ host: this.host, msg: JSON.parse(body) });
   }
   close() {
@@ -128,7 +135,10 @@ const answerHttp = () =>
     const seg = [{ id: 0, start: 0, stop: 60 }];
     const json = async () => {
       if (url.endsWith("/si"))
-        return { state: { seg }, info: { name: "x", ver: "1", leds: { count: 60 } } };
+        return {
+          state: { seg },
+          info: { name: "x", ver: "1", mac: "aabbcc", leds: { count: 60 } }
+        };
       if (url.includes("palx")) return { m: 0, p: {} };
       return url.endsWith("/eff") ? ["Solid", "Blink", "Breathe"] : [];
     };
@@ -181,4 +191,41 @@ it("the live view goes on after a quick switch to another stage and back", () =>
   socket.open();
   expect(led.deviceHealth()[0].liveView).toBe(true);
   expect(got).toContainEqual({ host: "10.0.0.1", msg: { lv: true } });
+});
+
+it("a plain strip whose plug was pulled for a moment gets the region again before it ends", async () => {
+  answerHttp();
+  led.upsertDevice({ ...PLACE, name: "A", host: "10.0.0.1" });
+  sockets.at(-1)!.open();
+  led.play(1000);
+  await playOn();
+  const old = connected("10.0.0.1")[0];
+  old.dead = true;
+  got = [];
+  await vi.waitFor(() => expect(connected("10.0.0.1")[0]).not.toBe(old), 4000);
+  await vi.waitFor(() => expect(connected("10.0.0.1")).toHaveLength(1), 4000);
+  connected("10.0.0.1")[0].open();
+  await playOn();
+  expect(segsOf("10.0.0.1")).toContainEqual(expect.objectContaining({ fx: 2, on: true }));
+});
+
+it("a strip added by its name is the same strip when the network scan finds its address", async () => {
+  answerHttp();
+  const a = led.upsertDevice({ ...PLACE, name: "A", host: "wled-desk.local" });
+  sockets.at(-1)!.open();
+  await playOn();
+  expect(led.listDevices()[0].mac).toBe("aabbcc");
+  const found = { ...PLACE, name: "WLED", host: "10.0.0.1", mac: "aabbcc" };
+  expect(led.upsertDevice(found).id).toBe(a.id);
+  expect(led.listDevices()).toHaveLength(1);
+});
+
+it("a strip's effect stands still no longer once the app let go of the held frame", async () => {
+  led.upsertDevice({ ...PLACE, name: "A", host: "10.0.0.1" });
+  sockets.at(-1)!.open();
+  led.previewAt(1000);
+  await playOn();
+  expect(segsOf("10.0.0.1").at(-1)).toMatchObject({ frz: true });
+  led.endPreview();
+  expect(segsOf("10.0.0.1").at(-1)).toMatchObject({ on: false, frz: false });
 });

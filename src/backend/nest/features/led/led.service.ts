@@ -174,6 +174,11 @@ export class LedService implements OnModuleDestroy {
       }
     });
     this.wled.onCatalogChanged((host, catalog) => {
+      // added by its address or name: known by its MAC from now on, so discovery follows it
+      // and doesn't offer it as another strip
+      const { mac } = catalog;
+      if (mac && !this.timeline.listDevices().some((d) => d.mac === mac))
+        this.followDevice({ ...catalog, mac, host });
       for (const device of this.devices.values()) {
         if (device.host !== host) continue;
         if (device.id === this.showDevice()?.id) this.syncEffectNames(catalog.effects);

@@ -2,6 +2,9 @@ import { Logger } from "@nestjs/common";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import type { WledDevice } from "@backend/nest/features/led/led.types";
 import { WledClient } from "@backend/nest/features/led/wled.client";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** A WebSocket that never connects by itself; tests open it and read what was sent. */
@@ -170,7 +173,7 @@ describe("WledClient", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://10.0.0.2/json/state");
-    expect(JSON.parse(init.body).seg).toEqual([{ id: 1, on: false }]);
+    expect(JSON.parse(init.body).seg).toEqual([{ id: 1, on: false, frz: false }]);
   });
 
   it("sends the recent commands again when WLED drops one (busy JSON buffer)", () => {
@@ -185,14 +188,121 @@ describe("WledClient", () => {
     socket.emit("message", { data: '{"error":3}' }); // one resend for a burst of drops
     vi.advanceTimersByTime(50);
     const resent = socket.sent.slice(sent).map((s) => JSON.parse(s).seg);
-    expect(resent).toEqual([[{ id: 0, on: false }], [{ id: 1, on: false }]]);
+    expect(resent).toEqual([
+      [{ id: 0, on: false, frz: false }],
+      [{ id: 1, on: false, frz: false }]
+    ]);
 
-    // gives up after a few tries in a row, so a stuck device isn't flooded
+    // less and less often, so a stuck device isn't flooded
     for (let i = 0; i < 10; i++) {
       socket.emit("message", { data: '{"error":3}' });
       vi.advanceTimersByTime(50);
     }
     expect(socket.sent.length).toBeLessThan(sent + 2 * 6);
+  });
+
+  it("a strip busy for a second still gets the newest look, at the song's time by then", () => {
+    const d = device("10.0.0.3");
+    client.connect(d);
+    const [socket] = socketsOf("10.0.0.3");
+    socket.open();
+    const busyUntil = performance.now() + 1000;
+    const took: { seg: { bri: number }[]; tb: number; at: number }[] = [];
+    const start = performance.now();
+    let answered = 0;
+    const answer = () => {
+      for (; answered < socket.sent.length; answered++) {
+        if (socket.sent[answered] === "ping") continue;
+        if (performance.now() < busyUntil) socket.emit("message", { data: '{"error":3}' });
+        else took.push({ ...JSON.parse(socket.sent[answered]), at: performance.now() - start });
+      }
+    };
+    client.applySegment(d, 0, { ...DEFAULT_WLED_EFFECT, bri: 50 }, { timebaseMs: 4000 });
+    client.applySegment(d, 0, { ...DEFAULT_WLED_EFFECT, bri: 200 }, { timebaseMs: 5000 });
+    for (let ms = 0; ms < 2000; ms += 10) {
+      answer();
+      vi.advanceTimersByTime(10);
+    }
+    expect(took.map((t) => t.seg[0].bri)).toEqual([200]); // the look before it is not shown again
+    expect(Math.abs(took[0].tb - 5000 - took[0].at)).toBeLessThan(20);
+    expect(socket.sent.length).toBeLessThan(15);
+  });
+
+  it("sends commands over HTTP one after the other, again when the strip was busy (503)", async () => {
+    const d = device("10.0.0.2");
+    const took: number[] = [];
+    let busy = 2;
+    let under = 0;
+    fetchMock.mockImplementation(async (_url: string, init?: { body: string }) => {
+      expect(++under).toBe(1);
+      const bri = JSON.parse(init!.body).seg[0].bri;
+      // the first one is slow: those after it must not overtake it
+      await new Promise((resolve) => setTimeout(resolve, took.length ? 10 : 200));
+      under--;
+      if (busy-- > 0) return { ok: false, status: 503 };
+      took.push(bri);
+      return { ok: true, status: 200 };
+    });
+    client.updateSegment(d, 0, { bri: 10 });
+    client.updateSegment(d, 1, { bri: 20 });
+    await vi.advanceTimersByTimeAsync(50);
+    client.updateSegment(d, 0, { bri: 30 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(took.at(-1)).toBe(30);
+    expect(took).toContain(20);
+    expect(took.lastIndexOf(10)).toBeLessThan(took.indexOf(30));
+  });
+
+  it("what waits for HTTP goes out first once the socket opens", async () => {
+    const d = device("10.0.0.2");
+    fetchMock.mockImplementation(() => new Promise(() => undefined));
+    client.updateSegment(d, 0, { bri: 10 });
+    client.updateSegment(d, 1, { bri: 20 });
+    const [socket] = socketsOf("10.0.0.2");
+    socket.open();
+    client.updateSegment(d, 1, { bri: 30 });
+    const sent = socket.sent.map((s) => JSON.parse(s).seg?.[0]).filter(Boolean);
+    expect(sent.map((s) => s.bri)).toEqual([10, 20, 30]);
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("reads the effect list of a WLED before 0.14, which has no effect metadata (501)", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/fxdata")) return { ok: false, status: 501 };
+      const json = async () => {
+        if (url.endsWith("/eff")) return ["Solid", "Blink"];
+        if (url.endsWith("/si"))
+          return { state: { seg: [] }, info: { name: "x", ver: "0.13.3", leds: { count: 30 } } };
+        return url.includes("palx") ? { m: 0, p: {} } : [];
+      };
+      return { ok: true, status: 200, json };
+    });
+    const catalog = await client.getCatalog(device("10.0.0.2"));
+    expect(catalog).toMatchObject({ effects: ["Solid", "Blink"], fxdata: ["", ""], ledCount: 30 });
+  });
+
+  it("finds the saved effect list of a strip that learnt its MAC from it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wled-catalogs-"));
+    vi.spyOn(client as never, "catalogDir").mockReturnValue(dir as never);
+    fetchMock.mockImplementation(async (url: string) => {
+      const json = async () => {
+        if (url.endsWith("/eff")) return ["Solid", "Blink"];
+        if (url.endsWith("/si"))
+          return {
+            state: { seg: [] },
+            info: { name: "x", ver: "16.0.1", mac: "aabbcc", leds: { count: 30 } }
+          };
+        return url.includes("palx") ? { m: 0, p: {} } : [];
+      };
+      return { ok: true, status: 200, json };
+    });
+    const d = device("10.0.0.2");
+    await client.getCatalog(d);
+    client.forget(d.host);
+    fetchMock.mockRejectedValue(new Error("timeout")); // the strip is off now
+    const catalog = await client.getCatalog({ ...d, mac: "aabbcc" });
+    expect(catalog).toMatchObject({ offline: true, effects: ["Solid", "Blink"] });
+    rmSync(dir, { recursive: true });
   });
 
   it("asks for the state when WLED was too busy to send it on connecting", () => {
@@ -209,7 +319,7 @@ describe("WledClient", () => {
     const log = vi.spyOn(Logger.prototype, "log").mockImplementation(() => {});
     fetchMock.mockRejectedValue(new Error("timeout"));
     const d = device("10.0.0.2");
-    for (let i = 0; i < 3; i++) client.segmentOff(d, 1);
+    for (let i = 0; i < 3; i++) client.segmentOff(d, i);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     await Promise.resolve();
     expect(warn).toHaveBeenCalledTimes(1);
