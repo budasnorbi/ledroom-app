@@ -39,11 +39,11 @@ export class LayerSegments {
     wled.onOwnSegmentsChanged((host) => {
       for (const key of this.maps.keys()) if (key.split("|")[0] === host) this.maps.delete(key);
     });
-    wled.onSegments((host, segments) => this.check(host, segments));
+    wled.onSegments((host, segments, back) => this.check(host, segments, back));
   }
 
   /** Forgets the overlay sets of `host` the device no longer has (it rebooted, or they were deleted). */
-  private check(host: string, segments: SeenSegment[]): void {
+  private check(host: string, segments: SeenSegment[], back = false): void {
     for (const key of this.unanswered) {
       if (key.split("|")[0] !== host) continue;
       this.unanswered.delete(key);
@@ -52,8 +52,9 @@ export class LayerSegments {
     for (const [key, map] of this.maps) {
       const [keyHost, name] = key.split("|");
       if (keyHost !== host) continue;
-      // a state sent before the device made the new segments doesn't count
-      if (performance.now() - (this.setUpAt.get(key) ?? -Infinity) < SETTLE_MS) continue;
+      // a state sent before the device made the new segments doesn't count; one read after it
+      // connected anew does: the set-up may have gone into the connection that was dead
+      if (!back && performance.now() - (this.setUpAt.get(key) ?? -Infinity) < SETTLE_MS) continue;
       const gone = [...map.values()].some(
         (id) => !segments.some((s) => s.id === id && s.name === name)
       );
