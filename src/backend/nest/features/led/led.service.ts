@@ -750,13 +750,17 @@ export class LedService implements OnModuleDestroy {
     if (!device) {
       // a strip of another stage: found again there under its new address
       const other = this.timeline.listDevices().find((d) => d.mac === found.mac);
-      if (other && other.host !== found.host)
+      if (other && other.host !== found.host) {
+        this.wled.moved(other.host, found.host);
         this.timeline.upsertDevice({ ...other, host: found.host });
+      }
       return;
     }
     if (device.mac === found.mac && device.host === found.host) return;
-    if (device.host !== found.host)
+    if (device.host !== found.host) {
       this.logger.log(`WLED "${device.name}" moved ${device.host} -> ${found.host}`);
+      this.wled.moved(device.host, found.host);
+    }
     // its light may be Home Assistant's by now: the paused frame stays away then
     if (!this.holdsStill()) {
       const held = this.heldKeys(); // plain WLED strips are still to be switched off

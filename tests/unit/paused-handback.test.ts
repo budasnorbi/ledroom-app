@@ -24,6 +24,7 @@ function setUp(idle: WledDevice["idle"]) {
   let found: (strip: { host: string; mac: string }) => void = () => undefined;
   const wled = {
     connect: () => undefined,
+    moved: () => undefined,
     forget: () => undefined,
     canStream: () => true,
     canStreamAhead: () => false,
