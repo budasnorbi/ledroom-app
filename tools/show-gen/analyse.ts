@@ -70,6 +70,7 @@ async function main() {
     song.beatGrid.beats.findIndex((b) => b.beatWithinBar === 1)
   );
   const structure = detectStructure(beatFeatures([left, right], RATE, beatMs), firstBar);
+  const { size, mtimeMs } = fs.statSync(song.FolderPath);
   fs.writeFileSync(
     out,
     JSON.stringify({
@@ -78,6 +79,7 @@ async function main() {
       artist: names?.Artist ?? null,
       key: names?.KeyName ?? null,
       path: song.FolderPath,
+      audio: { size, mtimeMs },
       decodedS: n / RATE,
       encoderDelayMs: song.encoderDelayMs,
       firstBar,

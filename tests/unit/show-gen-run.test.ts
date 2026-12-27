@@ -20,7 +20,7 @@ const deepOf = (made: string) =>
   });
 
 /** run.mjs in a repo of its own: esbuild, Electron, Python and all steps are Node with stand-ins. */
-const run = (args: string[], grid = 0, stopAfterRead = "") =>
+const run = (args: string[], grid = 0, stopAfterRead = "", audio?: object) =>
   spawnSync(process.execPath, [path.join(repo, "tools/show-gen/run.mjs"), "7", ...args], {
     encoding: "utf8",
     env: {
@@ -32,7 +32,8 @@ const run = (args: string[], grid = 0, stopAfterRead = "") =>
       TMPDIR: temp,
       SHOW_GEN_PYTHON: process.execPath,
       GRID: `${grid}`,
-      STOP: stopAfterRead
+      STOP: stopAfterRead,
+      AUDIO: JSON.stringify(audio ?? {})
     }
   });
 
@@ -51,7 +52,7 @@ describe.runIf(process.platform === "win32")("tools/show-gen/run.mjs", () => {
       path.join(repo, "node_modules/.pnpm/esbuild@1/node_modules/esbuild/bin/esbuild"),
       `const out = process.argv.find((a) => a.startsWith("--outfile=")).slice(10);
        require("fs").writeFileSync(out, /analyse.cjs$/.test(out)
-         ? 'require("fs").writeFileSync(process.argv[3], JSON.stringify({ beats: [{ ms: +process.env.GRID }] })); if (process.env.STOP) process.kill(process.ppid)'
+         ? 'require("fs").writeFileSync(process.argv[3], JSON.stringify({ beats: [{ ms: +process.env.GRID }], ...JSON.parse(process.env.AUDIO) })); if (process.env.STOP) process.kill(process.ppid)'
          : 'const [, , a, b] = process.argv; console.log(JSON.stringify(b === "devices" ? [{ id: "d", name: "S", mac: "m" }] : a === "check" ? { findings: [], summary: {} } : []))');`
     );
     write(path.join(dir, "LEDroom/wled-catalogs/m.json"), '{"effects":[]}');
@@ -72,6 +73,22 @@ describe.runIf(process.platform === "win32")("tools/show-gen/run.mjs", () => {
     run(["--analyse", "--reuse"], 2, "stop");
     expect(run(["--analyse", "--reuse"], 2).stdout).not.toContain("reused");
     expect(made()).toBe("2");
+  });
+
+  it("analyses a song again when its file was replaced on the same grid, not one from before the mark", () => {
+    const file = (size: number, decodedS: number) => ({
+      audio: { size, mtimeMs: size },
+      decodedS,
+      structure: { loud: [0.5] }
+    });
+    const reused = (audio: object) =>
+      run(["--analyse", "--reuse"], 1, "", audio).stdout.includes("reused");
+    run(["--analyse"], 1); // before the mark
+    expect(reused(file(1, 200))).toBe(true);
+    expect(reused(file(1, 200))).toBe(true);
+    expect(reused(file(2, 200))).toBe(true); // new tags only
+    expect(reused(file(3, 201))).toBe(false);
+    expect(reused(file(3, 201))).toBe(true);
   });
 
   it("makes a show although the library's energies are damaged and another song's run writes them", () => {
