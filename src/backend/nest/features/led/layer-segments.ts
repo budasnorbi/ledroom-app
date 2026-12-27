@@ -1,6 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { performance } from "perf_hooks";
-import { isAppSegment, OVERLAY_BLEND_MODE } from "./led.constants";
+import { isAppSegment, OVERLAY_BLEND_MODE, regionLayerSegmentName } from "./led.constants";
 import { WledDevice } from "./led.types";
 import { SeenSegment, WledClient } from "./wled.client";
 
@@ -115,7 +115,10 @@ export class LayerSegments {
       if (/^0\.(\d|1[0-5])\./.test(catalog.ver))
         throw new Error(`WLED ${catalog.ver} can't blend segments, layers need version 16`);
       const own = catalog.segments.filter((s) => !isAppSegment(s.name));
-      const existing = catalog.segments.filter((s) => s.name === name);
+      // WLED blends in the order of the ids, and a darkening layer must lie over the layer under
+      // it: segments of the layer above that were made first become this one's, it gets new ones
+      const above = name === regionLayerSegmentName(1) ? regionLayerSegmentName(2) : null;
+      const existing = catalog.segments.filter((s) => s.name === name || s.name === above);
       const map = new Map<number, number>();
       const missing: typeof own = [];
       for (const s of own) {
@@ -153,6 +156,8 @@ export class LayerSegments {
         })
       );
       if (sent === false) return; // the strip left the stage: again once it is back
+      const handedDown = existing.some((l) => l.name === above && [...map.values()].includes(l.id));
+      if (handedDown) this.maps.delete(`${device.host}|${above}`);
       this.maps.set(key, map);
       this.setUpAt.set(key, performance.now());
     } catch (err) {
