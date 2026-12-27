@@ -331,6 +331,30 @@ describe("NavidromeSyncService", () => {
     expect((await settled(service)).error).toContain("http://offline: connect ECONNREFUSED");
   });
 
+  it("tries a failed sync again by itself, showing the failure until it went well", async () => {
+    vi.useFakeTimers();
+    sets.create("Friday");
+    const service = makeService();
+    await service.saveServers([{ url: "http://nd1", username: "dj", password: "secret" }]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(service.getStatus().state).toBe("error");
+    const reach = globalThis.fetch;
+    const during: string[] = [];
+    vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) => {
+      during.push(service.getStatus().state);
+      return reach(...args);
+    });
+    await vi.advanceTimersByTimeAsync(6 * 60_000); // still away
+    expect(during).toEqual(["error"]); // else the page would announce the failure every time
+    const nd = server("http://nd1"); // back
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(service.getStatus()).toMatchObject({ state: "synced", error: null });
+    expect(nd.playlists.size).toBe(1);
+    const calls = nd.calls.length;
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(nd.calls.length).toBe(calls); // and then rests
+  });
+
   it("saves passwords encrypted, never shows them, and keeps them when left empty", async () => {
     const nd = server("http://nd1");
     const service = makeService();
