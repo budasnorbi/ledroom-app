@@ -865,7 +865,7 @@ export class LedService implements OnModuleDestroy {
     this.stillSentAt = this.stillAskedAt = performance.now();
     this.stillAt = null; // one region previewed (editing): no longer the song's still frame
     this.previewing = { region, anchor };
-    this.switchOff(held.filter((k) => !keys.has(k)));
+    this.switchOff(new Set([...held.filter((k) => !keys.has(k)), ...this.bareUnder(keys)]));
     for (const { device, seg } of targets) this.applyStill(device, seg, region, anchor);
     this.previewed = keys;
   }
@@ -907,12 +907,13 @@ export class LedService implements OnModuleDestroy {
         if (this.stillRun !== run) return;
         if (this.stillAt === atMs && !this.transport.isPlaying()) this.previewAt(atMs);
       });
-    this.switchOff(held.filter((k) => !owners.has(k)));
+    const lit = new Set(owners.keys());
+    this.switchOff(new Set([...held.filter((k) => !lit.has(k)), ...this.bareUnder(lit)]));
     for (const { device, seg, region } of owners.values()) {
       const anchor = { regionStartMs: region.startMs, atMs };
       this.applyStill(device, seg, region, anchor);
     }
-    this.previewed = new Set(owners.keys());
+    this.previewed = lit;
   }
 
   /**
@@ -1293,6 +1294,15 @@ export class LedService implements OnModuleDestroy {
     });
   }
 
+  /** The strips' own segments under these overlays that no region lights: another light there shines through. */
+  private bareUnder(lit: ReadonlySet<string>): string[] {
+    const under = [...lit].map((key) => {
+      const [deviceId, segId] = this.splitKey(key);
+      return segKey(deviceId, this.overlays.baseOf(this.devices.get(deviceId)!.host, segId));
+    });
+    return [...new Set(under)].filter((key) => !lit.has(key));
+  }
+
   private switchOff(keys: Iterable<string>): void {
     for (const key of keys) {
       this.kept.delete(key);
@@ -1505,6 +1515,15 @@ export class LedService implements OnModuleDestroy {
         // also when "keep" was chosen after the region started (STALE: maybe never lit)
         if (device && regionId !== STALE) this.kept.add(key);
       }
+    }
+
+    for (const key of this.bareUnder(new Set(owners.keys()))) {
+      if (this.applied.has(key) || this.kept.has(key)) continue; // off already, or the look kept
+      const [deviceId, segId] = this.splitKey(key);
+      const device = this.devices.get(deviceId)!;
+      if (this.wled.canStream(device.host)) changed.add(device.host);
+      else this.wled.segmentOff(device, segId);
+      this.applied.set(key, null);
     }
 
     this.streamState(owners, changed);
