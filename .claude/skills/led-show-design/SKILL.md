@@ -73,6 +73,8 @@ stems (drums, bass, vocals, other).
   on the riff of what leads (lead, bass or voice); movement turns with the melody; a build
   grows with what really rises in it. *Awaiting the DJ's verdict.*
 - **Parts that sound alike share looks.** Compare stem and band levels, not labels.
+- **The song's patterns on more than brightness** (the DJ, 2026-12-27): a look's size follows
+  the voice, the lead's or the bass's notes. *Awaiting the DJ's verdict.*
 - **Never one look for a long stretch** (a 28-bar groove on one look was "too lazy").
 
 ## Feel

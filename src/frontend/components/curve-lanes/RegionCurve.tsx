@@ -9,6 +9,7 @@ import { rgbToHex } from "@render/utils/wled-fxdata";
 import {
   FC,
   PointerEvent as ReactPointerEvent,
+  ReactNode,
   RefObject,
   useEffect,
   useRef,
@@ -111,6 +112,8 @@ export const RegionCurve: FC<{
   onPickColor: (target: ColorTarget) => void;
   /** The selected point of this curve (keyboard target), if any. */
   selectedPoint: number | null;
+  /** Shown after the selected region's caption. */
+  action?: ReactNode;
   onSelectPoint: (i: number | null) => void;
 }> = ({
   param,
@@ -122,6 +125,7 @@ export const RegionCurve: FC<{
   onSelect,
   onPickColor,
   selectedPoint,
+  action,
   onSelectPoint
 }) => {
   const { keys, x0, x1, keyX, timeAt, onChange } = part;
@@ -394,6 +398,7 @@ export const RegionCurve: FC<{
           {selected && part.help && right - left >= INFO_MIN_WIDTH && (
             <InfoTip text={part.help} className="pointer-events-auto" />
           )}
+          {selected && action}
         </div>
       </foreignObject>
 

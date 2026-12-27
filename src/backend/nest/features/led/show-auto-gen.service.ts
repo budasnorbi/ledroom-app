@@ -85,6 +85,9 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ShowAutoGenService.name);
   private timer?: NodeJS.Timeout;
   private running?: ChildProcess;
+  /** The song an analysis was asked for, while it waits or runs, and why the last one failed. */
+  private analysing: string | null = null;
+  private readonly analysisErrors = new Map<string, string>();
   private readonly firstSeen = new Map<string, number>();
   private stopping = false;
   private readonly listeners = new Set<(songId: string) => void>();
@@ -131,6 +134,42 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     return (this.timeline.getAppData(RUNS_KEY) ?? {}) as Record<string, Run>;
   }
 
+  /** Analyses a song for the curves from its music (song-patterns.ts); a show being made goes first. */
+  async analyse(songId: string): Promise<void> {
+    if (!showGenScript()) throw new Error("The song analysis is not set up on this computer");
+    if (this.analysing) {
+      if (this.analysing === songId) return;
+      throw new Error("Another song is being analysed: try again when it is done");
+    }
+    if (this.running) throw new Error("A show is being made: try again when it is done");
+    this.analysing = songId;
+    this.analysisErrors.delete(songId);
+    let output = "";
+    const child = this.start(
+      [songId, "--analyse"],
+      (text) => (output = (output + text).slice(-2000))
+    );
+    const done = (error?: string) => {
+      if (this.running !== child) return; // "error" and "exit" can both come
+      this.running = undefined;
+      this.analysing = null;
+      if (error === undefined || this.stopping) return;
+      this.logger.warn(`Analysis of ${songId} failed: ${error}`);
+      this.analysisErrors.set(songId, error);
+    };
+    child.on("error", (e) => done(e.message));
+    child.on("exit", (code) => done(code === 0 ? undefined : output.trim()));
+  }
+
+  /** `available`: the analysis can run on this computer at all. */
+  analysisState(songId: string): { available: boolean; running: boolean; error: string | null } {
+    return {
+      available: !!showGenScript(),
+      running: this.analysing === songId,
+      error: this.analysisErrors.get(songId) ?? null
+    };
+  }
+
   onModuleInit() {
     if (!showGenScript()) return;
     this.timer = setInterval(() => this.tick().catch((e) => this.logger.warn(String(e))), TICK_MS);
@@ -145,7 +184,8 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
 
   private async tick() {
     if (this.running) {
-      if (!pluginEnabled(this.timeline, "show-generator")) killTree(this.running);
+      if (!this.analysing && !pluginEnabled(this.timeline, "show-generator"))
+        killTree(this.running);
       return;
     }
     const analysed = await this.rekordbox.getAnalysedIds();
@@ -179,28 +219,35 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     if (next) await this.generate(next);
   }
 
+  /** Electron as Node: run.mjs runs the analysis and writes the show into LEDroom's DB. */
+  private start(args: string[], onOutput: (text: string) => void): ChildProcess {
+    const child = spawn(process.execPath, [showGenScript()!, ...args], {
+      cwd: app.getAppPath(),
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true
+    });
+    this.running = child;
+    // its own processes take this over: a party may be on, rekordbox goes first
+    try {
+      if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+    } catch {
+      // gone already
+    }
+    child.stdout?.on("data", (chunk: Buffer) => onOutput(chunk.toString()));
+    child.stderr?.on("data", (chunk: Buffer) => onOutput(chunk.toString()));
+    return child;
+  }
+
   private generate(songId: string): Promise<void> {
     this.logger.log(`Generating a show for new track ${songId}`);
     const started = Date.now();
     let output = "";
     return new Promise((resolve) => {
-      // Electron as Node: run.mjs runs the analysis and writes the show into LEDroom's DB
-      const child = spawn(process.execPath, [showGenScript()!, songId, "--write", "--if-empty"], {
-        cwd: app.getAppPath(),
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true
-      });
-      this.running = child;
-      // its own processes take this over: a party may be on, rekordbox goes first
-      try {
-        if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
-      } catch {
-        // gone already
-      }
-      const keep = (chunk: Buffer) => (output = (output + chunk.toString()).slice(-2000));
-      child.stdout?.on("data", keep);
-      child.stderr?.on("data", keep);
+      const child = this.start(
+        [songId, "--write", "--if-empty"],
+        (text) => (output = (output + text).slice(-2000))
+      );
       const done = (ok: boolean, error?: string) => {
         if (this.running !== child) return; // "error" and "exit" can both come
         this.running = undefined;

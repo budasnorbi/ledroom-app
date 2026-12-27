@@ -814,6 +814,57 @@ def melody_dir(a, b):
     return keys if len(keys) > 2 else None
 
 
+def sound_line(src, a, b):
+    """How `src` (vocal, lead, bass) goes over beats [a, b), 0..1 per half beat: how loud the voice
+    sings, how high the notes go between the lowest and highest there. None when it hardly plays
+    or stays on one note."""
+    half = [beat_ms(i) + j * (beat_ms(i + 1) - beat_ms(i)) / 2 for i in range(a, b) for j in (0, 1)]
+    ends = half[1:] + [beat_ms(b)]
+    if src == "vocal":
+        step, level = FACTS["voice"]["stepMs"], FACTS["voice"]["level"]
+        vals = [mean(level, round(t / step), max(round(t / step) + 1, round(e / step))) for t, e in zip(half, ends)]
+        return vals if max(vals) - min(vals) >= 0.3 else None
+    vals, least = [], 0.2
+    if notes := FACTS.get("notes"):
+        for t, e in zip(half, ends):
+            heard = sorted(n for n in notes[src][round(t / notes["stepMs"]):round(e / notes["stepMs"])] if n is not None)
+            vals.append(heard[len(heard) // 2] if heard else None)
+        least = 3  # semitones
+    if src == "lead" and sum(v is not None for v in vals) * 2 < len(half):  # chords: how bright it sounds
+        vals, least = [MELODY[i] for i in range(a, b) for _ in (0, 1)], 0.2
+    known = [v for v in vals if v is not None]
+    if len(known) * 2 < len(half) or max(known) - min(known) < least:
+        return None
+    low, high, last, out = min(known), max(known), known[0], []
+    for v in vals:
+        last = last if v is None else v  # a rest holds the note before it
+        out.append((last - low) / (high - low))
+    return out
+
+
+MUSIC_SIZE = os.environ.get("SHOW_GEN_SIZE", "1") == "1"
+
+
+def size_curve(key, role, a, b, src):
+    """Keyframes for `key`'s Size following `src` over beats [a, b) (the DJ, 2026-12-27: the song's
+    patterns on more than brightness), around the size the look has; None when it has no such
+    slider, pulses (another size moves its peak off the beat) or `src` gives no line."""
+    name = pick(key, role)
+    first = CATALOG["fxdata"][FX.index(name)].split(";")[0].split(",")
+    if not MUSIC_SIZE or len(first) < 2 or first[1].split("=")[0] not in ("Size", "Width") \
+            or not can_turn(key, role) or not (vals := sound_line(src, a, b)):
+        return None
+    size = make(key, role)[1]()["ix"]
+    low, high = size * 0.5, min(255, size * 1.4)
+    s0 = beat_ms(a)
+    pts = [(beat_ms(a + i // 2) + i % 2 * (beat_ms(a + i // 2 + 1) - beat_ms(a + i // 2)) / 2 - s0, v)
+           for i, v in enumerate(vals)] + [(beat_ms(b) - s0, vals[-1])]
+    return [kf(t, round(low + v * (high - low))) for t, v in simplify(pts, 0.15)]
+
+
+FOLLOWS = {"vocal": "the voice", "lead": "the lead melody", "bass": "the bass line"}
+
+
 def rising(a, b):
     """What grows over [a, b): ("drums" | "lead" | "vocal", the bar it starts climbing), the
     one growing most from the first quarter to the last; (None, None) when nothing grows."""
@@ -1434,9 +1485,12 @@ def drop(s, base):
                              **({"dir": -1} if flip else {}))
             unit_why = why + f": pattern {'ABC'[lab]} ({(y - x) // 4} bars)" + (
                 ", the answer: A's look, colors swapped, the other way" if lab == 1 else "")
-            if turns:
-                place(label, x, y, mk(), {"dir": [kf(p["t"], -p["v"] if flip else p["v"]) for p in turns]},
-                      why=unit_why + ", moving with the melody's line")
+            size = size_curve(key, "drop_base", x, y, lead)
+            if turns or size:
+                auto = {"dir": [kf(p["t"], -p["v"] if flip else p["v"]) for p in turns]} if turns else {}
+                place(label, x, y, mk(), auto | ({"ix": size} if size else {}),
+                      why=unit_why + (", moving with the melody's line" if turns else "")
+                      + (f", its size following {FOLLOWS[lead]}" if size else ""))
             else:
                 look(f"{key}{'_b' if lab == 1 else ''}{at}{'_rev' if rev else ''}", x, y, label, mk,
                      why=unit_why + (", reversed: the pattern repeats" if rev else ""))
@@ -1498,9 +1552,13 @@ def follow_sound(key, role, a, b, top, why, col=None):
     turns = MELODY_GROOVES and LEAD_PLAYS and can_turn(key, role) and melody_dir(a, b)
     if turns:
         auto["dir"] = turns
+    size = LEAD_PLAYS and size_curve(key, role, a, b, "lead")
+    if size:
+        auto["ix"] = size
     place(label, a, b, mk(), auto,
           why=f"{why}; a still look, its light following how loud the music plays"
-              + (", moving with the melody's line" if turns else ""))
+              + (", moving with the melody's line" if turns else "")
+              + (", its size following the lead melody" if size else ""))
 
 
 def vocal_bri(a, b, on, curve="voice"):
@@ -1567,12 +1625,17 @@ def groove(s, base):
                 continue
             # the wow factor the DJ asked for: movement that follows the melody, here as in the
             # drops; its own region, a copy would stretch another unit's melody over this one
-            if MELODY_GROOVES and role == "motion" and leader(x, y) == "lead" \
-                    and can_turn(key, role) and (turns := melody_dir(x, y)):
-                label, mk = make(key, role, col=answer(role) if lab == 1 else None)
-                place(label, x, y, mk(), auto(beat_ms(y) - beat_ms(x)) | {"dir": turns},
-                      why=why + ", moving with the melody's line")
-                continue
+            if MELODY_GROOVES and role == "motion":
+                led = leader(x, y)
+                turns = led == "lead" and can_turn(key, role) and melody_dir(x, y)
+                size = size_curve(key, role, x, y, led)
+                if turns or size:
+                    label, mk = make(key, role, col=answer(role) if lab == 1 else None)
+                    place(label, x, y, mk(), auto(beat_ms(y) - beat_ms(x)) | ({"dir": turns} if turns else {})
+                          | ({"ix": size} if size else {}),
+                          why=why + (", moving with the melody's line" if turns else "")
+                          + (f", its size following {FOLLOWS[led]}" if size else ""))
+                    continue
             use(key, role, x, y, auto, why=why + (", the answer: A's look, colors swapped" if lab == 1 else ""),
                 at="_b" if lab == 1 else "", col=answer(role) if lab == 1 else None)
     if intro:
