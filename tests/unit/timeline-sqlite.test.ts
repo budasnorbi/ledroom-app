@@ -109,6 +109,26 @@ describe.skipIf(!sqliteAvailable)("SqliteTimelineRepository", () => {
       expect(back.getSongData("offMarks", "9")).toEqual([mark("0"), mark("1")]);
     });
 
+    it("split by LEDroom and the generator at once, no mark is doubled, nothing dropped comes back", () => {
+      const store = SqliteTimelineRepository.prototype;
+      const { inTransaction } = store;
+      /** Opened while another program is just ahead with the split of show log (0) or marks (1). */
+      const openBehind = (name: string, at: number) => {
+        const file = oldFile(name);
+        const spy = vi.spyOn(store, "inTransaction");
+        if (at) spy.mockImplementationOnce(inTransaction);
+        spy.mockImplementationOnce(function (this: SqliteTimelineRepository, fn) {
+          SqliteTimelineRepository.tryOpen(file)!.saveSongData("showExamples", "2", null);
+          return inTransaction.call(this, fn) as never;
+        });
+        const repo = SqliteTimelineRepository.tryOpen(file)!;
+        spy.mockRestore();
+        return repo;
+      };
+      expect(examples(openBehind("log.db", 0))).toEqual(["9 9"]);
+      expect(openBehind("marks.db", 1).getSongData("offMarks", "9")).toEqual([mark("1")]);
+    });
+
     it("one that cannot be read does not keep the shows from opening", () => {
       const file = oldFile("damaged.db");
       const repo = SqliteTimelineRepository.tryOpen(file)!;

@@ -161,10 +161,13 @@ export class SqliteTimelineRepository extends TimelineRepository {
   private splitSongData(): void {
     for (const name of SONG_DATA) {
       try {
-        const old = this.getAppData(name) as Record<string, unknown> | { songId: string }[] | null;
-        const again = this.getAppData(`${name}Split`) === true;
-        if (!old && again) continue;
+        const isSplit = () => this.getAppData(`${name}Split`) === true;
+        if (isSplit() && !this.getAppData(name)) continue;
         this.inTransaction(() => {
+          // read in here: another program opening the shows may have split them just now
+          const old = this.getAppData(name) as
+            Record<string, unknown> | { songId: string }[] | null;
+          const again = isSplit();
           const songs: (readonly [string, unknown])[] = Array.isArray(old)
             ? old.map((e) => [e.songId, e] as const)
             : Object.entries(old ?? {});
