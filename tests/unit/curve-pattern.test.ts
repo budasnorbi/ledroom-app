@@ -6,6 +6,18 @@ import { findPattern } from "@renderer/components/curve-lanes/curve-pattern";
 const key = (t: number, v: number, bend = 0): Keyframe => ({ t, v, bend });
 
 describe("findPattern", () => {
+  it("ends with points dragged together on the region's start", () => {
+    const keys = [key(0, 0), key(0, 100), key(0, 0), key(1000, 50), key(4000, 50)];
+    let reads = 0;
+    const counted = new Proxy(keys, {
+      get: (target, prop) => {
+        if (++reads > 100_000) throw new Error("does not end");
+        return Reflect.get(target, prop);
+      }
+    });
+    expect(findPattern(counted, 4000)).toBeNull();
+  });
+
   it("repeats a staircase drawn twice to the region's end, over the rest", () => {
     // 1/4, 1/2 beat steps every 500 ms, twice, then a held 1 beat to the end (4000 ms)
     const keys = anchored(

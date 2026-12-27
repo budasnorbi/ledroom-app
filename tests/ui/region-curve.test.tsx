@@ -13,7 +13,7 @@ const LEN = 8000;
 Element.prototype.setPointerCapture ??= () => undefined;
 afterEach(cleanup);
 
-function lane(param: Props["param"], start: Keyframe[]) {
+function lane(param: Props["param"], start: Keyframe[], pxPerMs = 0.1) {
   const now: { keys: Keyframe[]; pick?: Parameters<Props["onPickColor"]>[0] } = { keys: start };
   const Host = () => {
     const svg = useRef<SVGSVGElement>(null);
@@ -25,8 +25,8 @@ function lane(param: Props["param"], start: Keyframe[]) {
       curved: true,
       caption: "",
       x0: 0,
-      x1: 800,
-      keyX: (k: Keyframe) => k.t / 10,
+      x1: LEN * pxPerMs,
+      keyX: (k: Keyframe) => k.t * pxPerMs,
       timeAt: (x: number, free: boolean) => (free ? x * 10 : Math.round(x / 50) * 500),
       subXs: [],
       beatXs: [],
@@ -87,4 +87,22 @@ it("leaves a point where it is when the mouse trembles in a click", () => {
   fire(point, "pointermove", 263);
   fire(window, "pointerup", 263);
   expect(now.keys[1].t).toBe(2500);
+});
+
+it("a dense curve shows its points once zoomed in, only those in view", () => {
+  // from the music: 400 points in 8 s, on 800 px
+  const dense = Array.from({ length: 401 }, (_, i) => ({ t: i * 20, v: (i % 2) * 200, bend: 0 }));
+  const out = lane("bri", dense).container;
+  const shown = (c: HTMLElement) =>
+    [...c.querySelectorAll("[data-point]")].map((p) => Number(p.getAttribute("data-point")));
+  expect(shown(out)).toEqual([0, 400]);
+  expect(out.textContent).toContain("zoom in for its points");
+  // the line still goes through every one
+  expect(out.querySelector("path")!.getAttribute("d")!.split("L").length).toBeGreaterThan(400);
+  cleanup();
+  const { now, container } = lane("bri", dense, 0.4);
+  expect(shown(container)).toEqual(Array.from({ length: 102 }, (_, i) => i));
+  expect(container.textContent).not.toContain("zoom in");
+  fireEvent.contextMenu(container.querySelector('[data-point="7"]')!);
+  expect(now.keys.map((k) => k.t)).toEqual(dense.map((k) => k.t).filter((t) => t !== 140));
 });

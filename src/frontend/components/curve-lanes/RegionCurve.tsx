@@ -40,6 +40,8 @@ const HIT_RADIUS = 10;
 const CLICK_SLOP_PX = 3;
 /** Vertical drag distance (px) for a full bend change. */
 const BEND_DRAG_PX = 60;
+/** More points than this in view are too close to aim at: only the line and the end points show. */
+const MAX_POINTS_SHOWN = 300;
 /** Bend handles only on segments at least this wide (px). */
 const MIN_BEND_SEGMENT_PX = 24;
 /** Sample spacing (px) when drawing a curve. */
@@ -282,15 +284,17 @@ export const RegionCurve: FC<{
     // samples every few px, the visible end, and every point's own time (so the line
     // meets each point exactly; a staircase steps up or down right at it)
     const xOf = (t: number) => keyX({ t, v: 0, bend: 0 });
-    const tLeft = timeAt(left, true);
-    const tRight = timeAt(right, true);
+    const tAt = (x: number) => ((x - x0) / (x1 - x0)) * lengthMs;
+    const tLeft = tAt(left);
+    const tRight = tAt(right);
     const times = new Set<number>([tRight]);
-    for (let x = left; x < right; x += CURVE_STEP_PX) times.add(timeAt(x, true));
+    for (let x = left; x < right; x += CURVE_STEP_PX) times.add(tAt(x));
     for (const k of keys) if (k.t > tLeft && k.t < tRight) times.add(k.t);
+    const stepAt = new Map(stepped ? keys.map((k, i) => [k.t, i] as const).reverse() : []);
     const point = (t: number, v: number) =>
       (path += `${path ? "L" : "M"}${xOf(t).toFixed(1)},${scale.toY(v).toFixed(1)}`);
     for (const t of [...times].sort((a, b) => a - b)) {
-      const step = stepped ? keys.findIndex((k) => k.t === t) : -1;
+      const step = stepAt.get(t) ?? 0;
       if (step > 0) point(t, keys[step - 1].v as number);
       point(t, laneValue(keys, t, stepped) as number);
     }
@@ -317,6 +321,14 @@ export const RegionCurve: FC<{
   // the value label: the hovered or dragged point, else the selected one
   const shownIndex = active ?? picked;
   const shown = shownIndex !== null ? keys[shownIndex] : undefined;
+  const inView = (x: number) => x >= -HIT_RADIUS && x <= width + HIT_RADIUS;
+  const pointsInView = keys.flatMap((k, i) => (inView(keyX(k)) ? [i] : []));
+  const crowded = pointsInView.length > MAX_POINTS_SHOWN;
+  /** The points drawn, also a held or selected one that is out of view (a drag needs its element). */
+  const points = pointsInView.filter((i) => !crowded || isAnchor(keys, i));
+  for (const i of [active, picked])
+    if (i !== null && keys[i] && !points.includes(i)) points.push(i);
+  points.sort((a, b) => a - b); // moved in the page, a held one would lose the pointer
 
   return (
     <g ref={root} opacity={selected ? 1 : OTHER_REGION_OPACITY}>
@@ -394,7 +406,10 @@ export const RegionCurve: FC<{
         pointerEvents="none"
       >
         <div className="inline-flex items-center gap-1 max-w-full px-1 align-top rounded-sm bg-background/80 text-[11px] leading-[14px] font-medium text-muted-foreground">
-          <span className="truncate">{part.caption}</span>
+          <span className="truncate">
+            {part.caption}
+            {selected && crowded && " · zoom in for its points"}
+          </span>
           {/* only with room left for the caption: on a narrow region the name matters more */}
           {selected && part.help && right - left >= INFO_MIN_WIDTH && (
             <InfoTip text={part.help} className="pointer-events-auto" />
@@ -413,6 +428,7 @@ export const RegionCurve: FC<{
               // one color on both ends: no blend to ease (a double-click on the band adds a point)
               if (color && rgbToHex(k.v as Rgb) === rgbToHex(next.v as Rgb)) return null;
               const mx = (keyX(k) + keyX(next)) / 2;
+              if (!inView(mx)) return null;
               const my = color
                 ? COLOR_BAND_Y
                 : scale.toY(laneValue(keys, (k.t + next.t) / 2) as number);
@@ -453,7 +469,8 @@ export const RegionCurve: FC<{
               );
             })}
 
-          {keys.map((k, i) => {
+          {points.map((i) => {
+            const k = keys[i];
             const anchor = isAnchor(keys, i);
             return (
               <g

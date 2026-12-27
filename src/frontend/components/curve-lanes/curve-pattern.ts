@@ -37,10 +37,23 @@ export function findPattern(
   // a staircase's end anchor only closes the last step: not part of the drawing
   const drawn = stepped ? keys.slice(0, -1) : keys;
   if (drawn.length < 4) return null;
-  const has = (k: Keyframe) => drawn.some((d) => sameKey(d, k));
+  /** The drawn point like `k`, looked for only around its time: a curve from the music has thousands. */
+  const drawnLike = (k: Keyframe) => {
+    let i = 0;
+    for (let end = drawn.length; i < end;) {
+      const mid = (i + end) >> 1;
+      if (drawn[mid].t < k.t - SAME_TIME_MS) i = mid + 1;
+      else end = mid;
+    }
+    for (; i < drawn.length && drawn[i].t <= k.t + SAME_TIME_MS; i++)
+      if (sameKey(drawn[i], k)) return drawn[i];
+    return undefined;
+  };
   // a cycle restarts on a point like the first one
   for (let r = 1; r < drawn.length; r++) {
     const period = drawn[r].t;
+    // points dragged together on the region's start: repeating those would never end
+    if (period <= SAME_TIME_MS) continue;
     if (!sameKey({ ...drawn[r], t: 0 }, drawn[0])) continue;
     const cycle = drawn.slice(0, r);
     if (cycle.length < 2) continue;
@@ -51,11 +64,9 @@ export function findPattern(
     let repeats = 1;
     let offset = period;
     for (;;) {
-      if (!cycle.every((k) => has({ ...k, t: k.t + offset }))) break;
+      if (!cycle.every((k) => drawnLike({ ...k, t: k.t + offset }))) break;
       repeats++;
-      const next = drawn.find((k) =>
-        sameKey({ ...k, t: k.t - period }, { ...drawn[0], t: offset })
-      );
+      const next = drawnLike({ ...drawn[0], t: offset + period });
       if (!next) {
         offset += period;
         break;
