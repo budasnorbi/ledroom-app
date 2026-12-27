@@ -65,3 +65,19 @@ it("a failure reads as the backend said it, without Electron's own words before 
   await userEvent.click(await screen.findByRole("switch", { name: /WAV to FLAC/ }));
   expect((await screen.findByRole("alert")).textContent).toBe("database or disk is full");
 });
+
+it("a note not sent yet is still there after another region was selected", async () => {
+  const region = (id: string) => ({ id, songId: "s", label: id, startMs: 0, endMs: 1 }) as never;
+  const ui = (id: string) => (
+    <QueryClientProvider client={queryClient}>
+      <PluginSlot key={id} slot="region" props={{ region: region(id) }} />
+    </QueryClientProvider>
+  );
+  on.add("show-feedback");
+  const { rerender } = render(ui("a"));
+  await userEvent.type(await screen.findByRole("textbox"), "too bright");
+  rerender(ui("b"));
+  expect(await screen.findByRole("textbox")).toHaveValue("");
+  rerender(ui("a"));
+  expect(await screen.findByRole("textbox")).toHaveValue("too bright");
+});

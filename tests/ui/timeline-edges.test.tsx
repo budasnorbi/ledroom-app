@@ -22,7 +22,8 @@ const h = vi.hoisted(() => {
     regions: [] as any[],
     upserts: [] as any[],
     edits: 0,
-    song: null as any
+    song: null as any,
+    onCreate: undefined as ((ws: any) => void) | undefined
   };
 });
 
@@ -101,6 +102,7 @@ vi.mock("wavesurfer.js", () => ({
         },
         destroy: () => view.remove()
       };
+      h.onCreate?.(ws);
       return (h.ws = ws);
     }
   }
@@ -151,6 +153,7 @@ const select = (id: string) => act(() => store().setSelectedRegion(shown(id)));
 
 beforeEach(() => {
   h.upserts = [];
+  h.onCreate = undefined;
   (window as any).electron = {};
 });
 afterEach(cleanup);
@@ -475,4 +478,28 @@ it("a group moved to the song's start is saved in one go, as the backend takes i
   expect(h.edits).toBe(1);
   expect(h.upserts.map((r) => r.id).sort()).toEqual(["a", "b", "c"]);
   for (const r of h.upserts) RegionInputSchema.parse(JSON.parse(JSON.stringify(r)));
+});
+
+it("the song reopened after another page goes on where it was left, another song from its start", async () => {
+  const regions = [region("a", 2000, 9000), region("b", 4000, 9000, { layer: 1 })];
+  const ui = await open(regions, "left");
+  act(() => h.ws.setTime(5));
+  select("a"); // the playhead alone would select "b"
+  h.ws.options.minPxPerSec = 80;
+  h.ws.emit("scroll", 1, 2, 300, 1300);
+  ui.unmount();
+  const back = vi.fn();
+  h.onCreate = (ws: any) => Object.assign(ws, { zoom: back, setScroll: back });
+  const again = await open(regions, "left");
+  expect(back.mock.calls).toEqual([[80], [300]]);
+  expect(h.ws.getCurrentTime()).toBe(5);
+  expect(store().selectedRegion?.id).toBe("a");
+  again.unmount();
+  await open(regions, "other");
+  expect(h.ws.getCurrentTime()).toBe(0);
+});
+
+it("a region's name stays in view when its start is scrolled away", async () => {
+  await open([region("a", 2000, 4000)]);
+  expect((shown("a") as any).content.style.position).toBe("sticky");
 });

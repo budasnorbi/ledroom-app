@@ -13,6 +13,7 @@ import type { SongGrid } from "@backend/nest/features/led/region-links";
 import { saveFailed } from "@render/utils/save-failed";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { LucideLibrary, LucidePlus, LucideX } from "lucide-react";
+import { Popover } from "radix-ui";
 import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWavesurferStore } from "../store/wavesurfer.store";
@@ -70,28 +71,8 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Kind>(null);
-  const panel = useRef<HTMLDivElement>(null);
 
   const list = useMemo(() => orderedLooks(looks.data ?? []), [looks.data]);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent) => {
-      if (!panel.current?.contains(e.target as Node)) setOpen(false);
-    };
-    // capture: the bank closes before the player's own Escape (clear selection) sees the key
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      setOpen(false);
-    };
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", escape, true);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", escape, true);
-    };
-  }, [open]);
 
   /** The music under a region (null: not known). */
   const kindOf = (region: LedRegion): Kind => {
@@ -202,148 +183,157 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
   const targetCount = selectedCount;
 
   return (
-    <div className="relative" ref={panel}>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        title="Effect bank: looks you saved, to put on the selected regions (keys 1–9)"
-      >
-        <LucideLibrary /> Bank
-        {list.length > 0 && <span className="text-muted-foreground">{list.length}</span>}
-      </Button>
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Effect bank"
-          className="absolute right-0 z-50 flex flex-col gap-3 p-3 mt-1 text-xs border rounded-lg shadow-lg w-96 bg-popover text-popover-foreground"
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          title="Effect bank: looks you saved, to put on the selected regions (keys 1–9)"
         >
-          {/* save the selected region's look */}
-          <div className="flex flex-col gap-1.5">
-            <span className="font-medium">Save the selected region&apos;s look</span>
-            {selected && selectedEffect ? (
-              <div className="flex items-center gap-1.5">
-                <input
-                  aria-label="Look name"
-                  placeholder="Name"
-                  maxLength={60}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && saveLook()}
-                  className="flex-1 h-7 min-w-0 px-2 border rounded-md border-input bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-                <NativeSelect
-                  aria-label="Made for"
-                  title="The music the look is for: Generate's bank draft uses it there"
-                  className="w-24"
-                  value={kindKey(kind)}
-                  onChange={(e) =>
-                    setKind(e.target.value === "any" ? null : (e.target.value as Kind))
-                  }
-                >
-                  {LOOK_KINDS.map((k) => (
-                    <option key={kindKey(k)} value={kindKey(k)}>
-                      {KIND_LABELS[kindKey(k)]}
-                    </option>
-                  ))}
-                </NativeSelect>
-                <Button size="sm" disabled={!name.trim()} onClick={saveLook}>
-                  <LucidePlus /> Save
-                </Button>
-              </div>
-            ) : (
-              <span className="text-muted-foreground">
-                {selected
-                  ? "Waiting for the strip's effect list…"
-                  : "Select a region to save its look."}
-              </span>
-            )}
-          </div>
-
-          {/* the saved looks */}
-          <div className="flex flex-col gap-1.5">
-            <span className="font-medium">
-              {targetCount
-                ? `Put a look on the ${targetCount} selected region${targetCount === 1 ? "" : "s"}`
-                : "Saved looks (select regions to use one)"}
-            </span>
-            {looks.isLoading ? (
-              <span className="text-muted-foreground">Loading…</span>
-            ) : list.length ? (
-              <ul className="flex flex-col overflow-y-auto max-h-80" role="list">
-                {LOOK_KINDS.map((k) => {
-                  const group = list.filter((l) => (l.kind ?? null) === k);
-                  if (!group.length) return null;
-                  return (
-                    <li key={kindKey(k)}>
-                      <div className="pt-1 pb-0.5 text-[10px] font-semibold tracking-wider uppercase text-muted-foreground">
+          <LucideLibrary /> Bank
+          {list.length > 0 && <span className="text-muted-foreground">{list.length}</span>}
+        </Button>
+      </Popover.Trigger>
+      {open && (
+        <Popover.Portal>
+          <Popover.Content
+            aria-label="Effect bank"
+            align="end"
+            sideOffset={4}
+            // the number keys work with the bank open, not typed into its name box
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            // a look used gives the focus to the player: the bank stays open for the next one
+            onFocusOutside={(e) => e.preventDefault()}
+            // the key is not the player's too (clear selection)
+            onEscapeKeyDown={(e) => e.stopPropagation()}
+            className="z-50 flex flex-col gap-3 p-3 text-xs border rounded-lg shadow-lg w-96 max-h-(--radix-popover-content-available-height) overflow-y-auto bg-popover text-popover-foreground"
+          >
+            {/* save the selected region's look */}
+            <div className="flex flex-col gap-1.5">
+              <span className="font-medium">Save the selected region&apos;s look</span>
+              {selected && selectedEffect ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    aria-label="Look name"
+                    placeholder="Name"
+                    maxLength={60}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && saveLook()}
+                    className="flex-1 h-7 min-w-0 px-2 border rounded-md border-input bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                  <NativeSelect
+                    aria-label="Made for"
+                    title="The music the look is for: Generate's bank draft uses it there"
+                    className="w-24"
+                    value={kindKey(kind)}
+                    onChange={(e) =>
+                      setKind(e.target.value === "any" ? null : (e.target.value as Kind))
+                    }
+                  >
+                    {LOOK_KINDS.map((k) => (
+                      <option key={kindKey(k)} value={kindKey(k)}>
                         {KIND_LABELS[kindKey(k)]}
-                      </div>
-                      <ul role="list">
-                        {group.map((look) => {
-                          const key = list.indexOf(look) + 1;
-                          return (
-                            <li key={look.id} className="flex items-center gap-1 group">
-                              <button
-                                type="button"
-                                className="flex items-center flex-1 min-w-0 gap-2 px-1.5 py-1 text-left rounded cursor-pointer hover:bg-accent disabled:opacity-50 disabled:cursor-default"
-                                disabled={!targetCount}
-                                title={
-                                  targetCount
-                                    ? `Put "${look.name}" on the selected regions`
-                                    : "Select regions first"
-                                }
-                                onClick={() => void use(look)}
-                              >
-                                <kbd
-                                  className={cn(
-                                    "w-4 text-center rounded border text-[10px] shrink-0",
-                                    key > 9 && "invisible"
-                                  )}
-                                >
-                                  {key <= 9 ? key : ""}
-                                </kbd>
-                                <span className="flex flex-col min-w-0">
-                                  <span className="truncate">{look.name}</span>
-                                  <span className="truncate text-muted-foreground">
-                                    {shortEffect(look.effectName)}
-                                    {look.automation && Object.keys(look.automation).length
-                                      ? " · curves"
-                                      : ""}
-                                  </span>
-                                </span>
-                                <LookStrip look={look} palette={palette} />
-                              </button>
-                              <button
-                                type="button"
-                                className="p-1 rounded opacity-60 hover:opacity-100 hover:bg-accent"
-                                aria-label={`Delete ${look.name}`}
-                                title="Delete this look (regions that use it keep theirs)"
-                                onClick={() =>
-                                  store((looks.data ?? []).filter((l) => l.id !== look.id))
-                                }
-                              >
-                                <LucideX className="size-3" />
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <span className="text-muted-foreground">
-                Nothing saved yet. Set a region&apos;s look once, save it here, and use it in any
-                song: it takes that song&apos;s colors and fits the region&apos;s length.
+                      </option>
+                    ))}
+                  </NativeSelect>
+                  <Button size="sm" disabled={!name.trim()} onClick={saveLook}>
+                    <LucidePlus /> Save
+                  </Button>
+                </div>
+              ) : (
+                <span className="text-muted-foreground">
+                  {selected
+                    ? "Waiting for the strip's effect list…"
+                    : "Select a region to save its look."}
+                </span>
+              )}
+            </div>
+
+            {/* the saved looks */}
+            <div className="flex flex-col gap-1.5">
+              <span className="font-medium">
+                {targetCount
+                  ? `Put a look on the ${targetCount} selected region${targetCount === 1 ? "" : "s"}`
+                  : "Saved looks (select regions to use one)"}
               </span>
-            )}
-          </div>
-        </div>
+              {looks.isLoading ? (
+                <span className="text-muted-foreground">Loading…</span>
+              ) : list.length ? (
+                <ul className="flex flex-col overflow-y-auto max-h-80" role="list">
+                  {LOOK_KINDS.map((k) => {
+                    const group = list.filter((l) => (l.kind ?? null) === k);
+                    if (!group.length) return null;
+                    return (
+                      <li key={kindKey(k)}>
+                        <div className="pt-1 pb-0.5 text-[10px] font-semibold tracking-wider uppercase text-muted-foreground">
+                          {KIND_LABELS[kindKey(k)]}
+                        </div>
+                        <ul role="list">
+                          {group.map((look) => {
+                            const key = list.indexOf(look) + 1;
+                            return (
+                              <li key={look.id} className="flex items-center gap-1 group">
+                                <button
+                                  type="button"
+                                  className="flex items-center flex-1 min-w-0 gap-2 px-1.5 py-1 text-left rounded cursor-pointer hover:bg-accent disabled:opacity-50 disabled:cursor-default"
+                                  disabled={!targetCount}
+                                  title={
+                                    targetCount
+                                      ? `Put "${look.name}" on the selected regions`
+                                      : "Select regions first"
+                                  }
+                                  onClick={() => void use(look)}
+                                >
+                                  <kbd
+                                    className={cn(
+                                      "w-4 text-center rounded border text-[10px] shrink-0",
+                                      key > 9 && "invisible"
+                                    )}
+                                  >
+                                    {key <= 9 ? key : ""}
+                                  </kbd>
+                                  <span className="flex flex-col min-w-0">
+                                    <span className="truncate">{look.name}</span>
+                                    <span className="truncate text-muted-foreground">
+                                      {shortEffect(look.effectName)}
+                                      {look.automation && Object.keys(look.automation).length
+                                        ? " · curves"
+                                        : ""}
+                                    </span>
+                                  </span>
+                                  <LookStrip look={look} palette={palette} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="p-1 rounded opacity-60 hover:opacity-100 hover:bg-accent"
+                                  aria-label={`Delete ${look.name}`}
+                                  title="Delete this look (regions that use it keep theirs)"
+                                  onClick={() =>
+                                    store((looks.data ?? []).filter((l) => l.id !== look.id))
+                                  }
+                                >
+                                  <LucideX className="size-3" />
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <span className="text-muted-foreground">
+                  Nothing saved yet. Set a region&apos;s look once, save it here, and use it in any
+                  song: it takes that song&apos;s colors and fits the region&apos;s length.
+                </span>
+              )}
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
       )}
-    </div>
+    </Popover.Root>
   );
 };
 

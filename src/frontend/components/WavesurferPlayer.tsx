@@ -104,6 +104,15 @@ interface Props {
   songId: string;
 }
 
+/** Where the song closed last was: opened again right after (another page meanwhile), it goes on there. */
+let left: {
+  songId: string;
+  timeS: number;
+  pxPerSec: number;
+  scroll: number;
+  regionId?: string;
+} | null = null;
+
 export const WavesurferPlayer: FC<Props> = ({ songId }) => {
   // read when the song is opened, not again while it is: new data builds the player anew
   // (the music stops, the undo steps are gone)
@@ -1496,6 +1505,9 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     // the open song's show was written by another process (tools/show-gen, in the background
     // or in a terminal): taken whole as one undo step, else the next edit would mix two shows
     let regionsLoaded = false;
+    /** The view's scroll (px): when the song closes, its elements are gone already. */
+    let scrolledTo = 0;
+    ws.on("scroll", (_from, _to, scrollLeft) => (scrolledTo = scrollLeft));
     let announced = 0;
     const takeShow = async (nth: number): Promise<void> => {
       if (disposed || nth !== announced) return;
@@ -1598,6 +1610,14 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           repack();
           resetHistory();
           regionsLoaded = true;
+          // not over a seek or playback started meanwhile; in DJ mode deck 1 sets the time
+          if (left?.songId !== songId || ws.getCurrentTime() || useDjStore.getState().enabled)
+            return;
+          ws.zoom(left.pxPerSec);
+          ws.setTime(left.timeS);
+          ws.setScroll(left.scroll);
+          const { regionId } = left;
+          setSelectedRegion(regionsPlugin.getRegions().find((r) => r.id === regionId) ?? null);
         })
         .catch(logError);
     });
@@ -1688,6 +1708,14 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
     return () => {
       disposed = true;
+      if (regionsLoaded)
+        left = {
+          songId,
+          timeS: ws.getCurrentTime(),
+          pxPerSec: ws.options.minPxPerSec ?? MIN_PX_PER_SEC,
+          scroll: scrolledTo,
+          regionId: useWavesurferStore.getState().selectedRegion?.id
+        };
       stopCatalogWatch?.();
       stopShowWatch?.();
       stopDevControl?.();
