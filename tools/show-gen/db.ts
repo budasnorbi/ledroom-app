@@ -214,7 +214,11 @@ if (command === "devices") {
   });
   fs.writeFileSync(file, JSON.stringify(shows));
 } else if (command === "backup") {
-  new Database(dbPath, { readonly: true }).prepare("VACUUM INTO ?").run(file);
+  // named as a backup only once it is whole: a full disk or a stop leaves half of one
+  const part = `${file}.part`;
+  fs.rmSync(part, { force: true });
+  new Database(dbPath, { readonly: true }).prepare("VACUUM INTO ?").run(part);
+  fs.renameSync(part, file);
 } else if (command === "marks") {
   const marks = file
     ? { [file]: repo.getSongData("offMarks", file) ?? [] }

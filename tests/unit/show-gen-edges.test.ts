@@ -245,13 +245,13 @@ describe("deep_analyse.py", () => {
       path.join(stubs, "allin1.py"),
       `import os
 def analyze(path, demix_dir, spec_dir, **_):
-    print("reused" if os.path.exists(demix_dir) or os.path.exists(spec_dir) else "fresh", flush=True)
+    print(os.path.basename(path), "reused" if os.path.exists(demix_dir) or os.path.exists(spec_dir) else "fresh", flush=True)
     os.makedirs(demix_dir, exist_ok=True)
     raise RuntimeError("CUDA out of memory")
 `
     );
     const song = path.join(dir, "stopped.json");
-    fs.writeFileSync(song, JSON.stringify({ path: "a.mp3", beats: [{ ms: 0 }, { ms: 500 }] }));
+    fs.writeFileSync(song, JSON.stringify({ path: song, beats: [{ ms: 0 }, { ms: 500 }] }));
     const { stdout, stderr } = spawnSync(
       "python",
       ["tools/show-gen/deep_analyse.py", song, path.join(work, "deep.json"), work],
@@ -261,9 +261,82 @@ def analyze(path, demix_dir, spec_dir, **_):
       }
     );
     expect(stderr).toContain("CUDA out of memory");
-    expect(stdout.trim()).toBe("fresh");
-    expect(fs.existsSync(path.join(work, "demix"))).toBe(false);
+    // under a plain name: Windows has no folder "Title " for the stems of "Title .mp3"
+    expect(stdout.trim()).toBe("audio.json fresh");
+    expect(fs.readdirSync(work)).toEqual([]);
   });
+});
+
+it("deep_analyse.py splits a song the same way each time: demucs draws the same random shift", () => {
+  const work = path.join(dir, "seeded");
+  const stubs = path.join(work, "stubs");
+  for (const folder of ["scipy", "demucs"])
+    fs.mkdirSync(path.join(stubs, folder), { recursive: true });
+  for (const name of ["torch", "librosa", "scipy/__init__", "scipy/signal", "demucs/__init__"])
+    fs.writeFileSync(path.join(stubs, `${name}.py`), "");
+  fs.appendFileSync(
+    path.join(stubs, "torch.py"),
+    "class cuda:\n    is_available = staticmethod(lambda: True)\n"
+  );
+  fs.writeFileSync(
+    path.join(stubs, "demucs", "separate.py"),
+    "import random, sys\nprint(sys.argv[1:], random.random(), flush=True)\n"
+  );
+  fs.writeFileSync(
+    path.join(stubs, "allin1.py"),
+    `import subprocess, sys
+def analyze(*_, **__):
+    subprocess.run([sys.executable, "-m", "demucs.separate", "--out", "x"], check=True)
+    raise RuntimeError("enough")
+`
+  );
+  const song = path.join(work, "song.json");
+  fs.writeFileSync(song, JSON.stringify({ path: song, beats: [{ ms: 0 }, { ms: 500 }] }));
+  const split = () =>
+    spawnSync(
+      "python",
+      ["tools/show-gen/deep_analyse.py", song, path.join(work, "deep.json"), work],
+      {
+        env: { ...process.env, PYTHONPATH: stubs, PYTHONDONTWRITEBYTECODE: "1" },
+        encoding: "utf8"
+      }
+    ).stdout;
+  const first = split();
+  expect(first).toMatch(/^\['--out', 'x'\] 0\.\d+/);
+  expect(split()).toBe(first);
+});
+
+it("the report still checks the other songs when one's analysis was cut short", async () => {
+  const work = path.join(dir, "report");
+  const file = (name: string, text: string) => {
+    const to = path.join(work, name);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, text);
+    return to;
+  };
+  const catalog = file(
+    "catalog.json",
+    JSON.stringify({ effects: ["Solid"], fxdata: [""], paletteDefs: {} })
+  );
+  const shows = ["cut", "missing"].map((songId) => ({ songId, regions: [], reasons: [], by: "" }));
+  file("cut/song.json", JSON.stringify({ beats: [{ ms: 0 }, { ms: 500 }] }));
+  file("cut/deep.json", '{"stems": {"dru');
+  const argv = process.argv;
+  const print = vi.spyOn(console, "log").mockImplementation(() => {});
+  process.argv = [argv[0], "light", "report", catalog, file("shows.json", JSON.stringify(shows))];
+  process.argv.push(work, "0", "1");
+  vi.resetModules(); // light.ts runs its command when loaded
+  try {
+    await import("../../tools/show-gen/light");
+    const problem = "no analysis on this computer";
+    expect(JSON.parse(print.mock.calls[0][0])).toEqual([
+      { songId: "cut", by: "", problem },
+      { songId: "missing", by: "", problem }
+    ]);
+  } finally {
+    process.argv = argv;
+    print.mockRestore();
+  }
 });
 
 describe("show generator", () => {

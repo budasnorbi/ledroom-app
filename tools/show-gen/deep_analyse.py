@@ -1,9 +1,11 @@
 """Deeper music analysis for show generation: allin1 (beats, sections with labels,
 Demucs stems) plus, per beat of rekordbox's grid, 3-band energy, stem activity and
 hits on 16th-note slots (music_facts.py). Usage: deep_analyse.py song.json out.json work_dir"""
+import glob
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -18,8 +20,22 @@ import torch  # noqa: E402
 import music_facts  # noqa: E402
 
 
+def seeded(run):
+    """demucs moves the song by a random bit before it splits it: with a fixed one, a song analysed
+    again gets the same show (25433969's builds started one or two bars apart)."""
+    start = "import random, runpy; random.seed(0); runpy.run_module('demucs.separate', run_name='__main__')"
+
+    def call(argv, **options):
+        if argv[1:3] == ["-m", "demucs.separate"]:
+            argv = [argv[0], "-c", start, *argv[3:]]
+        return run(argv, **options)
+    return call
+
+
 def clear(work):
-    """The stems and spectrograms: 200 MB a song, and --reuse needs only the JSON."""
+    """The song's copy, stems and spectrograms: 200 MB a song, and --reuse needs only the JSON."""
+    for copy in glob.glob(os.path.join(glob.escape(work), "audio.*")):
+        os.remove(copy)
     for name in ("demix", "spec"):
         shutil.rmtree(os.path.join(work, name), ignore_errors=True)
 
@@ -31,7 +47,10 @@ def main():
     beat_len = np.median(np.diff(beat_s))
     edges = np.append(beat_s, beat_s[-1] + beat_len)
 
-    res = allin1.analyze(song["path"], out_dir=os.path.join(work, "struct"),
+    # a plain name: demucs names its folder after the song, and Windows can't write into "Title "
+    audio = os.path.join(work, "audio" + os.path.splitext(song["path"])[1])
+    shutil.copyfile(song["path"], audio)
+    res = allin1.analyze(audio, out_dir=os.path.join(work, "struct"),
                          demix_dir=os.path.join(work, "demix"), spec_dir=os.path.join(work, "spec"),
                          keep_byproducts=True, multiprocess=False,
                          device="cuda" if torch.cuda.is_available() else "cpu",  # minutes instead of one
@@ -59,7 +78,7 @@ def main():
         return np.clip(1 - (top - db) / 30, 0, 1)
 
 
-    y, _ = librosa.load(song["path"], sr=SR, mono=True)
+    y, _ = librosa.load(audio, sr=SR, mono=True)
     S = np.abs(librosa.stft(y, n_fft=2048, hop_length=HOP)) ** 2
     freqs = librosa.fft_frequencies(sr=SR, n_fft=2048)
     times = librosa.frames_to_time(np.arange(S.shape[1]), sr=SR, hop_length=HOP)
@@ -93,6 +112,7 @@ def main():
 
 
 if __name__ == "__main__":
+    subprocess.run = seeded(subprocess.run)  # allin1 starts it
     clear(sys.argv[3])  # a stopped run's: allin1 takes files that are there, also half-written ones
     try:
         main()

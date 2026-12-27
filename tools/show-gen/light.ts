@@ -480,17 +480,24 @@ else if (command === "show") {
   const results = shows
     .filter((_, i) => i % Number(parts) === Number(part))
     .map(({ songId, regions, reasons, by }) => {
-      const file = (name: string) => path.join(work, songId, name);
-      if (!fs.existsSync(file("song.json")) || !fs.existsSync(file("deep.json")))
-        return { songId, by, problem: "no analysis on this computer" };
-      const song = read(file("song.json"));
+      // cut short by a stop or a full disk: as if missing, the other songs are still checked
+      const saved = (name: string) => {
+        try {
+          return read(path.join(work, songId, name));
+        } catch {
+          return undefined;
+        }
+      };
+      const song = saved("song.json");
+      const deep = saved("deep.json");
+      if (!song || !deep?.facts) return { songId, by, problem: "no analysis on this computer" };
       const beats = (song.beats as { ms: number }[]).map((b) => b.ms);
       const tempo = songTempo(song, beats);
       // most regions start on a beat: if not, the beat grid changed since the analysis
       const onBeat = regions.filter((r) => beats.some((b) => Math.abs(b - r.startMs) < 25));
       if (onBeat.length < regions.length / 2)
         return { songId, by, title: song.title, problem: "analysed on another beat grid" };
-      const check = timingCheck(catalog, beats, regions, reasons, read(file("deep.json")), tempo);
+      const check = timingCheck(catalog, beats, regions, reasons, deep, tempo);
       return { songId, by, title: song.title, ...check };
     });
   console.log(JSON.stringify(results));

@@ -94,6 +94,23 @@ describe("tools/show-gen/db.ts", () => {
     expect(JSON.parse(await db("marks", "t"))).toEqual({ t: [] });
   });
 
+  it("leaves no half backup under a backup's name when the disk is full", async () => {
+    const backup = path.join(path.dirname(file), "backup.db");
+    vi.doMock("better-sqlite3", () => ({
+      default: class {
+        prepare = () => ({
+          run: (to: string) => {
+            fs.writeFileSync(to, "half");
+            throw new Error("database or disk is full");
+          }
+        });
+      }
+    }));
+    await expect(db("backup", backup)).rejects.toThrow("disk is full");
+    vi.doUnmock("better-sqlite3");
+    expect(fs.existsSync(backup)).toBe(false);
+  });
+
   it("a new show is not approved because the one it replaced was", async () => {
     await db("write", file);
     repo.saveSongSettings({ ...repo.getSongSettings("s")!, review: "approved" });
