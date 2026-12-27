@@ -163,6 +163,130 @@ describe("sections start where the kick and the bass do", () => {
     ["outro", 8]
   ];
 
+  it("make_show.py passes its own checks", () => {
+    execFileSync("python", ["tools/show-gen/make_show.py", "--selfcheck"], { stdio: "pipe" });
+  });
+
+  it("a song that ends in its last drop: rekordbox's Outro after a build (136719516 bar 81)", () => {
+    const ends = (before: string) =>
+      makeShow(
+        [
+          ["intro", 8],
+          [before, 8],
+          ["outro", 10]
+        ],
+        0,
+        0,
+        undefined,
+        inBars(17, 24)
+      );
+    const shows = ends("up");
+    expect(at(shows, bar(17))).toMatch(/^Drop/);
+    const last = base(shows).at(-1)!;
+    expect([last.startMs, last.endMs]).toEqual([bar(25), bar(27)]);
+    expect(last.automation!.bri!.at(-1)!.v).toBeLessThan(last.automation!.bri![0].v);
+    // full to the phrase's end: the bar that rings out after it fades, it is not dark
+    const full: [string, number][] = [
+      ["intro", 8],
+      ["up", 8],
+      ["outro", 8]
+    ];
+    const ring = base(makeShow(full, 0, -4, undefined, inBars(17, 24))).at(-1)!;
+    expect([ring.startMs, ring.endMs]).toEqual([bar(25), bar(26)]);
+    // a mash-up's Outro with more song after it: the next part keeps its own look
+    const more: [string, number][] = [...full.slice(0, 2), ["outro", 10], ["down", 8]];
+    expect(at(makeShow(more, 0, 0, undefined, inBars(17, 24)), bar(28))).toMatch(/^Break/);
+    // after a break it is the way out, as before
+    expect(at(ends("down"), bar(17))).not.toMatch(/^Drop/);
+  });
+
+  it("a last part with no drop after it does not climb (193442525 bar 154)", () => {
+    const calm = { kick: () => 0 };
+    const parts: [string, number][] = [
+      ["intro", 8],
+      ["down", 8],
+      ["up", 8]
+    ];
+    for (const song of [[...parts, ["outro", 8]] as typeof parts, parts]) {
+      const shows = makeShow(song, 0, 0, undefined, undefined, undefined, calm);
+      expect(shows.filter((r) => r.label?.startsWith("Build"))).toEqual([]);
+      expect(at(shows, bar(17))).toMatch(/^Break/);
+    }
+  });
+
+  it("an outro without kick or bass in a song without a drop takes no beat look", () => {
+    const shows = makeShow(
+      [
+        ["intro", 8],
+        ["down", 8],
+        ["outro", 8]
+      ],
+      0,
+      0,
+      undefined,
+      undefined,
+      undefined,
+      { kick: () => 0 }
+    );
+    expect(at(shows, bar(17))).toMatch(/^Synth flow/);
+  });
+
+  it.each(["down", "up"])("48 bars of %s do not stay on one look (193442525 bar 32)", (kind) => {
+    const looks = { "Fest Plasma": 0, "Fest Drift": 0, "Fest Bars Run": 0 };
+    const kick = { kick: (s: number) => (kind === "up" && s % 4 === 0 ? 1 : 0) };
+    const shows = makeShow(
+      [
+        ["intro", 8],
+        [kind, 48],
+        ["outro", 8]
+      ],
+      0,
+      0,
+      undefined,
+      () => kind === "up",
+      looks,
+      { ...kick, bass: () => 0.6 }
+    );
+    const first = at(shows, bar(9));
+    expect(at(shows, bar(40))).toBe(first);
+    expect(at(shows, bar(42))).not.toBe(first);
+  });
+
+  it("a missing or cut stem or curve stops with a reason LEDroom can show", () => {
+    makeShow(phrases, 0);
+    const whole = fs.readFileSync(path.join(dir, "deep.json"), "utf8");
+    const song = fs.readFileSync(path.join(dir, "song.json"), "utf8");
+    type Curve = { level: number[] };
+    type Analysis = {
+      stems: Record<string, (number | null)[]>;
+      facts: { hits: Record<string, number[]>; voice: Curve; sound: Curve; melody?: null[] };
+    };
+    type Beats = { phrases: { phrases: { beat: number; endBeat: number }[] } };
+    const reason = (change: (deep: Analysis, song: Beats) => void) => {
+      const [d, s] = [JSON.parse(whole), JSON.parse(song)];
+      change(d, s);
+      fs.writeFileSync(path.join(dir, "deep.json"), JSON.stringify(d));
+      fs.writeFileSync(path.join(dir, "song.json"), JSON.stringify(s));
+      const files = ["song", "deep", "catalog", "strip", "none", "used", "profiles"];
+      const argv = files.map((f) => path.join(dir, `${f}.json`));
+      const run = spawnSync("python", ["tools/show-gen/make_show.py", ...argv]);
+      expect(fs.existsSync(path.join(dir, "none.json"))).toBe(false);
+      return `${run.stderr}`.trim();
+    };
+    const lacks = (what: string) =>
+      `Error: the analysis has no usable ${what}: analyse the song again (run.mjs without --reuse)`;
+    expect(reason((d) => delete d.stems.vocals)).toBe(lacks("vocals stem"));
+    expect(reason((d) => d.stems.drums.splice(50))).toBe(lacks("drums stem"));
+    expect(reason((d) => (d.stems.bass[3] = null))).toBe(lacks("bass stem"));
+    expect(reason((d) => d.facts.hits.kick.splice(9))).toBe(lacks("kick hits"));
+    expect(reason((d) => (d.facts.voice.level = []))).toBe(lacks("voice curve"));
+    expect(reason((d) => d.facts.sound.level.splice(100))).toBe(lacks("sound curve"));
+    expect(reason((d) => delete d.facts.melody)).toBe(lacks("melody"));
+    expect(reason((_, s) => (s.phrases.phrases = []))).toMatch(/^Error: .*no phrases/);
+    expect(reason((_, s) => (s.phrases.phrases = [{ ...s.phrases.phrases[0], beat: 9000, endBeat: 9100 }])))
+      .toMatch(/^Error: .*outside the song's beats/); // prettier-ignore
+  });
+
   it("a break takes a drop's last two bars without a kick (246695722 bar 55)", () => {
     const out = inBars(23, 32);
     const shows = makeShow(phrases, 0, 0, undefined, undefined, undefined, {
