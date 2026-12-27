@@ -15,7 +15,15 @@ async function tool(
   const file = findTool(name);
   if (!file) throw new Error(`${name} is not installed (Settings, Dependencies)`);
   stop?.throwIfAborted();
-  const run = exec(file, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+  const start = () => {
+    try {
+      return exec(file, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+    } catch (error) {
+      // thrown at once only for a file that is no program, e.g. a download that was cut off
+      throw new Error(`${file} is damaged: download it again`, { cause: error });
+    }
+  };
+  const run = start();
   // not exec's own `signal`: that rejects before the process has let go of its files
   const kill = () => run.child.kill();
   stop?.addEventListener("abort", kill);

@@ -39,8 +39,10 @@ export function renameInAnalysis(file: Buffer, from: string, to: string): Buffer
       const old = Buffer.from(file.subarray(textAt, at + length))
         .swap16()
         .toString("utf16le");
-      if (!old.endsWith(`/${from}\0`)) throw new Error("The analysis file is of another song");
-      const text = Buffer.from(old.slice(0, -from.length - 1) + to + "\0", "utf16le").swap16();
+      // `to` already: a switch before this one was cut off by a power cut
+      const name = [from, to].find((n) => old.endsWith(`/${n}\0`));
+      if (!name) throw new Error("The analysis file is of another song");
+      const text = Buffer.from(old.slice(0, -name.length - 1) + to + "\0", "utf16le").swap16();
       const head = Buffer.from(file.subarray(at, textAt));
       head.writeUInt32BE(head.length + text.length, 8);
       head.writeUInt32BE(text.length, 12);
@@ -52,6 +54,18 @@ export function renameInAnalysis(file: Buffer, from: string, to: string): Buffer
     at += length;
   }
   throw new Error("The analysis file names no song");
+}
+
+/** Writes a file whole or not at all: a full disk or a power cut must not cost the beat grid. */
+async function replaceFile(file: string, data: Buffer): Promise<void> {
+  const tmp = `${file}.tmp`;
+  try {
+    await fs.promises.writeFile(tmp, data, { flush: true });
+    await fs.promises.rename(tmp, file);
+  } catch (error) {
+    await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /**
@@ -135,8 +149,8 @@ export async function switchToFlac(
       const copy = path.join(backupDir, "share", Path);
       await fs.promises.mkdir(path.dirname(copy), { recursive: true });
       await fs.promises.writeFile(copy, old);
-      replaced.push({ file, old }); // before writing: half a file is put back too
-      await fs.promises.writeFile(file, renamed);
+      await replaceFile(file, renamed);
+      replaced.push({ file, old });
       await run(
         db,
         "UPDATE contentFile SET Hash = ?, Size = ?, rb_local_usn = ?, updated_at = ? WHERE ID = ?",
@@ -149,7 +163,8 @@ export async function switchToFlac(
     await run(db, "COMMIT");
   } catch (error) {
     await run(db, "ROLLBACK").catch(() => undefined);
-    for (const { file, old } of replaced) await fs.promises.writeFile(file, old);
+    // one that can't be put back is whole still, only its song name is the FLAC's
+    for (const { file, old } of replaced) await replaceFile(file, old).catch(() => undefined);
     throw error;
   }
 }
