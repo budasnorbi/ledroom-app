@@ -746,6 +746,8 @@ export class DeckMixService implements OnModuleDestroy {
         this.wled.segmentsOffNow(device.host, stillLit(this.lit.get(device.host) ?? new Map()))
       );
     this.lit.clear();
+    // asleep, the strips may restart unseen: their shows are uploaded again
+    this.shows.clear();
     await Promise.all(off);
   }
 

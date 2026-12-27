@@ -251,11 +251,14 @@ async function init() {
     };
     powerMonitor.on("suspend", () => void sleep());
     powerMonitor.on("resume", wakeUp);
-    const darkOnShutdown = (win: BrowserWindow) =>
+    const darkOnShutdown = (win: BrowserWindow) => {
       win.on("query-session-end", () => {
         void sleep();
         setTimeout(wakeUp, SHUTDOWN_OFF_MS);
       });
+      // certain now; the lights may be on again when another program held it up
+      win.on("session-end", () => void sleep());
+    };
     darkOnShutdown(mainWindow);
 
     // Live LED frames (main -> renderer). The IPC tRPC bridge is request/response
