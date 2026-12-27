@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import { TRPCError } from "@trpc/server";
+import { mapInBatches } from "../rekordbox-db/rekordbox-db.repository";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { TimelineRepository } from "../led/timeline.repository";
 import { pluginEnabled } from "../plugins/plugins";
@@ -77,7 +78,7 @@ export class SetBuilderService implements OnApplicationBootstrap {
       if (!set) phases.set(m.ContentID, (set = new Set()));
       set.add(phase);
     }
-    return rows.map((r) => ({
+    return mapInBatches(rows, (r) => ({
       id: r.ID,
       title: r.Title ?? "",
       artist: r.Artist,

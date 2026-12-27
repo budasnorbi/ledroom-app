@@ -2,6 +2,10 @@ import { randomUUID } from "crypto";
 import { StoredRegionSchema } from "./led.schemas";
 import { RegionInput, SongSettings, StoredRegion, WledDevice, WledDeviceInput } from "./led.types";
 
+/** The show log, the DJ's off marks and the shows as tools/show-gen made them. */
+export const SONG_DATA = ["showExamples", "offMarks", "generatedShows"] as const;
+export type SongDataName = (typeof SONG_DATA)[number];
+
 /**
  * Persistence for the user's own region/effect timeline and WLED devices
  * (Rekordbox DB stays read-only). Declared as an abstract class so it doubles
@@ -40,6 +44,17 @@ export abstract class TimelineRepository {
   /** App-wide data by key (saved looks, stages, the show log); null: none. */
   abstract getAppData(key: string): unknown;
   abstract saveAppData(key: string, data: unknown): void;
+
+  /** App data kept per song, one entry each: a save must not read and write every song's. */
+  getSongData(name: SongDataName, songId: string): unknown {
+    return this.getAppData(`${name}:${songId}`);
+  }
+  /** `null` forgets the song's. */
+  saveSongData(name: SongDataName, songId: string, data: unknown): void {
+    this.saveAppData(`${name}:${songId}`, data);
+  }
+  /** Every song's by song id, the one saved last at the end. */
+  abstract listSongData(name: SongDataName): [songId: string, data: unknown][];
 
   /**
    * Runs `fn` as one transaction: many writes become one commit (SQLite syncs every
@@ -130,7 +145,14 @@ export class InMemoryTimelineRepository extends TimelineRepository {
   }
 
   saveAppData(key: string, data: unknown): void {
+    this.appData.delete(key); // saved last goes last
     this.appData.set(key, data);
+  }
+
+  listSongData(name: SongDataName): [string, unknown][] {
+    return [...this.appData]
+      .filter(([key, data]) => key.startsWith(`${name}:`) && data !== null)
+      .map(([key, data]) => [key.slice(name.length + 1), data]);
   }
 
   /** Writes are instant in memory: `fn` just runs (a throw keeps what it wrote so far). */

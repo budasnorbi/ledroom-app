@@ -2,6 +2,7 @@
 //   node tools/show-gen/run.mjs <songId> [--write] [--strip "WLED-Room"]
 //   node tools/show-gen/run.mjs <songId> --write --if-empty   not over a show the song has
 //   node tools/show-gen/run.mjs <songId> --reuse   skips the analysis when an earlier run's is there
+//   node tools/show-gen/run.mjs <songId> --analyse   only the analysis, for the app's curves from the music
 //   node tools/show-gen/run.mjs <songId> --marks   prints the moments the DJ marked as off (M key)
 //   node tools/show-gen/run.mjs --remake [songId ...]   makes every generated show the DJ has not
 //                                                       edited again (or only these), after a backup
@@ -119,17 +120,19 @@ if (args.includes("--marks")) {
 /** Processes the report's songs are shared out to. */
 const REPORT_PARTS = Math.max(1, Math.min(8, os.availableParallelism() - 2));
 
+const analyseOnly = args.includes("--analyse");
+
 // the strip first: a missing one must not be found out after the minutes of analysis
 const catalogOf = (d) =>
   path.join(userData, "wled-catalogs", `${(d.mac ?? d.id).replace(/[^a-zA-Z0-9_-]/g, "")}.json`);
 const devices = JSON.parse(asNode(path.join(work, "db.cjs"), [timelineDb, "devices"])).filter(
   (d) => !stripName || d.name === stripName
 );
-if (!devices.length) throw new Error(`No strip ${stripName ?? ""} in LEDroom`);
+if (!devices.length && !analyseOnly) throw new Error(`No strip ${stripName ?? ""} in LEDroom`);
 const device = devices.find((d) => fs.existsSync(catalogOf(d)));
-if (!device)
+if (!device && !analyseOnly)
   throw new Error(`No effect list of ${devices[0].name} yet: open LEDroom with the strip on`);
-const catalog = catalogOf(device);
+const catalog = device && catalogOf(device);
 
 if (report) {
   const shows = path.join(work, "shows.json");
@@ -167,7 +170,7 @@ const saved = (file) => {
 };
 const complete = () => {
   const facts = saved(deep)?.facts;
-  return !!(facts?.melody && facts.sound && facts.hits.lead);
+  return !!(facts?.melody && facts.sound && facts.hits.lead && (facts.notes || !analyseOnly));
 };
 const beats = () => JSON.stringify(saved(song)?.beats);
 const beatsBefore = beats();
@@ -182,6 +185,20 @@ if (args.includes("--reuse") && complete() && beats() === beatsBefore) {
   console.log(`2/4 allin1, stems, bands and hits (a minute or two)`);
   run(python, [path.join(here, "deep_analyse.py"), song, deep, work]);
 }
+
+// kept with the app's data (the work folder is temporary): the curves offered in its editor
+const { voice, sound, melody, notes, hits, gridOffsetMs, stemDb } = saved(deep).facts;
+const patterns = path.join(userData, "song-patterns", `${songId}.json`);
+fs.mkdirSync(path.dirname(patterns), { recursive: true });
+fs.writeFileSync(
+  `${patterns}.tmp`,
+  JSON.stringify({
+    beats: saved(song).beats.map((b) => b.ms),
+    facts: { voice, sound, melody, notes, hits, gridOffsetMs, stemDb }
+  })
+);
+fs.renameSync(`${patterns}.tmp`, patterns);
+if (analyseOnly) process.exit(0);
 
 // every song's show unique: the effects other songs already use are picked last
 const used = path.join(work, "used.json");

@@ -68,6 +68,28 @@ describe("RekordboxSyncService start-up", () => {
     expect(sets.list()).toEqual([]);
   });
 
+  it("still imports the sets when the library was empty at the first start", async () => {
+    const sets = new InMemorySetRepository();
+    await startup(sets, [], []);
+    await startup(sets, folder, ["a", "b", "c"]);
+    expect(sets.list().map((s) => s.name)).toEqual(["Friday", "Saturday", "Sunday"]);
+  });
+
+  it("does not import a set that was synced to an empty library and then deleted", async () => {
+    const sets = new InMemorySetRepository();
+    const service = await startup(sets, [], []);
+    const { id } = sets.create("Mine");
+    const s = service as unknown as {
+      backedUp: boolean;
+      syncNow(manual: boolean): Promise<unknown>;
+    };
+    s.backedUp = true;
+    await s.syncNow(false).catch(() => undefined); // the fake library can't be written to
+    sets.delete(id);
+    await startup(sets, [{ id: "p", name: "Mine", trackIds: [] }], []);
+    expect(sets.list()).toEqual([]);
+  });
+
   it("drops set tracks gone from the collection", async () => {
     const sets = new InMemorySetRepository();
     const { id } = sets.create("Set");

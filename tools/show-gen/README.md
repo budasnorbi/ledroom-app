@@ -6,6 +6,7 @@ and correct. A development tool, not part of the app.
 ```sh
 node tools/show-gen/run.mjs <songId>           # plan only: prints each region and why
 node tools/show-gen/run.mjs <songId> --write   # replaces the song's regions in LEDroom
+node tools/show-gen/run.mjs <songId> --analyse # only the analysis, for the editor's "From the music" curves
 node tools/show-gen/run.mjs <songId> --marks   # the moments the DJ marked as off (M key)
 node tools/show-gen/run.mjs --report           # checks every show in LEDroom, weakest first
 ```
@@ -61,7 +62,10 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    brighter; glitter only when the hats get denser and a layer is free. Only silent fills
    and the last one cut a build; the pre-drop fill is rekordbox's own fill-in. Chorus: led
    by the voice, the lead or the bass; white flashes on the leader's riff accents, and a
-   lead-led drop's movement turns with the melody (`melody` in music_facts). A phrase where
+   lead-led drop's movement turns with the melody (`melody` in music_facts). In drops, bass
+   grooves and still looks the look's Size follows what leads (the voice's loudness, the notes
+   of the lead or the bass; `size_curve`, off with `SHOW_GEN_SIZE=0`), only on looks that move
+   without pulsing. A phrase where
    kick and bass ease off rises gently instead. Runs that sound alike (stem and band levels)
    share looks. After 8 bars on one look (16 where the voice leads) a drop takes its sound's
    other look for the next 8, then comes back; a down bar in between does not start the count
@@ -123,7 +127,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    After the plan, `light.ts show` prints how much light each phrase really gets.
 
 4. `db.ts`: writes the regions and the song's two colors into LEDroom's database.
-   It also keeps the show as generated (appData `generatedShows`, with the reasons), so
+   It also keeps the show as generated (`generatedShows:<song id>` in `app_settings`, with the reasons), so
    the show log saves it next to the DJ's corrected version: a correction pair. An edited
    show it replaces is kept with its generated one in `showCorrections`, a hand-made one too.
 

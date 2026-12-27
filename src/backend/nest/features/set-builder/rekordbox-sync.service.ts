@@ -245,6 +245,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       if (await rekordboxRunning()) return null; // copying a big library takes a while
     }
     const sets = this.syncSets();
+    // the folder's playlists are this app's from here on: a set deleted later must stay so
+    if (sets.length) this.sets.markImported();
     const { result, pulled } = await this.rekordbox.withOwnConnection(async (db) => {
       // rekordbox is closed here: its hand edits since the last sync come into the sets first
       const folder = await readSyncFolder(db);
@@ -312,7 +314,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
           this.sets.saveSyncedTracks({ [set.id]: p.trackIds });
           changed = true;
         }
-        this.sets.markImported();
+        // none yet: the DJ may still restore the library, or pick its folder in Settings
+        if (playlists.length) this.sets.markImported();
       }
       const tracks = new Map(
         this.sets.list().map(({ id }) => [id, this.sets.get(id)?.trackIds ?? []])

@@ -14,6 +14,7 @@ natten_shim.install()
 import allin1  # noqa: E402
 import librosa  # noqa: E402
 import numpy as np  # noqa: E402
+import torch  # noqa: E402
 import music_facts  # noqa: E402
 
 
@@ -32,7 +33,8 @@ def main():
 
     res = allin1.analyze(song["path"], out_dir=os.path.join(work, "struct"),
                          demix_dir=os.path.join(work, "demix"), spec_dir=os.path.join(work, "spec"),
-                         keep_byproducts=True, device="cuda", multiprocess=False,
+                         keep_byproducts=True, multiprocess=False,
+                         device="cuda" if torch.cuda.is_available() else "cpu",  # minutes instead of one
                          # else a song analysed before gives its old result and no stems
                          overwrite=True)
 

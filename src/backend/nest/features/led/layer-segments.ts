@@ -110,6 +110,9 @@ export class LayerSegments {
       // the saved copy of an unreachable strip: its segments may be gone, and nothing can be made
       if (catalog.offline) throw new Error("the device does not answer");
       answered = true;
+      // up to 0.15 segments don't blend: one switched off paints the strip's own segments black
+      if (/^0\.(\d|1[0-5])\./.test(catalog.ver))
+        throw new Error(`WLED ${catalog.ver} can't blend segments, layers need version 16`);
       const own = catalog.segments.filter((s) => !isAppSegment(s.name));
       const existing = catalog.segments.filter((s) => s.name === name);
       const map = new Map<number, number>();

@@ -9,6 +9,7 @@ import { rgbToHex } from "@render/utils/wled-fxdata";
 import {
   FC,
   PointerEvent as ReactPointerEvent,
+  ReactNode,
   RefObject,
   useEffect,
   useRef,
@@ -17,6 +18,7 @@ import {
 import { LucideRepeat } from "lucide-react";
 import { InfoTip } from "../ui/info-tip";
 import type { ColorTarget } from "./ColorPopover";
+import { isTypingTarget } from "@render/utils/shortcut-target";
 import { curveDrag } from "@render/utils/timeline-view";
 import { addPoint, isAnchor, movePoint, removePoint, setBend, setValue } from "./curve-keys";
 import { CurvePattern, findPattern } from "./curve-pattern";
@@ -111,6 +113,8 @@ export const RegionCurve: FC<{
   onPickColor: (target: ColorTarget) => void;
   /** The selected point of this curve (keyboard target), if any. */
   selectedPoint: number | null;
+  /** Shown after the selected region's caption. */
+  action?: ReactNode;
   onSelectPoint: (i: number | null) => void;
 }> = ({
   param,
@@ -122,6 +126,7 @@ export const RegionCurve: FC<{
   onSelect,
   onPickColor,
   selectedPoint,
+  action,
   onSelectPoint
 }) => {
   const { keys, x0, x1, keyX, timeAt, onChange } = part;
@@ -191,7 +196,7 @@ export const RegionCurve: FC<{
   useEffect(() => {
     if (picked === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]")) return;
+      if (isTypingTarget(e.target)) return;
       keyDown.current(e);
     };
     window.addEventListener("keydown", onKey, true);
@@ -394,6 +399,7 @@ export const RegionCurve: FC<{
           {selected && part.help && right - left >= INFO_MIN_WIDTH && (
             <InfoTip text={part.help} className="pointer-events-auto" />
           )}
+          {selected && action}
         </div>
       </foreignObject>
 

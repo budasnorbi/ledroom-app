@@ -81,6 +81,8 @@ beforeEach(async () => {
     );
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await new Promise<void>((res) => db.close(() => res()));
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -88,6 +90,9 @@ afterEach(async () => {
 describe("renameInAnalysis", () => {
   it("changes only the file name, the grid stays", () => {
     expect(renameInAnalysis(analysis("a.wav"), "a.wav", "a.flac")).toEqual(analysis("a.flac"));
+  });
+  it("takes a file that has the new name already: a switch cut off by a power cut", () => {
+    expect(renameInAnalysis(analysis("a.flac"), "a.wav", "a.flac")).toEqual(analysis("a.flac"));
   });
   it("refuses another song's file", () => {
     expect(() => renameInAnalysis(analysis("b.wav"), "a.wav", "a.flac")).toThrow("another song");
@@ -160,6 +165,22 @@ describe("switchToFlac", () => {
     ]);
   });
 
+  it("a disk that fills up in the middle of a beat grid file does not cut it off", async () => {
+    const real = fs.promises.writeFile;
+    vi.spyOn(fs.promises, "writeFile").mockImplementation(async (to, data, options) => {
+      if (!String(to).startsWith(path.join(dir, "share"))) return real(to, data, options);
+      await real(to, (data as Buffer).subarray(0, 10));
+      throw new Error("ENOSPC: no space left on device");
+    });
+    await expect(switchIt()).rejects.toThrow("ENOSPC");
+    expect(fs.readFileSync(file(DAT))).toEqual(analysis("Ünder 'it'.wav"));
+    expect(fs.readdirSync(path.dirname(file(DAT))).sort()).toEqual([
+      "ANLZ0000.3EX",
+      "ANLZ0000.DAT"
+    ]);
+    expect(await all("SELECT FolderPath FROM djmdContent")).toEqual([{ FolderPath: wav }]);
+  });
+
   it("refuses a FLAC that is a song of its own", async () => {
     await all(
       `INSERT INTO djmdContent (ID, FolderPath) VALUES ('other', '${flacPath().replaceAll("'", "''")}')`
@@ -170,6 +191,27 @@ describe("switchToFlac", () => {
 
 it("addFlacTag refuses what is not a FLAC", () => {
   expect(() => addFlacTag(Buffer.from("RIFFxxxxxxxx"), "COMMENT", "7")).toThrow("Not a FLAC");
+});
+
+it("lists the WAVs that are there; a drive that answers slowly holds nothing up", async () => {
+  fs.writeFileSync(wav, "");
+  await all("INSERT INTO djmdContent (ID, FolderPath) VALUES ('away', '//nas/music/away.wav')");
+  vi.spyOn(fs, "existsSync").mockImplementation(() => {
+    throw new Error("holds up the lights");
+  });
+  vi.spyOn(fs.promises, "access").mockImplementation(async (p) => {
+    if (String(p).startsWith("//nas")) throw new Error("ENOENT");
+  });
+  const service = new WavToFlacService({
+    withOwnConnection: (fn: (d: sqlite3.Database) => unknown) => fn(db)
+  } as never);
+  expect((await service.list()).map((s) => s.id)).toEqual(["song"]);
+});
+
+it.runIf(process.platform === "win32")("says which tool is a cut-off download", async () => {
+  fs.writeFileSync(path.join(dir, "ffprobe.exe"), "MZ");
+  vi.stubEnv("PATH", dir);
+  await expect(convertToFlac(wav, `${wav}.part`)).rejects.toThrow(/ffprobe\.exe is damaged/);
 });
 
 const ffmpeg = findTool("ffmpeg");
@@ -274,6 +316,46 @@ describe.skipIf(!ffmpeg || !findTool("ffprobe"))("with ffmpeg", () => {
     expect(fs.existsSync(`${flac()}.part`)).toBe(false);
     expect(fs.existsSync(flac())).toBe(false);
     expect(fs.existsSync(wav)).toBe(true);
+  });
+
+  it("a FLAC that turns up while its song is converted is kept", async () => {
+    execFileSync(ffmpeg!, [
+      ...["-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=120:r=44100"],
+      ...["-ac", "2", "-c:a", "pcm_s16le", wav]
+    ]);
+    const converting = service().convert([wav]);
+    await expect.poll(() => fs.existsSync(`${flac()}.part`), { interval: 5 }).toBe(true);
+    fs.writeFileSync(flac(), "mine");
+    expect((await converting)[0].error).toContain("already there");
+    expect(fs.readFileSync(flac(), "utf8")).toBe("mine");
+    expect(await all("SELECT FolderPath FROM djmdContent")).toEqual([{ FolderPath: wav }]);
+  });
+
+  it("the FLAC is safely on the disk before rekordbox points at it", async () => {
+    makeWav("pcm_s16le");
+    const pointedAtWhenSaved: unknown[] = [];
+    const real = fs.promises.open;
+    vi.spyOn(fs.promises, "open").mockImplementation(async (...args) => {
+      const handle = await real(...args);
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        await sync();
+        if (args[0] === flac())
+          pointedAtWhenSaved.push(...(await all("SELECT FolderPath FROM djmdContent")));
+      };
+      return handle;
+    });
+    expect((await service().convert([wav]))[0].error).toBeNull();
+    expect(pointedAtWhenSaved).toEqual([{ FolderPath: wav }]);
+  });
+
+  it("refuses a WAV that is in rekordbox twice: one entry would stay on the WAV", async () => {
+    makeWav("pcm_s16le");
+    await all(
+      `INSERT INTO djmdContent (ID, FolderPath) VALUES ('twin', '${wav.toUpperCase().replaceAll("'", "''")}')`
+    );
+    expect((await service().convert([wav]))[0].error).toContain("in rekordbox twice");
+    expect(fs.existsSync(flac())).toBe(false);
   });
 
   it("a failed switch leaves no FLAC behind, an old FLAC is never replaced", async () => {

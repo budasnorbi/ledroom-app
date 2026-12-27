@@ -13,7 +13,7 @@ import {
   hasEncoderDelay,
   type FirstFrame
 } from "./encoder-delay";
-import { RekordboxRepository } from "./rekordbox-db.repository";
+import { mapInBatches, RekordboxRepository } from "./rekordbox-db.repository";
 import { masterDbPath, shareDir } from "./rekordbox-paths";
 import { DjmdContent } from "./table.types";
 
@@ -192,7 +192,7 @@ export class RekordboxDBService {
   /** Every collection track with names resolved, file and artwork as app URLs. */
   async getLibrary() {
     const share = shareDir();
-    return (await this.rekordboxRepository.getLibraryRows()).map((row) => ({
+    return mapInBatches(await this.rekordboxRepository.getLibraryRows(), (row) => ({
       ...row,
       BPM: row.BPM !== null ? row.BPM / 100 : null,
       url: toFileUrl("audio", row.FolderPath),
@@ -286,7 +286,7 @@ export class RekordboxDBService {
       // Artwork is served lazily through the `image://` protocol. Inlining it as base64 here read
       // every file synchronously (blocking the main process) and made the list payload huge.
       const share = shareDir();
-      return (await this.rekordboxRepository.getSongsList()).map((song) => ({
+      return await mapInBatches(await this.rekordboxRepository.getSongsList(), (song) => ({
         ...song,
         ImagePath: song.ImagePath ? toImageUrl(path.join(share, song.ImagePath)) : null
       }));

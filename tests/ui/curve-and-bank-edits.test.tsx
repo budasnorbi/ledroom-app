@@ -3,12 +3,14 @@ import { effectAt, fitAutomation } from "@backend/nest/features/led/automation";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import type { Keyframe, Region } from "@backend/nest/features/led/led.types";
 import { lookFromRegion } from "@backend/nest/features/led/look-library";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const NAMES = ["Solid", "Fest Strobe", "Fest Comet"];
 const backend = vi.hoisted(() => ({
   looks: [] as unknown[],
+  music: undefined as unknown,
+  analyse: vi.fn(),
   upsert: vi.fn(async () => undefined)
 }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
@@ -21,6 +23,9 @@ vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
     looks: { useQuery: () => ({ data: backend.looks, isLoading: false }) },
     saveLooks: { useMutation: () => ({ mutate: vi.fn() }) },
+    musicPatterns: { useQuery: () => ({ data: backend.music }) },
+    analyseSong: { useMutation: () => ({ mutate: backend.analyse }) },
+    songSettings: { useQuery: () => ({ data: undefined }) },
     ledUpsertRegion: { useMutation: () => ({ mutate: backend.upsert }) },
     useUtils: () => ({ client: { ledUpsertRegion: { mutate: backend.upsert } } })
   })
@@ -37,6 +42,11 @@ const history = await import("@render/utils/region-history");
 const { toast } = await import("sonner");
 
 Element.prototype.setPointerCapture ??= () => undefined;
+globalThis.ResizeObserver ??= class {
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
+};
 /** 8 s song drawn 800 px wide. */
 const ws = {
   on: () => () => undefined,
@@ -124,6 +134,30 @@ it("Delete after right-clicking the selected point away does not remove its neig
   expect(stored().a.automation!.ix!.map((p) => p.t)).toEqual([0, 2000, 3000, 4000]);
 });
 
+it("keys in the list of curves from the music leave the selected point alone", () => {
+  backend.music = {
+    patterns: [{ id: "voice", label: "Voice", kind: "level", values: [0, 1, 0] }],
+    complete: true,
+    analysis: { available: true, running: false, error: null }
+  };
+  const bri = [k(0, 0), k(2000, 200), k(4000, 0)];
+  load([region("a", 0, 4000, { automation: { bri } })], "a");
+  const { container } = render(<AutomationLanes />);
+  const svg = lane(container, "bri");
+  fire(svg.querySelector('[data-point="1"]')!, "pointerdown", 200, 20);
+  fire(window, "pointerup", 200, 20);
+  // opened with Tab and Enter: no press lets the point go
+  fireEvent.click(svg.querySelector('button[aria-label="Curve from the music"]')!);
+  fireEvent.click(screen.getByText("Voice"));
+  const slider = screen.getAllByRole("slider")[0];
+  fireEvent.keyDown(slider, { code: "ArrowRight", key: "ArrowRight" });
+  fireEvent.keyDown(screen.getByText("Voice"), { code: "Delete", key: "Delete" });
+  expect(stored().a.automation!.bri).toEqual(bri);
+  // back in the lane they are the point's again
+  fireEvent.keyDown(document.body, { code: "Delete", key: "Delete" });
+  expect(stored().a.automation!.bri).toHaveLength(2);
+});
+
 it("Right on an end point, which can't move sideways, leaves a linked copy linked", () => {
   load([region("a", 0, 4000), region("b", 4000, 8000, { parentId: "a" })], "b");
   const { container } = render(<AutomationLanes />);
@@ -181,4 +215,41 @@ it("the color band shows an eased blend, as the strip plays it", () => {
   // halfway the strip is still almost all red (blue 8 of 255); two plain stops draw purple there
   expect(effectAt(a.effect, a.automation, 2000).col[0][2]).toBeLessThan(10);
   expect(lane(container, "col0").querySelectorAll("stop").length).toBeGreaterThan(2);
+});
+
+it("adds a curve that follows the voice, one undo step, and offers to analyse an old song", async () => {
+  const flat = (v: number) => new Array<number>(100).fill(v);
+  const sound = (id: string) => ({
+    id,
+    label: id,
+    kind: "level",
+    values: [...flat(0), ...flat(1)]
+  });
+  backend.music = {
+    patterns: ["Voice", "Bass notes", "Kick", "Hi-hat", "Loudness"].map(sound),
+    complete: false,
+    analysis: { available: true, running: false, error: null }
+  };
+  load([region("a", 0, 3980)], "a");
+  render(<AutomationLanes />);
+  // brightness, intensity, three customs and three colors; not on period, speed and direction
+  const buttons = screen.getAllByRole("button", { name: "Curve from the music" });
+  expect(buttons).toHaveLength(8);
+  fireEvent.click(
+    buttons[ALL_PARAMS.filter((p) => !["period", "sx", "dir"].includes(p)).indexOf("bri")]
+  );
+  expect(screen.queryByText("Loudness")).toBeNull();
+  fireEvent.click(screen.getByText("More (1)"));
+  expect(screen.getByText("Loudness")).toBeTruthy();
+  fireEvent.click(screen.getByText("Voice"));
+  expect(stored().a.automation).toBeUndefined(); // only shown so far
+  expect(document.querySelector("polyline[stroke-dasharray]")).not.toBeNull();
+  fireEvent.click(screen.getByText("Analyse this song"));
+  expect(backend.analyse).toHaveBeenCalledWith({ songId: "s" });
+  fireEvent.click(screen.getByText("Add as curve"));
+  const { bri } = stored().a.automation!;
+  expect(effectAt(DEFAULT_WLED_EFFECT, { bri }, 1000).bri).toBe(0);
+  expect(effectAt(DEFAULT_WLED_EFFECT, { bri }, 3000).bri).toBe(255);
+  expect(document.querySelector("polyline[stroke-dasharray]")).toBeNull();
+  await waitFor(() => expect(backend.upsert).toHaveBeenCalled());
 });

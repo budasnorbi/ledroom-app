@@ -15,6 +15,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { longestBlock } from "../longest-block";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-backup-test-"));
 let dir = "";
@@ -158,5 +159,31 @@ describe.skipIf(!sqliteAvailable)("making a backup", () => {
     fs.writeFileSync(file(SHOWS_DB), "x".repeat(8192));
     await expect(createBackup(dir)).rejects.toThrow();
     expect(names()).toEqual([NAME]);
+    // its half-made copy goes: on a full disk no show could be saved beside it
+    expect(fs.readdirSync(backupsDir(dir))).toEqual([NAME]);
   });
+
+  it("keeps the backup just made when the clock was set back", async () => {
+    SqliteTimelineRepository.tryOpen(file(SHOWS_DB));
+    for (let day = 10; day < 28; day++) fakeBackup(`2099-01-${day}T10-00-00-000Z`);
+    await createBackup(dir);
+    expect(names().filter((n) => !n.startsWith("2099"))).toHaveLength(1);
+  });
+
+  it("does not hold up the app while it copies and checks a big database", async () => {
+    const shows = SqliteTimelineRepository.tryOpen(file(SHOWS_DB))!;
+    const db = shows["db"] as (typeof shows)["db"] & { close(): void };
+    db.exec(`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 90000)
+      INSERT INTO regions (id, songId, startMs, endMs, effect)
+      SELECT hex(randomblob(16)), i % 5000, i, i + 1, hex(randomblob(600)) FROM c`);
+    const blocks: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      db.exec(`UPDATE regions SET endMs = ${i} WHERE rowid = 1`);
+      blocks.push(await longestBlock(() => createBackup(dir)));
+    }
+    db.close();
+    expect(names()).toHaveLength(3);
+    fs.rmSync(dir, { recursive: true }); // hundreds of MB
+    expect(Math.min(...blocks)).toBeLessThan(100);
+  }, 60_000);
 });

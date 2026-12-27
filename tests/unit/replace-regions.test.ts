@@ -73,6 +73,7 @@ describe("TimelineRepository.replaceRegions (in memory)", () => {
 function fakeWled() {
   return {
     connect: vi.fn(),
+    moved: () => undefined,
     forget: vi.fn(),
     canStream: () => false,
     canStreamAhead: () => false,

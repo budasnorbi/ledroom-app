@@ -115,18 +115,57 @@ export function indexLetter(title: string): string {
 const titleOrder = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 /** A-Z first, "#" last (like iOS Contacts), then the title. */
-const byIndex = (a: Hit, b: Hit): number => {
+const byIndex = (a: Listed, b: Listed): number => {
   if (a.letter !== b.letter)
     return a.letter === "#" ? 1 : b.letter === "#" ? -1 : a.letter < b.letter ? -1 : 1;
   return titleOrder.compare(a.t.title, b.t.title);
 };
 
 /** A track in the answer; `letter` is its index letter when browsing, else empty. */
-interface Hit {
+interface Listed {
   t: LibraryTrack;
+  letter: string;
+}
+interface Hit extends Listed {
   text: number;
   score: number;
-  letter: string;
+}
+
+const indexes = new WeakMap<readonly LibraryTrack[], Listed[]>();
+/** The library A-Z, sorted once per reading of it: every page a guest scrolls to asks for it. */
+function indexOf(library: readonly LibraryTrack[]): Listed[] {
+  let index = indexes.get(library);
+  if (!index) {
+    index = library
+      .filter((t) => t.title)
+      .map((t) => ({ t, letter: indexLetter(t.title) }))
+      .sort(byIndex);
+    indexes.set(library, index);
+  }
+  return index;
+}
+
+/** The tracks with every word: how well the words match first, then what fits the mix. */
+function matches(
+  library: readonly LibraryTrack[],
+  words: readonly string[],
+  now: LibraryTrack | null,
+  exclude?: ReadonlySet<string>
+): Hit[] {
+  const hits: Hit[] = [];
+  for (const t of library) {
+    if (!t.title || exclude?.has(t.id)) continue;
+    const h = haystack(t);
+    if (!words.every((w) => h.includes(w))) continue;
+    hits.push({ t, text: textRank(t, words), score: now ? followScore(now, t) : 0, letter: "" });
+  }
+  return hits.sort(
+    (a, b) =>
+      b.text - a.text ||
+      b.score - a.score ||
+      (a.t.artist ?? "").localeCompare(b.t.artist ?? "") ||
+      a.t.title.localeCompare(b.t.title)
+  );
 }
 
 /**
@@ -152,30 +191,9 @@ export function searchCatalog(
   const words = named.length ? named : typed;
   const now = opts.now;
   const browsing = !words.length;
-  const hits: Hit[] = [];
-  for (const t of library) {
-    if (!t.title || opts.exclude?.has(t.id)) continue;
-    if (words.length) {
-      const h = haystack(t);
-      if (!words.every((w) => h.includes(w))) continue;
-    }
-    hits.push({
-      t,
-      text: textRank(t, words),
-      score: now ? followScore(now, t) : 0,
-      letter: browsing ? indexLetter(t.title) : ""
-    });
-  }
-  hits.sort(
-    browsing
-      ? byIndex
-      : // a search: how well the words match first, then what fits the mix
-        (a, b) =>
-          b.text - a.text ||
-          b.score - a.score ||
-          (a.t.artist ?? "").localeCompare(b.t.artist ?? "") ||
-          a.t.title.localeCompare(b.t.title)
-  );
+  const hits = browsing
+    ? indexOf(library).filter(({ t }) => !opts.exclude?.has(t.id))
+    : matches(library, words, now, opts.exclude);
   return {
     ranked: !browsing && !!now,
     total: hits.length,

@@ -7,6 +7,7 @@ import {
   ShowAutoGenService,
   songsToGenerate
 } from "@backend/nest/features/led/show-auto-gen.service";
+import { setPlugin } from "@backend/nest/features/plugins/plugins";
 import { EventEmitter } from "events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -151,6 +152,49 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       await vi.advanceTimersByTimeAsync(25 * 60_000);
       expect(spawn).toHaveBeenCalledTimes(2);
       service.onModuleDestroy();
+    });
+
+    it("analyses a song when asked, one at a time, and keeps why it failed", async () => {
+      const { service, timeline } = start(async () => ["new"]);
+      setPlugin(timeline, "show-generator", false); // no shows, but the analysis was asked for
+      service.onModuleInit();
+      await service.analyse("a");
+      expect(spawn.mock.calls[0][1].slice(1)).toEqual(["a", "--analyse"]);
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+      await service.analyse("a"); // pressed twice
+      await expect(service.analyse("b")).rejects.toThrow("Another song");
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(service.analysisState("a")).toMatchObject({ running: true, error: null });
+      const child = spawn.mock.results[0].value as EventEmitter;
+      child.emit("error", new Error("no Python"));
+      expect(service.analysisState("a")).toMatchObject({ running: false, error: "no Python" });
+      await service.analyse("a");
+      expect(service.analysisState("a")).toMatchObject({ running: true, error: null });
+      service.onModuleDestroy();
+    });
+
+    it("says why an analysis failed, not how the programs it runs end their output", async () => {
+      const { service } = start(async () => []);
+      const fail = async (...printed: string[]) => {
+        await service.analyse("a");
+        const child = spawn.mock.results.at(-1)!.value as EventEmitter & { stderr: EventEmitter };
+        for (const text of printed) child.stderr.emit("data", Buffer.from(text));
+        child.emit("exit", 1);
+        return service.analysisState("a").error;
+      };
+      spawn.mockImplementation(() =>
+        Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
+      );
+      const node = (message: string) =>
+        `C:\\x.cjs:1\n  throw new Error();\n  ^\n\nError: ${message}\n    at load (C:\\x.cjs:1:24)\n` +
+        `${"    at Module._compile (node:internal/modules/cjs/loader:1929:14)\n".repeat(30)}\nNode.js v24.22.3\n`;
+      const failed = node("Command failed: python.exe deep_analyse.py");
+      const noPhrases = `"Song" has no phrases: analyse it in rekordbox with Phrase on`;
+      expect(await fail(node(noPhrases), failed)).toBe(`Error: ${noPhrases}`);
+      const python = "Traceback (most recent call last):\r\n  File x\r\n";
+      const full = "torch.cuda.OutOfMemoryError: CUDA out of memory.";
+      expect(await fail(`${python}${full}\r\n`, failed)).toBe(full);
+      expect(await fail(failed)).toMatch(/^Error: Command failed/); // Python itself crashed
     });
 
     it("starts none when LEDroom quits while the songs are read", async () => {

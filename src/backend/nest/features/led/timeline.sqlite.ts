@@ -3,7 +3,7 @@ import fs from "fs";
 import { roundAutomation } from "./automation";
 import { StoredRegionSchema } from "./led.schemas";
 import { RegionInput, SongSettings, StoredRegion, WledDevice, WledDeviceInput } from "./led.types";
-import { TimelineRepository } from "./timeline.repository";
+import { SONG_DATA, type SongDataName, TimelineRepository } from "./timeline.repository";
 
 // Minimal structural types for the bits of better-sqlite3 we use, so this file
 // compiles without the (native) package installed. The real module is loaded
@@ -149,7 +149,49 @@ export class SqliteTimelineRepository extends TimelineRepository {
     if (!columns.some((c) => c.name === "variation")) {
       this.db.exec("ALTER TABLE devices ADD COLUMN variation TEXT;");
     }
+    this.splitSongData();
     this.changedOutside(); // from here on
+  }
+
+  /**
+   * Earlier versions kept every song's data under one key: each song gets its own entry and the
+   * key goes (its value stays as `<name>BeforeSplit`), all in one transaction. One found after that is from an earlier version opened
+   * since, so what it holds is newer than the entries.
+   */
+  private splitSongData(): void {
+    for (const name of SONG_DATA) {
+      try {
+        const isSplit = () => this.getAppData(`${name}Split`) === true;
+        if (isSplit() && !this.getAppData(name)) continue;
+        this.inTransaction(() => {
+          // read in here: another program opening the shows may have split them just now
+          const old = this.getAppData(name) as
+            Record<string, unknown> | { songId: string }[] | null;
+          const again = isSplit();
+          const songs: (readonly [string, unknown])[] = Array.isArray(old)
+            ? old.map((e) => [e.songId, e] as const)
+            : Object.entries(old ?? {});
+          for (const [songId, data] of songs) {
+            // saved after a split that failed, or before the earlier version was opened
+            const own = this.getSongData(name, songId);
+            if (own === null) this.saveSongData(name, songId, data);
+            else if (name === "offMarks") {
+              const marks = [own, data] as unknown[][];
+              this.saveSongData(name, songId, (again ? marks : marks.reverse()).flat());
+            } else if (again) this.saveSongData(name, songId, data);
+          }
+          // the first one is kept aside: training data, and no backup has been made of it yet
+          this.db
+            .prepare("UPDATE OR IGNORE app_settings SET key = ? WHERE key = ?")
+            .run(`${name}BeforeSplit`, name);
+          this.db.prepare("DELETE FROM app_settings WHERE key = ?").run(name);
+          this.saveAppData(`${name}Split`, true);
+        });
+      } catch (error) {
+        // damaged, or the disk is full: it stays as it is, and must not keep the shows from opening
+        console.warn(`${name} not split by song: ${(error as Error).message}`);
+      }
+    }
   }
 
   /**
@@ -405,5 +447,15 @@ export class SqliteTimelineRepository extends TimelineRepository {
     this.db
       .prepare("INSERT OR REPLACE INTO app_settings (key, data) VALUES (?, ?)")
       .run(key, JSON.stringify(data));
+  }
+
+  listSongData(name: SongDataName): [string, unknown][] {
+    // a saved entry gets a new, higher rowid (INSERT OR REPLACE)
+    const rows = this.db
+      .prepare(
+        "SELECT key, data FROM app_settings WHERE key > ? AND key < ? AND data <> 'null' ORDER BY rowid"
+      )
+      .all(`${name}:`, `${name};`) as { key: string; data: string }[];
+    return rows.map((r) => [r.key.slice(name.length + 1), JSON.parse(r.data) as unknown]);
   }
 }

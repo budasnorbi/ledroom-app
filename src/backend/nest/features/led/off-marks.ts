@@ -21,9 +21,6 @@ export interface OffMark {
   }[];
 }
 
-/** appData key: marks by song id. */
-export const OFF_MARKS_KEY = "offMarks";
-
 /** The mark for song time `ms`: the visible regions on air then, lowest layer first. */
 export function offMarkOf(
   regions: Region[],

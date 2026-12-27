@@ -1,8 +1,8 @@
 import sqlite3 from "@journeyapps/sqlcipher";
-import { Injectable, OnModuleDestroy } from "@nestjs/common";
+import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { setting } from "../song-analysis/data-dir";
 import { masterDbPath } from "./rekordbox-paths";
-import { DjmdContent, DjmdContentSchema, SongsListSchema } from "./table.types";
+import { DjmdContent, DjmdContentSchema, SongListItem, SongListItemSchema } from "./table.types";
 
 const sqlite3DB = sqlite3.verbose();
 
@@ -97,12 +97,22 @@ export interface HotCueTimeRow {
   InMsec: number;
 }
 
+/** Rows worked on before the app gets a turn. */
+const BATCH = 250;
+
 /**
- * Read access to rekordbox's encrypted master.db. The connection stays open:
- * unlocking SQLCipher derives the key on purpose slowly (~130-300 ms), which every
- * query paid when each one opened the file anew. A query that fails drops the
- * connection, so the next one opens a fresh one (rekordbox may have swapped the file).
+ * `items.map(fn)` for a whole library, in parts: thousands of rows at once would stop the lights,
+ * which run in the same process.
  */
+export async function mapInBatches<T, R>(items: readonly T[], fn: (item: T) => R): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += BATCH) {
+    if (i) await new Promise((resolve) => setImmediate(resolve));
+    for (const item of items.slice(i, i + BATCH)) out.push(fn(item));
+  }
+  return out;
+}
+
 /** Opens master.db and unlocks it; rejects (nothing left open) on a missing key or a bad file. */
 async function openMasterDb(file: string): Promise<sqlite3.Database> {
   const key = rekordboxDbKey(); // before opening: a missing key leaves no file open
@@ -122,6 +132,9 @@ async function openMasterDb(file: string): Promise<sqlite3.Database> {
     });
   });
 
+  // one query at a time: the end of one would hold the main thread (the lights) until another
+  // still running in its own thread lets go of the connection
+  db.serialize();
   return db;
 }
 
@@ -140,8 +153,15 @@ export async function checkMasterDb(file: string): Promise<void> {
   }
 }
 
+/**
+ * Read access to rekordbox's encrypted master.db. The connection stays open:
+ * unlocking SQLCipher derives the key on purpose slowly (~130-300 ms), which every
+ * query paid when each one opened the file anew. A query that fails drops the
+ * connection, so the next one opens a fresh one (rekordbox may have swapped the file).
+ */
 @Injectable()
 export class RekordboxRepository implements OnModuleDestroy {
+  private readonly logger = new Logger(RekordboxRepository.name);
   private connection: Promise<sqlite3.Database> | null = null;
   /** The database `connection` opened: a query on an older one must not close it. */
   private current: sqlite3.Database | null = null;
@@ -261,8 +281,40 @@ export class RekordboxRepository implements OnModuleDestroy {
     });
   }
 
+  /**
+   * All rows of a query over the whole library. The driver would build them on the main thread in
+   * one go, so SQLite writes them as JSON lines in its own thread, read here in batches.
+   */
+  private async allOfLibrary<T>(sql: string, columns: (keyof T & string)[]): Promise<T[]> {
+    const fields = columns.map((c) => `'${c}', ${c}`).join(", ");
+    try {
+      const [{ lines }] = await this.all<{ lines: string | null }>(
+        `SELECT group_concat(json_object(${fields}), char(10)) AS lines FROM (${sql})`
+      );
+      return await mapInBatches(lines ? lines.split("\n") : [], (line) => JSON.parse(line) as T);
+    } catch (error) {
+      // a value JSON can't hold (a BLOB) in one row must not cost the whole library
+      const rows = await this.all<T>(sql);
+      this.logger.warn(`Read the library the slow way: ${(error as Error).message}`);
+      return rows;
+    }
+  }
+
   getLibraryRows() {
-    return this.all<LibraryRow>(LIBRARY_SQL);
+    return this.allOfLibrary<LibraryRow>(LIBRARY_SQL, [
+      "ID",
+      "Title",
+      "Artist",
+      "Genre",
+      "BPM",
+      "KeyName",
+      "Commnt",
+      "Label",
+      "Length",
+      "Rating",
+      "FolderPath",
+      "ImagePath"
+    ]);
   }
 
   /** IDs of the collection tracks rekordbox has analysed (beat grid and phrases written). */
@@ -291,14 +343,15 @@ export class RekordboxRepository implements OnModuleDestroy {
    * out), named "Folder / Playlist" when it sits in a folder.
    */
   getPlaylistTrackRows() {
-    return this.all<PlaylistTrackRow>(
+    return this.allOfLibrary<PlaylistTrackRow>(
       `SELECT p.ID, CASE WHEN f.Name IS NULL THEN p.Name ELSE f.Name || ' / ' || p.Name END AS Name,
               sp.ContentID
        FROM djmdPlaylist p
        LEFT JOIN djmdPlaylist f ON f.ID = p.ParentID AND f.rb_local_deleted = 0
        JOIN djmdSongPlaylist sp ON sp.PlaylistID = p.ID AND sp.rb_local_deleted = 0
        WHERE p.Attribute = 0 AND p.rb_local_deleted = 0
-       ORDER BY Name COLLATE NOCASE, p.ID, sp.TrackNo`
+       ORDER BY Name COLLATE NOCASE, p.ID, sp.TrackNo`,
+      ["ID", "Name", "ContentID"]
     );
   }
 
@@ -314,16 +367,20 @@ export class RekordboxRepository implements OnModuleDestroy {
 
   /** The hot cues of every track at once (Kind and time only), e.g. for set lengths. */
   getAllHotCueRows() {
-    return this.all<HotCueTimeRow>(
+    return this.allOfLibrary<HotCueTimeRow>(
       `SELECT ContentID, Kind, InMsec FROM djmdCue
-       WHERE rb_local_deleted = 0 AND Kind > 0 AND Kind <> 4 AND InMsec IS NOT NULL`
+       WHERE rb_local_deleted = 0 AND Kind > 0 AND Kind <> 4 AND InMsec IS NOT NULL`,
+      ["ContentID", "Kind", "InMsec"]
     );
   }
 
   async getSongsList() {
-    const rows = await this.all<unknown>(SONGS_LIST_SQL);
-    const result = SongsListSchema.safeParse(rows);
-    if (!result.success) throw result.error;
-    return result.data;
+    const rows = await this.allOfLibrary<SongListItem>(SONGS_LIST_SQL, [
+      "ID",
+      "Title",
+      "ImagePath",
+      "Artist"
+    ]);
+    return mapInBatches(rows, (row) => SongListItemSchema.parse(row));
   }
 }

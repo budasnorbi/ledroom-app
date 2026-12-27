@@ -42,9 +42,17 @@ export class WavToFlacService implements OnModuleDestroy {
 
   /** The WAV songs in rekordbox whose file is there. */
   async list(): Promise<WavSong[]> {
-    return (await this.rekordbox.withOwnConnection(readWavSongs)).filter((s) =>
-      fs.existsSync(s.path)
+    const songs = await this.rekordbox.withOwnConnection(readWavSongs);
+    // not existsSync: a network drive that is away holds up each look, and the lights with it
+    const there = await Promise.all(
+      songs.map((s) =>
+        fs.promises.access(s.path).then(
+          () => true,
+          () => false
+        )
+      )
     );
+    return songs.filter((_, i) => there[i]);
   }
 
   /** WAV files that are not in rekordbox yet. */
@@ -68,13 +76,11 @@ export class WavToFlacService implements OnModuleDestroy {
   }
 
   private async convertAll(paths: string[]): Promise<WavResult[]> {
-    const songs = new Map(
-      (await this.rekordbox.withOwnConnection(readWavSongs)).map((s) => [s.path.toLowerCase(), s])
-    );
+    const songs = await this.rekordbox.withOwnConnection(readWavSongs);
     const results: WavResult[] = [];
     let backup: Promise<string> | null = null;
     for (const wav of new Set(paths.map(slashes))) {
-      const song = songs.get(wav.toLowerCase());
+      const [song, twin] = songs.filter((s) => s.path.toLowerCase() === wav.toLowerCase());
       const result: WavResult = {
         path: wav,
         error: null,
@@ -85,6 +91,8 @@ export class WavToFlacService implements OnModuleDestroy {
       results.push(result);
       try {
         if (this.quit.signal.aborted) throw new Error("LEDroom is closing");
+        // only one would play the FLAC, the other would be lost with the WAV
+        if (twin) throw new Error("This WAV is in rekordbox twice: remove one of the two there");
         const { energy, loweredDb } = await this.convertOne(wav, song, () => {
           backup ??= backupRekordbox(this.rekordbox.databasePath);
           return backup;
@@ -106,7 +114,10 @@ export class WavToFlacService implements OnModuleDestroy {
     };
     await assertClosed();
     const flac = wav.replace(/\.wav$/i, ".flac");
-    if (fs.existsSync(flac)) throw new Error("A FLAC with this name is already there");
+    const assertFree = () => {
+      if (fs.existsSync(flac)) throw new Error("A FLAC with this name is already there");
+    };
+    assertFree();
     const part = `${flac}.part`;
     try {
       const converted = await convertToFlac(
@@ -115,9 +126,13 @@ export class WavToFlacService implements OnModuleDestroy {
         song && { title: song.title, artist: song.artist },
         this.quit.signal
       );
+      assertFree(); // converting took a while, and renaming would replace it
       await fs.promises.rename(part, flac);
       if (song) {
         try {
+          // on the disk before rekordbox's entry is: a power cut must not leave it without a song
+          const file = await fs.promises.open(flac, "r+");
+          await file.sync().finally(() => file.close());
           const backupDir = await backup();
           await assertClosed(); // converting took a while
           await this.rekordbox.withOwnConnection((db) =>

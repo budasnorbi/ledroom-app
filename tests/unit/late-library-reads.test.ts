@@ -1,4 +1,7 @@
-import { RekordboxRepository } from "@backend/nest/features/rekordbox-db/rekordbox-db.repository";
+import {
+  LIBRARY_SQL,
+  RekordboxRepository
+} from "@backend/nest/features/rekordbox-db/rekordbox-db.repository";
 import { TrpcControllerService } from "@backend/nest/features/trpc/trpc.controller";
 import sqlite3 from "@journeyapps/sqlcipher";
 import fs from "fs";
@@ -63,6 +66,56 @@ describe("two reads fail while another one already reopened master.db", () => {
     }
     expect(uncaught.map((e) => e.message)).toEqual([]);
   });
+});
+
+describe("odd values in the library", () => {
+  it.each(["", "one row holds a BLOB"])(
+    "are read as the driver itself gives them %s",
+    async (blob) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-odd-"));
+      const file = path.join(dir, "master.db");
+      const db = await new Promise<sqlite3.Database>((res, rej) => {
+        const d = new sqlite3.Database(file, (e) => (e ? rej(e) : res(d)));
+      });
+      await new Promise<void>((res, rej) =>
+        db.exec(
+          `PRAGMA cipher_compatibility = 4; PRAGMA key = '${KEY}';
+         CREATE TABLE djmdArtist (ID TEXT, Name TEXT);
+         CREATE TABLE djmdGenre (ID TEXT, Name TEXT);
+         CREATE TABLE djmdLabel (ID TEXT, Name TEXT);
+         CREATE TABLE djmdKey (ID TEXT, ScaleName TEXT);
+         CREATE TABLE djmdContent (
+           ID TEXT, Title TEXT, ArtistID TEXT, ImagePath TEXT, GenreID TEXT, LabelID TEXT,
+           KeyID TEXT, BPM INTEGER, Commnt TEXT, Length INTEGER, Rating INTEGER, FolderPath TEXT,
+           rb_local_deleted INTEGER DEFAULT 0
+         );
+         INSERT INTO djmdContent (ID, Title, Commnt, BPM, Length, FolderPath) VALUES
+           ('1', '', NULL, 9007199254740993, -9223372036854775808, '/a'),
+           ('2', CAST(x'41FF42E282' AS TEXT), CAST(x'C3' AS TEXT), 12.5, 1e300, '/b'),
+           ('3', 'a' || char(10, 13, 9, 0, 8232) || '"\\', '\u0041 😀', 0, NULL, '/c');
+         ${blob && "INSERT INTO djmdContent (ID, Title, FolderPath) VALUES ('4', x'00FF', '/d');"}`,
+          (e) => (e ? rej(e) : res())
+        )
+      );
+      const plain = await new Promise<unknown[]>((res, rej) =>
+        db.all(LIBRARY_SQL, (e, rows) => (e ? rej(e) : res(rows)))
+      );
+      await new Promise<void>((res) => db.close(() => res()));
+      vi.stubEnv("LEDROOM_REKORDBOX_DB", file);
+      vi.stubEnv("MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY", KEY);
+      const repo = new RekordboxRepository();
+      const warn = vi.spyOn(repo["logger"], "warn");
+      try {
+        expect(plain).toHaveLength(blob ? 4 : 3);
+        expect(await repo.getLibraryRows()).toEqual(plain);
+        expect(warn).toHaveBeenCalledTimes(blob ? 1 : 0);
+      } finally {
+        await repo.onModuleDestroy();
+        vi.unstubAllEnvs();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
 });
 
 describe("ledLoadSong", () => {
