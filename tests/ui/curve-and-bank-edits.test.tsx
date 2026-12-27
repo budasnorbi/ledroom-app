@@ -253,3 +253,24 @@ it("adds a curve that follows the voice, one undo step, and offers to analyse an
   expect(document.querySelector("polyline[stroke-dasharray]")).toBeNull();
   await waitFor(() => expect(backend.upsert).toHaveBeenCalled());
 });
+
+it("a curve edit undone, or its region deleted, right before the song closes stays so", async () => {
+  for (const then of ["undone", "deleted"]) {
+    const bri = [k(0, 0), k(2000, 100), k(4000, 0)];
+    const before = region("a", 0, 4000, { automation: { bri } });
+    load([before], "a");
+    const { container, unmount } = render(<AutomationLanes />);
+    const point = lane(container, "bri").querySelector('[data-point="1"]')!;
+    fire(point, "contextmenu", 200, 20, 2);
+    expect(stored().a.automation!.bri).toHaveLength(2);
+    act(() => {
+      if (then === "undone") useWavesurferStore.getState().setLedRegion(before);
+      else useWavesurferStore.getState().removeLedRegion("a");
+      useWavesurferStore.setState({ ws: null, ledRegions: {}, selectedRegion: null });
+    });
+    await new Promise((done) => setTimeout(done, 200));
+    expect(backend.upsert.mock.calls, then).toEqual(then === "undone" ? [[before]] : []);
+    vi.clearAllMocks();
+    unmount();
+  }
+});

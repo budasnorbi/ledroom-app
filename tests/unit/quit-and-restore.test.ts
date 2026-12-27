@@ -328,6 +328,21 @@ describe("copies of master.db before a sync", () => {
     expect(playlists.map((p) => p.name)).toEqual(["Friday"]);
   });
 
+  it("another rekordbox folder picked meanwhile gets one too before the first write", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    const sync = syncOf(rekordbox, new InMemorySetRepository());
+    await sync.sync(false);
+    await sync.sync(false);
+    fs.writeFileSync(file("other.db"), "");
+    rekordbox.databasePath = file("other.db");
+    await new Promise((r) => setTimeout(r, 5)); // the copies are named after the time
+    await sync.sync(false);
+    db.close();
+    const root = file("rekordbox-backups");
+    const copied = fs.readdirSync(root).flatMap((d) => fs.readdirSync(path.join(root, d)));
+    expect(copied.sort()).toEqual(["master.db", "other.db"]);
+  });
+
   it("failed ones do not push the good ones out", async () => {
     const { db, rekordbox } = await rekordboxInMemory();
     const backups = file("rekordbox-backups");

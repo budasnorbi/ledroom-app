@@ -204,6 +204,21 @@ describe("RegionEditor", () => {
     backend.health = [];
   });
 
+  it("a spread undone right before the song closes stays undone", async () => {
+    const before = region();
+    show(before);
+    const ws = { getDuration: () => 60, setTime: vi.fn(), isPlaying: () => false };
+    act(() => useWavesurferStore.setState({ ws: ws as never }));
+    await userEvent.selectOptions(screen.getByLabelText("Spread"), "flow");
+    expect(current().spread).toBe("flow");
+    act(() => {
+      useWavesurferStore.getState().setLedRegion(before);
+      useWavesurferStore.setState({ ws: null, ledRegions: {} });
+    });
+    await vi.waitFor(() => expect(backend.upsert).toHaveBeenCalled());
+    expect(backend.upsert.mock.lastCall![0].spread).toBeUndefined();
+  });
+
   it("renames a region but won't save an empty name", async () => {
     show(region());
     const name = screen.getByDisplayValue("Drop 1");

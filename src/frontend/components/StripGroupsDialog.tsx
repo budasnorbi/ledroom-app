@@ -1,3 +1,4 @@
+import { MAX_STAGE_NAME } from "@backend/nest/features/led/led.constants";
 import type { StageObject, StripGroup, WledDevice } from "@backend/nest/features/led/led.types";
 import { queryClient, trpc } from "@render/utils/trpc";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -103,6 +104,7 @@ function GroupsForm({
             <div className="flex items-center gap-2">
               <Input
                 aria-label="Group name"
+                maxLength={MAX_STAGE_NAME}
                 placeholder="Name, e.g. Left wall"
                 value={group.name}
                 onChange={(e) =>

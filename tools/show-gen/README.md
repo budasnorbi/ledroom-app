@@ -102,6 +102,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    look off the beat, no more dim drops; Swing looks with a Fade envelope are left out of beat
    roles, they peak between the beats in color). `SHOW_GEN_FIT_TOP=1` turns it off,
    `SHOW_GEN_DEBUG=1` prints each choice, `--reuse` re-runs a song in seconds.
+   A build climbs to 65% light at most (`BUILD_TOP`): looks that fill the whole strip end dimmer.
    When the timing check still finds a drop no brighter than its build, the show is made again
    with builds 15% dimmer (`SHOW_GEN_BUILD`).
    Drops aim 15% over their planned light (`SHOW_GEN_DROP_LIFT`): fit's pulsing drop looks dip

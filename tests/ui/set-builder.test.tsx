@@ -889,7 +889,9 @@ describe("PreviewPlayer", () => {
       name: "Next track starts here: Follower"
     });
     expect(flag).toHaveTextContent("NEXT ▶Follower");
-    expect(flag.parentElement).toHaveStyle({ left: `${(199.95 / 300) * 100}%` });
+    // near the end its flag points back into the song: to the right the card cuts it off
+    expect(flag.parentElement).toHaveStyle({ right: `${(1 - 199.95 / 300) * 100}%` });
+    expect(flag.parentElement).toHaveClass("items-end");
     // a click plays the lead-in up to it (8 bars of 2 s)
     await userEvent.click(flag);
     expect(player.instances[0].setTime.mock.lastCall![0]).toBeCloseTo(183.95);
@@ -901,7 +903,7 @@ describe("PreviewPlayer", () => {
     await ready();
     const flag = within(screen.getByTestId("next-marker")).getByRole("button");
     expect(flag).toHaveAccessibleName("Next track starts here");
-    expect(flag.parentElement).toHaveStyle({ left: `${((240 - 15) / 300) * 100}%` });
+    expect(flag.parentElement).toHaveStyle({ right: `${(1 - (240 - 15) / 300) * 100}%` });
   });
 
   it("shows the cue buttons, only the ones set clickable", async () => {

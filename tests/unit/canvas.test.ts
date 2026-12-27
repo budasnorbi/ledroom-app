@@ -56,6 +56,29 @@ describe("stripPlace", () => {
     });
   });
 
+  it("a strip partly in an object keeps the size of the picture on the LEDs in it", () => {
+    const scene: SceneLayout = {
+      objects: [object(line("a", 0, 100), line("b", 20, 60))],
+      strips: []
+    };
+    const shown = (id: string, leds: number, from: number, count: number) => {
+      const { flow } = stripPlace(scene, id, whole(leds))!;
+      return Array.from({ length: count }, (_, i) => canvasPixel(flow!, leds, from + i));
+    };
+    // LEDs 100-143 of `a` are in no line, nor are 0-19 and 80-143 of `b`
+    expect(shown("a", 144, 0, 100)).toEqual(Array.from({ length: 100 }, (_, i) => i));
+    expect(shown("b", 144, 20, 60)).toEqual(Array.from({ length: 60 }, (_, i) => 100 + i));
+    // lines in another order than the strip's LEDs: the rest of the strip counts from its end
+    const mixed = [line("c", 50, 10), line("c", 0, 50), line("c", 60, 10)];
+    expect(stripPlace({ objects: [object(...mixed)], strips: [] }, "c", whole(144))?.flow).toEqual({
+      from: 0,
+      to: 144,
+      total: 70
+    });
+    // the window goes past the canvas: mirrored it still fits the wire (unsigned)
+    expect(mirrorWindow(stripPlace(scene, "b", whole(144))!.flow!).to).toBe(0);
+  });
+
   it("gives every object a canvas of its own, and the loose strips one in stage order", () => {
     const scene: SceneLayout = {
       objects: [object(line("desk", 0, 40))],

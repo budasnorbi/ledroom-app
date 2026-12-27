@@ -83,9 +83,10 @@ const api: Record<string, (input: never) => unknown> = {
 };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
 
-const markerLeft = () => screen.getByTestId("next-marker").firstElementChild!.getAttribute("style");
-// jsdom serializes a CSS percentage to 4 decimals
-const leftOf = (timeS: number) => `left: ${+((timeS / 300) * 100).toFixed(4)}%;`;
+const markerStyle = () =>
+  screen.getByTestId("next-marker").firstElementChild!.getAttribute("style");
+// jsdom serializes a CSS percentage to 6 digits
+const at = (timeS: number) => `right: ${+((1 - timeS / 300) * 100).toPrecision(6)}%;`;
 const page = (shown: LibraryTrack) => (
   <QueryClientProvider client={queryClient}>
     <PreviewPlayer track={shown} next={track} />
@@ -113,7 +114,7 @@ it("the NEXT marker re-reads a beat grid corrected in rekordbox", async () => {
   await settle();
   act(() => player.all.at(-1)!.ready());
   await settle();
-  expect(markerLeft()).toBe(leftOf(284.5));
+  expect(markerStyle()).toBe(at(284.5));
 
   h.song = grid(1500); // the grid corrected in rekordbox: downbeats at 1.5, 3.5, ...
   rerender(page({ ...track, id: "t2" })); // the DJ listens to another track, then to this one again
@@ -122,5 +123,5 @@ it("the NEXT marker re-reads a beat grid corrected in rekordbox", async () => {
   await settle();
   act(() => player.all.at(-1)!.ready());
   await settle();
-  expect(markerLeft()).toBe(leftOf(283.5));
+  expect(markerStyle()).toBe(at(283.5));
 });

@@ -11,9 +11,11 @@ import {
   clampToPlan,
   ledSlot,
   placeDevices,
+  STRIP_GAP,
   STRIP_THICKNESS,
   stripLedCount,
   stripsBounds,
+  turned,
   WORLD_HEIGHT,
   WORLD_WIDTH
 } from "@render/utils/stage";
@@ -64,6 +66,8 @@ function clampStagePos(x: number, y: number, scale: number, viewW: number, viewH
       : Math.min(0, Math.max(view - world * scale, v));
   return { x: clampAxis(x, viewW, WORLD_WIDTH), y: clampAxis(y, viewH, WORLD_HEIGHT) };
 }
+
+type Place = { x: number; y: number };
 
 /** Live LED colors per device, shared by all strip shapes and refreshed every frame. */
 type LiveFrames = { current: Map<string, Frame> };
@@ -349,7 +353,11 @@ export function LedStageEditor() {
         // a removed line may have been the last one of a group
         queryClient.invalidateQueries(trpc.stripGroups.queryFilter());
       },
-      onError: (error) => toast.error(`Saving the objects failed: ${error.message}`)
+      onError: (error) => {
+        toast.error(`Saving the objects failed: ${error.message}`);
+        // back to how they are saved: the next save would send the refused one again
+        if (savedObjects.data) setObjects(savedObjects.data);
+      }
     })
   );
   const saveObjects = (next: StageObject[]) => {
@@ -468,12 +476,12 @@ export function LedStageEditor() {
     };
   }, []);
 
-  // --- view: the stage always covers the block (grid edge to edge); it starts
-  // zoomed onto the strips, and "Fit" goes back there ---
+  // --- view: it starts zoomed onto the strips, and "Fit" goes back there. Zoomed out the
+  // stage covers the block (grid edge to edge), unless the strips need more room ---
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const [view, setView] = useState({ w: 0, h: 0 });
-  const minScale = view.w && view.h ? Math.max(view.w / WORLD_WIDTH, view.h / WORLD_HEIGHT) : 1;
+  const coverScale = view.w && view.h ? Math.max(view.w / WORLD_WIDTH, view.h / WORLD_HEIGHT) : 1;
   const bounds = stripsBounds([
     ...strips
       .filter((s) => !inObjects.has(s.id))
@@ -489,16 +497,21 @@ export function LedStageEditor() {
     })
   ]);
   const fitted = (() => {
-    if (!bounds || !view.w || !view.h) return { scale: minScale, x: 0, y: 0 };
+    if (!bounds || !view.w || !view.h) return { scale: coverScale, x: 0, y: 0 };
     const w = bounds.maxX - bounds.minX + 2 * FIT_PADDING;
     const h = bounds.maxY - bounds.minY + 2 * FIT_PADDING;
-    const s = Math.max(minScale, Math.min(ZOOM_MAX, view.w / w, view.h / h));
+    const s = Math.min(ZOOM_MAX, view.w / w, view.h / h);
     return {
       scale: s,
       x: view.w / 2 - ((bounds.minX + bounds.maxX) / 2) * s,
       y: view.h / 2 - ((bounds.minY + bounds.maxY) / 2) * s
     };
   })();
+  // the widest fit at this block size: a strip moved nearer to the others must not zoom the view in
+  const widest = useRef({ view, scale: Infinity });
+  if (widest.current.view !== view) widest.current = { view, scale: Infinity };
+  widest.current.scale = Math.min(widest.current.scale, fitted.scale);
+  const minScale = Math.min(coverScale, widest.current.scale);
   /** Zoom and pan set by the user; null = fitted to the strips. */
   const [scale, setScale] = useState<number | null>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
@@ -535,6 +548,29 @@ export function LedStageEditor() {
     if (stageSwitching()) return;
     setStrips((prev) => prev.map((s) => (s.id === device.id ? device : s)));
     upsert.mutate(device);
+  };
+
+  /** Where the shape turned last hung before: on its way to 180° it only passes 90°, moved or not. */
+  const turning = useRef<{ id: string; from: Place; to: Place } | null>(null);
+  const turnFrom = <T extends Place & { id: string }>(
+    shape: T,
+    rotation: number,
+    size: { length: number; height?: number }
+  ) => {
+    const last = turning.current;
+    const still = last?.id === shape.id && last.to.x === shape.x && last.to.y === shape.y;
+    const from = still ? last.from : { x: shape.x, y: shape.y };
+    const to = turned({ ...shape, ...from }, rotation, size);
+    turning.current = { id: shape.id, from, to };
+    return to;
+  };
+  const turnStrip = (device: PlacedDevice, rotation: number) =>
+    save(
+      turnFrom(device, rotation, { length: stripLedCount(catalogs.get(device.id)) * LED_PITCH })
+    );
+  const turnObject = (object: StageObject, rotation: number) => {
+    const { width, height } = objectLines(object.lines);
+    saveObject(turnFrom(object, rotation, { length: width, height }));
   };
 
   /**
@@ -606,7 +642,14 @@ export function LedStageEditor() {
   const defaultStripName = `Strip ${strips.length + 1}`;
   const addStrip = async () => {
     if (!adding || !adding.name.trim() || !adding.host.trim()) return;
-    const lowest = strips.reduce((max, s) => Math.max(max, s.y), 0);
+    // below the lower end of a strip that hangs upright, not across it
+    const below = nextStripY(bounds ? bounds.maxY - STRIP_THICKNESS / 2 : 0);
+    // no room there: the first row from the top that no strip is on
+    const rows = Array.from(
+      { length: WORLD_HEIGHT / STRIP_GAP - 1 },
+      (_, i) => (i + 1) * STRIP_GAP
+    );
+    const isFree = (y: number) => !strips.some((s) => Math.abs(s.y - y) < GRID_SIZE);
     const created = await upsert.mutateAsync({
       name: adding.name.trim(),
       host: adding.host.trim(),
@@ -614,7 +657,7 @@ export function LedStageEditor() {
       latencyMs: DEFAULT_LATENCY_MS,
       idle: "off",
       x: snapToGrid(WORLD_WIDTH / 2),
-      y: nextStripY(lowest),
+      y: [below, ...rows].find(isFree) ?? below,
       rotation: 0
     });
     setAdding(null);
@@ -658,13 +701,12 @@ export function LedStageEditor() {
       const rotate = e.key === "r" || e.key === "R";
       if (selectedObject) {
         if (del) removeSelectedObject();
-        else if (rotate)
-          saveObject({ ...selectedObject, rotation: (selectedObject.rotation + 45) % 360 });
+        else if (rotate) turnObject(selectedObject, (selectedObject.rotation + 45) % 360);
         return;
       }
       if (!selected) return;
       if (del) removeSelected();
-      else if (rotate) save({ ...selected, rotation: (selected.rotation + 45) % 360 });
+      else if (rotate) turnStrip(selected, (selected.rotation + 45) % 360);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
@@ -872,7 +914,8 @@ export function LedStageEditor() {
               defaultValue={selected.host}
               onBlur={(e) => {
                 const host = e.target.value.trim();
-                if (host && host !== selected.host) save({ ...selected, host, mac: null });
+                if (!host) e.target.value = selected.host;
+                else if (host !== selected.host) save({ ...selected, host, mac: null });
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
@@ -882,7 +925,7 @@ export function LedStageEditor() {
             <NativeSelect
               className="w-20"
               value={selected.rotation}
-              onChange={(e) => save({ ...selected, rotation: Number(e.target.value) })}
+              onChange={(e) => turnStrip(selected, Number(e.target.value))}
               aria-label="Rotation"
             >
               {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
@@ -966,7 +1009,7 @@ export function LedStageEditor() {
             <NativeSelect
               className="w-20"
               value={selectedObject.rotation}
-              onChange={(e) => saveObject({ ...selectedObject, rotation: Number(e.target.value) })}
+              onChange={(e) => turnObject(selectedObject, Number(e.target.value))}
               aria-label="Object rotation"
             >
               {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (

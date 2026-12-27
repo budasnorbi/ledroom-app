@@ -13,6 +13,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock("child_process", async (original) => ({ ...(await original<object>()), spawn }));
+const killTree = vi.hoisted(() => vi.fn());
+vi.mock("@backend/nest/features/dependencies/kill-tree", () => ({ killTree }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }));
 
 describe("songsToGenerate (background shows for new tracks)", () => {
@@ -124,6 +126,7 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       vi.stubEnv("SHOW_GEN_PYTHON", "python");
       vi.useFakeTimers();
       spawn.mockReset().mockImplementation(() => new EventEmitter());
+      killTree.mockReset();
       return () => {
         vi.useRealTimers();
         vi.unstubAllEnvs();
@@ -197,6 +200,135 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       expect(await fail(failed)).toMatch(/^Error: Command failed/); // Python itself crashed
     });
 
+    const MINUTE = 60_000;
+    const songOf = (call: number) => spawn.mock.calls[call][1][1] as string;
+    const childOf = (call: number) =>
+      spawn.mock.results[call].value as EventEmitter & { stderr: EventEmitter };
+
+    it("stops a run that hangs and goes on with the next song, also an analysis", async () => {
+      const { service, timeline } = start(async () => ["hung", "next"]);
+      killTree.mockImplementation((child: EventEmitter) => child.emit("exit", null));
+      service.onModuleInit();
+      await vi.advanceTimersByTimeAsync(4 * MINUTE);
+      expect(songOf(0)).toBe("hung");
+      vi.setSystemTime(Date.now() + 9 * 60 * MINUTE); // asleep for hours: the run goes on after it
+      await vi.advanceTimersByTimeAsync(50 * MINUTE);
+      expect(killTree).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(12 * MINUTE);
+      expect(killTree).toHaveBeenCalledTimes(1);
+      expect(songOf(1)).toBe("next");
+      const runs = timeline.getAppData("autoShowRuns") as Record<string, object>;
+      expect(runs.hung).toMatchObject({
+        ok: false,
+        tries: 1,
+        error: expect.stringMatching(/not done after 60 minutes/)
+      });
+      childOf(1).emit("exit", 0);
+      await service.analyse("a");
+      await vi.advanceTimersByTimeAsync(61 * MINUTE);
+      expect(service.analysisState("a").error).toMatch(/not done after 60 minutes/);
+      service.onModuleDestroy();
+    });
+
+    it("doesn't count a try while a terminal makes the same show", async () => {
+      spawn.mockImplementation(() =>
+        Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
+      );
+      const { service, timeline } = start(async () => ["a"]);
+      service.onModuleInit();
+      await vi.advanceTimersByTimeAsync(4 * MINUTE);
+      const text =
+        "x.mjs:64\n    throw new Error(`Already`);\n\nError: Already running for a (process 7)";
+      childOf(0).stderr.emit("data", Buffer.from(text));
+      childOf(0).emit("exit", 1);
+      expect(timeline.getAppData("autoShowRuns")).toBeNull();
+      await vi.advanceTimersByTimeAsync(32 * MINUTE);
+      expect(spawn).toHaveBeenCalledTimes(2);
+      service.onModuleDestroy();
+    });
+
+    it("can analyse again after Windows refused to start one", async () => {
+      const { service } = start(async () => []);
+      spawn.mockImplementationOnce(() => {
+        throw new Error("spawn UNKNOWN");
+      });
+      await expect(service.analyse("a")).rejects.toThrow("spawn UNKNOWN");
+      expect(service.analysisState("a").running).toBe(false);
+      await service.analyse("b");
+      expect(service.analysisState("b").running).toBe(true);
+    });
+
+    it("takes a library picked while the songs of the last one are read as another one", async () => {
+      const { service, timeline } = start(async () => {
+        const first = !timeline.getAppData("autoShowLibrary");
+        if (first) return ["old"];
+        if (reads++ === 0) {
+          setSavedFolders({ rekordboxDir: "D:/two" });
+          return ["old"];
+        }
+        return ["b", "c"];
+      });
+      let reads = 0;
+      const { tick } = service as unknown as { tick(): Promise<void> };
+      try {
+        setSavedFolders({ rekordboxDir: "D:/one" });
+        for (let i = 0; i < 3; i++) await tick.call(service);
+        expect(timeline.getAppData("autoShowKnown")).toEqual(["b", "c"]);
+      } finally {
+        setSavedFolders({});
+      }
+    });
+
+    it("works through many new songs one at a time, past failing, deleted and edited ones", async () => {
+      let songs = Array.from({ length: 30 }, (_, i) => `s${i}`);
+      const { service, timeline } = start(async () => songs);
+      const bad = ["s3", "s10"];
+      let open = 0;
+      const made: string[] = [];
+      spawn.mockImplementation((_: string, [, id]: string[]) => {
+        const child = new EventEmitter();
+        expect(++open).toBe(1);
+        made.push(id);
+        setTimeout(() => {
+          open--;
+          child.emit("exit", bad.includes(id) ? 1 : 0);
+        }, 2.5 * MINUTE);
+        return child;
+      });
+      service.onModuleInit();
+      await vi.advanceTimersByTimeAsync(10 * MINUTE);
+      vi.setSystemTime(Date.now() - 5 * 60 * MINUTE); // the clock is set back
+      songs = songs.filter((id) => id !== "s20");
+      const mine = { label: "mine", startMs: 0, endMs: 1000, effect: { ...DEFAULT_WLED_EFFECT } };
+      timeline.upsertRegion({ ...mine, songId: "s21" });
+      await vi.advanceTimersByTimeAsync(4 * 60 * MINUTE);
+      const count = (id: string) => made.filter((m) => m === id).length;
+      expect(bad.map(count)).toEqual([MAX_TRIES, MAX_TRIES]);
+      expect(["s20", "s21"].map(count)).toEqual([0, 0]);
+      const good = songs.filter((id) => !bad.includes(id) && id !== "s21");
+      expect(good.map(count)).toEqual(good.map(() => 1));
+      expect(timeline.listRegions("s21")).toHaveLength(1);
+      service.onModuleDestroy();
+    });
+
+    it("stops the run when the plugin goes off, and makes none until it is on again", async () => {
+      let songs = ["a"];
+      const { service, timeline } = start(async () => songs);
+      killTree.mockImplementation((child: EventEmitter) => child.emit("exit", null));
+      service.onModuleInit();
+      await vi.advanceTimersByTimeAsync(4 * MINUTE);
+      setPlugin(timeline, "show-generator", false);
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      expect(killTree).toHaveBeenCalledTimes(1);
+      expect(timeline.getAppData("autoShowRuns")).toBeNull();
+      setPlugin(timeline, "show-generator", true);
+      songs = ["a", "b"];
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      expect(spawn).toHaveBeenCalledTimes(2);
+      expect(songOf(1)).toBe("b");
+      service.onModuleDestroy();
+    });
+
     it("starts none when LEDroom quits while the songs are read", async () => {
       let answer = (_: string[]) => {};
       const read = vi.fn(async () => ["new"]);
@@ -241,5 +373,8 @@ describe("songsToGenerate (background shows for new tracks)", () => {
     const firstSeen = new Map([["failed", 5000]]);
     expect(songsToGenerate(["failed", "b"], new Set(), {}, firstSeen, 1000, 0)).toEqual(["b"]);
     expect(songsToGenerate(["failed"], new Set(), {}, firstSeen, 5000, 0)).toEqual(["failed"]);
+    // the clock set back a day: not a day's wait
+    const day = 24 * 3600_000;
+    expect(songsToGenerate(["a"], new Set(), {}, new Map([["a", day]]), 0, 0)).toEqual(["a"]);
   });
 });

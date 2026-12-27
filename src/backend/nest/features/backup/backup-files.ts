@@ -13,6 +13,8 @@ const KEEP_DAYS = 14;
 
 const PARTIAL = "partial";
 const REPLACED = "replaced";
+/** What a restore under way has replaced so far: one cut off is taken back before it runs again. */
+const REPLACING = "replacing";
 const PENDING = "restore.json";
 const NAME = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/;
 
@@ -230,6 +232,24 @@ async function copyDatabases(userData: string, keep?: string): Promise<void> {
 }
 
 /**
+ * What to do about a database that did not open at start: a backup only helps a damaged one, one
+ * that is in use or cannot be written is as good as before.
+ */
+export function startProblem(message: string): { damaged: "sets" | "shows" | null; help: string } {
+  const [, which, reason] =
+    /^Cannot open the (set|show) database .*?\.db: (.*)/s.exec(message) ?? [];
+  if (!which) return { damaged: null, help: "" };
+  const help = /locked|busy/i.test(reason)
+    ? "Another program is using LEDroom's data. Close it (or restart the computer), then open LEDroom again."
+    : /disk is full/i.test(reason)
+      ? "The disk is full. Free some space, then open LEDroom again."
+      : /readonly|unable to open|does not exist/i.test(reason)
+        ? "LEDroom cannot write to its data folder. Check that its drive is connected and not write-protected, then open LEDroom again."
+        : "";
+  return { damaged: help ? null : which === "set" ? "sets" : "shows", help };
+}
+
+/**
  * Has the next start put this backup back (applyRestore): the databases are in use until then.
  * `shows` false: the DJ sets alone.
  */
@@ -304,7 +324,15 @@ function keepSyncState(userData: string, file: string): void {
 export function applyRestore(userData: string): void {
   const root = backupsDir(userData);
   const pending = path.join(root, PENDING);
-  if (!fs.existsSync(pending)) return;
+  const [replaced, replacing] = [path.join(root, REPLACED), path.join(root, REPLACING)];
+  const keepReplaced = () => {
+    fs.rmSync(replaced, { recursive: true, force: true });
+    fs.renameSync(replacing, replaced);
+  };
+  if (!fs.existsSync(pending)) {
+    if (fs.existsSync(replacing)) keepReplaced(); // cut off right at its end
+    return;
+  }
   const moved: [from: string, to: string][] = [];
   const move = (from: string, to: string) => {
     if (!fs.existsSync(from)) return;
@@ -312,6 +340,9 @@ export function applyRestore(userData: string): void {
     moved.push([from, to]);
   };
   try {
+    if (fs.existsSync(replacing))
+      for (const f of fs.readdirSync(replacing))
+        fs.renameSync(path.join(replacing, f), path.join(userData, f));
     const { name, sets, shows } = PendingSchema.parse(JSON.parse(fs.readFileSync(pending, "utf8")));
     const files = [...(shows ? [SHOWS_DB] : []), ...(sets ? [SETS_DB] : [])].filter((f) =>
       fs.existsSync(path.join(root, name, f))
@@ -320,17 +351,19 @@ export function applyRestore(userData: string): void {
     for (const f of files)
       fs.copyFileSync(path.join(root, name, f), path.join(userData, `${f}.restoring`));
     for (const f of files) keepSyncState(userData, f);
-    const replaced = path.join(root, REPLACED);
-    fs.rmSync(replaced, { recursive: true, force: true });
-    fs.mkdirSync(replaced);
+    fs.mkdirSync(replacing, { recursive: true });
     for (const f of files) {
       // the write-ahead log goes too: left behind, it would be read into the restored database
       for (const suffix of ["-wal", "-shm", ""])
-        move(path.join(userData, f + suffix), path.join(replaced, f + suffix));
+        move(path.join(userData, f + suffix), path.join(replacing, f + suffix));
       move(path.join(userData, `${f}.restoring`), path.join(userData, f));
     }
+    fs.rmSync(pending);
+    keepReplaced();
   } catch (error) {
     for (const [from, to] of moved.reverse()) fs.renameSync(to, from);
+    // what could not be taken back stays, kept as replaced at the next start
+    if (fs.existsSync(replacing) && !fs.readdirSync(replacing).length) fs.rmdirSync(replacing);
     throw error;
   } finally {
     // also after a failure: it must not be tried again on every start

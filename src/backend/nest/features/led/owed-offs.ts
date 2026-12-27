@@ -28,11 +28,15 @@ interface Strip {
   offs: Map<number, number>;
   /** It has festival_fx: gives itself back to Home Assistant. */
   handsBack: boolean;
-  /** When it last answered, and when the app last lit something on it. */
+  /** When it last answered, and when the app last lit something on it (what it can't have got aside). */
   answeredAt: number | null;
   litAt: number;
   askedAt: number;
 }
+
+/** Sent at `at` to a strip that had stopped answering. */
+const isLost = ({ answeredAt }: Strip, at: number): boolean =>
+  answeredAt !== null && at - answeredAt > LOST_AFTER_MS;
 
 /**
  * The "off" a strip missed (out of WiFi, changing its address): it would stay lit for good.
@@ -66,8 +70,8 @@ export class OwedOffs {
     const strip = this.strip(host);
     strip.mac = mac ?? strip.mac;
     strip.offs.delete(segId);
+    if (isLost(strip, at)) return;
     strip.litAt = at;
-    if (strip.answeredAt !== null && at - strip.answeredAt > LOST_AFTER_MS) return;
     const looks = strip.looks.get(segId) ?? [];
     const before = whole ? undefined : looks.at(-1)?.fields;
     looks.push({ at, fields: { ...before, ...fields } });
@@ -77,7 +81,7 @@ export class OwedOffs {
   /** Segments lit over the state stream; null: any of them (uploaded shows). */
   streamed(host: string, segIds: number[] | null, at: number): void {
     const strip = this.strip(host);
-    strip.litAt = at;
+    if (!isLost(strip, at)) strip.litAt = at;
     if (!segIds) strip.offs.clear();
     else for (const id of segIds) strip.offs.delete(id);
   }

@@ -1,3 +1,4 @@
+import { MAX_STAGE_NAME } from "@backend/nest/features/led/led.constants";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { toast } from "sonner";
@@ -118,6 +119,7 @@ export function StageSelector({ editing }: { editing: boolean }) {
           className="h-7 w-28"
           defaultValue={active.name}
           aria-label="Stage name"
+          maxLength={MAX_STAGE_NAME}
           onBlur={(e) => {
             const name = e.target.value.trim();
             if (name && name !== active.name) rename.mutate({ id: active.id, name });

@@ -45,6 +45,27 @@ const timelineDb = path.join(userData, "ledroom-timeline.db");
 const work = path.join(os.tmpdir(), "ledroom-show-gen", songId);
 fs.mkdirSync(work, { recursive: true });
 
+// two runs of one song (a terminal's and LEDroom's own) would delete each other's stems. A lock is
+// left behind when its run is killed: it counts for an hour at most, its number may be another's by then
+const lock = path.join(work, "run.lock");
+const lockedBy = () => {
+  try {
+    const pid = Number(fs.readFileSync(lock, "utf8"));
+    if (Date.now() - fs.statSync(lock).mtimeMs > 60 * 60_000) return undefined;
+    process.kill(pid, 0);
+    return pid || undefined;
+  } catch {
+    return undefined;
+  }
+};
+if (!args.includes("--marks")) {
+  const pid = lockedBy();
+  if (pid)
+    throw new Error(`Already running for ${songId} (process ${pid}): try again when it is done`);
+  fs.writeFileSync(lock, `${process.pid}`);
+  process.on("exit", () => fs.rmSync(lock, { force: true }));
+}
+
 const run = (cmd, argv, env = {}) =>
   execFileSync(cmd, argv, {
     cwd: repo,
@@ -172,16 +193,19 @@ const complete = () => {
   const facts = saved(deep)?.facts;
   return !!(facts?.melody && facts.sound && facts.hits.lead && (facts.notes || !analyseOnly));
 };
-const beats = () => JSON.stringify(saved(song)?.beats);
-const beatsBefore = beats();
+const beats = (file) => JSON.stringify(saved(file)?.beats);
 // always: the grid, phrases or cues may have been corrected in rekordbox since
 console.log(`1/4 reading the song from rekordbox`);
-asNode(path.join(work, "analyse.cjs"), [songId, song, timelineDb]);
+const read = `${song}.new`;
+asNode(path.join(work, "analyse.cjs"), [songId, read, timelineDb]);
 // the analysis measures beat by beat: it is only good for the grid it was made on
-if (args.includes("--reuse") && complete() && beats() === beatsBefore) {
+const reuse = args.includes("--reuse") && complete() && beats(read) === beats(song);
+// before the new grid takes its place: stopped in between, the old grid's analysis passed for its own
+if (!reuse) fs.rmSync(deep, { force: true });
+fs.renameSync(read, song);
+if (reuse) {
   console.log(`2/4 the last analysis reused`);
 } else {
-  fs.rmSync(deep, { force: true }); // stopped from here on: not taken for the new grid's
   console.log(`2/4 allin1, stems, bands and hits (a minute or two)`);
   run(python, [path.join(here, "deep_analyse.py"), song, deep, work]);
 }
@@ -205,11 +229,12 @@ const used = path.join(work, "used.json");
 fs.writeFileSync(used, asNode(path.join(work, "db.cjs"), [timelineDb, "used", songId]));
 // the library's songs by energy, so a song's colors are chosen against the others
 const libraryFile = path.join(userData, "show-gen-library.json");
-const library = fs.existsSync(libraryFile) ? JSON.parse(fs.readFileSync(libraryFile, "utf8")) : {};
+const library = saved(libraryFile) ?? {}; // damaged: starts again, every later run would fail on it
 library[songId] = JSON.parse(fs.readFileSync(deep, "utf8")).facts.energy;
 // renamed into place: a run stopped halfway must not leave a broken file for all songs
-fs.writeFileSync(`${libraryFile}.tmp`, JSON.stringify(library));
-fs.renameSync(`${libraryFile}.tmp`, libraryFile);
+const libraryPart = `${libraryFile}.${songId}.tmp`; // its own: another song's run may write too
+fs.writeFileSync(libraryPart, JSON.stringify(library));
+fs.renameSync(libraryPart, libraryFile);
 // how much light each effect gives and whether it moves: what the looks are picked by
 const light = path.join(work, "light.cjs");
 const profiles = path.join(work, "profiles.json");

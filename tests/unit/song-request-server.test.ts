@@ -363,6 +363,11 @@ describe("song request server", () => {
     await make().start(); // same port again
   });
 
+  it("says what to do when the download folder is on a drive that is gone", async () => {
+    make({ outDir: path.join(dir, "web", "index.html", "out") });
+    await expect((async () => server!.start())()).rejects.toThrow(/connect its drive/);
+  });
+
   it("reports a taken port as a failed start", async () => {
     await make().start();
     const second = createSongRequestServer({

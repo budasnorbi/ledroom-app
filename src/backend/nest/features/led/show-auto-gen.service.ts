@@ -24,6 +24,9 @@ const SETTLE_MS = 2 * 60_000;
 /** A failed song is tried this often: the strip's effect list or its phrases may come later. */
 export const MAX_TRIES = 3;
 const RETRY_MS = 30 * 60_000;
+/** A run is stopped after this many ticks: a hung one would hold up all songs after it. Ticks and
+ *  not the time, which goes on while the computer sleeps. */
+const MAX_RUN_TICKS = 60;
 
 /** An automatic run's outcome, as kept in appData. */
 interface Run {
@@ -55,7 +58,8 @@ export function songsToGenerate(
 ): string[] {
   const songs = analysed.filter((id) => {
     if ((known.has(id) && !asked.includes(id)) || withRegions[id]) return false;
-    if (!firstSeen.has(id)) firstSeen.set(id, now);
+    // further ahead than a retry: the clock was set back, the song would wait until it is there again
+    if (!firstSeen.has(id) || firstSeen.get(id)! > now + RETRY_MS) firstSeen.set(id, now);
     return now - firstSeen.get(id)! >= settleMs;
   });
   const turn = (id: string) => (asked.includes(id) ? asked.indexOf(id) : asked.length);
@@ -95,6 +99,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ShowAutoGenService.name);
   private timer?: NodeJS.Timeout;
   private running?: ChildProcess;
+  private runTicks = 0;
   /** The song an analysis was asked for, while it waits or runs, and why the last one failed. */
   private analysing: string | null = null;
   private readonly analysisErrors = new Map<string, string>();
@@ -152,13 +157,13 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       throw new Error("Another song is being analysed: try again when it is done");
     }
     if (this.running) throw new Error("A show is being made: try again when it is done");
-    this.analysing = songId;
     this.analysisErrors.delete(songId);
     let output = "";
     const child = this.start(
       [songId, "--analyse"],
       (text) => (output = (output + text).slice(-8000))
     );
+    this.analysing = songId; // not before: a start Windows refuses throws
     const done = (error?: string) => {
       if (this.running !== child) return; // "error" and "exit" can both come
       this.running = undefined;
@@ -168,7 +173,12 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       this.analysisErrors.set(songId, reasonOf(error));
     };
     child.on("error", (e) => done(e.message));
-    child.on("exit", (code) => done(code === 0 ? undefined : output.trim()));
+    child.on("exit", (code) => done(code === 0 ? undefined : this.failure(output)));
+  }
+
+  private failure(output: string): string {
+    if (this.runTicks < MAX_RUN_TICKS) return output.trim();
+    return `Error: stopped, it was not done after ${MAX_RUN_TICKS} minutes`;
   }
 
   /** `available`: the analysis can run on this computer at all. */
@@ -194,14 +204,15 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
 
   private async tick() {
     if (this.running) {
-      if (!this.analysing && !pluginEnabled(this.timeline, "show-generator"))
-        killTree(this.running);
+      const off = !this.analysing && !pluginEnabled(this.timeline, "show-generator");
+      if (++this.runTicks >= MAX_RUN_TICKS || off) killTree(this.running);
       return;
     }
+    // before the songs are read: another one picked meanwhile must not pass for this one's
+    const library = rekordboxDir();
     const analysed = await this.rekordbox.getAnalysedIds();
     if (this.running || this.stopping) return; // a slow read: the next tick was here first, or LEDroom quits
     const knownList = this.timeline.getAppData(KNOWN_KEY) as string[] | undefined;
-    const library = rekordboxDir();
     const lastLibrary = this.timeline.getAppData(LIBRARY_KEY) as string | undefined;
     if (lastLibrary !== library) this.timeline.saveAppData(LIBRARY_KEY, library);
     const enabled = pluginEnabled(this.timeline, "show-generator");
@@ -238,6 +249,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       windowsHide: true
     });
     this.running = child;
+    this.runTicks = 0;
     // its own processes take this over: a party may be on, rekordbox goes first
     try {
       if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
@@ -265,6 +277,8 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         if (this.stopping || (!ok && !pluginEnabled(this.timeline, "show-generator")))
           return resolve();
         this.firstSeen.set(songId, Date.now() + RETRY_MS); // other songs go first
+        // a terminal is making this song's show: not one of its tries
+        if (error?.includes("Error: Already running for")) return resolve();
         try {
           const runs = this.runs();
           const run: Run = {
@@ -291,7 +305,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         resolve();
       };
       child.on("error", (e) => done(false, e.message));
-      child.on("exit", (code) => done(code === 0, code === 0 ? undefined : output.trim()));
+      child.on("exit", (code) => done(code === 0, code === 0 ? undefined : this.failure(output)));
     });
   }
 }

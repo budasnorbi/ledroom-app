@@ -1,4 +1,9 @@
-import { onStrip, spreadVariations, withVariation } from "@backend/nest/features/led/variation";
+import {
+  onStrip,
+  spreadVariations,
+  swappedColors,
+  withVariation
+} from "@backend/nest/features/led/variation";
 import { encodeStatePacket, StreamSegment } from "@backend/nest/features/led/wled.stream";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import { describe, expect, it } from "vitest";
@@ -30,6 +35,30 @@ describe("withVariation", () => {
       [0, 0, 0],
       [255, 0, 0]
     ]);
+  });
+
+  it("keeps the color of a look without an accent: swapped with black it would go dark", () => {
+    const col = [
+      [255, 255, 255],
+      [0, 0, 0],
+      [0, 0, 0]
+    ] as NonNullable<StreamSegment["effect"]>["col"];
+    const flash = { ...segment, effect: { ...segment.effect!, col } };
+    const v = withVariation(flash, { mirror: true, offset: 0.5, swapColors: true });
+    expect(v.effect!.col).toEqual(col);
+  });
+
+  it("swaps back without a jump when a curve fades the accent to black", () => {
+    const main = (red: number) =>
+      swappedColors([
+        [0, 0, 255],
+        [0, 0, 0],
+        [red, 0, 0]
+      ])[0];
+    expect(main(255)).toEqual([255, 0, 0]);
+    expect(main(0)).toEqual([0, 0, 255]);
+    for (let red = 1; red <= 255; red++)
+      main(red).forEach((c, i) => expect(Math.abs(c - main(red - 1)[i])).toBeLessThan(10));
   });
 
   it("leaves switched-off segments alone", () => {

@@ -15,7 +15,7 @@ vi.mock("electron", () => ({
   shell: { openPath }
 }));
 
-const { SongRequestService } =
+const { SongRequestService, SongRequestSettingsSchema } =
   await import("@backend/nest/features/song-request/song-request.service");
 const { InMemoryTimelineRepository } =
   await import("@backend/nest/features/led/timeline.repository");
@@ -242,6 +242,44 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
     } finally {
       blocker.close();
     }
+  });
+
+  it("is back for the guests once a taken port was corrected", async () => {
+    withLegacy(`TUNNEL=none\nGUEST_PORT=${port}\nOUT_DIR=${path.join(root, "out")}\n`);
+    const blocker = net.createServer().listen(port + 1, "0.0.0.0");
+    await new Promise((r) => blocker.once("listening", r));
+    try {
+      service = new SongRequestService();
+      await service.start();
+      await expect(service.saveSettings({ guestPort: port + 1 })).rejects.toThrow(/already in use/);
+      await service.saveSettings({ guestPort: port });
+      expect(await service.status()).toMatchObject({ running: true, error: null });
+      // stopped by the DJ: a save leaves it so
+      await service.stop();
+      await service.saveSettings({ rateMax: 3 });
+      expect((await service.status()).running).toBe(false);
+    } finally {
+      blocker.close();
+    }
+  });
+
+  it("takes a pasted address for the QR code, and only a whole path as the folder", async () => {
+    const guestHost = (typed: string) =>
+      SongRequestSettingsSchema.parse({ guestHost: typed }).guestHost;
+    expect(guestHost("http://192.168.1.5:3000/")).toBe("192.168.1.5");
+    expect(guestHost("")).toBe("");
+    withLegacy(`OUT_DIR=${root}\n`);
+    service = new SongRequestService();
+    const made = path.resolve("party-requests-test");
+    try {
+      await expect(service.saveSettings({ outDir: "party-requests-test" })).rejects.toThrow(
+        /whole path/
+      );
+      expect(fs.existsSync(made)).toBe(false);
+    } finally {
+      fs.rmSync(made, { recursive: true, force: true });
+    }
+    expect(stored().settings.outDir).toBe(root);
   });
 
   it("makes a new key at the next start when rotated while stopped", async () => {

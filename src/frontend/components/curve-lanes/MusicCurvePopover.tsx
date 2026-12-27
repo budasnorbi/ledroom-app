@@ -13,6 +13,7 @@ import { LucideAudioLines } from "lucide-react";
 import { Popover } from "radix-ui";
 import { FC, useEffect, useState } from "react";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
+import { cn } from "../../utils/cn";
 import { showColors } from "../../utils/recolor";
 import { Button } from "../ui/button";
 import { Slider } from "../ui/slider";
@@ -25,6 +26,9 @@ const SHOWN = 4;
 const STEP_MS = 20;
 /** How often a running analysis is looked at. */
 const POLL_MS = 3000;
+// out here: the query cache keeps it for minutes, and inside it would hold the closed song's player
+const pollInterval = (query: { state: { data?: { analysis: { running: boolean } } } }) =>
+  query.state.data?.analysis.running ? POLL_MS : false;
 const PREVIEW = { width: 120, height: 24 };
 
 /** A sound's course as a small line. */
@@ -67,7 +71,7 @@ export const MusicCurvePopover: FC<{
   const { data, isError } = useQuery(
     trpc.musicPatterns.queryOptions(where, {
       enabled: open,
-      refetchInterval: (query) => (query.state.data?.analysis.running ? POLL_MS : false)
+      refetchInterval: pollInterval
     })
   );
   const analyse = useMutation(
@@ -141,7 +145,7 @@ export const MusicCurvePopover: FC<{
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
           aria-label="Curve from the music"
-          className="z-50 flex flex-col gap-2 p-3 text-sm border rounded-lg shadow-xl w-80 bg-popover text-popover-foreground"
+          className="z-50 flex flex-col gap-2 p-3 text-sm border rounded-lg shadow-xl w-80 max-h-[max(17rem,var(--radix-popover-content-available-height))] overflow-y-auto bg-popover text-popover-foreground"
         >
           <div className="font-medium">From the music</div>
           {isError && <p>The song&apos;s analysis could not be read.</p>}
@@ -152,7 +156,13 @@ export const MusicCurvePopover: FC<{
                 : "This song is not analysed yet."}
             </p>
           )}
-          <div className="flex flex-col overflow-y-auto max-h-72">
+          {/* unfolded in a small window it scrolls: half a row more than folded shows that */}
+          <div
+            className={cn(
+              "flex flex-col shrink-0",
+              more && "overflow-y-auto shrink min-h-36 max-h-72"
+            )}
+          >
             {(more ? patterns : patterns.slice(0, SHOWN)).map(row)}
           </div>
           {patterns.length > SHOWN && (

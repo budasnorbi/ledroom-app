@@ -49,6 +49,18 @@ describe.skipIf(!sqliteAvailable)("SqliteTimelineRepository", () => {
     ).toEqual(["r1"]);
   });
 
+  it("finishes adding the stage columns when that was cut off after the first", () => {
+    const file = path.join(tmpDir, "stage-columns.db");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded like the store loads it
+    const Database = require("better-sqlite3");
+    new Database(file).exec(
+      "CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, latencyMs INTEGER NOT NULL, idle TEXT NOT NULL, x REAL)"
+    );
+    SqliteTimelineRepository.tryOpen(file);
+    const columns = new Database(file).pragma("table_info(devices)") as { name: string }[];
+    expect(columns.map((c) => c.name)).toEqual(expect.arrayContaining(["x", "y", "rotation"]));
+  });
+
   describe("song data an earlier version kept under one key", () => {
     const example = (songId: string, title = songId) => ({ songId, title, regions: [] });
     const mark = (at: string) => ({ at, ms: 1, regions: [] });
@@ -370,6 +382,16 @@ describe.skipIf(!sqliteAvailable)(
       led.saveRegions([region("old2", 2500, 1)]); // one more step back
       led.saveRegions(newShow, ["old1", "old2", "copy"]);
       expect(ids()).toEqual(newIds);
+    });
+
+    it("a whole show put in place of the one just replaced does not mix with the new one", () => {
+      const { other, ids } = open();
+      other.replaceRegions("s", newShow);
+      led.takeOutsideShow();
+      // a show from a file, sent before the editor heard of the new one
+      const save = () => led.saveRegions([region("file1", 0, 1)], ["old1", "old2", "copy"]);
+      expect(save).toThrow("replaced");
+      expect(ids()).toEqual(["new1", "new2"]);
     });
 
     it("an edit of the new show is saved, also when the editor read that show before LEDroom looked", () => {

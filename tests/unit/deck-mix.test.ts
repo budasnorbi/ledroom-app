@@ -82,6 +82,7 @@ describe("DeckMixService", () => {
   let sent: StreamSegment[][];
   let showEnabled: boolean;
   let placeOf: LedService["placeOf"];
+  let stage: LedService["stage"];
   const wled = {
     canStream: () => true,
     showCapacity: () => 0,
@@ -133,6 +134,7 @@ describe("DeckMixService", () => {
     sent = [];
     showEnabled = true;
     placeOf = () => ({ flip: false });
+    stage = null;
     wled.streamSegments.mockClear();
     wled.segmentOff.mockClear();
     wled.setLayerSegments.mockClear();
@@ -145,6 +147,9 @@ describe("DeckMixService", () => {
       isEnabled: () => showEnabled,
       holdScans: () => undefined,
       listDevices: () => [device],
+      get stage() {
+        return stage;
+      },
       placeOf: (...args: Parameters<LedService["placeOf"]>) => placeOf(...args),
       effectFor: (_device: unknown, effect: unknown) => effect
     };
@@ -639,6 +644,40 @@ describe("DeckMixService", () => {
       expect(times.at(-1)).toEqual([]); // the deck is gone: the device stops the show
     } finally {
       Object.assign(w, { showCapacity: () => 0 });
+    }
+  });
+
+  it("uploads a deck's show again at once when the strips change places", async () => {
+    const uploads: Buffer[] = [];
+    Object.assign(wled, {
+      showCapacity: () => 100_000,
+      status: () => ({ connected: true }),
+      takesWindows: () => true,
+      uploadShow: async (_host: string, body: Buffer) => (uploads.push(body), true),
+      streamTime: vi.fn()
+    });
+    try {
+      grids["8"] = { bpm: 120, startOffsetMs: 0 };
+      regions["8"] = [{ ...region("8", 0, 10_000), spread: "flow" }];
+      placeOf = () => ({ flow: { from: 0, to: 100, total: 200 }, flip: false });
+      decks = [deck("8", 1000), null];
+      const ticks = async () => {
+        for (let i = 0; i < 3; i++) {
+          tick();
+          await vi.advanceTimersByTimeAsync(0);
+        }
+      };
+      await ticks();
+      expect(uploads).toHaveLength(1);
+      placeOf = () => ({ flow: { from: 100, to: 200, total: 200 }, flip: false });
+      stage = {} as never;
+      sent = [];
+      tick(); // the old places are not played any more
+      expect(sent.at(-1)?.length).toBeGreaterThan(0);
+      await ticks();
+      expect(uploads).toHaveLength(2);
+    } finally {
+      Object.assign(wled, { showCapacity: () => 0, takesWindows: () => false });
     }
   });
 

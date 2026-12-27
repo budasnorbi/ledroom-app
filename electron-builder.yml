@@ -7,6 +7,8 @@ directories:
 files:
   - "out/{main,preload,renderer}/**"
   - "resources/**"
+  # what compiling the native packages left behind: it names the folders and the Windows user here
+  - "!node_modules/{better-sqlite3,rekordbox-reader}/build/{*.vcxproj*,**/obj/**,**/*.{iobj,ipdb,exp,lib}}"
 asarUnpack:
   - resources/**
 # the guest page of the song request server (Song Requests tab), served from disk

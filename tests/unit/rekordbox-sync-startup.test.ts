@@ -80,10 +80,10 @@ describe("RekordboxSyncService start-up", () => {
     const service = await startup(sets, [], []);
     const { id } = sets.create("Mine");
     const s = service as unknown as {
-      backedUp: boolean;
+      backedUp: string | undefined;
       syncNow(manual: boolean): Promise<unknown>;
     };
-    s.backedUp = true;
+    s.backedUp = undefined; // as the fake library, which has no file to copy
     await s.syncNow(false).catch(() => undefined); // the fake library can't be written to
     sets.delete(id);
     await startup(sets, [{ id: "p", name: "Mine", trackIds: [] }], []);

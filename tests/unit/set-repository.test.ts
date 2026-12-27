@@ -6,7 +6,7 @@ import {
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-sets-test-"));
 afterAll(() => {
@@ -154,6 +154,20 @@ describe.skipIf(!sqliteAvailable)("SqliteSetRepository", () => {
     expect(again.get(id)).toMatchObject({ name: "Saved", trackIds: ["9", "8"], target: [6] });
     expect(again.imported()).toBe(false); // the import is still to come
     again.markImported();
+    expect(SqliteSetRepository.tryOpen(file)!.imported()).toBe(true);
+  });
+
+  it("marks such a store also when its first start was cut off", () => {
+    const file = path.join(tmpDir, "cut-off.db");
+    SqliteSetRepository.tryOpen(file)!.create("Old");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded like the store loads it
+    const Database = require("better-sqlite3");
+    new Database(file).exec("DROP TABLE meta");
+    const cut = vi.spyOn(SqliteSetRepository.prototype, "markImported").mockImplementation(() => {
+      throw new Error("the process is gone");
+    });
+    expect(() => SqliteSetRepository.tryOpen(file)).toThrow();
+    cut.mockRestore();
     expect(SqliteSetRepository.tryOpen(file)!.imported()).toBe(true);
   });
 

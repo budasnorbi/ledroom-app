@@ -174,3 +174,11 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     }
   };
 });
+
+const lastRegions = new WeakMap<WaveSurfer, Record<string, LedRegion>>();
+useWavesurferStore.subscribe(({ ws, ledRegions }) => {
+  if (ws) lastRegions.set(ws, ledRegions);
+});
+
+/** The regions of `ws`'s song as they are now, or were when it closed: for saves still waiting. */
+export const regionsOf = (ws: WaveSurfer) => lastRegions.get(ws) ?? {};

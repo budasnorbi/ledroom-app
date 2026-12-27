@@ -136,13 +136,14 @@ export class SqliteTimelineRepository extends TimelineRepository {
     if (regionColumns.some((c) => c.name === "deviceId")) this.dropRegionTargets(dbPath);
     // Devices saved before they had a stage position: add the columns (unplaced).
     const columns = this.db.prepare("PRAGMA table_info(devices)").all() as { name: string }[];
-    if (!columns.some((c) => c.name === "x")) {
-      this.db.exec(`
-        ALTER TABLE devices ADD COLUMN x REAL;
-        ALTER TABLE devices ADD COLUMN y REAL;
-        ALTER TABLE devices ADD COLUMN rotation REAL NOT NULL DEFAULT 0;
-      `);
-    }
+    // each by itself: cut off after the first, the others would be missing for good
+    for (const [name, type] of [
+      ["x", "REAL"],
+      ["y", "REAL"],
+      ["rotation", "REAL NOT NULL DEFAULT 0"]
+    ])
+      if (!columns.some((c) => c.name === name))
+        this.db.exec(`ALTER TABLE devices ADD COLUMN ${name} ${type};`);
     if (!columns.some((c) => c.name === "mac")) {
       this.db.exec("ALTER TABLE devices ADD COLUMN mac TEXT;");
     }

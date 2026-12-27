@@ -2,6 +2,7 @@
 import { Logger } from "@nestjs/common";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import { LayerSegments } from "@backend/nest/features/led/layer-segments";
+import { WledDeviceInputSchema } from "@backend/nest/features/led/led.schemas";
 import { LedService } from "@backend/nest/features/led/led.service";
 import type { Region, WledDevice } from "@backend/nest/features/led/led.types";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
@@ -260,6 +261,20 @@ it("a strip that left the stage while changing its address goes off at the new o
   expect(lit()).toBe(false);
 });
 
+it.each([
+  ["held a moment ago goes off", 10_000, false],
+  ["back with Home Assistant for long keeps its light", 60_000, true]
+])("a festival strip leaving the stage, its paused frame %s", async (_what, ms, stays) => {
+  await playing(true);
+  led.pause();
+  led.previewAt(2000);
+  await wait(ms);
+  strip.seg.on = true;
+  led.createStage("Club");
+  await wait(1000);
+  expect(lit()).toBe(stays);
+});
+
 it("a festival strip away for 8 s at the stop goes off, before its own handback", async () => {
   await playing(true);
   strip.seg.on = true;
@@ -285,6 +300,22 @@ it.each([
   strip.got = [];
   strip.away = false;
   await wait(40_000);
+  expect(strip.got.filter((m) => "fmute" in m)).toEqual([]);
+});
+
+it("a festival strip that missed a short play keeps Home Assistant's light", async () => {
+  await playing(true);
+  led.pause();
+  await wait(60_000);
+  leave();
+  await wait(4000);
+  led.play(1000);
+  await wait(3000);
+  led.pause();
+  strip.got = [];
+  await wait(5000);
+  strip.away = false;
+  await wait(20_000);
   expect(strip.got.filter((m) => "fmute" in m)).toEqual([]);
 });
 
@@ -346,4 +377,19 @@ it("a strip busy for five minutes is asked a few times a second, and left alone 
   send.mockClear();
   await wait(5000);
   expect(send).not.toHaveBeenCalled();
+});
+
+it("a plain strip goes off when its entry gets another strip's address by hand", async () => {
+  await playing();
+  led.upsertDevice({ ...device, host: "10.0.0.2", mac: null });
+  await wait(5000);
+  expect(lit()).toBe(false);
+});
+
+it("a strip's address may be pasted from the browser", () => {
+  const host = (typed: string) =>
+    WledDeviceInputSchema.safeParse({ ...PLACE, name: "A", host: typed }).data?.host;
+  expect(host(" http://10.0.0.1/ ")).toBe("10.0.0.1");
+  expect(host("https://wled-bar.local:8080/settings")).toBe("wled-bar.local:8080");
+  expect(host("http://")).toBeUndefined();
 });

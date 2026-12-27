@@ -360,6 +360,31 @@ describe("NavidromeSyncService", () => {
     expect(nd.playlists.get("lost")!.songs).not.toEqual(["x"]);
   });
 
+  it("doubles no playlist when the answer to making it got lost and its set was changed", async () => {
+    const nas = server("http://nas:4533");
+    const [renamed, deleted] = [sets.create("One"), sets.create("Two")];
+    for (const s of [renamed, deleted]) sets.saveTracks(s.id, ["a"]);
+    const real = globalThis.fetch;
+    let lost = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const answer = await real(url, init);
+      const making = url.endsWith("/createPlaylist") && !(init?.body as FormData).has("playlistId");
+      if (!making || lost++ > 1) return answer;
+      throw new Error("The operation was aborted due to timeout");
+    });
+    const service = makeService();
+    await service.saveServers([input(nas)]);
+    expect((await settled(service)).state).toBe("error");
+    service.request(true);
+    await settled(service); // the other one
+    expect(nas.playlists.size).toBe(2);
+    sets.rename(renamed.id, "Three");
+    sets.delete(deleted.id);
+    service.request(true);
+    expect((await settled(service)).state).toBe("synced");
+    expect([...nas.playlists.values()]).toMatchObject([{ name: "LedRoom Sets / Three" }]);
+  });
+
   it("a test copy of the app data never syncs", async () => {
     const nd = server("http://nd1");
     sets.saveTracks(sets.create("Friday").id, ["a"]);

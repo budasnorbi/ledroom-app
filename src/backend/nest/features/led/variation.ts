@@ -1,8 +1,21 @@
 import { mirrorWindow, type Spread, type StripPlace } from "./canvas";
-import type { WledDevice } from "./led.types";
+import type { Rgb, WledDevice, WledEffect } from "./led.types";
 import type { StreamSegment } from "./wled.stream";
 
 export type StripVariation = NonNullable<WledDevice["variation"]>;
+
+/** An accent color darker than this (brightest channel) is swapped in part only, black not at all. */
+const FULL_SWAP = 32;
+
+/**
+ * Main and accent color swapped. A look without an accent (black) keeps its color, or it
+ * would go dark; on a curve to black the swap goes back gradually, without a jump.
+ */
+export function swappedColors([main, second, accent]: WledEffect["col"]): WledEffect["col"] {
+  const swap = Math.min(1, Math.max(...accent) / FULL_SWAP);
+  const mix = (from: Rgb, to: Rgb) => from.map((c, i) => Math.round(c + (to[i] - c) * swap)) as Rgb;
+  return [mix(main, accent), second, mix(accent, main)];
+}
 
 /**
  * A strip's variation of the show (strips around the booth play the same show,
@@ -15,10 +28,11 @@ export function withVariation(
 ): StreamSegment {
   if (!segment.effect) return segment;
   const { mirror = false, offset = 0, swapColors = false } = variation ?? {};
-  const [c0, c1, c2] = segment.effect.col;
   return {
     ...segment,
-    effect: swapColors ? { ...segment.effect, col: [c2, c1, c0] } : segment.effect,
+    effect: swapColors
+      ? { ...segment.effect, col: swappedColors(segment.effect.col) }
+      : segment.effect,
     clock:
       segment.clock && offset
         ? { ...segment.clock, position: segment.clock.position + offset }

@@ -346,11 +346,15 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
   // ---------- state ----------
 
   let requests: StoredRequest[] = [];
+  const interrupted: string[] = []; // tags of downloads a crash cut off: their files may be half
   try {
     requests = JSON.parse(fs.readFileSync(o.dataFile, "utf8"));
     for (const r of requests) {
       // Anything interrupted by a crash/restart goes back to the queue.
-      if (r.status === "downloading") r.status = "queued";
+      if (r.status === "downloading") {
+        r.status = "queued";
+        interrupted.push(r.tag);
+      }
       // Older versions only knew YouTube and stored the video ID as `videoId`.
       if (!r.tag && r.videoId) Object.assign(r, { source: "youtube", tag: r.videoId });
     }
@@ -468,6 +472,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
 
   let busy = false;
   let stopped = false;
+  let over = false; // stop() is done: the list and the files are the next instance's
   let currentProc: ChildProcess | null = null;
   let cleanup: Promise<void> = Promise.resolve(); // removal of an unfinished download's files
 
@@ -482,14 +487,15 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
       } catch {
         return;
       }
+      let open = false;
       for (const f of left) {
         try {
           fs.unlinkSync(path.join(OUT_DIR, f));
         } catch {
-          /* still open: next attempt */
+          open = true; // next attempt
         }
       }
-      if (!fs.readdirSync(OUT_DIR).some((f) => f.includes(`[${tag}].`))) return;
+      if (!open) return;
       await new Promise((r) => setTimeout(r, 250));
     }
     log(`[warn] could not remove the unfinished download of ${tag} from ${OUT_DIR}`);
@@ -548,7 +554,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     proc.stdout.on("data", (d: string) => {
       stdout += d;
       const t = stdout.match(/^TITLE (.+)$/m);
-      if (t && !job.title) {
+      if (t && !job.title && !over) {
         job.title = t[1].trim();
         save();
       }
@@ -557,7 +563,7 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
 
     let finished = false;
     const finish = (err: string | null): void => {
-      if (finished) return;
+      if (finished || over) return;
       finished = true;
       clearTimeout(killTimer);
       currentProc = null;
@@ -1202,7 +1208,14 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
   const sockets = new Set<Socket>();
 
   function start(): Promise<void> {
-    fs.mkdirSync(OUT_DIR, { recursive: true });
+    try {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+    } catch (e) {
+      throw new Error(
+        `The download folder ${OUT_DIR} can't be used: connect its drive, or pick another folder in the settings (${errorText(e)})`,
+        { cause: e }
+      );
+    }
     if (!fs.existsSync(path.join(webDist, "index.html"))) {
       log(`[warn] guest page not built (${webDist}): run \`pnpm --filter song-request-web build\``);
     }
@@ -1219,7 +1232,13 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
         log(
           `guest page on port ${GUEST_PORT} (WiFi: ${lanUrl()})${PUBLIC_URL ? `, public: ${PUBLIC_URL}` : ""}; downloads to ${OUT_DIR}`
         );
-        processQueue();
+        if (interrupted.length) {
+          busy = true;
+          cleanup = Promise.all(interrupted.map(removeUnfinished)).then(() => {
+            busy = false;
+            processQueue();
+          });
+        } else processQueue();
         resolve();
       });
     });
@@ -1249,7 +1268,9 @@ export function createSongRequestServer(o: SongRequestServerOptions): SongReques
     // after the process: then its files are released and removed before a new instance starts
     return Promise.all([procDone, closed])
       .then(() => cleanup)
-      .then(() => undefined);
+      .then(() => {
+        over = true;
+      });
   }
 
   return {

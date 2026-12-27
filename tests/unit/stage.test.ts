@@ -12,7 +12,8 @@ import {
   chainLines,
   segmentLines,
   ledPositions,
-  clampToPlan
+  clampToPlan,
+  turned
 } from "@renderer/utils/stage";
 
 const device = (id: string, x: number | null, y: number | null) =>
@@ -26,6 +27,16 @@ describe("clampToPlan", () => {
     expect(upright.x).toBeLessThan(20);
     expect(upright.y).toBeCloseTo(292);
     expect(clampToPlan({ rotation: 0, length: 3600 }, 1800, 100).x).toBe(WORLD_WIDTH / 2);
+  });
+});
+
+describe("turned", () => {
+  it("moves a strip turned upright at the plan's edge back onto the plan", () => {
+    const strip = { id: "a", x: 1200, y: 100, rotation: 0 };
+    const upright = turned(strip, 90, { length: 800 });
+    expect(upright).toMatchObject({ id: "a", x: 1200, rotation: 90 });
+    expect(upright.y).toBeCloseTo(400);
+    expect(turned({ ...strip, y: 600 }, 90, { length: 800 }).y).toBe(600); // fits where it is
   });
 });
 
@@ -170,6 +181,24 @@ describe("aroundStage", () => {
     const order = [0, 1, 2, 3].map((i) => around[(from + i) % 4]);
     expect(order).toEqual(["top", "right", "bottom", "left"]);
   });
+
+  it.each([0, 90, 180, 270])(
+    "goes along a row or a column of strips turned %i degrees",
+    (rotation) => {
+      // saved in no particular order; adding up the LEDs' places leaves tiny differences between them
+      const at = [3, 0, 5, 1, 4, 2, 6].map((i) => ({ id: `${i}`, at: 340 + i * 140 }));
+      const of = { rotation, ledCount: 144 };
+      const row = aroundStage(
+        at.map((s) => ({ id: s.id, x: s.at, y: 500, ...of })),
+        []
+      );
+      const column = aroundStage(
+        at.map((s) => ({ id: s.id, x: 1210, y: s.at, ...of })),
+        []
+      );
+      expect([row.join(""), column.join("")]).toEqual(["0123456", "0123456"]);
+    }
+  );
 });
 
 describe("ledPositions", () => {

@@ -150,8 +150,11 @@ export class LedService implements OnModuleDestroy {
   private readonly deviceListeners = new Set<() => void>();
   /** Told when a device's effect list changes (new firmware), with the device's id. */
   private readonly catalogListeners = new Set<(deviceId: string) => void>();
-  /** The active stage, as last read (its strips' order and objects are the scene canvas). */
-  private stage: Stage | null = null;
+  /**
+   * The active stage, as last read (its strips' order and objects are the scene canvas):
+   * another object after every change of the stage or its strips.
+   */
+  stage: Stage | null = null;
   /** The effect list the regions were last synced to (syncEffectNames). */
   private syncedNames: string | null = null;
   /** The effect list a syncEffectNames walk is on its songs for right now. */
@@ -582,9 +585,12 @@ export class LedService implements OnModuleDestroy {
       inputs.some((r) => r.songId === this.songId) &&
       // an edit of the new show itself: the editor read it before it was noticed here
       !inputs.some((r) => this.regions.some((now) => now.id === r.id));
-    const old = inputs.some(
-      (r) => this.replaced.has(r.id ?? "") || (isChild(r) && this.replaced.has(r.parentId))
-    );
+    const old =
+      inputs.some(
+        (r) => this.replaced.has(r.id ?? "") || (isChild(r) && this.replaced.has(r.parentId))
+      ) ||
+      // a whole show in place of the gone one (from a file, a redo): it would mix with the new one
+      (inputs.length > 0 && deleteIds.some((id) => this.replaced.has(id)));
     if (!taken && !old) return;
     // undo of the replacement: the old show comes back whole, in place of the new one
     const left = new Set([...deleteIds, ...inputs.map((r) => r.id)]);
@@ -667,7 +673,6 @@ export class LedService implements OnModuleDestroy {
       ...(previous && { x: previous.x, y: previous.y, rotation: previous.rotation })
     });
     const moved = !!previous && previous.host !== stored.host;
-    if (moved) this.wled.forget(previous.host);
     this.changeStages((stages) => {
       const stage = this.activeStage(stages);
       if (!stage.deviceIds.includes(stored.id)) stage.deviceIds.push(stored.id);
@@ -1117,6 +1122,8 @@ export class LedService implements OnModuleDestroy {
       return JSON.stringify([d.host, flips, d.variation ?? null, d.latencyMs]);
     };
     const before = this.devices;
+    // while they are still here: a strip given back to Home Assistant isn't lit by the app any more
+    const lit = [...this.litKeys()];
     const looked = new Map([...before.values()].map((d) => [d.id, look(d)]));
     const stage = this.activeStage();
     this.stage = stage;
@@ -1128,10 +1135,15 @@ export class LedService implements OnModuleDestroy {
         return d ? [[id, { ...d, ...stage.placements[id] }] as const] : [];
       })
     );
+    const hosts = new Set([...this.devices.values()].map((d) => d.host));
     // strips of another stage: no connection, nothing sent
     for (const device of before.values()) {
       const now = this.devices.get(device.id);
-      if (!now) this.switchOffRemoved(device);
+      if (!now) this.switchOffRemoved(device, lit);
+      // another address typed in, maybe another strip's (discovery, which follows a strip, gives
+      // its MAC): the one there until now goes off
+      else if (now.host !== device.host && !now.mac && !hosts.has(device.host))
+        this.switchOffAt(device, lit);
       if (!now || now.host !== device.host) this.wled.forget(device.host);
     }
     for (const device of this.devices.values()) {
@@ -1173,20 +1185,20 @@ export class LedService implements OnModuleDestroy {
   }
 
   /** A strip that left the stage: what the app lit on it goes off, nothing would do so later. */
-  private switchOffRemoved(device: WledDevice): void {
-    const keys = [...this.litKeys()].filter((key) => this.splitKey(key)[0] === device.id);
-    // over HTTP: its connection closes now
+  private switchOffRemoved(device: WledDevice, lit: string[]): void {
+    const isOn = (key: string) => this.splitKey(key)[0] === device.id;
+    this.switchOffAt(device, lit);
+    for (const keys of [this.applied, this.previewed, this.kept, this.waiting, this.automationSent])
+      for (const key of keys.keys()) if (isOn(key)) keys.delete(key);
+  }
+
+  /** What of `lit` is on at the device's address goes off, over HTTP: its connection closes now. */
+  private switchOffAt(device: WledDevice, lit: string[]): void {
+    const segIds = lit.map((key) => this.splitKey(key)).filter(([id]) => id === device.id);
     void this.wled.segmentsOffNow(
       device.host,
-      keys.map((key) => this.splitKey(key)[1])
+      segIds.map(([, segId]) => segId)
     );
-    for (const key of keys) {
-      this.applied.delete(key);
-      this.previewed.delete(key);
-      this.kept.delete(key);
-      this.waiting.delete(key);
-      this.automationSent.delete(key);
-    }
   }
 
   /** The open song's tempo. */

@@ -1,3 +1,4 @@
+import { MAX_OBJECT_LINES } from "@backend/nest/features/led/led.constants";
 import type { StageObject, WledCatalog, WledDevice } from "@backend/nest/features/led/led.types";
 import { LucidePlus, LucideTrash2 } from "lucide-react";
 import { FC, useState } from "react";
@@ -108,6 +109,7 @@ export const StageObjectBuilder: FC<{
     });
   const valid =
     name.trim() !== "" &&
+    lines.length <= MAX_OBJECT_LINES &&
     lines.some((l) => l.deviceId) &&
     lines.every(
       (l) =>
@@ -269,10 +271,16 @@ export const StageObjectBuilder: FC<{
                 size="sm"
                 variant="outline"
                 className="col-span-full justify-self-start"
+                disabled={lines.length >= MAX_OBJECT_LINES}
                 onClick={addLine}
               >
                 <LucidePlus className="size-4" /> Line
               </Button>
+              {lines.length >= MAX_OBJECT_LINES && (
+                <span className="col-span-full text-muted-foreground">
+                  An object has at most {MAX_OBJECT_LINES} lines: build the rest as a second one.
+                </span>
+              )}
             </div>
           </div>
 

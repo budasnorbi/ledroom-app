@@ -55,6 +55,13 @@ stems (drums, bass, vocals, other).
   (236069467 bars 14-16).
 - **A single bar without kick and bass between two drops is a down bar**, not a new section.
   So is a drop bar with 2+ silent beats, or where the kick or the bass pauses.
+- **An "Outro" right after a build, with kick and bass in for most of its bars, is the last drop**;
+  the outro is what fades after it (136719516 bar 81, a hot cue). After a drop or a break it stays
+  the outro. *Awaiting the DJ's verdict.*
+- **A last "Up" with no drop after it is no build**: nothing follows to climb to (193442525 bar
+  154). *Awaiting the DJ's verdict.*
+- **Two or more bars without a kick at a drop's end belong to the break after it**, unless they
+  are silent (*awaiting the DJ's verdict*).
 - **A non-silent fill in a drop with the drums running is no break**: the drop runs through.
 - **An "Up" right after a drop with kick and bass still in is the drop going on** (mash-ups).
 - **An "Up" with a steady kick but no bass is a groove, not a build.**
@@ -75,7 +82,9 @@ stems (drums, bass, vocals, other).
 - **Parts that sound alike share looks.** Compare stem and band levels, not labels.
 - **The song's patterns on more than brightness** (the DJ, 2026-12-27): a look's size follows
   the voice, the lead's or the bass's notes. *Awaiting the DJ's verdict.*
-- **Never one look for a long stretch** (a 28-bar groove on one look was "too lazy").
+- **Never one look for a long stretch** (a 28-bar groove on one look was "too lazy"). After 32 bars
+  a break or groove takes another look, then comes back (193442525 stood 73 bars of break on one).
+  *Awaiting the DJ's verdict.*
 
 ## Feel
 - **No strobe looks.** The DJ finds them disturbing: no Strobe, Flash, Gate, Stutter,
@@ -99,7 +108,8 @@ Measured as light on the strip (mean of the LEDs), since effects differ up to 20
 the same brightness value. *Awaiting the DJ's verdict.*
 - From the DJ's edit of 236069467 and the approved 25433969: intro about 10 %, breaks and
   grooves about 20 %, drops 25-55 %, builds climbing to 45-65 %, outro 15 %.
-- Drops brighter than builds and breakdowns; the last drop 20 % brighter than the others.
+- Drops brighter than builds and breakdowns; the last drop 20 % brighter than the others
+  where there is room: earlier drops are not dimmed for it (the DJ, 2026-12-27).
 - `node tools/show-gen/run.mjs <songId>` prints the light per phrase: check it.
 
 ## Colors

@@ -128,8 +128,13 @@ export function laneValue(
   const last = keys[keys.length - 1];
   if (t >= last.t) return last.v;
   if (t < keys[0].t) return keys[0].v;
+  // the last point at or before t: a curve from the music has thousands
   let i = 0;
-  while (i < keys.length - 2 && keys[i + 1].t <= t) i++;
+  for (let end = keys.length - 2; i < end;) {
+    const mid = Math.ceil((i + end) / 2);
+    if (keys[mid].t <= t) i = mid;
+    else end = mid - 1;
+  }
   const a = keys[i];
   const b = keys[i + 1];
   if (stepped) return a.v;

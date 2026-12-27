@@ -15,6 +15,7 @@ import {
   type SongRequestSettings
 } from "./server";
 import { DeckReaderService } from "../led/deck-reader.service";
+import { HostSchema } from "../led/led.schemas";
 import { ShowAutoGenService } from "../led/show-auto-gen.service";
 import { TimelineRepository } from "../led/timeline.repository";
 import { writeFileAtomic } from "../song-analysis/data-dir";
@@ -37,7 +38,7 @@ export const SongRequestSettingsSchema = z
     outDir: z.string().trim().min(1).max(500),
     guestPort: z.number().int().min(1024).max(65535),
     tunnel: z.enum(["tailscale", "none"]),
-    guestHost: z.string().trim().max(100),
+    guestHost: HostSchema.transform((host) => host.replace(/:\d+$/, "")).pipe(z.string().max(100)),
     maxDurationSec: z.number().int().min(60).max(7200),
     rateMax: z.number().int().min(1).max(1000),
     rateAttempts: z.number().int().min(1).max(1000),
@@ -347,6 +348,9 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   async saveSettings(settings: Partial<SongRequestSettings>): Promise<void> {
     if (settings.outDir !== undefined) {
       const dir = expandHome(settings.outDir);
+      // else it would be made wherever LEDroom was started from
+      if (!path.isAbsolute(dir))
+        throw new Error(`Give the whole path of the download folder, not only "${dir}"`);
       try {
         fs.mkdirSync(dir, { recursive: true });
         fs.accessSync(dir, fs.constants.W_OK);
@@ -362,7 +366,8 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     this.save();
     // inside the queue: a start still running picks the new settings up too
     await this.serial(async () => {
-      if (!this.server) return;
+      // failed to start (a taken port): again, these settings may put it right
+      if (!this.server && !this.error) return;
       await this.doStop();
       await this.doStart();
     });

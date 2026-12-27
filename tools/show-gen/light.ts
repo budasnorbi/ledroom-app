@@ -41,8 +41,12 @@ const VARIANTS: Record<string, Partial<WledEffect>> = {
   wide: { ix: 200 },
   full: { ix: 200, c3: 31 },
   /** The DJ's kick pulse (SETTINGS in make_show.py), only used for that. */
-  tuned: { ix: 112, c1: 255, c2: 255, c3: 31 }
+  tuned: { ix: 112, c1: 255, c2: 255, c3: 31 },
+  /** A build's look at its end, only for how bright that is. */
+  open: { ix: 255 }
 };
+/** Spotlight's sway in builds (TUNE in make_show.py): without it, it opens a half brighter. */
+const SPOTLIGHT_OPEN = { c3: 16 };
 
 const light = (rgb: Uint8Array) => {
   let sum = 0;
@@ -134,7 +138,8 @@ function profiles(catalog: WledCatalog) {
   catalog.effects.forEach((name, fx) => {
     const stock = effectWithDefaults(catalog.fxdata[fx], fx, { ...base, ...flags, col: white });
     for (const [variant, params] of Object.entries(VARIANTS)) {
-      const p = profile(name, { ...stock, ...flags, pal: 0, col: white, ...params });
+      const own = variant === "open" && name === "Fest Spotlight" ? SPOTLIGHT_OPEN : {};
+      const p = profile(name, { ...stock, ...flags, pal: 0, col: white, ...params, ...own });
       if (p) (out[name] ??= {})[variant] = p;
     }
   });
@@ -475,17 +480,24 @@ else if (command === "show") {
   const results = shows
     .filter((_, i) => i % Number(parts) === Number(part))
     .map(({ songId, regions, reasons, by }) => {
-      const file = (name: string) => path.join(work, songId, name);
-      if (!fs.existsSync(file("song.json")) || !fs.existsSync(file("deep.json")))
-        return { songId, by, problem: "no analysis on this computer" };
-      const song = read(file("song.json"));
+      // cut short by a stop or a full disk: as if missing, the other songs are still checked
+      const saved = (name: string) => {
+        try {
+          return read(path.join(work, songId, name));
+        } catch {
+          return undefined;
+        }
+      };
+      const song = saved("song.json");
+      const deep = saved("deep.json");
+      if (!song || !deep?.facts) return { songId, by, problem: "no analysis on this computer" };
       const beats = (song.beats as { ms: number }[]).map((b) => b.ms);
       const tempo = songTempo(song, beats);
       // most regions start on a beat: if not, the beat grid changed since the analysis
       const onBeat = regions.filter((r) => beats.some((b) => Math.abs(b - r.startMs) < 25));
       if (onBeat.length < regions.length / 2)
         return { songId, by, title: song.title, problem: "analysed on another beat grid" };
-      const check = timingCheck(catalog, beats, regions, reasons, read(file("deep.json")), tempo);
+      const check = timingCheck(catalog, beats, regions, reasons, deep, tempo);
       return { songId, by, title: song.title, ...check };
     });
   console.log(JSON.stringify(results));
