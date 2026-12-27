@@ -15,6 +15,8 @@ import { SetRepository } from "./set.repository";
 import { isTestCopy } from "./test-copy";
 
 const DEBOUNCE_MS = 2000;
+/** Before the name of a playlist that was asked for, in the place of its id until that is known. */
+const ASKED = "asked:";
 /** Key of the server list in the app DB (app_settings); navidrome.json before. */
 const STORE_KEY = "navidromeServers";
 
@@ -45,7 +47,7 @@ interface StoredServer {
   username: string;
   /** Encrypted with the OS key store (safeStorage), base64. */
   password: string;
-  /** Set id → the Navidrome playlist it is synced to: only these are ever changed or deleted. */
+  /** Set id → the Navidrome playlist it is synced to (or ASKED + its name): only these are ever changed or deleted. */
   playlists: Record<string, string>;
 }
 
@@ -252,6 +254,23 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       throw new Error("none of the set tracks are on this server");
     const found = await playlists(session);
     const existing = new Map(found.map((p) => [p.id, p.name]));
+    /** The account's own playlist of that name that no set has yet. */
+    const ownNamed = (name: string) => {
+      const linked = new Set(Object.values(server.playlists));
+      return found.find(
+        (p) =>
+          p.name === name &&
+          !linked.has(p.id) &&
+          (!p.owner || p.owner.toLowerCase() === server.username.toLowerCase())
+      )?.id;
+    };
+    // made, but the answer was lost: found by the name of then, the set may have another one now or be gone
+    for (const [setId, id] of Object.entries(server.playlists)) {
+      if (!id.startsWith(ASKED)) continue;
+      const made = ownNamed(id.slice(ASKED.length));
+      if (made) server.playlists[setId] = made;
+      else delete server.playlists[setId];
+    }
     let skipped = 0;
     for (const set of sets) {
       if (this.isOff()) return skipped;
@@ -264,13 +283,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       let playlistId: string | undefined = server.playlists[set.id];
       if (!playlistId || !existing.has(playlistId)) {
         // its id was lost (older app data, a backup): take the playlist of that name, not a second one
-        const linked = new Set(Object.values(server.playlists));
-        playlistId = found.find(
-          (p) =>
-            p.name === name &&
-            !linked.has(p.id) &&
-            (!p.owner || p.owner.toLowerCase() === server.username.toLowerCase())
-        )?.id;
+        playlistId = ownNamed(name);
         if (playlistId) server.playlists[set.id] = playlistId;
       }
       if (playlistId) {
@@ -286,6 +299,8 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
         if (existing.get(playlistId) !== name)
           await subsonic(session, "updatePlaylist", { playlistId, name });
       } else {
+        server.playlists[set.id] = ASKED + name;
+        this.save();
         const made = await subsonic<{ playlist: { id: string } }>(session, "createPlaylist", {
           name,
           songId
