@@ -6,6 +6,7 @@ import {
   requestRestore,
   SETS_DB,
   SHOWS_DB,
+  startProblem,
   toKeep
 } from "@backend/nest/features/backup/backup-files";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
@@ -14,7 +15,7 @@ import { SqliteSetRepository } from "@backend/nest/features/set-builder/set.repo
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { longestBlock } from "../longest-block";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-backup-test-"));
@@ -90,6 +91,72 @@ describe("putting a backup back", () => {
 
   it("refuses a name that is no backup", () => {
     expect(() => requestRestore(dir, "../elsewhere", false)).toThrow("No such backup");
+  });
+
+  it("keeps what it replaced when it was cut off at any step", () => {
+    const steps = ["renameSync", "rmSync"] as const;
+    for (let done = 0; done < 14; done++) {
+      dir = path.join(root, `cut-${done}`);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(file(SHOWS_DB), "new shows");
+      fs.writeFileSync(file(`${SHOWS_DB}-wal`), "log of the new shows");
+      fs.writeFileSync(file(SETS_DB), "new sets");
+      fakeBackup(NAME);
+      requestRestore(dir, NAME, true);
+      let n = 0;
+      for (const step of steps) {
+        const real = fs[step] as (...a: unknown[]) => void;
+        // from here on nothing more reaches the disk: the process is gone
+        vi.spyOn(fs, step).mockImplementation((...a: unknown[]) => void (n++ < done && real(...a)));
+      }
+      try {
+        applyRestore(dir);
+      } catch {
+        // gone
+      }
+      vi.restoreAllMocks();
+      applyRestore(dir); // the next start
+      const at = `cut off after ${done}`;
+      expect([at, read(SHOWS_DB), read(SETS_DB)]).toEqual([at, "old shows", "old sets"]);
+      const kept = [SHOWS_DB, `${SHOWS_DB}-wal`, SETS_DB].map((f) =>
+        read(path.join("backups", "replaced", f))
+      );
+      expect([at, ...kept]).toEqual([at, "new shows", "log of the new shows", "new sets"]);
+      fs.writeFileSync(file(SHOWS_DB), "newer shows");
+      applyRestore(dir);
+      expect([at, read(SHOWS_DB)]).toEqual([at, "newer shows"]);
+    }
+  });
+
+  it("never deletes what a cut-off restore replaced, also when it cannot be taken back", () => {
+    requestRestore(dir, NAME, false);
+    const replacing = path.join(backupsDir(dir), "replacing");
+    fs.mkdirSync(replacing);
+    fs.renameSync(file(SHOWS_DB), path.join(replacing, SHOWS_DB));
+    const locked = vi.spyOn(fs, "renameSync").mockImplementation(() => {
+      throw new Error("EBUSY");
+    });
+    expect(() => applyRestore(dir)).toThrow("EBUSY");
+    locked.mockRestore();
+    applyRestore(dir);
+    expect(read(path.join("backups", "replaced", SHOWS_DB))).toBe("new shows");
+  });
+
+  it("offers a backup for a damaged database only, else says what to do", () => {
+    const show = (reason: string) =>
+      startProblem(`Cannot open the show database C:\\Users\\busy\\ledroom-timeline.db: ${reason}`);
+    expect(show("file is not a database")).toEqual({ damaged: "shows", help: "" });
+    expect(show("database disk image is malformed").damaged).toBe("shows");
+    for (const [reason, help] of [
+      ["database is locked", /Close it/],
+      ["database or disk is full", /Free some space/],
+      ["attempt to write a readonly database", /write-protected/],
+      ["Cannot open database because the directory does not exist", /drive is connected/]
+    ] as const)
+      expect(show(reason)).toEqual({ damaged: null, help: expect.stringMatching(help) });
+    const sets = "Cannot open the set database D:\\ledroom-sets.db: file is not a database";
+    expect(startProblem(sets).damaged).toBe("sets");
+    expect(startProblem("Nest can't resolve")).toEqual({ damaged: null, help: "" });
   });
 
   it("leaves everything as it was when a file cannot be replaced", () => {

@@ -1,7 +1,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { moveLegacyUserData } from "../../src/backend/user-data-migration";
 
 const roots: string[] = [];
@@ -34,6 +34,40 @@ describe("moveLegacyUserData", () => {
     expect(fs.existsSync(path.join(current, "Local Storage", "leveldb", "000003.log"))).toBe(true);
     expect(fs.existsSync(path.join(current, "Crashpad", "new"))).toBe(true);
     expect(fs.existsSync(path.join(legacy, "ledroom-sets.db"))).toBe(false);
+  });
+
+  it("finishes a move that was cut off after any file", () => {
+    const files = ["ledroom-sets.db", "ledroom-timeline.db", "ledroom-timeline.db-wal"];
+    for (let done = 0; done <= files.length; done++) {
+      const { legacy, current } = dirs();
+      for (const f of files) write(path.join(legacy, f), f);
+      const real = fs.renameSync;
+      let n = 0;
+      vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        // from here on nothing more reaches the disk: the process is gone
+        if (n++ < done) real(from, to);
+      });
+      vi.spyOn(fs, "rmSync").mockImplementation(() => undefined);
+      moveLegacyUserData(legacy, current);
+      vi.restoreAllMocks();
+      moveLegacyUserData(legacy, current); // the next start
+      expect(files.filter((f) => fs.existsSync(path.join(current, f)))).toEqual(files);
+    }
+  });
+
+  it("moves nothing and says what to do while an older LEDroom has the shows open", () => {
+    const { legacy, current } = dirs();
+    write(path.join(legacy, "ledroom-sets.db"));
+    write(path.join(legacy, "ledroom-timeline.db"));
+    const real = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(from).endsWith("timeline.db")) throw new Error("EBUSY: resource busy or locked");
+      real(from, to);
+    });
+    expect(() => moveLegacyUserData(legacy, current)).toThrow(/Close it/);
+    expect(fs.existsSync(path.join(current, "ledroom-sets.db"))).toBe(false);
+    spy.mockRestore();
+    expect(moveLegacyUserData(legacy, current)).toEqual(["ledroom-sets.db", "ledroom-timeline.db"]);
   });
 
   it("does nothing once the new folder has data, or without old data", () => {

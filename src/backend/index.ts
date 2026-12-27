@@ -16,16 +16,26 @@ import { pathToFileURL } from "url";
 import icon from "../../resources/icon.png?asset";
 import { aiffToWav } from "./aiff-to-wav";
 import { relaunch, startAutoUpdate } from "./auto-update";
-import { applyRestore, listBackups, requestRestore } from "./nest/features/backup/backup-files";
+import {
+  applyRestore,
+  listBackups,
+  requestRestore,
+  startProblem
+} from "./nest/features/backup/backup-files";
 import { moveLegacyUserData } from "./user-data-migration";
 
 // The app was called "electron-trpc-react" before it became LEDroom: bring its
 // data (sets, timeline, strips, UI preferences) over to the new folder, before
 // anything opens it.
-moveLegacyUserData(
-  path.join(app.getPath("appData"), "electron-trpc-react"),
-  app.getPath("userData")
-);
+try {
+  moveLegacyUserData(
+    path.join(app.getPath("appData"), "electron-trpc-react"),
+    app.getPath("userData")
+  );
+} catch (error) {
+  dialog.showErrorBox("LEDroom could not start", (error as Error).message);
+  process.exit(1); // at once: anything opened now would make new, empty data
+}
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "audio", privileges: { stream: true, corsEnabled: true, supportFetchAPI: true } },
@@ -344,17 +354,22 @@ else {
   init().catch(async (error) => {
     console.error(error);
     const message = String(error?.message ?? error);
-    if (!(await offerRestore(message))) dialog.showErrorBox("LEDroom could not start", message);
+    if (!(await offerRestore(message)))
+      dialog.showErrorBox(
+        "LEDroom could not start",
+        [startProblem(message).help, message].filter(Boolean).join("\n\n")
+      );
     app.quit();
   });
 }
 
 /** A damaged database keeps LEDroom from starting, so also from Settings: offers the newest backup here. */
 async function offerRestore(message: string): Promise<boolean> {
-  const sets = message.startsWith("Cannot open the set database");
+  const { damaged } = startProblem(message);
+  const sets = damaged === "sets";
   const userData = app.getPath("userData");
   const [newest] = listBackups(userData);
-  if (!newest || !(sets || message.startsWith("Cannot open the show database"))) return false;
+  if (!newest || !damaged) return false;
   const { response } = await dialog.showMessageBox({
     type: "error",
     title: "LEDroom could not start",
