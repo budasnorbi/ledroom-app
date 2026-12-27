@@ -686,7 +686,7 @@ for s in sections:
             head["b"], head["last"] = b, (a, b)
             head["fills"] += fills
         else:
-            split.append(dict(s, kind=kind, a=a, b=b, fills=fills, verse=not rest, last=(a, b), notes=s["notes"] + (
+            split.append(dict(s, kind=kind, a=a, b=b, fills=fills, last=(a, b), notes=s["notes"] + (
                 [] if rest else [f"a long Up: before its climb from bar {x // 4 + 1}, what plays"])))
     if not rest:
         split.append(dict(s, a=x, fills=[(max(fa, x), fb) for fa, fb in s["fills"] if fb > x]))
@@ -1154,7 +1154,10 @@ def bri(key, role, values, k=1):
     # drops aim higher than the light they are picked by: fit's pulsing drop looks dip between
     # the kicks, so at the picked light 7 drops of the batch came out a hair under their builds
     k *= DROP_LIFT if role.startswith("drop") else 1
-    return scaled(values, PROFILES[name][role_setting(role, name) or "stock"]["light"], LIGHT[role] * k)
+    p = PROFILES[name][role_setting(role, name) or "stock"]
+    # a second color lights more LEDs: grooves on Beat Chase stood at 60 % light, over the drops (234165036 bar 9)
+    full = p.get("both", p["light"]) if len(ROLES[role][2]) > 1 else p["light"]
+    return scaled(values, full, LIGHT[role] * k)
 
 
 BUILD = float(os.environ.get("SHOW_GEN_BUILD", 1))  # run.mjs turns builds that outshine their drop down
@@ -1385,7 +1388,7 @@ def own_look(key, x, y, part, rising=False):
         new = on and stays["part"] != part and unlike(stays["part"], part)
         part_looks[key, part] = stays["other"] ^ new if on else False
     beats = stays["beats"] if on and part_looks[key, part] == stays["other"] else 0
-    if beats >= 2 * LONG:
+    if beats and beats + y - x > 2 * LONG:  # with this part counted: 29982795 stood 40 bars (97-136) on one
         part_looks[key, part] ^= True
         beats = 0
     other = part_looks[key, part] and not rising
@@ -1790,8 +1793,8 @@ def groove(s, base):
                 at="_b" if lab == 1 else "", col=answer(role) if lab == 1 else None)
     if intro:
         return
-    if s.get("verse"):  # soft, on top of a moving look
-        vocal_overlay(s["a"], body(s), base, 0.5)
+    # soft, on top of a moving look; under a steady kick too (208483693 sang 15 bars without a light)
+    vocal_overlay(s["a"], body(s), base, 0.5)
     for pa, pb in spans:
         if LEAD_PLAYS and riff("groove_accent", "accent", pa, pb, "lead", bri("groove_accent", "accent", [150])[0],
                                base + ": the lead's riff", decay=1):

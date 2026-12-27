@@ -21,7 +21,7 @@ type Made = {
   effect?: { fxName: string; c2: number; col: number[][]; dir?: number };
 };
 
-type Looks = Record<string, number | { swing: number } | { light: number }>;
+type Looks = Record<string, number | { swing: number } | { light: number; both?: number }>;
 
 const BEAT_MS = 500;
 const POOL = ["Meter", "Fill Up", "Ramp", "Comet", "Sparks", "Glitter", "Strobe"].map(
@@ -394,6 +394,66 @@ describe("sections start where the kick and the bass do", () => {
     const first = at(shows, bar(9));
     expect(at(shows, bar(40))).toBe(first);
     expect(at(shows, bar(42))).not.toBe(first);
+  });
+
+  it("40 bars of break in parts of 8, 16 and 16 do not stay on one look (29982795 bar 97)", () => {
+    const shows = makeShow(
+      [
+        ["intro", 8],
+        ["down", 8],
+        ["down", 32],
+        ["outro", 8]
+      ],
+      0,
+      0,
+      undefined,
+      () => false,
+      { "Fest Plasma": 0, "Fest Drift": 0, "Fest Bars Run": 0 },
+      { kick: () => 0, bass: () => 0.6 }
+    );
+    const first = at(shows, bar(9));
+    expect(at(shows, bar(32))).toBe(first);
+    expect(at(shows, bar(34))).not.toBe(first);
+  });
+
+  it("a voice over a steady kick gets its glow (208483693 bars 72-86)", () => {
+    const shows = makeShow(
+      [
+        ["intro", 8],
+        ["up", 16],
+        ["outro", 8]
+      ],
+      0,
+      0,
+      undefined,
+      (b) => b >= 32 && b < 96,
+      undefined,
+      { kick: (s) => (s % 4 === 0 ? 1 : 0), bass: () => 0.6 },
+      undefined,
+      () => 1
+    );
+    expect(at(shows, bar(9))).toMatch(/groove|pulse/);
+    const [glow] = shows.filter((r) => r.label?.startsWith("Vocal"));
+    expect([glow?.startMs, glow?.endMs]).toEqual([bar(9), bar(25)]);
+  });
+
+  it("a groove whose second color lights more LEDs is turned down for it (234165036 bar 9)", () => {
+    const groove = (look: Looks[string]) =>
+      makeShow(
+        [
+          ["intro", 8],
+          ["up", 16],
+          ["outro", 8]
+        ],
+        0,
+        0,
+        undefined,
+        (b) => b >= 32 && b < 96,
+        { "Beat Chase": look },
+        { kick: (s) => (s % 4 === 0 ? 1 : 0), bass: () => 0.6 }
+      ).find((r) => r.startMs === bar(9) && !r.layer)!.automation!.bri![0].v;
+    const one = groove({ light: 0.4 });
+    expect(groove({ light: 0.4, both: 0.8 }) / one).toBeCloseTo(0.5, 1);
   });
 
   it("a missing or cut stem or curve stops with a reason LEDroom can show", () => {
@@ -1169,15 +1229,20 @@ describe("timing check", () => {
 it("the profiles tell a still wall from a look that moves, in color", async () => {
   const file = path.join(dir, "walls.json");
   const out = path.join(dir, "walls-out.json");
-  const effects = ["Solid", "Fest Glow", "Fest Bars"];
+  const effects = ["Solid", "Fest Glow", "Fest Bars", "Beat Chase"];
   const glow = "Rate,Depth,Flicker,Color shift;Fx,Bg;!;1;sx=200,ix=96,c1=48,c2=0"; // as in the firmware
-  fs.writeFileSync(file, JSON.stringify({ effects, fxdata: ["", glow, ""], paletteDefs: {} }));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ effects, fxdata: ["", glow, "", ",Width;!,!,!;!"], paletteDefs: {} })
+  );
   const argv = process.argv;
   process.argv = [argv[0], "light", "profiles", file, out];
   vi.resetModules(); // light.ts runs its command when loaded
   await import("../../tools/show-gen/light");
   process.argv = argv;
-  const swing = (name: string) => JSON.parse(fs.readFileSync(out, "utf8"))[name].stock.swing;
-  expect(swing("Fest Glow")).toBeLessThan(0.4);
-  expect(swing("Fest Bars")).toBeGreaterThan(0.4);
+  const stock = (name: string) => JSON.parse(fs.readFileSync(out, "utf8"))[name].stock;
+  expect(stock("Fest Glow").swing).toBeLessThan(0.4);
+  expect(stock("Fest Bars").swing).toBeGreaterThan(0.4);
+  // its third color lights as many LEDs again
+  expect(stock("Beat Chase").both).toBeCloseTo(2 * stock("Beat Chase").light, 1);
 });
