@@ -387,16 +387,16 @@ describe("LedService: strips removed, moved and added again", () => {
     const { led, wled } = service();
     led.upsertDevice({ ...strip, ...placed, flip: true, variation: { swapColors: true } });
     const col = [
-      [1, 0, 0],
+      [255, 0, 0],
       [0, 0, 0],
-      [0, 0, 3]
+      [0, 0, 255]
     ] as never;
     led.upsertRegion(region("a", 0, { effect: { ...DEFAULT_WLED_EFFECT, col } }));
     led.loadSong("s", grid);
     led.play(100);
     led.stop();
     const [, , effect, opts] = wled.applySegment.mock.calls[0];
-    expect(effect.col[0]).toEqual([0, 0, 3]);
+    expect(effect.col[0]).toEqual([0, 0, 255]);
     expect(opts.reverse).toBe(true);
   });
 
