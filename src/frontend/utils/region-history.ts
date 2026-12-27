@@ -194,7 +194,10 @@ export function redo(): void {
  */
 export function replaceRegions(to: Snapshot, stored = false): void {
   commit();
-  past.push(useWavesurferStore.getState().ledRegions);
+  const from = useWavesurferStore.getState().ledRegions;
+  // e.g. an accent picked that no region uses: its undo would do nothing, the redo steps would go
+  if (sameRegions(from, to)) return;
+  past.push(from);
   if (past.length > LIMIT) past.shift();
   future = [];
   apply(to, stored);

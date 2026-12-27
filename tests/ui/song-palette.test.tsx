@@ -21,7 +21,7 @@ vi.mock("@tanstack/react-query", async (actual) =>
 
 const { SongPalette } = await import("@render/components/SongPalette");
 const { useWavesurferStore } = await import("@render/store/wavesurfer.store");
-const { resetHistory, stopHistory, undo } = await import("@render/utils/region-history");
+const { redo, resetHistory, stopHistory, undo } = await import("@render/utils/region-history");
 
 const RED: Rgb = [255, 0, 0];
 const BLUE: Rgb = [0, 0, 255];
@@ -73,6 +73,20 @@ describe("SongPalette", () => {
     rerender(<SongPalette songId="1" />);
     fireEvent.change(screen.getByLabelText("Accent"), { target: { value: "#00ff00" } });
     await waitFor(() => expect(cols()[0]).toEqual([RED, WHITE, GREEN]));
+  });
+
+  it("an accent no region uses makes no undo step and keeps the redo", async () => {
+    const plain = { a: region("a", [RED, [0, 0, 0], RED]) };
+    useWavesurferStore.setState({ ledRegions: plain });
+    resetHistory();
+    useWavesurferStore.getState().setLedRegion({ ...plain.a, label: "Drop" });
+    undo();
+    render(<SongPalette songId="1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
+    fireEvent.change(screen.getByLabelText("Accent"), { target: { value: "#00ff00" } });
+    await waitFor(() => expect(backend.update).toHaveBeenCalled());
+    redo();
+    expect(useWavesurferStore.getState().ledRegions.a.label).toBe("Drop");
   });
 
   it("only saves the colors when recoloring is off", async () => {
