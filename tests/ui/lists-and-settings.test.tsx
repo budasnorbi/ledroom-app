@@ -215,6 +215,41 @@ it("a playlist holding a track twice still lists only what matches the search", 
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Charlie"]);
 }, 15_000); // the whole app: over 5 s on a busy computer
 
+it("the song list opens at the open song, also far down a big library", async () => {
+  const { default: App } = await import("@render/App");
+  const songs = Array.from({ length: 400 }, (_, i) => ({
+    ...{ ID: `${i + 1}`, Title: `Song ${i + 1}`, Artist: "", ImagePath: null }
+  }));
+  api.appConfigStatus = () => ({
+    ...{ rekordbox: true, requests: true, firstLaunch: false, preview: false },
+    folders: { rekordboxDir: "C:\\rb" }
+  });
+  api.getSongsList = () => songs;
+  api.getPlaylists = () => [];
+  localStorage.setItem("ledroom.page", "show");
+  localStorage.setItem("ledroom.lastSong", JSON.stringify(songs[299])); // the app starts with it
+  const scrolledTo: (string | null)[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    scrolledTo.push(this.textContent);
+  };
+  try {
+    await show(<App />);
+    const search = screen.getByRole("combobox", { name: "Search songs or artists" });
+    expect(search).toHaveValue("Song 300");
+    await userEvent.click(search);
+    await settle(300);
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Song 300");
+    expect(screen.getByRole("option", { name: "Song 299" })).toBeInTheDocument();
+    expect(scrolledTo).toContain("Song 300");
+    await userEvent.clear(search); // an empty box: the library from its start
+    await settle(400);
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("Song 1");
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+}, 15_000);
+
 it("an edit made in rekordbox shows although a track was removed here at that moment", async () => {
   sets.saveTracks(friday, ["1", "2", "3"]);
   await show(<SetBuilderPage />);

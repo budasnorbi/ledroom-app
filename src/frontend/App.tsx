@@ -177,9 +177,6 @@ function App() {
 
   const bpm = useWavesurferStore((s) => s.bpm);
 
-  const [searchValue, setSearchValue] = useState("");
-  const [debouncedSearchValue] = useDebounce(searchValue, 150);
-
   const mainRef = useRef<HTMLElement>(null);
   // wide windows: the stage in a column beside the timeline; narrow ones: under it
   const columns = useMediaQuery(COLUMNS_QUERY);
@@ -187,11 +184,15 @@ function App() {
   const [stageSize, setStageSize, saveStageSize] = stageSizes[columns ? "columns" : "stacked"];
 
   const [selectedSong, setSelectedSong] = useState<SongsList[number] | null>(readLastSong);
+  const [searchValue, setSearchValue] = useState(selectedSong?.Title ?? "");
+  const [debouncedSearchValue] = useDebounce(searchValue, 150);
   // the open song's regions are logged as training data (show-log.ts)
   const logsShows = usePlugin("show-log");
   useShowLog(logsShows ? (selectedSong?.ID ?? null) : null);
   const selectSong = (song: SongsList[number]) => {
     setSelectedSong(song);
+    // the box follows the open song, unless something is being searched in it
+    setSearchValue((text) => (text === (selectedSong?.Title ?? "") ? (song.Title ?? "") : text));
     try {
       localStorage.setItem(LAST_SONG_KEY, JSON.stringify(song));
     } catch {
@@ -219,10 +220,17 @@ function App() {
       return query ? songs.filter((song) => songMatches(song, query)) : songs;
     }
 
-    if (!query) return songsList.data.slice(0, 100); // show first 100 when empty
+    if (!query) {
+      // an empty box: the first 100; the open song's title: 100 around it, the list opens there
+      const open = debouncedSearchValue
+        ? songsList.data.findIndex((song) => song.ID === selectedSong?.ID)
+        : 0;
+      const start = Math.max(0, Math.min(open - 50, songsList.data.length - 100));
+      return songsList.data.slice(start, start + 100);
+    }
 
     return songsList.data.filter((song) => songMatches(song, query)).slice(0, 100); // cap results
-  }, [songsList.data, debouncedSearchValue, playlist, selectedSong?.Title]);
+  }, [songsList.data, debouncedSearchValue, playlist, selectedSong?.ID, selectedSong?.Title]);
 
   // The remembered song as the library has it now (artist, artwork); a track removed
   // from rekordbox since is no longer opened.
@@ -312,18 +320,16 @@ function App() {
               // Items are already filtered above. Base UI's default filter would also JSON.stringify
               // every song object per keystroke, since it can't otherwise tell what their label is.
               filter={null}
-              itemToStringLabel={(item: SongsList[number] | string) =>
-                typeof item === "string" ? item : (item.Title ?? "")
-              }
+              itemToStringLabel={(item: SongsList[number]) => item.Title ?? ""}
+              isItemEqualToValue={(item, value) => item.ID === value.ID}
               onInputValueChange={setSearchValue}
               inputValue={searchValue}
-              onValueChange={(value) => {
-                const song = songsList.data?.find((s) => s.ID === value) ?? null;
+              onValueChange={(song) => {
                 if (!song) return;
                 selectSong(song);
                 focusPlayer();
               }}
-              value={selectedSong?.Title ?? ""}
+              value={selectedSong}
             >
               <ComboboxInput
                 placeholder={playlist ? `Search ${playlist.name}…` : "Search songs or artists…"}
@@ -333,7 +339,7 @@ function App() {
               <ComboboxContent className="min-w-[max(var(--anchor-width),26rem)]">
                 <ComboboxList>
                   {(item: SongsList[number]) => (
-                    <ComboboxItem key={item.ID} value={item.ID}>
+                    <ComboboxItem key={item.ID} value={item}>
                       <div className="flex items-center gap-2.5 w-full min-w-0">
                         <SongCover src={item.ImagePath} className="size-8" />
                         <span className="flex flex-col min-w-0">
