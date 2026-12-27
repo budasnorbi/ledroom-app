@@ -189,6 +189,7 @@ beforeEach(() => {
     libraryKeysCompatible: false,
     libraryKeysEnergy: false,
     previewId: null,
+    library: { search: "", phase: null, scrollTop: 0 },
     previewRequest: 0,
     anchorId: null
   });

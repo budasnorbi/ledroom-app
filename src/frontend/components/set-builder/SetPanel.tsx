@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { FC, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useSetBuilderStore } from "../../store/set-builder.store";
 import { trpc } from "../../utils/trpc";
 import { cn } from "../../utils/cn";
 import { rowId, TRACK_LIST_ATTR, trackListKeys } from "../../utils/list-nav";
@@ -85,6 +86,25 @@ export const SetPanel: FC<{
   /** The track being dragged: its row can change meanwhile (the set edited in rekordbox). */
   const dragged = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const scrollToRow = (row: number) =>
+    listRef.current?.children[row]?.scrollIntoView({ block: "nearest" });
+  // a track picked elsewhere (energy flow, library) or before this page was left: its row is shown
+  const previewRequest = useSetBuilderStore((s) => s.previewRequest);
+  const filled = tracks.length > 0;
+  useEffect(() => {
+    scrollToRow(
+      tracks[pickedRow]?.id === previewId ? pickedRow : tracks.findIndex((t) => t.id === previewId)
+    );
+  }, [previewRequest, filled]);
+  // a track just added: its row is shown
+  const listed = useRef({ activeSetId, tracks });
+  useEffect(() => {
+    const before = listed.current;
+    listed.current = { activeSetId, tracks };
+    if (before.activeSetId !== activeSetId || !before.tracks.length) return;
+    if (tracks.length !== before.tracks.length + 1) return;
+    scrollToRow(tracks.findIndex((t, i) => t.id !== before.tracks[i]?.id));
+  }, [activeSetId, tracks]);
   const pick = (id: string, row: number) => {
     onPickRow?.(row);
     onPreview(id);
@@ -256,7 +276,7 @@ export const SetPanel: FC<{
           onSelect: onPreview,
           scrollTo: (i) => {
             onPickRow?.(i);
-            listRef.current?.children[i]?.scrollIntoView({ block: "nearest" });
+            scrollToRow(i);
           }
         })}
         className="flex-1 min-h-0 overflow-y-auto p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"

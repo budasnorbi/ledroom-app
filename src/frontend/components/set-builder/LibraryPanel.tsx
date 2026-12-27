@@ -1,7 +1,7 @@
 import { keyName } from "@backend/nest/features/set-builder/camelot";
 import type { LibraryTrack, Phase } from "@backend/nest/features/set-builder/set-builder.schemas";
 import { LucideKeyRound, LucidePlus, LucideRefreshCw, LucideSearch } from "lucide-react";
-import { FC, useEffect, useMemo, useRef, useState } from "react";
+import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDebounce } from "use-debounce";
 import { useSetBuilderStore } from "../../store/set-builder.store";
 import { cn } from "../../utils/cn";
@@ -93,10 +93,10 @@ export const LibraryPanel: FC<{
   onPreview,
   onAdd
 }) => {
-  const [search, setSearch] = useState("");
+  const { search, phase: pickedPhase } = useSetBuilderStore((s) => s.library);
+  const setLibrary = useSetBuilderStore((s) => s.setLibrary);
   const [query] = useDebounce(search, 120);
   const phasesOn = usePlugin("set-phases");
-  const [pickedPhase, setPhase] = useState<Phase | null>(null);
   const phase = phasesOn ? pickedPhase : null;
   const [keysOpen, setKeysOpen] = useState(false);
   const sort = useSetBuilderStore((s) => s.librarySort);
@@ -182,7 +182,20 @@ export const LibraryPanel: FC<{
     ? Math.min(0, nextGroupAt * ROW_HEIGHT - view.scrollTop - ROW_HEIGHT)
     : 0;
   // a new search, filter or sort starts at the top of its results
-  useEffect(() => view.scrollToTop(), [query, phase, keys, compatible, energy, sort]);
+  const results = JSON.stringify([query, phase, keys, compatible, energy, sort]);
+  const shownResults = useRef(results);
+  useEffect(() => {
+    if (shownResults.current === results) return;
+    shownResults.current = results;
+    view.scrollToTop();
+  }, [results]);
+  // back from another page: where the list was left
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = useSetBuilderStore.getState().library.scrollTop;
+    return () => setLibrary({ scrollTop: el.scrollTop });
+  }, []);
 
   return (
     <div className="flex flex-col min-h-0 h-full">
@@ -191,7 +204,7 @@ export const LibraryPanel: FC<{
           <LucideSearch className="absolute left-2 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
           <Input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => setLibrary({ search: e.target.value })}
             placeholder="Search title, artist, genre…"
             className="h-7 pl-7"
             aria-label="Search library"
@@ -216,7 +229,7 @@ export const LibraryPanel: FC<{
             size="xs"
             aria-label="Phase"
             value={phase ?? ""}
-            onValueChange={(v) => setPhase((v || null) as Phase | null)}
+            onValueChange={(v) => setLibrary({ phase: (v || null) as Phase | null })}
           >
             {phaseItems((label) => `Only the ${label} playlist`)}
           </ToggleGroup>

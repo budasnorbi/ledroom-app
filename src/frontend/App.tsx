@@ -40,6 +40,7 @@ import { Button } from "./components/ui/button";
 import {
   Combobox,
   ComboboxContent,
+  ComboboxEmpty,
   ComboboxInput,
   ComboboxItem,
   ComboboxList
@@ -337,6 +338,7 @@ function App() {
               />
               {/* never narrower than a readable title, even when the search box is squeezed */}
               <ComboboxContent className="min-w-[max(var(--anchor-width),26rem)]">
+                <ComboboxEmpty>No song found.</ComboboxEmpty>
                 <ComboboxList>
                   {(item: SongsList[number]) => (
                     <ComboboxItem key={item.ID} value={item}>
@@ -430,24 +432,30 @@ function App() {
           <section className="flex flex-col flex-1 min-w-0 min-h-0 overflow-y-auto border rounded-xl bg-card text-card-foreground">
             {selectedSong ? (
               <>
-                <div className="flex items-center h-[52px] gap-3 px-3 mt-3 mb-2">
-                  <SongCover src={selectedSong.ImagePath} className="size-10" />
-                  <div className="min-w-0">
-                    <div className="font-semibold truncate" data-testid="song-title">
-                      {selectedSong.Title}
-                    </div>
-                    {(selectedSong.Artist || bpm) && (
-                      <div className="text-xs truncate text-muted-foreground tabular-nums">
-                        {[selectedSong.Artist, bpm && `${bpm.toFixed(1)} BPM`]
-                          .filter(Boolean)
-                          .join(" · ")}
+                {/* the buttons take a row of their own before they squeeze the title away */}
+                <div className="flex flex-wrap items-center min-h-[52px] gap-x-3 gap-y-2 px-3 mt-3 mb-2">
+                  <div className="flex items-center flex-1 gap-3 min-w-0 basis-60">
+                    <SongCover src={selectedSong.ImagePath} className="size-10" />
+                    <div className="min-w-0">
+                      <div
+                        className="font-semibold truncate"
+                        data-testid="song-title"
+                        title={selectedSong.Title ?? undefined}
+                      >
+                        {selectedSong.Title}
                       </div>
-                    )}
+                      {(selectedSong.Artist || bpm) && (
+                        <div className="text-xs truncate text-muted-foreground tabular-nums">
+                          {[selectedSong.Artist, bpm && `${bpm.toFixed(1)} BPM`]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                    {/* stacked: height is scarce and the header is wide, so no row of its own */}
+                    {!columns && <PlayerTransport />}
                   </div>
-                  {/* stacked: height is scarce and the header is wide, so no row of its own */}
-                  {!columns && <PlayerTransport />}
-                  <div className="flex-1" />
-                  <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                  <div className="flex items-center gap-2 ml-auto shrink-0 whitespace-nowrap">
                     <SongStructure songId={selectedSong.ID} />
                     <ApproveButton songId={selectedSong.ID} />
                     <PluginSlot
