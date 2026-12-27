@@ -36,15 +36,13 @@ describe("LedService.getGeneratedShow (the generator's half of a correction pair
   it("returns the generated show with linked copies resolved to their original's look", () => {
     const { led, timeline } = service();
     const effect = { ...DEFAULT_WLED_EFFECT, fx: 7 };
-    timeline.saveAppData("generatedShows", {
-      s: {
-        at: "2026-12-21T02:00:00.000Z",
-        regions: [
-          { ...base, id: "p", label: "Drop", startMs: 0, endMs: 1000, effect },
-          { ...base, id: "c", startMs: 2000, endMs: 3000, parentId: "p" }
-        ],
-        reasons: [{ why: "drop sound 1" }, { why: "drop sound 1, again" }]
-      }
+    timeline.saveSongData("generatedShows", "s", {
+      at: "2026-12-21T02:00:00.000Z",
+      regions: [
+        { ...base, id: "p", label: "Drop", startMs: 0, endMs: 1000, effect },
+        { ...base, id: "c", startMs: 2000, endMs: 3000, parentId: "p" }
+      ],
+      reasons: [{ why: "drop sound 1" }, { why: "drop sound 1, again" }]
     });
 
     const show = led.getGeneratedShow("s");

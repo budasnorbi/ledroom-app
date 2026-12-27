@@ -123,7 +123,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    After the plan, `light.ts show` prints how much light each phrase really gets.
 
 4. `db.ts`: writes the regions and the song's two colors into LEDroom's database.
-   It also keeps the show as generated (appData `generatedShows`, with the reasons), so
+   It also keeps the show as generated (`generatedShows:<song id>` in `app_settings`, with the reasons), so
    the show log saves it next to the DJ's corrected version: a correction pair. An edited
    show it replaces is kept with its generated one in `showCorrections`, a hand-made one too.
 

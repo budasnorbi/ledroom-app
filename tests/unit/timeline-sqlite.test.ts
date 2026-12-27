@@ -49,6 +49,93 @@ describe.skipIf(!sqliteAvailable)("SqliteTimelineRepository", () => {
     ).toEqual(["r1"]);
   });
 
+  describe("song data an earlier version kept under one key", () => {
+    const example = (songId: string, title = songId) => ({ songId, title, regions: [] });
+    const mark = (at: string) => ({ at, ms: 1, regions: [] });
+    /** The keys as an earlier version reads and writes them. */
+    const earlier = (repo: SqliteTimelineRepository, marks = [mark("1")]) => {
+      repo.saveAppData("showExamples", [example("9"), example("2")]);
+      repo.saveAppData("offMarks", { "9": marks });
+      repo.saveAppData("generatedShows", { "9": { at: "1", regions: [] } });
+    };
+    const examples = (repo: SqliteTimelineRepository) =>
+      repo.listSongData("showExamples").map(([id, e]) => `${id} ${(e as { title: string }).title}`);
+    /** A database from before the split. */
+    const oldFile = (name: string) => {
+      const file = path.join(tmpDir, name);
+      const repo = SqliteTimelineRepository.tryOpen(file)!;
+      earlier(repo);
+      repo["db"].exec("DELETE FROM app_settings WHERE key LIKE '%Split'");
+      return file;
+    };
+
+    it("gets an entry per song, in the same order, the old value set aside", () => {
+      const repo = SqliteTimelineRepository.tryOpen(oldFile("split.db"))!;
+      expect(examples(repo)).toEqual(["9 9", "2 2"]);
+      expect(repo.getSongData("offMarks", "9")).toEqual([mark("1")]);
+      expect(repo.getSongData("generatedShows", "9")).toEqual({ at: "1", regions: [] });
+      expect(repo.getAppData("showExamples")).toBeNull();
+      expect(repo.getAppData("showExamplesBeforeSplit")).toEqual([example("9"), example("2")]);
+      repo.saveSongData("showExamples", "9", example("9", "again"));
+      expect(examples(repo)).toEqual(["2 2", "9 again"]); // the one saved last at the end
+      repo.saveSongData("showExamples", "2", null);
+      expect(examples(repo)).toEqual(["9 again"]);
+    });
+
+    it("stays whole when the split stops halfway, and is split at the next start", () => {
+      const file = oldFile("halfway.db");
+      const db = SqliteTimelineRepository.tryOpen(path.join(tmpDir, "other.db"))!["db"];
+      db.exec(`ATTACH '${file.replaceAll("'", "''")}' AS old`);
+      db.exec(`CREATE TRIGGER old.full BEFORE INSERT ON app_settings
+        WHEN NEW.key = 'showExamples:2' BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const stopped = SqliteTimelineRepository.tryOpen(file)!;
+      expect(examples(stopped)).toEqual([]);
+      expect(stopped.getAppData("showExamples")).toHaveLength(2);
+      stopped.saveSongData("showExamples", "9", example("9", "newer"));
+      db.exec("DROP TRIGGER old.full; DETACH old");
+      expect(examples(SqliteTimelineRepository.tryOpen(file)!).sort()).toEqual(["2 2", "9 newer"]);
+    });
+
+    it("an earlier version opened since leaves the entries, and what it saved comes in", () => {
+      const file = path.join(tmpDir, "downgrade.db");
+      const repo = SqliteTimelineRepository.tryOpen(file)!;
+      repo.saveSongData("showExamples", "1", example("1"));
+      repo.saveSongData("showExamples", "2", example("2", "before"));
+      repo.saveSongData("offMarks", "9", [mark("0")]);
+      earlier(repo);
+      const back = SqliteTimelineRepository.tryOpen(file)!;
+      expect(examples(back)).toEqual(["1 1", "9 9", "2 2"]);
+      expect(back.getSongData("offMarks", "9")).toEqual([mark("0"), mark("1")]);
+    });
+
+    it("one that cannot be read does not keep the shows from opening", () => {
+      const file = oldFile("damaged.db");
+      const repo = SqliteTimelineRepository.tryOpen(file)!;
+      repo["db"].prepare("INSERT INTO app_settings VALUES ('offMarks', '{cut')").run();
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      expect(examples(SqliteTimelineRepository.tryOpen(file)!)).toHaveLength(2);
+    });
+
+    it("saving one song reads and writes no other song's", () => {
+      const repo = SqliteTimelineRepository.tryOpen(path.join(tmpDir, "one-song.db"))!;
+      const led = Object.create(LedService.prototype) as LedService;
+      Object.assign(led, { timeline: repo, songId: null, regions: [] });
+      const other = "INSERT INTO app_settings VALUES (?, '{cut')"; // reading it would throw
+      for (const name of ["showExamples", "offMarks", "generatedShows"])
+        repo["db"].prepare(other).run(`${name}:other`);
+      led.saveShowExample({ songId: "s", title: "S", regions: [{}] } as never);
+      led.addOffMark("s", 5);
+      led.addOffMark("s", 6);
+      expect(repo.getSongData("showExamples", "s")).toMatchObject({ title: "S" });
+      expect(led.getOffMarks("s").map((m) => m.ms)).toEqual([5, 6]);
+      led.clearOffMarks("s");
+      expect(led.getOffMarks("s")).toEqual([]);
+      led.saveShowExample({ songId: "s", title: "S", regions: [] });
+      expect(repo.getSongData("showExamples", "s")).toBeNull();
+    });
+  });
+
   it("keeps a region's group, a linked copy's too", () => {
     const repo = SqliteTimelineRepository.tryOpen(path.join(tmpDir, "groups.db"))!;
     const placement = { songId: "song", groupId: "g1" };

@@ -10,7 +10,7 @@
  *                                                    latest weighing 1, then 1/2, 1/3, ...},
  *                                           recentSongs: [[names] of each, latest first]}
  *   db.cjs <timeline.db> write <show.json> replaces the song's regions, sets its colors,
- *                                          keeps the show as generated (appData generatedShows)
+ *                                          keeps the show as generated (song data generatedShows)
  *                                          and the DJ's edited one it replaces (showCorrections);
  *                                          refuses a show that breaks the editor's region rules;
  *                                          with --if-empty a song that has regions is left alone,
@@ -32,7 +32,6 @@ import type { Region } from "../../src/backend/nest/features/led/led.types";
 import { clashes, packLayers } from "../../src/frontend/utils/region-clash";
 import { recolorRegions } from "../../src/frontend/utils/recolor";
 import { NO_GRID, resolveRegions } from "../../src/backend/nest/features/led/region-links";
-import { OFF_MARKS_KEY, type OffMark } from "../../src/backend/nest/features/led/off-marks";
 import Database from "better-sqlite3";
 import fs from "fs";
 
@@ -161,6 +160,7 @@ interface Correction {
 const [dbPath, command, file] = process.argv.slice(2);
 const repo = SqliteTimelineRepository.tryOpen(dbPath);
 if (!repo) throw new Error(`Cannot open ${dbPath}`);
+const allGenerated = () => Object.fromEntries(repo.listSongData("generatedShows")) as Generated;
 
 if (command === "devices") {
   console.log(JSON.stringify(repo.listDevices()));
@@ -181,7 +181,7 @@ if (command === "devices") {
       const key = JSON.stringify(palette);
       palettes[key] = (palettes[key] ?? 0) + 1;
     }
-  const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
+  const generated = allGenerated();
   const taste = djTaste(generated);
   // the songs generated last (a playlist's batch): least-used counts alone let one batch
   // reuse the same rarely used effects song after song, so these are avoided first
@@ -197,13 +197,13 @@ if (command === "devices") {
   });
   console.log(JSON.stringify({ effects: used, palettes, taste, recent, recentSongs }));
 } else if (command === "untouched") {
-  const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
+  const generated = allGenerated();
   const songs = Object.keys(repo.countRegionsBySong());
   console.log(
     JSON.stringify(songs.filter((id) => untouched(id, generated[id], repo.listRegions(id))))
   );
 } else if (command === "shows") {
-  const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
+  const generated = allGenerated();
   const shows = Object.keys(repo.countRegionsBySong()).map((songId) => {
     const regions = repo.listRegions(songId);
     const made = generated[songId];
@@ -216,8 +216,10 @@ if (command === "devices") {
 } else if (command === "backup") {
   new Database(dbPath, { readonly: true }).prepare("VACUUM INTO ?").run(file);
 } else if (command === "marks") {
-  const marks = (repo.getAppData(OFF_MARKS_KEY) ?? {}) as Record<string, OffMark[]>;
-  console.log(JSON.stringify(file ? { [file]: marks[file] ?? [] } : marks, null, 2));
+  const marks = file
+    ? { [file]: repo.getSongData("offMarks", file) ?? [] }
+    : Object.fromEntries(repo.listSongData("offMarks"));
+  console.log(JSON.stringify(marks, null, 2));
 } else if (command === "write") {
   const show = JSON.parse(fs.readFileSync(file, "utf8"));
   const breaks = ruleBreaks(show.regions);
@@ -229,8 +231,8 @@ if (command === "devices") {
   const saved = repo.inTransaction(() => {
     const before = repo.listRegions(show.songId);
     if (ifEmpty && before.length) return null;
-    const generated = (repo.getAppData("generatedShows") ?? {}) as Generated;
-    const last = generated[show.songId];
+    const last = (repo.getSongData("generatedShows", show.songId) ?? undefined) as
+      GeneratedShow | undefined;
     if (ifUntouched && !untouched(show.songId, last, before)) return null;
     if (before.length && !ifEmpty && (!last || edited(last, before))) {
       // the DJ's edits are what the generator learns from: kept before they are replaced
@@ -259,13 +261,13 @@ if (command === "devices") {
       show.design = { ...show.design, djColors: true }; // the next show is made in them too
     }
     // kept for the show log: the generator's version next to what the DJ makes of it
-    generated[show.songId] = {
+    const made: GeneratedShow = {
       at: new Date().toISOString(),
       regions: show.regions,
       reasons: show.reasons,
       design: show.design
     };
-    repo.saveAppData("generatedShows", generated);
+    repo.saveSongData("generatedShows", show.songId, made);
     // a review was of the show this one replaces
     repo.saveSongSettings({
       ...settings,

@@ -69,7 +69,7 @@ export interface ShowExample {
   generated?: { at: string; regions: ExampleRegion[] };
 }
 
-/** A show as tools/show-gen wrote it (appData "generatedShows", by song id). */
+/** A show as tools/show-gen wrote it (song data "generatedShows"). */
 export interface GeneratedShow {
   /** When it was written (ISO time). */
   at: string;

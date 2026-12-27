@@ -106,6 +106,26 @@ describe("song request catalog", () => {
     expect(search("halo", null).tracks[0]).not.toHaveProperty("letter");
   });
 
+  it("sorts the library once, not for every page a guest scrolls to", () => {
+    let read = 0;
+    const lib = Array.from({ length: 50 }, (_, i) => {
+      const t = track(String(i), "A", "", "8A");
+      return Object.defineProperty(t, "title", { get: () => (read++, `Song ${i}`) });
+    });
+    const page = (offset: number, exclude = new Set<string>()) =>
+      searchCatalog(lib, { q: "", now: null, offset, limit: 10, exclude }).tracks.map((t) => t.id);
+    expect(page(0)[1]).toBe("1");
+    read = 0;
+    expect(page(10)[0]).toBe("10");
+    expect(read).toBe(10);
+    // what played since is still left out
+    expect(page(0, new Set(["1"]))[1]).toBe("2");
+    // the library read again is another list
+    expect(
+      searchCatalog(lib.slice(5), { q: "", now: null, offset: 0, limit: 1 }).tracks[0].id
+    ).toBe("5");
+  });
+
   it("finds every word in artist and title, without accents", () => {
     expect(search("beyonce", NOW).tracks.map((t) => t.id)).toEqual(["2"]);
     expect(search("avicii wake", NOW).tracks.map((t) => t.id)).toEqual(["4"]);

@@ -81,6 +81,19 @@ describe("tools/show-gen/db.ts", () => {
     expect(JSON.parse(await db("untouched"))).toEqual(["s"]);
   });
 
+  it("keeps each song's generated show and prints the DJ's marks, of one song or all", async () => {
+    await db("write", file);
+    fs.writeFileSync(file, JSON.stringify({ ...show, songId: "t" }).replaceAll('"base"', '"b2"'));
+    await db("write", file);
+    expect(repo.listSongData("generatedShows").map(([id]) => id)).toEqual(["s", "t"]);
+    expect(repo.getSongData("generatedShows", "s")).toMatchObject({ reasons: show.reasons });
+    const marks = [{ at: "1", ms: 5, regions: [] }];
+    repo.saveSongData("offMarks", "s", marks);
+    expect(JSON.parse(await db("marks"))).toEqual({ s: marks });
+    expect(JSON.parse(await db("marks", "s"))).toEqual({ s: marks });
+    expect(JSON.parse(await db("marks", "t"))).toEqual({ t: [] });
+  });
+
   it("a new show is not approved because the one it replaced was", async () => {
     await db("write", file);
     repo.saveSongSettings({ ...repo.getSongSettings("s")!, review: "approved" });

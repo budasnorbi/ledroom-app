@@ -35,7 +35,7 @@ import {
   WledEffect
 } from "./led.types";
 import type { GeneratedShow, ShowExample } from "./show-example";
-import { OFF_MARKS_KEY, offMarkOf, type OffMark } from "./off-marks";
+import { offMarkOf, type OffMark } from "./off-marks";
 import { LayerSegments } from "./layer-segments";
 import { SavedLooksSchema, type SavedLook } from "./look-library";
 import { StageObjectSchema, StagesSchema, StoredRegionSchema } from "./led.schemas";
@@ -460,7 +460,7 @@ export class LedService implements OnModuleDestroy {
 
   /** Songs with the regions the DJ made, logged as training data (newest last). */
   getShowExamples(): ShowExample[] {
-    return (this.timeline.getAppData("showExamples") as ShowExample[] | null) ?? [];
+    return this.timeline.listSongData("showExamples").map(([, example]) => example as ShowExample);
   }
 
   /**
@@ -468,20 +468,15 @@ export class LedService implements OnModuleDestroy {
    * without regions set by hand is dropped. Every song is kept: it is training data.
    */
   saveShowExample(example: ShowExample): void {
-    const rest = this.getShowExamples().filter((e) => e.songId !== example.songId);
-    // shortcut: all examples in one appData JSON value, move to its own table past ~1000 songs
-    this.timeline.saveAppData("showExamples", example.regions.length ? [...rest, example] : rest);
+    const kept = example.regions.length ? example : null;
+    this.timeline.saveSongData("showExamples", example.songId, kept);
   }
 
   /** The show generator's version of a song (resolved like the song's regions), or null. */
   getGeneratedShow(
     songId: string
   ): { at: string; regions: Region[]; why: Record<string, string> } | null {
-    const shows = this.timeline.getAppData("generatedShows") as Record<
-      string,
-      GeneratedShow
-    > | null;
-    const show = shows?.[songId];
+    const show = this.timeline.getSongData("generatedShows", songId) as GeneratedShow | null;
     if (!show || !Array.isArray(show.regions)) return null;
     const grid = songId === this.songId ? this.grid : NO_GRID;
     // the generator's file is outside data: regions that do not parse are left out
@@ -504,23 +499,19 @@ export class LedService implements OnModuleDestroy {
 
   /** The moments the DJ marked as feeling off in a song, oldest first. */
   getOffMarks(songId: string): OffMark[] {
-    const all = this.timeline.getAppData(OFF_MARKS_KEY) as Record<string, OffMark[]> | null;
-    return all?.[songId] ?? [];
+    return (this.timeline.getSongData("offMarks", songId) as OffMark[] | null) ?? [];
   }
 
   /** Marks song time `ms` as feeling off, with what is on air then and why. */
   addOffMark(songId: string, ms: number): OffMark {
     const mark = offMarkOf(this.listRegions(songId), ms, this.getGeneratedShow(songId)?.why ?? {});
-    const all = (this.timeline.getAppData(OFF_MARKS_KEY) as Record<string, OffMark[]> | null) ?? {};
-    this.timeline.saveAppData(OFF_MARKS_KEY, { ...all, [songId]: [...(all[songId] ?? []), mark] });
+    this.timeline.saveSongData("offMarks", songId, [...this.getOffMarks(songId), mark]);
     return mark;
   }
 
   /** Forgets a song's marks (once they are dealt with). */
   clearOffMarks(songId: string): void {
-    const all = (this.timeline.getAppData(OFF_MARKS_KEY) as Record<string, OffMark[]> | null) ?? {};
-    delete all[songId];
-    this.timeline.saveAppData(OFF_MARKS_KEY, all);
+    this.timeline.saveSongData("offMarks", songId, null);
   }
 
   listRegions(songId: string): Region[] {
