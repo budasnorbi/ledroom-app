@@ -418,3 +418,22 @@ it("a click in the song box starts a new search, one without a match says so", a
   expect(search).toHaveValue("bravox");
   expect(screen.getByText("No song found.")).toBeInTheDocument();
 }, 15_000);
+
+it("the song box is empty once the open song is gone from rekordbox, and follows the next one", async () => {
+  const { default: App } = await import("@render/App");
+  const song = (ID: string, Title: string) => ({ ID, Title, Artist: "", ImagePath: null });
+  api.appConfigStatus = () => ({
+    ...{ rekordbox: true, requests: true, firstLaunch: false, preview: false },
+    folders: { rekordboxDir: "C:\\rb" }
+  });
+  api.getSongsList = () => [song("1", "Alpha"), song("2", "Bravo")];
+  api.getPlaylists = () => [];
+  localStorage.setItem("ledroom.page", "show");
+  localStorage.setItem("ledroom.lastSong", JSON.stringify(song("9", "Gone")));
+  await show(<App />);
+  const search = screen.getByRole("combobox", { name: "Search songs or artists" });
+  expect(search).toHaveValue("");
+  await userEvent.click(search);
+  await settle(300);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Alpha", "Bravo"]);
+}, 15_000);

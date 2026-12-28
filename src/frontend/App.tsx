@@ -238,8 +238,10 @@ function App() {
   useEffect(() => {
     if (!songsList.data || !selectedSong) return;
     const current = songsList.data.find((s) => s.ID === selectedSong.ID);
-    if (!current) setSelectedSong(null);
-    else if (JSON.stringify(current) !== JSON.stringify(selectedSong)) selectSong(current);
+    if (!current) {
+      setSelectedSong(null);
+      setSearchValue((text) => (text === selectedSong.Title ? "" : text)); // no search for it
+    } else if (JSON.stringify(current) !== JSON.stringify(selectedSong)) selectSong(current);
   }, [songsList.data]);
 
   // DJ mode: the main player shows the song on rekordbox deck 1
