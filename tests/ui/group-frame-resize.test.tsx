@@ -165,3 +165,15 @@ it("the group frame keeps its width in step with the window when resized fully z
   await act(async () => new Promise((r) => requestAnimationFrame(() => r(undefined))));
   expect(frameWidth()).toBe("486px");
 });
+
+it("the group frame ends with the song: past it, it would make the timeline longer", async () => {
+  await open([
+    region("a", 0, 10000, { groupId: "g" }),
+    region("b", 50000, 60000, { groupId: "g" })
+  ]);
+  h.viewWidth = 1000;
+  paintGeometry();
+  shown("b").element!.getBoundingClientRect = () => rect(800, 1000);
+  select("a");
+  expect(frameWidth()).toBe("1003px"); // from 3 px before the first region to the song's end
+});

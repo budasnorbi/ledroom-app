@@ -503,3 +503,27 @@ it("a region's name stays in view when its start is scrolled away", async () => 
   await open([region("a", 2000, 4000)]);
   expect((shown("a") as any).content.style.position).toBe("sticky");
 });
+
+it("Ctrl+A selects every region, not the window's texts", async () => {
+  await open([region("a", 1000, 3000), region("b", 4000, 6000), region("c", 8000, 9000)]);
+  select("b");
+  const notPrevented = fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+  expect(notPrevented).toBe(false);
+  expect([...store().selectedIds].sort()).toEqual(["a", "b", "c"]);
+  expect(store().selectedRegion?.id).toBe("b");
+});
+
+it("Delete held down on a curve's point does not go on to its region", async () => {
+  await open([region("a", 1000, 3000)]);
+  select("a");
+  fireEvent.keyDown(window, { code: "Delete", repeat: true });
+  expect(store().ledRegions.a).toBeDefined();
+  fireEvent.keyDown(window, { code: "Delete" });
+  expect(store().ledRegions.a).toBeUndefined();
+});
+
+it("a link tag wider than its region cannot make the timeline longer than the song", async () => {
+  await open([region("a", 59000, 60000)]);
+  const box = h.ws.getWrapper().querySelector('[part="regions-container"]') as HTMLElement;
+  expect(box.style.getPropertyValue("overflow-x")).toBe("clip");
+});

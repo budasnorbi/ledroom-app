@@ -405,9 +405,9 @@ export const RegionCurve: FC<{
             </linearGradient>
           </defs>
           <rect
-            x={x0}
+            x={left}
             y={COLOR_BAND_TOP}
-            width={Math.max(0, x1 - x0)}
+            width={Math.max(0, right - left)}
             height={COLOR_BAND_HEIGHT}
             rx={4}
             fill={`url(#${gradientId})`}

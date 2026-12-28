@@ -119,3 +119,13 @@ it("a dense curve shows its points once zoomed in, only those in view", () => {
   fireEvent.contextMenu(container.querySelector('[data-point="7"]')!);
   expect(now.keys.map((k) => k.t)).toEqual(dense.map((k) => k.t).filter((t) => t !== 140));
 });
+
+it("a color lane's band ends at the edge of the view, not past it", () => {
+  const blue: [number, number, number] = [0, 0, 255];
+  // 8 s at 0.4 px a ms: 3200 px, in a view of 800
+  const { container } = lane("col0", [{ t: 0, v: blue, bend: 0 }], 0.4);
+  const band = container.querySelector('rect[fill^="url("]')!;
+  expect(Number(band.getAttribute("x")) + Number(band.getAttribute("width"))).toBeLessThanOrEqual(
+    800
+  );
+});

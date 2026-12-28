@@ -72,6 +72,14 @@ const SHORTCUTS: { keys: ReactNode; action: string }[] = [
     action: "Select more regions / every region up to the clicked one"
   },
   {
+    keys: (
+      <>
+        <Key>Ctrl</Key> + <Key>A</Key>
+      </>
+    ),
+    action: "Select every region"
+  },
+  {
     keys: <Key>Drag on the waveform</Key>,
     action: "Select the regions in the box (Ctrl: add them to the selection)"
   },

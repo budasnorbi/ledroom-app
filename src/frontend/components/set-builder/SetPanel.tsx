@@ -241,7 +241,10 @@ export const SetPanel: FC<{
 
       <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground border-b">
         {/* one line: the sync label changes length, a wrap would shift the rows mid-drag */}
-        <span className="tabular-nums min-w-0 truncate">
+        <span
+          className="tabular-nums min-w-0 truncate"
+          title={`${tracks.length} tracks · ${fmtLength(totalS)}`}
+        >
           {tracks.length} tracks · {fmtLength(totalS)}
           {tracks.length > 0 && (
             <>

@@ -303,7 +303,12 @@ function App() {
           )}
         >
           <Select value={playlist ? playlistId : ALL_SONGS} onValueChange={setPlaylistId}>
-            <SelectTrigger aria-label="Playlist" className="w-32 shrink-0">
+            <SelectTrigger
+              aria-label="Playlist"
+              // the box is too narrow for many names
+              title={playlist?.name}
+              className="w-32 shrink-0"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

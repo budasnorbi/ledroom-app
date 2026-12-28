@@ -473,7 +473,10 @@ export const SelectedRegionEditor: FC = () => {
   // the selection empties (and back when a region is picked again)
   const editor = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (editor.current) lastEditorHeight = editor.current.offsetHeight;
+    const height = editor.current?.offsetHeight;
+    if (!height || height === lastEditorHeight) return;
+    lastEditorHeight = height;
+    localStorage.setItem(EDITOR_HEIGHT_KEY, String(height));
   });
 
   return region ? (
@@ -492,8 +495,12 @@ export const SelectedRegionEditor: FC = () => {
   );
 };
 
-/** Height (px) of the region editor when last shown, kept across songs. */
-let lastEditorHeight = 0;
+const EDITOR_HEIGHT_KEY = "ledroom.regionEditorHeight";
+/**
+ * Height (px) of the region editor when last shown, kept across songs and restarts: the first
+ * click on a region must not push the waveform away from under the pointer.
+ */
+let lastEditorHeight = Number(localStorage.getItem(EDITOR_HEIGHT_KEY)) || 0;
 
 /** A labelled field; it takes a share of the row's width and wraps when narrow. */
 const Field: FC<{ label: string; wide?: boolean; note?: ReactNode; children: ReactNode }> = ({

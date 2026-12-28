@@ -274,3 +274,14 @@ it("a curve edit undone, or its region deleted, right before the song closes sta
     unmount();
   }
 });
+
+it("the lanes say why they are empty while the selected region is scrolled out of view", () => {
+  load([region("a", 0, 1000)], "a");
+  const hint = /out of view/;
+  render(<AutomationLanes />);
+  expect(screen.queryByText(hint)).toBeNull();
+  cleanup();
+  useWavesurferStore.setState({ ws: { ...ws, getScroll: () => 300 } as never });
+  render(<AutomationLanes />);
+  expect(screen.getByText(hint)).toBeTruthy();
+});

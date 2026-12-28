@@ -230,3 +230,21 @@ describe("RegionEditor", () => {
     expect(current().label).toBe("Big drop");
   });
 });
+
+it("keeps the editor's room after a restart: the first click must not move the waveform", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(134);
+  vi.doMock("@render/plugins", () => ({ PluginSlot: () => null }));
+  const start = async () => {
+    vi.resetModules();
+    const { SelectedRegionEditor } = await import("@render/components/RegionEditor");
+    const { useWavesurferStore: fresh } = await import("@render/store/wavesurfer.store");
+    return { SelectedRegionEditor, fresh };
+  };
+  const first = await start();
+  first.fresh.setState({ ledRegions: { r1: region() }, selectedRegion: { id: "r1" } as never });
+  render(<first.SelectedRegionEditor />);
+  cleanup();
+  const { SelectedRegionEditor } = await start();
+  render(<SelectedRegionEditor />);
+  expect(screen.getByText("Select a region to edit it.").style.minHeight).toBe("134px");
+});
