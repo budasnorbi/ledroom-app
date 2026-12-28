@@ -9,17 +9,50 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONGS, RESULTS = os.path.join(HERE, "songs"), os.path.join(HERE, "results")
+MUSIC = "/music"
 
 
-def analyse(song_id, card):
+def key(folder, name):
+    """A sync can change the case and how accents are written."""
+    return unicodedata.normalize("NFC", f"{folder}/{name}").casefold()
+
+
+def music_files(root):
+    """Every file below root by its folder and name."""
+    found = {}
+    for folder, _, names in os.walk(root):
+        for name in names:
+            found.setdefault(key(os.path.basename(folder), name), []).append(os.path.join(folder, name))
+    return found
+
+
+def find_audio(source, music):
+    """The packed song, else the same file among this computer's own songs."""
+    packed = [n for n in os.listdir(source) if n.startswith("audio.") and not n.endswith(".part")]
+    if packed:
+        return os.path.join(source, packed[0])
+    with open(os.path.join(source, "source.json"), encoding="utf-8") as f:
+        wanted = json.load(f)
+    name = f"{wanted['folder']}/{wanted['name']}"
+    files = music.get(key(wanted["folder"], wanted["name"]), [])
+    if not files:
+        raise RuntimeError(f"not in the music folder: {name}")
+    for file in files:
+        if os.path.getsize(file) == wanted["size"]:
+            return file
+    raise RuntimeError(f"another version in the music folder (size differs), sync it again: {name}")
+
+
+def analyse(song_id, card, audio):
     source = os.path.join(SONGS, song_id)
     with tempfile.TemporaryDirectory() as work:
         with open(os.path.join(source, "song.json"), encoding="utf-8") as f:
             song = json.load(f)
-        song["path"] = next(os.path.join(source, n) for n in os.listdir(source) if n.startswith("audio."))
+        song["path"] = audio
         song_file, out = os.path.join(work, "song.json"), os.path.join(work, "out")
         os.mkdir(out)
         with open(song_file, "w") as f:
@@ -37,6 +70,11 @@ def analyse(song_id, card):
         os.rename(part, os.path.join(RESULTS, song_id))
 
 
+def write_failed(failed):
+    with open(os.path.join(HERE, "failed.txt"), "w", encoding="utf-8") as f:
+        f.write("\n\n".join(f"== {song_id}\n{error}" for song_id, error in failed.items()))
+
+
 def main():
     try:
         cards = len(subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.splitlines())
@@ -45,24 +83,30 @@ def main():
     if not cards:
         sys.exit("No NVIDIA card seen in here: is the NVIDIA container toolkit installed?")
     os.makedirs(RESULTS, exist_ok=True)
-    todo = queue.Queue()
+    todo, failed, music = queue.Queue(), {}, music_files(MUSIC)
     for song_id in sorted(os.listdir(SONGS)):
         # song.json is packed last: without it the song is not whole yet
         if os.path.exists(os.path.join(SONGS, song_id, "song.json")) and not os.path.exists(os.path.join(RESULTS, song_id)):
-            todo.put(song_id)
-    total, started, failed, count, lock = todo.qsize(), time.time(), {}, [0], threading.Lock()
+            try:
+                todo.put((song_id, find_audio(os.path.join(SONGS, song_id), music)))
+            except Exception as e:
+                failed[song_id] = str(e)
+    if failed:
+        print(f"{len(failed)} songs not found, all in failed.txt:", *list(failed.values())[:5], sep="\n  ", flush=True)
+        write_failed(failed)
+    total, started, count, lock = todo.qsize(), time.time(), [0], threading.Lock()
     per_card = int(os.environ.get("PER_CARD", 2))
     print(f"{total} songs to analyse on {cards} cards, {per_card} at once on each", flush=True)
 
     def work(card):
         while True:
             try:
-                song_id = todo.get_nowait()
+                song_id, audio = todo.get_nowait()
             except queue.Empty:
                 return
             error = None
             try:
-                analyse(song_id, card)
+                analyse(song_id, card, audio)
             except Exception as e:  # one bad song must not stop the others
                 error = str(e)
             with lock:
@@ -77,8 +121,7 @@ def main():
         t.start()
     for t in threads:
         t.join()
-    with open(os.path.join(HERE, "failed.txt"), "w", encoding="utf-8") as f:
-        f.write("\n\n".join(f"== {song_id}\n{error}" for song_id, error in failed.items()))
+    write_failed(failed)
     print(f"done, {len(failed)} failed" + (": see failed.txt. Run again to try them again" if failed else ""))
 
 

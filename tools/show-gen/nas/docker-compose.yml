@@ -9,6 +9,8 @@ services:
     user: "${PUID:-0}:${PGID:-0}"
     volumes:
       - .:/data
+      # the songs, when they were packed with --songs-there; only read
+      - ${MUSIC:-./songs}:/music:ro
     environment:
       PER_CARD: ${PER_CARD:-2}
       # the models are downloaded once

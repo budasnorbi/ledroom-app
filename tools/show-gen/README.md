@@ -186,6 +186,9 @@ curves "From the music" for all of them, and making a show takes seconds.
 1. `node --env-file=.env tools/show-gen/library.mjs pack <folder>` puts the songs and a Docker
    project into the folder, which can be a network share. The folder grows to about 110 GB for
    1,000 songs (26 GB of songs, the rest stems). Song IDs behind it pack only those, for a trial.
+   When that computer has the songs already, add `--songs-there`: only what LEDroom knows of them
+   is packed, and `MUSIC=<its music folder>` goes into `.env` there. A song is found by its folder,
+   name and size.
 2. There, in that folder: `docker compose up --build`. It uses all cards, two songs at once on each
    (`PER_CARD=3 docker compose up` for three). Stopped, it goes on where it was; `failed.txt`
    says which songs failed and why. Files belong to root unless `PUID` and `PGID` are set.

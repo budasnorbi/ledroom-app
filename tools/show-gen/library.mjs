@@ -1,5 +1,6 @@
 // Analyses the whole library on another computer (a NAS with NVIDIA cards and Docker), once:
 //   node tools/show-gen/library.mjs pack <folder> [songId ...]   the songs and the analysis, to copy there
+//     --songs-there: that computer has the songs already (MUSIC in its .env), pack only what is known of them
 //   docker compose up --build                                    there, in that folder
 //   node tools/show-gen/library.mjs unpack <folder> <stems>      the analyses into LEDroom, the stems to <stems>
 // <folder> can be a network share. Each step goes on where it was stopped.
@@ -12,9 +13,12 @@ import { promisify } from "util";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
-const [command, folder, ...rest] = process.argv.slice(2);
+const songsThere = process.argv.includes("--songs-there");
+const [command, folder, ...rest] = process.argv.slice(2).filter((a) => a !== "--songs-there");
 if (!["pack", "unpack"].includes(command) || !folder || (command === "unpack" && !rest[0]))
-  throw new Error("Usage: library.mjs pack <folder> [songId ...] | unpack <folder> <stems folder>");
+  throw new Error(
+    "Usage: library.mjs pack <folder> [--songs-there] [songId ...] | unpack <folder> <stems folder>"
+  );
 /** Songs at once: each decodes a whole song. */
 const AT_ONCE = 3;
 const ANALYSIS_FILES = ["deep_analyse.py", "music_facts.py", "natten_shim.py"];
@@ -109,7 +113,16 @@ async function pack(only) {
     await song(id, described, timelineDb);
     const from = read(described).path;
     fs.mkdirSync(to, { recursive: true });
-    await copy(from, path.join(to, `audio${path.extname(from).toLowerCase()}`));
+    if (songsThere)
+      fs.writeFileSync(
+        path.join(to, "source.json"),
+        JSON.stringify({
+          folder: path.basename(path.dirname(from)),
+          name: path.basename(from),
+          size: size(from)
+        })
+      );
+    else await copy(from, path.join(to, `audio${path.extname(from).toLowerCase()}`));
     // last: the other computer takes a song once this is there
     await copy(described, path.join(to, "song.json"));
     fs.rmSync(described);
