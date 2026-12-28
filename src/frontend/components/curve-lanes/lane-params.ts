@@ -11,7 +11,7 @@ import { colorLabel, paramHelp, paramLabel } from "@render/utils/param-help";
 import { isClockEffect, periodText } from "@render/utils/wled-timing";
 
 /** Height of a value lane (px): tall enough to tell nearby values apart by eye. */
-export const LANE_HEIGHT = 120;
+export const LANE_HEIGHT = 84;
 /** Color lanes only hold a gradient band, so they stay low. */
 export const COLOR_LANE_HEIGHT = 56;
 export const PAD_Y = 6;

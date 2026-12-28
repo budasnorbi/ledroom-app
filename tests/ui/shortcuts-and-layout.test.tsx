@@ -1,9 +1,8 @@
 /** @vitest-environment jsdom */
 import {
-  defaultStageSize,
+  defaultStageHeight,
   LayoutSplitter,
-  MIN_TIMELINE_HEIGHT,
-  MIN_TIMELINE_WIDTH
+  MIN_TIMELINE_HEIGHT
 } from "@render/components/LayoutSplitter";
 import { LoadError } from "@render/components/ui/loading";
 import { Segmented } from "@render/components/ui/segmented";
@@ -80,50 +79,44 @@ describe("LayoutSplitter", () => {
     expect(bar).toHaveAttribute("aria-valuenow", "300");
   });
 
-  it("arrow up makes the stage taller, arrow down shorter, Shift in bigger steps", () => {
+  it("arrow down makes the stage taller, arrow up shorter, Shift in bigger steps", () => {
     const { bar, onDone } = setup(300);
-    fireEvent.keyDown(bar, { key: "ArrowUp" });
     fireEvent.keyDown(bar, { key: "ArrowDown" });
-    fireEvent.keyDown(bar, { key: "ArrowUp", shiftKey: true });
+    fireEvent.keyDown(bar, { key: "ArrowUp" });
+    fireEvent.keyDown(bar, { key: "ArrowDown", shiftKey: true });
     expect(onDone.mock.calls.map(([h]) => h)).toEqual([316, 284, 364]);
   });
 
   it("starts from the height shown when the saved one doesn't fit the window", () => {
     const { bar, onDone } = setup(900, 800);
-    fireEvent.keyDown(bar, { key: "ArrowDown" });
+    fireEvent.keyDown(bar, { key: "ArrowUp" });
     expect(onDone).toHaveBeenLastCalledWith(800 - MIN_TIMELINE_HEIGHT - 16);
   });
 
   it("never squeezes the timeline out, nor the stage away", () => {
     const tall = setup(630, 800);
-    fireEvent.keyDown(tall.bar, { key: "ArrowUp", shiftKey: true });
+    fireEvent.keyDown(tall.bar, { key: "ArrowDown", shiftKey: true });
     expect(tall.onDone).toHaveBeenLastCalledWith(800 - MIN_TIMELINE_HEIGHT);
     cleanup();
 
-    const short = setup(124, 800);
-    fireEvent.keyDown(short.bar, { key: "ArrowDown" });
-    expect(short.onDone).toHaveBeenLastCalledWith(120);
+    const short = setup(204, 800);
+    fireEvent.keyDown(short.bar, { key: "ArrowUp" });
+    expect(short.onDone).toHaveBeenLastCalledWith(200);
   });
 
   it("Home and a double-click go back to the default height", () => {
     const { bar, onDone } = setup(200, 2000);
     fireEvent.keyDown(bar, { key: "Home" });
     fireEvent.doubleClick(bar);
-    expect(onDone.mock.calls).toEqual([
-      [defaultStageSize("stacked")],
-      [defaultStageSize("stacked")]
-    ]);
+    expect(onDone.mock.calls).toEqual([[defaultStageHeight()], [defaultStageHeight()]]);
   });
 
-  it("gives the timeline more of a small window, a big one stays as it was", () => {
-    const sizeIn = (width: number, height: number) => {
-      vi.stubGlobal("innerWidth", width);
+  it("gives the timeline more of a small window", () => {
+    const heightIn = (height: number) => {
       vi.stubGlobal("innerHeight", height);
-      return [defaultStageSize("stacked"), defaultStageSize("columns")];
+      return defaultStageHeight();
     };
-    expect(sizeIn(1920, 1080)).toEqual([416, 880]);
-    expect(sizeIn(1440, 900)).toEqual([236, 662]);
-    expect(sizeIn(1280, 680)[0]).toBe(200);
+    expect([2000, 1080, 400].map(heightIn)).toEqual([520, 454, 200]);
     vi.unstubAllGlobals();
   });
 
@@ -134,39 +127,6 @@ describe("LayoutSplitter", () => {
     expect(onDone).not.toHaveBeenCalled();
     // not prevented: Space still reaches the player
     expect(space).toBe(true);
-  });
-
-  describe("in columns (stage on the right)", () => {
-    const setupColumns = (width = 800, total = 2000) => {
-      const onDone = vi.fn();
-      render(
-        <LayoutSplitter
-          layout="columns"
-          size={width}
-          total={() => total}
-          onResize={vi.fn()}
-          onDone={onDone}
-        />
-      );
-      return { bar: screen.getByRole("separator", { name: "Resize the stage" }), onDone };
-    };
-
-    it("is a vertical bar: arrow left widens the stage, right narrows it, up/down do nothing", () => {
-      const { bar, onDone } = setupColumns(800);
-      expect(bar).toHaveAttribute("aria-orientation", "vertical");
-      fireEvent.keyDown(bar, { key: "ArrowLeft" });
-      fireEvent.keyDown(bar, { key: "ArrowRight", shiftKey: true });
-      fireEvent.keyDown(bar, { key: "ArrowUp" });
-      expect(onDone.mock.calls.map(([w]) => w)).toEqual([816, 736]);
-    });
-
-    it("keeps the timeline wide enough, and Home goes back to the default width", () => {
-      const { bar, onDone } = setupColumns(1400, 2000);
-      fireEvent.keyDown(bar, { key: "ArrowLeft", shiftKey: true });
-      expect(onDone).toHaveBeenLastCalledWith(2000 - MIN_TIMELINE_WIDTH);
-      fireEvent.keyDown(bar, { key: "Home" });
-      expect(onDone).toHaveBeenLastCalledWith(defaultStageSize("columns"));
-    });
   });
 });
 

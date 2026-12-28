@@ -55,6 +55,7 @@ import {
   layoutRows,
   paintLinks,
   REGION_SEAM,
+  paintHead,
   regionColor,
   styleHandles
 } from "./waveform/region-look";
@@ -440,6 +441,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const highlightRegion = (region: Region | null, selected: boolean) => {
       if (!region?.element) return;
       region.setOptions({ color: regionColor(region.id, selected) });
+      paintHead(region, selected);
       region.element.style.boxShadow = selected
         ? `inset 0 0 0 2px ${theme.regionRing}`
         : REGION_SEAM;
@@ -457,7 +459,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       display: "none",
       pointerEvents: "none",
       zIndex: "4",
-      borderRadius: "6px",
+      borderRadius: "3px",
       border: "2px dashed"
     });
     groupFrame.dataset.groupFrame = "1";
@@ -554,7 +556,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     const unsubscribeSelection = useWavesurferStore.subscribe((state, prev) => {
       const selection = state.selectedIds !== prev.selectedIds;
       if (!selection && state.ledRegions === prev.ledRegions) return;
-      // tints follow the effect (and the selection): recolor when either changes
+      // tints follow the lights' color (and the selection): recolor when either changes
       for (const region of regionsPlugin.getRegions()) {
         const selected = state.selectedIds.includes(region.id);
         if (region.color !== regionColor(region.id, selected)) highlightRegion(region, selected);
@@ -1635,6 +1637,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       });
       styleHandles(region);
       if (region.element) region.element.style.boxShadow = REGION_SEAM;
+      paintHead(region, false);
       settle(region);
       labelRegion(region, useWavesurferStore.getState().ledRegions[id]);
       // the link group under the pointer gets outlined

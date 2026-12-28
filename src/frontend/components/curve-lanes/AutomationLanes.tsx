@@ -23,6 +23,7 @@ import { ColorPopover, ColorTarget } from "./ColorPopover";
 import { anchored, snapGrid, snapTo, subdivide } from "./curve-keys";
 import { ALL_PARAMS, baseValue, effectParams, formatValue, laneScale } from "./lane-params";
 import { takesMusic } from "./music-curve";
+import { InfoTip } from "../ui/info-tip";
 import { MusicCurvePopover } from "./MusicCurvePopover";
 import { RegionCurve, RegionPart } from "./RegionCurve";
 
@@ -179,12 +180,12 @@ export const AutomationLanes: FC = () => {
       : curved
         ? `${formatValue(p, keys[0].v as number)} → ${formatValue(p, keys[keys.length - 1].v as number)}`
         : formatValue(p, keys[0].v as number);
-    const caption = valueText ? `${name} ${valueText}` : name;
     return {
       region,
       keys,
       curved,
-      caption: region.parentId ? `${caption} (linked copy: an edit unlinks it)` : caption,
+      name,
+      value: valueText,
       help: info.get(region.id)!.help[p],
       x0: toX(region.startMs),
       x1: toX(region.endMs),
@@ -213,7 +214,7 @@ export const AutomationLanes: FC = () => {
 
   return (
     // no text selection: pressing on selected text starts the browser's own drag instead
-    <div className="relative flex flex-col gap-1 pt-2 select-none">
+    <div className="relative flex flex-col select-none">
       <LanePlayhead ws={ws} width={width} />
       {(toX(selected.endMs) < 0 || toX(selected.startMs) > width) && (
         // no height of its own: the lanes stay where they are when the region scrolls in
@@ -296,7 +297,7 @@ const LaneRow: FC<{
   const isSelected = (part: RegionPart) => part.region.id === selectedId;
 
   return (
-    <div className="relative">
+    <div className="relative border-t">
       {/* points on the lane's edges draw past it (into the card's padding), not cut in half */}
       <svg ref={svgRef} width={width} height={scale.height} className="block overflow-visible">
         {[...parts]
@@ -312,16 +313,6 @@ const LaneRow: FC<{
               selected={isSelected(part)}
               onSelect={() => onSelect(part.region.id)}
               onPickColor={setColorTarget}
-              action={
-                takesMusic(param) && (
-                  <MusicCurvePopover
-                    param={param}
-                    region={part.region}
-                    onPreview={setOffered}
-                    onAdd={part.onChange}
-                  />
-                )
-              }
               selectedPoint={
                 point?.param === param && point.regionId === part.region.id ? point.index : null
               }
@@ -343,6 +334,36 @@ const LaneRow: FC<{
           />
         )}
       </svg>
+      {/* the lane's name and value, in the column left of the timeline */}
+      {own && (
+        <div className="absolute top-0 right-full w-(--gutter) pl-3 pr-2 py-1.5 leading-tight">
+          <div className="flex items-center gap-1">
+            <span className="truncate" title={own.name}>
+              {own.name}
+            </span>
+            {own.help && <InfoTip text={own.help} />}
+            {takesMusic(param) && (
+              <MusicCurvePopover
+                param={param}
+                region={own.region}
+                onPreview={setOffered}
+                onAdd={own.onChange}
+              />
+            )}
+          </div>
+          <div className="text-xs truncate text-muted-foreground tabular-nums" title={own.value}>
+            {own.value}
+          </div>
+          {own.region.parentId && (
+            <div
+              className="text-xs truncate text-muted-foreground"
+              title="An edit unlinks this copy"
+            >
+              Linked copy
+            </div>
+          )}
+        </div>
+      )}
       {colorTarget && (
         <ColorPopover
           key={`${colorTarget.x}`}

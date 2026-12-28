@@ -43,8 +43,8 @@ export const PlayerTransport: FC = () => {
       )}
     >
       <Button
-        variant="outline"
         size="icon"
+        className="rounded-full [&_svg]:fill-current"
         onClick={() => ws?.playPause()}
         disabled={!ws || djMode}
         aria-label={playing ? "Pause" : "Play"}
@@ -52,11 +52,14 @@ export const PlayerTransport: FC = () => {
       >
         {playing ? <LucidePause /> : <LucidePlay />}
       </Button>
-      <span>
+      <span className="text-xl font-medium">
         {formatSongTime(timeS * 1000)}
-        <span className="text-muted-foreground"> / {formatSongTime(lengthS * 1000)}</span>
+        <span className="text-sm font-normal text-muted-foreground">
+          {" "}
+          / {formatSongTime(lengthS * 1000)}
+        </span>
       </span>
-      {bar > 0 && <span className="text-muted-foreground">· bar {bar}</span>}
+      {bar > 0 && <span className="text-muted-foreground">Bar {bar}</span>}
     </div>
   );
 };

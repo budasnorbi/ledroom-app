@@ -220,7 +220,7 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && saveLook()}
-                    className="flex-1 h-7 min-w-0 px-2 border rounded-md border-input bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex-1 h-7 min-w-0 px-2 border rounded-md border-input bg-field outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                   <NativeSelect
                     aria-label="Made for"
@@ -266,7 +266,7 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
                     if (!group.length) return null;
                     return (
                       <li key={kindKey(k)}>
-                        <div className="pt-1 pb-0.5 text-[10px] font-semibold tracking-wider uppercase text-muted-foreground">
+                        <div className="pt-1 pb-0.5 text-[10px] font-semibold text-muted-foreground">
                           {KIND_LABELS[kindKey(k)]}
                         </div>
                         <ul role="list">

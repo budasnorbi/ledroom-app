@@ -38,6 +38,7 @@ import { NativeSelect } from "./ui/native-select";
 import { Switch } from "./ui/switch";
 import { StageObjectBuilder } from "./StageObjectBuilder";
 import { StripGroupsDialog } from "./StripGroupsDialog";
+import { StripHealth } from "./StripHealth";
 import { StageSelector, stageSwitching } from "./StageSelector";
 import { Stage3D } from "./Stage3D";
 import { Segmented } from "./ui/segmented";
@@ -765,9 +766,9 @@ export function LedStageEditor() {
   const setup = editingStage || strips.length === 0;
 
   return (
-    <div data-area="stage" className="flex flex-col min-h-full gap-2 px-3 pt-1 pb-3 text-sm">
+    <div data-area="stage" className="flex flex-col min-h-full">
       {/* toolbar: add form, or the selected strip's settings inline */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5">
         {!adding && (
           <>
             <StageSelector editing={setup} />
@@ -827,7 +828,11 @@ export function LedStageEditor() {
           </form>
         ) : (
           setup && (
-            <Button size="sm" onClick={() => setAdding({ name: defaultStripName, host: "" })}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setAdding({ name: defaultStripName, host: "" })}
+            >
               + Add strip
             </Button>
           )
@@ -879,6 +884,7 @@ export function LedStageEditor() {
             </Button>
           </>
         )}
+        <StripHealth />
         <div className="ml-auto flex items-center gap-2">
           {strips.length > 0 && (
             <Button
@@ -904,7 +910,7 @@ export function LedStageEditor() {
       </div>
 
       {/* the selected strip's or object's settings */}
-      <div className="flex flex-wrap items-center gap-2 empty:hidden">
+      <div className="flex flex-wrap items-center gap-2 px-2 pb-1.5 empty:hidden">
         {selected && !adding && (
           <>
             <Input
@@ -1061,7 +1067,7 @@ export function LedStageEditor() {
       <div
         ref={containerRef}
         // short, the plan is fitted into what is left; the block scrolls only below this height
-        className="relative flex-1 overflow-hidden rounded-lg min-h-16"
+        className="relative flex-1 overflow-hidden min-h-16"
         style={{ background: stageView === "3d" ? "#000" : colors.stageBg }}
       >
         {stageView === "3d" && (

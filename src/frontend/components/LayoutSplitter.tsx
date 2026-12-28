@@ -1,114 +1,70 @@
-import { FC, useEffect, useState } from "react";
+import { FC, useState } from "react";
 
-/**
- * Where the stage panel sits: under the timeline ("stacked", narrow windows) or in a
- * column on its right ("columns"). Each keeps its own size, per user in this browser profile.
- */
-export type StageLayout = "stacked" | "columns";
-
-const LAYOUTS = {
-  // stage height; the timeline above keeps at least `minTimeline` px
-  stacked: { key: "ledroom.stageHeight", min: 120, minTimeline: 360 },
-  // stage width; the timeline on the left keeps at least `minTimeline` px
-  columns: { key: "ledroom.stageWidth", min: 320, minTimeline: 560 }
-} as const;
-
-/** The stage's size until the user drags the bar: in a small window the timeline gets more of it. */
-export const defaultStageSize = (layout: StageLayout): number =>
-  layout === "columns"
-    ? Math.min(880, Math.round(window.innerWidth * 0.46))
-    : Math.min(416, Math.max(200, window.innerHeight - 664));
-
-export const MIN_TIMELINE_HEIGHT = LAYOUTS.stacked.minTimeline;
-export const MIN_TIMELINE_WIDTH = LAYOUTS.columns.minTimeline;
-/** Thickness of the splitter bar itself (px, `h-3` / `w-3`). */
-export const SPLITTER_SIZE = 12;
-/** From this window width the stage moves into a column beside the timeline. */
-export const COLUMNS_QUERY = "(min-width: 1400px)";
+/** The height of the upper part (songs, stage, region settings), per user in this browser profile. */
+const KEY = "ledroom.upperHeight";
+const MIN = 200;
+/** The timeline below keeps at least this much (px). */
+export const MIN_TIMELINE_HEIGHT = 400;
+/** Thickness of the splitter bar itself (px, `h-1.5`). */
+export const SPLITTER_SIZE = 6;
 /** Arrow keys on the focused splitter resize by this much (px); with Shift, four times. */
 const KEY_STEP = 16;
 
-const readStageSize = (layout: StageLayout): number => {
-  const { key, min } = LAYOUTS[layout];
-  const initial = defaultStageSize(layout);
+/** Its height until the user drags the bar: a small window gives the timeline more. */
+export const defaultStageHeight = (): number =>
+  Math.min(520, Math.max(MIN, Math.round(window.innerHeight * 0.42)));
+
+const readHeight = (): number => {
   try {
-    const stored = Number(localStorage.getItem(key));
-    return stored >= min ? stored : initial;
+    const stored = Number(localStorage.getItem(KEY));
+    return stored >= MIN ? stored : defaultStageHeight();
   } catch {
-    return initial;
+    return defaultStageHeight();
   }
 };
 
-/** The stage panel's size in one layout (height when stacked, width in columns). */
-export function useStageSize(layout: StageLayout) {
-  const [size, setSize] = useState(() => readStageSize(layout));
-  const save = (s: number) => {
-    setSize(s);
+export function useStageHeight() {
+  const [height, setHeight] = useState(readHeight);
+  const save = (h: number) => {
+    setHeight(h);
     try {
-      localStorage.setItem(LAYOUTS[layout].key, String(s));
+      localStorage.setItem(KEY, String(h));
     } catch {
-      // not kept: the size still applies until the app restarts
+      // not kept: the height still applies until the app restarts
     }
   };
-  return [size, setSize, save] as const;
-}
-
-/** Whether a CSS media query matches, following window resizes. */
-export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const list = window.matchMedia(query);
-    const onChange = () => setMatches(list.matches);
-    onChange();
-    list.addEventListener("change", onChange);
-    return () => list.removeEventListener("change", onChange);
-  }, [query]);
-  return matches;
+  return [height, setHeight, save] as const;
 }
 
 /**
- * Drag bar between the timeline and the stage. Stacked, dragging up makes the stage
- * taller; in columns, dragging left makes it wider. `total` is the length both share;
- * a double-click goes back to the default.
+ * Drag bar between the stage and the timeline under it: dragging down makes the stage
+ * taller. `total` is the height both share; a double-click goes back to the default.
  */
 export const LayoutSplitter: FC<{
-  layout?: StageLayout;
   size: number;
   total: () => number;
   onResize: (s: number) => void;
   onDone: (s: number) => void;
-}> = ({ layout = "stacked", size, total, onResize, onDone }) => {
-  const { min, minTimeline } = LAYOUTS[layout];
-  const columns = layout === "columns";
-  const grow = columns ? "ArrowLeft" : "ArrowUp";
-  const shrink = columns ? "ArrowRight" : "ArrowDown";
+}> = ({ size, total, onResize, onDone }) => {
+  const max = () => Math.max(MIN, total() - MIN_TIMELINE_HEIGHT);
   return (
     <div
       role="separator"
-      // the bar's own orientation: a vertical bar splits columns
-      aria-orientation={columns ? "vertical" : "horizontal"}
+      aria-orientation="horizontal"
       aria-label="Resize the stage"
       aria-valuenow={size}
-      aria-valuemin={min}
+      aria-valuemin={MIN}
       tabIndex={0}
-      title={
-        columns
-          ? "Drag to resize (or focus it and use the left / right arrows) · double-click: default width"
-          : "Drag to resize (or focus it and use the up / down arrows) · double-click: default height"
-      }
-      className={
-        "group flex items-center justify-center shrink-0 touch-none outline-none " +
-        (columns ? "w-3 cursor-col-resize" : "h-3 cursor-row-resize")
-      }
+      title="Drag to resize (or focus it and use the up / down arrows). Double-click: default height"
+      className="h-1.5 shrink-0 cursor-row-resize touch-none outline-none bg-border transition-colors hover:bg-accent focus-visible:bg-ring"
       onKeyDown={(e) => {
-        if (e.key !== grow && e.key !== shrink && e.key !== "Home") return;
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home") return;
         e.preventDefault();
-        const max = Math.max(min, total() - minTimeline);
-        const step = (e.shiftKey ? 4 : 1) * KEY_STEP * (e.key === grow ? 1 : -1);
+        const step = (e.shiftKey ? 4 : 1) * KEY_STEP * (e.key === "ArrowDown" ? 1 : -1);
         onDone(
           e.key === "Home"
-            ? Math.min(max, defaultStageSize(layout))
-            : Math.max(min, Math.min(max, Math.min(size, max) + step))
+            ? Math.min(max(), defaultStageHeight())
+            : Math.max(MIN, Math.min(max(), Math.min(size, max()) + step))
         );
       }}
       onPointerDown={(e) => {
@@ -116,13 +72,12 @@ export const LayoutSplitter: FC<{
         e.preventDefault();
         const el = e.currentTarget;
         el.setPointerCapture(e.pointerId);
-        const start = columns ? e.clientX : e.clientY;
-        const max = Math.max(min, total() - minTimeline);
-        const from = Math.min(size, max); // as shown: a bigger saved size doesn't fit this window
+        const start = e.clientY;
+        const limit = max();
+        const from = Math.min(size, limit); // as shown: a bigger saved size doesn't fit this window
         let next = size;
         const move = (ev: PointerEvent) => {
-          const delta = start - (columns ? ev.clientX : ev.clientY);
-          next = Math.round(Math.max(min, Math.min(max, from + delta)));
+          next = Math.round(Math.max(MIN, Math.min(limit, from + ev.clientY - start)));
           onResize(next);
         };
         const up = () => {
@@ -135,14 +90,7 @@ export const LayoutSplitter: FC<{
         el.addEventListener("pointerup", up);
         el.addEventListener("pointercancel", up);
       }}
-      onDoubleClick={() => onDone(defaultStageSize(layout))}
-    >
-      <span
-        className={
-          "rounded-full bg-border group-hover:bg-primary/60 group-focus-visible:bg-primary " +
-          (columns ? "w-1 h-12" : "w-12 h-1")
-        }
-      />
-    </div>
+      onDoubleClick={() => onDone(defaultStageHeight())}
+    />
   );
 };

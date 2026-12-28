@@ -187,7 +187,7 @@ export const SetupCard: FC<{ tab: SetupTab }> = ({ tab }) => {
     <div className="flex items-center justify-center flex-1 min-h-0 p-6 overflow-y-auto">
       <div className="flex flex-col w-full max-w-lg gap-5 p-6 border rounded-xl bg-card text-card-foreground">
         <div className="flex items-center gap-3">
-          <Icon className="size-6 text-primary" />
+          <Icon className="size-6 text-muted-foreground" />
           <div>
             <h2 className="text-base font-semibold">Set up {title}</h2>
             <p className="text-sm text-muted-foreground">
@@ -217,7 +217,7 @@ export const WelcomeScreen: FC<{ onPick: (tab: SetupTab) => void }> = ({ onPick 
     <div className="flex flex-col items-center justify-center flex-1 gap-8 p-6 overflow-y-auto">
       <div className="flex flex-col items-center gap-2 text-center">
         <div className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-          <LucideAudioWaveform className="size-8 text-primary" />
+          <LucideAudioWaveform className="size-8 text-muted-foreground" />
           Welcome to LEDroom
         </div>
         <p className="text-sm text-muted-foreground">Pick where to start.</p>
@@ -232,7 +232,7 @@ export const WelcomeScreen: FC<{ onPick: (tab: SetupTab) => void }> = ({ onPick 
               onClick={() => onPick(tab)}
               className="flex flex-col gap-2 p-5 text-left transition-colors border rounded-xl bg-card text-card-foreground hover:border-primary focus-visible:outline-2 focus-visible:outline-primary"
             >
-              <Icon className="size-6 text-primary" />
+              <Icon className="size-6 text-muted-foreground" />
               <span className="font-semibold">{title}</span>
               <span className="text-sm text-muted-foreground">{blurb}</span>
               <span className="flex items-center gap-1 mt-auto text-xs font-medium">

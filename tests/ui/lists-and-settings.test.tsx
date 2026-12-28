@@ -231,26 +231,18 @@ it("the song list opens at the open song, also far down a big library", async ()
   api.getPlaylists = () => [];
   localStorage.setItem("ledroom.page", "show");
   localStorage.setItem("ledroom.lastSong", JSON.stringify(songs[299])); // the app starts with it
-  const scrolledTo: (string | null)[] = [];
-  const original = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = function () {
-    scrolledTo.push(this.textContent);
-  };
-  try {
-    await show(<App />);
-    const search = screen.getByRole("combobox", { name: "Search songs or artists" });
-    expect(search).toHaveValue("Song 300");
-    await userEvent.click(search);
-    await settle(300);
-    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Song 300");
-    expect(screen.getByRole("option", { name: "Song 299" })).toBeInTheDocument();
-    expect(scrolledTo).toContain("Song 300");
-    await userEvent.clear(search); // an empty box: the library from its start
-    await settle(400);
-    expect(screen.getAllByRole("option")[0]).toHaveTextContent("Song 1");
-  } finally {
-    Element.prototype.scrollIntoView = original;
-  }
+  await show(<App />);
+  const search = screen.getByRole("combobox", { name: "Search songs or artists" });
+  fireEvent.scroll(screen.getByRole("listbox", { name: "Songs" })); // jsdom sends none itself
+  await settle(300);
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Song 300");
+  expect(screen.getByRole("option", { name: "Song 299" })).toBeInTheDocument();
+  await userEvent.type(search, "song 40"); // a search: its matches from the first one
+  await settle(400);
+  expect(screen.getAllByRole("option")[0]).toHaveTextContent("Song 40");
+  await userEvent.keyboard("{ArrowDown}{Enter}"); // the second match
+  await settle(300);
+  expect(screen.getByTestId("song-title")).toHaveTextContent("Song 140");
 }, 15_000);
 
 it("an edit made in rekordbox shows although a track was removed here at that moment", async () => {

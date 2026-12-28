@@ -303,21 +303,15 @@ it("a background show saved just before the effect list loads is drawn on the wa
   expect(drawn()).toEqual(["show"]);
 });
 
-it("an arrow key on the bar beside the stage resizes it, the selected region stays", async () => {
+it("an arrow key on the bar under the stage resizes it, the selected region stays", async () => {
   await openSong(() => [region("a")]);
   const onDone = vi.fn();
   render(
-    <LayoutSplitter
-      layout="columns"
-      size={600}
-      total={() => 1600}
-      onResize={() => undefined}
-      onDone={onDone}
-    />
+    <LayoutSplitter size={600} total={() => 1600} onResize={() => undefined} onDone={onDone} />
   );
   act(() => store().setSelectedRegion(store().regionsPlugin!.getRegions()[0]));
   screen.getByRole("separator").focus();
-  await userEvent.keyboard("{ArrowLeft}");
+  await userEvent.keyboard("{ArrowDown}");
   expect(onDone).toHaveBeenCalled();
   expect(store().ledRegions.a.startMs).toBe(2000);
 });

@@ -79,7 +79,6 @@ export const PreviewModeSwitch: FC = () => {
 
   return (
     <div className="flex items-center gap-2 text-sm shrink-0">
-      <span className="hidden 2xl:inline text-muted-foreground">Show lights</span>
       <Segmented<PreviewMode>
         aria-label="Show lights"
         value={mode}

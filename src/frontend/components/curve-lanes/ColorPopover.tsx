@@ -143,7 +143,7 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
             aria-label="Hex color"
             onFocus={(e) => e.currentTarget.select()}
             onKeyDown={(e) => e.key === "Enter" && onClose()}
-            className="h-8 px-2 font-mono text-sm uppercase border rounded-md border-input bg-background"
+            className="h-8 px-2 font-mono text-sm uppercase border rounded-md border-input bg-field"
           />
           {target.whole && (
             <button

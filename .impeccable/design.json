@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-28T15:10:00Z",
+  "title": "Design System: LEDroom",
+  "extensions": {
+    "colorMeta": {
+      "primary": { "role": "primary", "displayName": "Signal Orange", "canonical": "#e8743b", "tonalRamp": ["#3d1806", "#6b2b0b", "#b34a12", "#e8743b", "#ee9165", "#f4b092", "#f9d0bf", "#fdeee7"] },
+      "panel": { "role": "neutral", "displayName": "Panel Grey", "canonical": "#2a2b2f", "tonalRamp": ["#17181a", "#1d1e21", "#2a2b2f", "#3a3b40", "#4a4c52", "#a3a4a9", "#dcdde0", "#eff0f1"] }
+    },
+    "typographyMeta": { "body": { "displayName": "Body", "purpose": "All interface text." } },
+    "shadows": [],
+    "motion": [{ "name": "eq", "value": "0.9s ease-in-out infinite", "purpose": "Loading bars; off with reduced motion." }],
+    "breakpoints": []
+  },
+  "components": [
+    { "name": "Primary Button", "kind": "button", "refersTo": "button-primary", "description": "The one main action of a view.", "html": "<button class=\"ds-btn-primary\">Start</button>", "css": ".ds-btn-primary{height:32px;padding:0 10px;border:0;border-radius:4px;background:#e8743b;color:#1a1310;font:500 13px Roboto,'Segoe UI',sans-serif}.ds-btn-primary:hover{background:#e8743bd9}.ds-btn-primary:focus-visible{outline:3px solid #e8743b80}" },
+    { "name": "Outline Button", "kind": "button", "refersTo": "button-outline", "description": "Tools beside the work.", "html": "<button class=\"ds-btn-outline\">Bank</button>", "css": ".ds-btn-outline{height:32px;padding:0 10px;border:1px solid #17181a;border-radius:4px;background:#3a3b40;color:#e6e6e8;font:500 13px Roboto,'Segoe UI',sans-serif}.ds-btn-outline:hover{background:#4a4c52;color:#fff}.ds-btn-outline:focus-visible{outline:3px solid #e8743b80}" },
+    { "name": "Text Field", "kind": "input", "refersTo": "input", "description": "Sunk into its panel.", "html": "<input class=\"ds-input\" placeholder=\"Search songs or artists…\">", "css": ".ds-input{height:32px;padding:0 10px;border:1px solid #17181a;border-radius:4px;background:#1d1e21;color:#dfdfe1;font:400 13px Roboto,'Segoe UI',sans-serif}.ds-input:focus-visible{outline:3px solid #e8743b80}" }
+  ],
+  "narrative": {
+    "northStar": "The Edit Suite",
+    "overview": "LEDroom looks like the tools a DJ already trusts: DaVinci Resolve, Ableton Live. Flat grey panels meet at one-pixel seams, controls are small and dense, and the only strong colors on screen are the lights themselves. Professional, yet simple.",
+    "keyCharacteristics": ["Neutral greys without a tint; the show's colors carry the color.", "One orange, for the main action, curves and focus.", "Panels fill the window edge to edge; nothing floats.", "The timeline is as wide as the window."],
+    "rules": [
+      { "name": "The Orange Rule", "body": "A view has one filled orange button. A picked state is grey, never orange.", "section": "colors" },
+      { "name": "The True Light Rule", "body": "A region on the timeline wears the brightest color its LEDs show, not a color for its effect.", "section": "colors" }
+    ],
+    "dos": ["Do read colors from the tokens, also for canvas drawing (`readThemeColors()`).", "Do check both themes and a 1280 × 760 window.", "Do say a state in words or shape as well as in color."],
+    "donts": ["Don't put panels in cards, or cards in panels.", "Don't use

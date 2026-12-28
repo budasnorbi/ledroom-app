@@ -63,15 +63,10 @@ const Card: FC<{
   children: ReactNode;
 }> = ({ title, actions, className, children }) => (
   <section
-    className={cn(
-      "flex flex-col min-h-0 border rounded-xl bg-card text-card-foreground overflow-hidden",
-      className
-    )}
+    className={cn("flex flex-col min-h-0 bg-card text-card-foreground overflow-hidden", className)}
   >
     <header className="flex items-center gap-2 px-3 py-2 border-b min-h-10">
-      <span className="text-xs font-semibold tracking-wide uppercase text-muted-foreground">
-        {title}
-      </span>
+      <span className="font-semibold">{title}</span>
       <div className="flex-1" />
       {actions}
     </header>
@@ -172,9 +167,9 @@ export const SongRequestsPage: FC = () => {
   const shown = [...requests].sort((a, b) => Number(!!a.played) - Number(!!b.played));
 
   return (
-    <main className="grid flex-1 min-h-0 gap-3 p-3 grid-cols-[minmax(400px,32%)_1fr]">
+    <main className="grid flex-1 min-h-0 gap-px bg-border grid-cols-[minmax(400px,32%)_1fr]">
       {/* the column scrolls as a whole: cards keep their full height instead of scrolling inside */}
-      <div className="flex flex-col min-h-0 gap-3 overflow-y-auto [&>section]:shrink-0">
+      <div className="flex flex-col min-h-0 gap-px bg-card overflow-y-auto [&>section]:shrink-0">
         <Card
           title="Server"
           actions={

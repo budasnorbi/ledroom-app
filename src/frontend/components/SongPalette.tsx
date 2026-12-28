@@ -141,7 +141,7 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
                 <HexColorInput
                   aria-label={label}
                   prefixed
-                  className="w-20 h-7 px-1.5 font-mono uppercase border rounded-md border-input bg-background"
+                  className="w-20 h-7 px-1.5 font-mono uppercase border rounded-md border-input bg-field"
                   color={rgbToHex(shown?.[i] ?? [255, 255, 255])}
                   onChange={(hex) => {
                     // only whole #rrggbb colors (#abc on the way to #abcdef is not one)

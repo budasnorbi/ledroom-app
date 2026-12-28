@@ -9,14 +9,12 @@ import { rgbToHex } from "@render/utils/wled-fxdata";
 import {
   FC,
   PointerEvent as ReactPointerEvent,
-  ReactNode,
   RefObject,
   useEffect,
   useRef,
   useState
 } from "react";
 import { LucideRepeat } from "lucide-react";
-import { InfoTip } from "../ui/info-tip";
 import type { ColorTarget } from "./ColorPopover";
 import { notePointRemoved } from "@render/utils/pointer-area";
 import { isTypingTarget } from "@render/utils/shortcut-target";
@@ -62,10 +60,6 @@ const patternOf = (lane: Keyframe[], keys: Keyframe[], lengthMs: number, stepped
   return found;
 };
 
-/** Narrowest region (px) whose caption gets the info icon. */
-const INFO_MIN_WIDTH = 72;
-/** Room the selected region's captions get at least (px), however narrow it is. */
-const SELECTED_CAPTION_WIDTH = 120;
 const REPEAT_HANDLE_SIZE = 18;
 /** Opacity of the curves of regions other than the selected one. */
 const OTHER_REGION_OPACITY = 0.45;
@@ -77,9 +71,10 @@ export interface RegionPart {
   keys: Keyframe[];
   /** It has a curve of its own (not just the effect's setting). */
   curved: boolean;
-  /** Caption at the top left: the effect's name for the parameter and the value. */
-  caption: string;
-  /** What the parameter does to the effect (an info tooltip by the caption). */
+  /** The effect's name for the parameter, and its value ("" on color lanes). */
+  name: string;
+  value: string;
+  /** What the parameter does to the effect (an info tooltip by its name). */
   help?: string;
   x0: number;
   x1: number;
@@ -116,8 +111,6 @@ export const RegionCurve: FC<{
   onPickColor: (target: ColorTarget) => void;
   /** The selected point of this curve (keyboard target), if any. */
   selectedPoint: number | null;
-  /** Shown after the selected region's caption. */
-  action?: ReactNode;
   onSelectPoint: (i: number | null) => void;
 }> = ({
   param,
@@ -129,7 +122,6 @@ export const RegionCurve: FC<{
   onSelect,
   onPickColor,
   selectedPoint,
-  action,
   onSelectPoint
 }) => {
   const { keys, x0, x1, keyX, timeAt, onChange } = part;
@@ -334,33 +326,6 @@ export const RegionCurve: FC<{
     if (i !== null && keys[i] && !points.includes(i)) points.push(i);
   points.sort((a, b) => a - b); // moved in the page, a held one would lose the pointer
 
-  /**
-   * Top left in the region, on a backing; cut with "…" when narrow, except the selected region's:
-   * it may run past the region, so its lanes can be told apart. Drawn over the points, which a
-   * dense curve has many of; they still take the pointer through it.
-   */
-  const caption = (
-    <foreignObject
-      x={left + 4}
-      y={2}
-      width={Math.max(selected ? SELECTED_CAPTION_WIDTH : 0, right - left - 8)}
-      height={CAPTION_HEIGHT}
-      pointerEvents="none"
-    >
-      <div className="inline-flex items-center gap-1 max-w-full px-1 align-top rounded-sm bg-background/80 text-[11px] leading-[14px] font-medium text-muted-foreground">
-        <span className="truncate">
-          {part.caption}
-          {selected && crowded && " · zoom in for its points"}
-        </span>
-        {/* only with room left for the caption: on a narrow region the name matters more */}
-        {selected && part.help && right - left >= INFO_MIN_WIDTH && (
-          <InfoTip text={part.help} className="pointer-events-auto" />
-        )}
-        {selected && action}
-      </div>
-    </foreignObject>
-  );
-
   return (
     <g ref={root} opacity={selected ? 1 : OTHER_REGION_OPACITY}>
       {/* the region's span: a click selects it, a double-click adds a point */}
@@ -427,8 +392,6 @@ export const RegionCurve: FC<{
           pointerEvents="none"
         />
       )}
-      {!selected && caption}
-
       {selected && (
         <>
           {/* bend handles: the middle of each segment wide enough for one */}
@@ -566,7 +529,16 @@ export const RegionCurve: FC<{
             );
           })}
 
-          {caption}
+          {crowded && (
+            <text
+              x={left + 6}
+              y={13}
+              pointerEvents="none"
+              className="fill-muted-foreground text-[11px]"
+            >
+              zoom in for its points
+            </text>
+          )}
 
           {repeatX !== null && repeatX >= left && repeatX <= right && (
             <g>

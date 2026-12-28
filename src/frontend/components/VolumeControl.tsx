@@ -1,5 +1,6 @@
 import { LucideVolume1, LucideVolume2, LucideVolumeX } from "lucide-react";
 import { FC, useEffect, useState } from "react";
+import { Slider } from "./ui/slider";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 
 /** Player volume (0–1) and whether it is muted, kept per user in this browser profile. */
@@ -46,15 +47,12 @@ export const VolumeControl: FC = () => {
       >
         <Icon className="size-4" />
       </button>
-      <input
-        type="range"
+      <Slider
         aria-label="Volume"
         title={`Volume ${Math.round(volume * 100)} %`}
-        min={0}
-        max={100}
-        value={Math.round((muted ? 0 : volume) * 100)}
-        onChange={(e) => setState({ volume: Number(e.target.value) / 100, muted: false })}
-        className="w-16 2xl:w-24 cursor-pointer accent-primary"
+        value={[Math.round((muted ? 0 : volume) * 100)]}
+        onValueChange={([v]) => setState({ volume: v / 100, muted: false })}
+        className="w-20"
       />
     </div>
   );

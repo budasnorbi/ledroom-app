@@ -18,14 +18,9 @@ const Card: FC<{ title: ReactNode; className?: string; children: ReactNode }> = 
   children
 }) => (
   <section
-    className={cn(
-      "flex flex-col min-h-0 border rounded-xl bg-card text-card-foreground overflow-hidden",
-      className
-    )}
+    className={cn("flex flex-col min-h-0 bg-card text-card-foreground overflow-hidden", className)}
   >
-    <header className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground border-b">
-      {title}
-    </header>
+    <header className="px-3 py-2 font-semibold border-b">{title}</header>
     <div className="flex-1 min-h-0">{children}</div>
   </section>
 );
@@ -323,8 +318,8 @@ export const SetBuilderPage: FC = () => {
   }
 
   return (
-    <main className="flex flex-col flex-1 min-h-0 gap-3 p-3">
-      <div className="grid flex-1 min-h-0 gap-3 grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+    <main className="flex flex-col flex-1 min-h-0 gap-px bg-border">
+      <div className="grid flex-1 min-h-0 gap-px grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <Card title="Set">
           <SetPanel
             sets={set.sets}
@@ -376,8 +371,17 @@ export const SetBuilderPage: FC = () => {
         </Card>
       </div>
 
-      <div className="grid shrink-0 gap-3 grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <Card title="Pre-listen · keys 1-8 = hot cues A-H · Space = play">
+      <div className="grid shrink-0 gap-px grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+        <Card
+          title={
+            <span className="flex gap-3">
+              Pre-listen
+              <span className="font-normal text-muted-foreground">
+                1 to 8: hot cues A to H, Space: play
+              </span>
+            </span>
+          }
+        >
           <div className="flex flex-col gap-2 p-3">
             <PreviewPlayer track={previewTrack} next={tracks[afterIndex] ?? null} />
           </div>
@@ -386,7 +390,7 @@ export const SetBuilderPage: FC = () => {
           title={
             <span className="flex gap-3">
               <span>Energy flow</span>
-              <span className="normal-case font-normal">
+              <span className="font-normal text-muted-foreground">
                 <span className="text-primary">━ energy</span> · ─ BPM ·{" "}
                 <span className="text-primary">◌ in the player</span>
               </span>

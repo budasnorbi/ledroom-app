@@ -319,9 +319,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
                     sideOffset={6}
                     className="z-50 flex flex-col gap-2.5 p-3 text-sm border rounded-lg shadow-xl w-52 bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=open]:fade-in-0"
                   >
-                    <h3 className="text-xs font-semibold tracking-wider uppercase text-muted-foreground">
-                      Effect options
-                    </h3>
+                    <h3 className="text-xs font-semibold text-muted-foreground">Effect options</h3>
                     {options.map(({ key, label }) => {
                       const help = paramHelp(key, label, catalog.data?.effects[fx]);
                       return (
@@ -570,7 +568,7 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
   const button =
     "inline-flex items-center gap-1 px-2 border rounded-md cursor-pointer h-8 shrink-0 text-sm hover:bg-muted disabled:opacity-50 disabled:cursor-default";
   return (
-    <div className="flex items-end gap-2 shrink-0">
+    <div className="flex flex-wrap items-end gap-2 basis-full empty:hidden">
       {wholeGroup ? (
         <button
           type="button"

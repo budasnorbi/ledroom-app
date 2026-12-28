@@ -52,7 +52,7 @@ function ComboboxInput({
       ref={inputBox}
       data-slot="input-group"
       className={cn(
-        "relative flex items-center w-full h-8 px-2.5 gap-2 rounded-lg border border-input bg-background dark:bg-input/30",
+        "relative flex items-center w-full h-8 px-2.5 gap-2 rounded-lg border border-input bg-field",
         "transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50",
         className
       )}
@@ -174,10 +174,7 @@ function ComboboxLabel({ className, ...props }: ComboboxPrimitive.GroupLabel.Pro
   return (
     <ComboboxPrimitive.GroupLabel
       data-slot="combobox-label"
-      className={cn(
-        "px-2 py-1.5 text-xs text-muted-foreground font-medium uppercase tracking-wider",
-        className
-      )}
+      className={cn("px-2 py-1.5 text-xs text-muted-foreground font-medium", className)}
       {...props}
     />
   );
@@ -219,7 +216,7 @@ function ComboboxChips({
     <ComboboxPrimitive.Chips
       data-slot="combobox-chips"
       className={cn(
-        "flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-input bg-background dark:bg-input/30",
+        "flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-input bg-field",
         "px-2.5 py-1 text-sm transition-colors focus-within:border-ring",
         "has-data-[slot=combobox-chip]:px-1",
         className

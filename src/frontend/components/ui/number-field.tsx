@@ -64,7 +64,7 @@ function NumberField({
       data-slot="number-field"
       title={title}
       className={cn(
-        "inline-flex h-7 items-stretch overflow-hidden rounded-lg border border-input bg-background text-xs dark:bg-input/30",
+        "inline-flex h-7 items-stretch overflow-hidden rounded-lg border border-input bg-field text-xs",
         "focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50",
         disabled && "opacity-50",
         className

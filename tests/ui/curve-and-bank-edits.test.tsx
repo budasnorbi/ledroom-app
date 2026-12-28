@@ -147,7 +147,7 @@ it("keys in the list of curves from the music leave the selected point alone", (
   fire(svg.querySelector('[data-point="1"]')!, "pointerdown", 200, 20);
   fire(window, "pointerup", 200, 20);
   // opened with Tab and Enter: no press lets the point go
-  fireEvent.click(svg.querySelector('button[aria-label="Curve from the music"]')!);
+  fireEvent.click(svg.parentElement!.querySelector('button[aria-label="Curve from the music"]')!);
   fireEvent.click(screen.getByText("Voice"));
   const slider = screen.getAllByRole("slider")[0];
   fireEvent.keyDown(slider, { code: "ArrowRight", key: "ArrowRight" });

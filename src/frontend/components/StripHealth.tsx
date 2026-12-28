@@ -40,7 +40,7 @@ export const StripHealth: FC = () => {
 
   if (!health.data?.length) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-x-3">
       {health.data.map((h) => {
         const samples = recent.current.get(h.id);
         const view = healthView(h, samples?.length ? Math.min(...samples) : null);
@@ -49,9 +49,8 @@ export const StripHealth: FC = () => {
             key={h.id}
             title={[`${h.name} · ${h.host}`, ...view.details].join("\n")}
             className={cn(
-              "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-xs tabular-nums",
-              view.level === "ok" ? "text-muted-foreground" : "text-foreground",
-              view.level === "down" && "border-destructive/60"
+              "inline-flex items-center gap-1.5 h-6 text-xs tabular-nums",
+              view.level === "ok" ? "text-muted-foreground" : "text-foreground"
             )}
           >
             <span className={cn("size-2 rounded-full shrink-0", DOT[view.level])} />

@@ -4,7 +4,7 @@ LED light shows synced to rekordbox. An Electron app for a DJ's laptop: it reads
 rekordbox collection, plans and lights LED strips (WLED) in time with the music, plans
 DJ sets, and lets party guests request songs from their phones.
 
-Three tabs (top left):
+Three tabs (bottom of the window):
 
 - **LED Show**: a show per song, laid out as regions on the song's waveform. Pick a song,
   build its show on the timeline (looks saved in the effect bank go on other regions with

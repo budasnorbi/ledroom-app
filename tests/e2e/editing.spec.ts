@@ -335,7 +335,7 @@ test.describe.serial("LEDroom editing", () => {
       .toBe(1);
     const copy = (await stored(win, songId)).find((r) => r.parentId === a.id)!;
     await el(win, copy.id).click({ modifiers: ["Alt"] });
-    await expect(win.getByText(/linked copy: an edit unlinks it/).first()).toBeVisible();
+    await expect(win.getByText("Linked copy · an edit unlinks it")).toBeVisible();
     // a double-click in the first lane adds a point: an edit
     const lane = win.locator("#waveform-player > div.overflow-y-auto svg").first();
     await lane.scrollIntoViewIfNeeded();
@@ -655,8 +655,8 @@ test.describe.serial("LEDroom editing", () => {
     const regions = [0, 1].map((i) => ({
       songId,
       label: `Gen ${i}`,
-      startMs: beatMs[i * 16 + 8],
-      endMs: beatMs[i * 16 + 16],
+      startMs: beatMs[i * 8 + 8], // both in view: only those are drawn
+      endMs: beatMs[i * 8 + 16],
       effect: look(1)
     }));
     await call(win, "ledReplaceSongRegions", { songId, regions });
@@ -683,8 +683,8 @@ test.describe.serial("LEDroom editing", () => {
     const regions = [0, 1].map((i) => ({
       songId,
       label: `File ${i}`,
-      startMs: beatMs[i * 16 + 8],
-      endMs: beatMs[i * 16 + 16],
+      startMs: beatMs[i * 8 + 8],
+      endMs: beatMs[i * 8 + 16],
       effect: look(1)
     }));
     await call(win, "ledReplaceSongRegions", { songId, regions });

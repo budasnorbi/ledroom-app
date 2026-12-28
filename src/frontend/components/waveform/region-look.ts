@@ -1,4 +1,4 @@
-import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
+import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
 import { saveFailed } from "@render/utils/save-failed";
 import { trpcClient } from "@render/utils/trpc";
 import { showCatalog } from "../../utils/show-device";
@@ -10,39 +10,43 @@ import { regionSpanText } from "../../utils/region-span";
 /** Width of the region resize handles; the plugin default (6px) is hard to grab. */
 const HANDLE_WIDTH = "10px";
 
-/** Region tints: neighbours in the list are far apart, so a show's first effects differ the most. */
-const EFFECT_COLORS = [
-  "350, 90%, 60%", // red
-  "170, 85%, 45%", // teal
-  "42, 95%, 55%", // amber
-  "270, 85%, 68%", // violet
-  "120, 60%, 50%", // green
-  "318, 85%, 62%", // pink
-  "20, 90%, 52%", // orange
-  "195, 95%, 60%", // cyan
-  "75, 80%, 50%", // lime
-  "235, 85%, 70%", // indigo
-  "295, 60%, 45%", // plum
-  "150, 55%, 72%" // mint
-];
+/** Height of the strip with a region's name, and of the line in its light's color under it (px). */
+const HEAD_PX = 20;
+const HEAD_LINE_PX = 3;
+const NO_COLOR = "140, 142, 148";
 
-/** Colors given out so far in the open song: kept while editing, so moving a region recolors nothing. */
-let given = { songId: "", byEffect: new Map<number, string>() };
+/**
+ * The color a region's lights have: its brightest one (a curve's: at its start), at full
+ * strength, so a dimmed blue still reads as blue. "r, g, b", or null for black.
+ */
+const lightColor = (region: LedRegion | undefined): string | null => {
+  if (!region) return null;
+  const colors = region.effect.col.map(
+    (rgb, i) => (region.automation?.[`col${i}` as "col0"]?.[0]?.v as Rgb | undefined) ?? rgb
+  );
+  const [color] = colors.toSorted((a, b) => Math.max(...b) - Math.max(...a));
+  const peak = Math.max(...color);
+  return peak ? color.map((c) => Math.round((c * 255) / peak)).join(", ") : null;
+};
 
-/** Region tint: one color per effect, handed out in the order the effects first play in the song. */
+/** Region tint over the waveform, in the color of its lights. */
 export const regionColor = (id: string, selected = false) => {
-  const { ledRegions } = useWavesurferStore.getState();
-  const region = ledRegions[id];
-  const alpha = selected ? 0.65 : 0.4;
-  // not stored yet (being drawn)
-  if (!region) return `hsla(215, 15%, 60%, ${alpha})`;
-  if (given.songId !== region.songId) given = { songId: region.songId, byEffect: new Map() };
-  if (!given.byEffect.has(region.effect.fx)) {
-    for (const r of Object.values(ledRegions).sort((a, b) => a.startMs - b.startMs))
-      if (!given.byEffect.has(r.effect.fx))
-        given.byEffect.set(r.effect.fx, EFFECT_COLORS[given.byEffect.size % EFFECT_COLORS.length]);
-  }
-  return `hsla(${given.byEffect.get(region.effect.fx)}, ${alpha})`;
+  const light = lightColor(useWavesurferStore.getState().ledRegions[id]);
+  return `rgba(${light ?? NO_COLOR}, ${selected ? 0.42 : 0.2})`;
+};
+
+/** The strip a region's name is on: grey over a line in its light's color, filled with it when selected. */
+export const paintHead = (region: Region, selected: boolean) => {
+  if (!region.element) return;
+  const light = lightColor(useWavesurferStore.getState().ledRegions[region.id]) ?? NO_COLOR;
+  const head = selected ? `rgb(${light})` : "var(--region-head)";
+  region.element.style.backgroundImage =
+    `linear-gradient(${head} 0 ${HEAD_PX}px, rgb(${light}) ${HEAD_PX}px ${HEAD_PX + HEAD_LINE_PX}px, ` +
+    `transparent ${HEAD_PX + HEAD_LINE_PX}px)`;
+  const [r, g, b] = light.split(",").map(Number);
+  // dark text on light colors, white on dark ones
+  const text = r * 0.299 + g * 0.587 + b * 0.114 > 120 ? "#111214" : "#ffffff";
+  region.element.style.setProperty("--region-text", selected ? text : "var(--foreground)");
 };
 
 /** Thin line at a region's start: neighbours with the same effect share a color. */
@@ -81,10 +85,11 @@ const showLabel = (
     left: "0",
     maxWidth: "100%",
     boxSizing: "border-box",
-    padding: "6px 6px 2px",
+    padding: "0 6px",
+    lineHeight: `${HEAD_PX}px`,
     fontSize: "11px",
     fontWeight: "600",
-    color: "var(--foreground)",
+    color: "var(--region-text, var(--foreground))",
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis",
