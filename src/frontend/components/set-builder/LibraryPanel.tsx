@@ -129,7 +129,7 @@ export const LibraryPanel: FC<{
       if (allowedKeys && (t.camelot === null || !allowedKeys.has(t.camelot))) return false;
       if (!words.length) return true;
       const text = searchText.get(t.id) ?? "";
-      return words.every((w) => text.includes(w));
+      return words.every((w) => text.includes(w) || w === t.id); // or its whole rekordbox ID
     });
     return sortTracks(matched, (t) => t, sort);
   }, [library, searchText, query, phase, keys, compatible, energy, sort]);
