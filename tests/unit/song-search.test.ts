@@ -22,6 +22,14 @@ describe("songMatches (song search)", () => {
     expect(songMatches(song, "daft harder")).toBe(false);
   });
 
+  it("finds a song by its whole ID, not by a part of it", () => {
+    const withId = { ...song, ID: "5029830" };
+    expect(songMatches(withId, "5029830")).toBe(true);
+    expect(songMatches(withId, " 5029830 ")).toBe(true);
+    expect(songMatches(withId, "5029")).toBe(false);
+    expect(songMatches(withId, "5029831")).toBe(false);
+  });
+
   it("an empty search matches every song", () => {
     expect(songMatches(song, "")).toBe(true);
     expect(songMatches(song, "   ")).toBe(true);

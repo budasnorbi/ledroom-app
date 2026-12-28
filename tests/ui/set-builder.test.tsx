@@ -437,6 +437,12 @@ describe("LibraryPanel", () => {
     await vi.waitFor(() => expect(titles()).toEqual(["Rager"]));
   });
 
+  it("finds a track by its whole ID", async () => {
+    render(<LibraryPanel {...props()} />);
+    await userEvent.type(screen.getByRole("textbox", { name: "Search library" }), "2");
+    await vi.waitFor(() => expect(titles()).toEqual(["Rager"]));
+  });
+
   it("filters by phase playlist, a second click shows all again", async () => {
     render(<LibraryPanel {...props()} />);
     await userEvent.click(screen.getByRole("radio", { name: "Hard" }));
