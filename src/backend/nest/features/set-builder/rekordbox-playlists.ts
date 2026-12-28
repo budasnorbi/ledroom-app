@@ -97,7 +97,7 @@ export async function syncFolderMatches(
   });
 }
 
-const sameTracks = (a: string[], b: string[]) =>
+export const sameTracks = (a: string[], b: string[]) =>
   a.length === b.length && a.every((id, i) => id === b[i]);
 
 /**
@@ -125,6 +125,26 @@ export function rekordboxEdits(
     if (!sameTracks(tracks, last)) edits[set.id] = tracks;
   }
   return edits;
+}
+
+/**
+ * A playlist's tracks for the set, with the set's tracks this library never had (nor could show
+ * in rekordbox) kept behind the ones they followed. `synced` as in rekordboxEdits: a track in it
+ * was here and is deleted.
+ */
+export function withNeverHere(
+  tracks: string[],
+  set: string[],
+  inCollection: Set<string>,
+  synced: string[] | undefined
+): string[] {
+  const all = [...tracks];
+  for (const [i, id] of set.entries()) {
+    if (inCollection.has(id) || !synced || synced.includes(id)) continue;
+    const before = set.slice(0, i).findLast((t) => all.includes(t));
+    all.splice(before === undefined ? 0 : all.lastIndexOf(before) + 1, 0, id);
+  }
+  return all;
 }
 
 /** Which of these track ids are in the collection (any track not deleted, streaming ones too). */

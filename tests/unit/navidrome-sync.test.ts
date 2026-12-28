@@ -141,6 +141,7 @@ beforeEach(() => {
   env.testCopy = false;
   servers = [];
   sets = new InMemorySetRepository();
+  sets.markImported(); // the rekordbox start-up passed
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const u = new URL(url);
     const target = servers.find((s) => s.url === u.origin);
@@ -353,6 +354,61 @@ describe("NavidromeSyncService", () => {
     const calls = nd.calls.length;
     await vi.advanceTimersByTimeAsync(20 * 60_000);
     expect(nd.calls.length).toBe(calls); // and then rests
+  });
+
+  it("scans once for tracks the server lacks, not at every retry", async () => {
+    vi.useFakeTimers();
+    const nd = server("http://nd1", []);
+    const set = sets.create("Friday");
+    sets.saveTracks(set.id, ["a"]);
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(service.getStatus().state).toBe("error");
+    expect(nd.calls.filter((c) => c === "startScan")).toHaveLength(1);
+    service.request(); // an edit may bring new tracks
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(nd.calls.filter((c) => c === "startScan")).toHaveLength(2);
+  });
+
+  it("waits while another rekordbox library was picked and is not settled", async () => {
+    vi.useFakeTimers();
+    const nd = server("http://nd1");
+    sets.saveTracks(sets.create("Friday").id, ["a", "b"]);
+    sets.saveLibrary(path.join(env.userData, "master.db"));
+    const rekordbox = {
+      databasePath: path.join(env.userData, "master.db"),
+      getLibrary: vi.fn(async () => library)
+    };
+    const service = new NavidromeSyncService(rekordbox as never, sets);
+    services.push(service);
+    await service.saveServers([input(nd)]);
+    await vi.advanceTimersByTimeAsync(10);
+    const songs = () => [...nd.playlists.values()].map((p) => p.songs);
+    expect(songs()).toEqual([["s0", "s1"]]);
+    // an older copy, from before "b"
+    rekordbox.databasePath = path.join(env.userData, "older.db");
+    rekordbox.getLibrary.mockResolvedValue(library.slice(0, 1));
+    service.request(true); // an edit, a restart
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(songs()).toEqual([["s0", "s1"]]);
+    expect(service.getStatus().state).toBe("pending");
+    sets.saveLibrary(rekordbox.databasePath); // the DJ chose
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(service.getStatus().state).toBe("synced");
+  });
+
+  it("deletes no playlist while the sets are lost and not taken over again", async () => {
+    const nd = server("http://nd1");
+    sets.saveTracks(sets.create("Friday").id, ["a"]);
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await settled(service);
+    sets = new InMemorySetRepository(); // "Start empty", rekordbox's database is locked
+    const next = makeService();
+    next.request(true);
+    await settled(next);
+    expect(nd.playlists.size).toBe(1);
   });
 
   it("does not try a refused password again until the server list is saved", async () => {

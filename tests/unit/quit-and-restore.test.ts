@@ -232,6 +232,70 @@ describe("restoring a backup with the DJ sets", () => {
   });
 });
 
+/** Restores the newest backup, as the next start does. */
+function restore(sets: SqliteSetRepository) {
+  requestRestore(env.userData, listBackups(env.userData)[0].name, true);
+  close(sets);
+  applyRestore(env.userData);
+  return openSets();
+}
+
+describe("restoring a backup of the DJ sets from another time", () => {
+  it("one made before the first sync does not take the sets over a second time", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    let sets = openSets();
+    sets.saveTracks(sets.create("Friday").id, ["a"]); // rekordbox is open: not synced yet
+    await createBackup(env.userData);
+    await syncOf(rekordbox, sets).sync(false);
+    sets = restore(sets);
+    const app = syncOf(rekordbox, sets) as unknown as { startup(): Promise<void> };
+    await app.startup();
+    await (app as unknown as RekordboxSyncService).onModuleDestroy();
+    const made = sets.list().map((s) => s.name);
+    close(sets);
+    db.close();
+    expect(made).toEqual(["Friday"]);
+  });
+
+  it("gives the tracks of the backup when the sets were taken over from rekordbox since", async () => {
+    const { db, rekordbox } = await rekordboxInMemory();
+    let sets = openSets();
+    const { id } = sets.create("Friday");
+    sets.saveTracks(id, ["a", "b"]);
+    await syncOf(rekordbox, sets).sync(false);
+    await createBackup(env.userData);
+    // "Start empty": the same playlist, as a new set, and edited
+    (sets as unknown as { db: { exec(sql: string): void } }).db.exec("DELETE FROM sets");
+    sets.importPlaylists(await readSyncFolder(db));
+    sets.saveTracks(sets.list()[0].id, ["a"]);
+    await syncOf(rekordbox, sets).sync(false);
+    sets = restore(sets);
+    await syncOf(rekordbox, sets).sync(false);
+    const after = sets.list().map((s) => sets.get(s.id)?.trackIds);
+    const playlists = (await readSyncFolder(db)).map((p) => p.trackIds);
+    close(sets);
+    db.close();
+    expect([after, playlists]).toEqual([[["a", "b"]], [["a", "b"]]]);
+  });
+
+  it("keeps the tracks that the library picked since does not have", async () => {
+    const { sets, id, start, pick, end } = await twoLibraries();
+    await createBackup(env.userData);
+    pick("b.db");
+    await start().sync(false);
+    sets.delete(id);
+    await start().sync(false);
+    const restored = restore(sets);
+    const app = start(restored);
+    await app.startup();
+    await app.onModuleDestroy();
+    const after = restored.get(id)?.trackIds;
+    close(restored);
+    end();
+    expect(after).toEqual(["a", "c", "b"]);
+  });
+});
+
 describe("a playlist edited in rekordbox", () => {
   it("is told to the page before the write, also when that fails", async () => {
     const { db, rekordbox } = await rekordboxInMemory();
@@ -398,6 +462,161 @@ describe("which library the sets were synced with", () => {
     await next.onModuleDestroy();
     db.close();
     expect(sets.get(id)?.trackIds).toEqual(["a"]);
+  });
+});
+
+/** Library A with the set "Friday" (a, b, c), and B, a copy without "c" nor the playlists. */
+async function twoLibraries() {
+  const { db: a, rekordbox } = await rekordboxInMemory();
+  const b = new sqlite3.Database(":memory:");
+  await exec(b, `${REKORDBOX} DELETE FROM djmdContent WHERE ID = 'c';`);
+  fs.writeFileSync(file("b.db"), "");
+  const dbs: Record<string, sqlite3.Database> = { "master.db": a, "b.db": b };
+  rekordbox.withOwnConnection = (fn) => fn(dbs[path.basename(rekordbox.databasePath)]);
+  const sets = openSets();
+  sets.markImported();
+  const { id } = sets.create("Friday");
+  sets.saveTracks(id, ["a", "c", "b"]);
+  const start = (repo = sets) =>
+    syncOf(rekordbox, repo) as ReturnType<typeof syncOf> & {
+      startup(): Promise<void>;
+      step(): Promise<number>;
+      started: boolean;
+    };
+  const pick = (name: string) => void (rekordbox.databasePath = file(name));
+  const end = () => {
+    close(sets);
+    a.close();
+    b.close();
+  };
+  await start().sync(false);
+  return { a, b, sets, id, start, pick, end };
+}
+const names = async (db: sqlite3.Database) => (await readSyncFolder(db)).map((p) => p.name);
+
+describe("two rekordbox libraries in turn", () => {
+  it("the first one picked again keeps one playlist per set", async () => {
+    const { a, sets, id, start, pick, end } = await twoLibraries();
+    pick("b.db");
+    await start().sync(false);
+    pick("master.db");
+    expect(await start().sync(false)).toBe(0); // the same tracks: nothing to ask
+    expect(await names(a)).toEqual(["Friday"]);
+    // deleted while the other one is picked: its playlist goes there too
+    pick("b.db");
+    await start().sync(false);
+    sets.delete(id);
+    await start().sync(false);
+    pick("master.db");
+    await start().sync(false);
+    expect(await names(a)).toEqual([]);
+    end();
+  });
+
+  it("a set keeps the track the other library lacks after an edit there in rekordbox", async () => {
+    const { b, sets, id, start, pick, end } = await twoLibraries();
+    pick("b.db");
+    await start().sync(false);
+    await exec(b, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'"); // the DJ, in rekordbox
+    await start().sync(false);
+    expect(sets.get(id)?.trackIds).toEqual(["a", "c"]);
+    end();
+  });
+
+  it("a set keeps that track when the first write there failed", async () => {
+    const { b, sets, id, start, pick, end } = await twoLibraries();
+    pick("b.db");
+    await exec(b, "UPDATE agentRegistry SET int_1 = NULL"); // the write will fail
+    await expect(start().sync(false)).rejects.toThrow();
+    const next = start();
+    await next.startup();
+    await next.onModuleDestroy();
+    expect(sets.get(id)?.trackIds).toEqual(["a", "c", "b"]);
+    end();
+  });
+
+  it("a set never synced keeps its tracks when another library is picked", async () => {
+    const { sets, start, pick, end } = await twoLibraries();
+    const { id } = sets.create("Saturday");
+    sets.saveTracks(id, ["c", "a"]);
+    (sets as unknown as { db: { exec(sql: string): void } }).db.exec(
+      "DELETE FROM meta WHERE key = 'library'; UPDATE sets SET rekordboxTracks = NULL"
+    );
+    for (const library of ["master.db", "b.db"]) {
+      pick(library);
+      const app = start();
+      await app.startup();
+      await app.onModuleDestroy();
+    }
+    expect(sets.get(id)?.trackIds).toEqual(["c", "a"]);
+    end();
+  });
+
+  it.each([true, false])("asks as soon as it is picked, rekordbox open: %s", async (open) => {
+    const { a, b, sets, id, start, pick, end } = await twoLibraries();
+    pick("b.db");
+    await start().sync(false);
+    await exec(b, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'"); // an older copy
+    pick("master.db");
+    await start().sync(false);
+    const app = start();
+    const service = app as unknown as RekordboxSyncService;
+    app.started = true;
+    await app.step();
+    env.rekordboxOpen = open;
+    pick("b.db"); // Settings: no edit, no click
+    await app.step();
+    expect(service.getStatus().state).toBe("asking");
+    service.answer("sets");
+    await app.step();
+    env.rekordboxOpen = false;
+    await app.step();
+    await app.onModuleDestroy();
+    expect(service.getStatus().state).toBe("synced");
+    expect(sets.get(id)?.trackIds).toEqual(["a", "c", "b"]);
+    expect((await readSyncFolder(b)).map((p) => p.trackIds)).toEqual([["a", "b"]]);
+    expect(await names(a)).toEqual(["Friday"]);
+    end();
+  });
+});
+
+describe("a playlist changed back in rekordbox", () => {
+  it("counts as edited after the set matched it while rekordbox was open", async () => {
+    const { a, sets, id, start, end } = await twoLibraries();
+    const app = start();
+    app.started = true;
+    env.rekordboxOpen = true;
+    sets.saveTracks(id, ["a", "c"]);
+    await exec(a, "DELETE FROM djmdSongPlaylist WHERE ContentID = 'b'"); // the same, there
+    (app as unknown as RekordboxSyncService).request();
+    await app.step();
+    const [{ id: p }] = await readSyncFolder(a);
+    await exec(
+      a,
+      `INSERT INTO djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo) VALUES ('x', '${p}', 'b', 9)`
+    );
+    await app.step();
+    env.rekordboxOpen = false;
+    await app.step();
+    await app.onModuleDestroy();
+    expect(sets.get(id)?.trackIds).toEqual(["a", "c", "b"]);
+    end();
+  });
+});
+
+describe("taking the sets over from rekordbox", () => {
+  it("is all or nothing: cut off, the next start does not make them twice", async () => {
+    const sets = openSets();
+    const playlists = ["One", "Two"].map((name) => ({ id: name, name, trackIds: ["a"] }));
+    const full = vi.spyOn(sets, "saveSyncedTracks").mockImplementationOnce(() => {
+      throw new Error("database or disk is full");
+    });
+    expect(() => sets.importPlaylists(playlists)).toThrow("full");
+    full.mockRestore();
+    sets.importPlaylists(playlists);
+    const made = sets.list().map((s) => s.name);
+    close(sets);
+    expect(made).toEqual(["One", "Two"]);
   });
 });
 

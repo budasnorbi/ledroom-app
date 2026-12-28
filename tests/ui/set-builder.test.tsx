@@ -123,7 +123,7 @@ vi.mock("wavesurfer.js", () => ({
   }
 }));
 
-const { SetPanel } = await import("@render/components/set-builder/SetPanel");
+const { AskAboutLibrary, SetPanel } = await import("@render/components/set-builder/SetPanel");
 const { LibraryPanel } = await import("@render/components/set-builder/LibraryPanel");
 const { EnergyCurve } = await import("@render/components/set-builder/EnergyCurve");
 const { PreviewPlayer } = await import("@render/components/set-builder/PreviewPlayer");
@@ -348,6 +348,15 @@ describe("SetPanel", () => {
     expect(backend.syncNow).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Keep my sets" }));
     expect(backend.syncAnswer).toHaveBeenCalledWith({ wins: "sets" });
+  });
+
+  it("asks on every page as soon as another library was picked", () => {
+    const { rerender } = render(<AskAboutLibrary />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    backend.sync = { ...backend.sync, state: "asking" };
+    rerender(<AskAboutLibrary key="polled" />);
+    fireEvent.click(screen.getByRole("button", { name: "Take the playlists" }));
+    expect(backend.syncAnswer).toHaveBeenCalledWith({ wins: "library" });
   });
 
   it("also gives the mixed length: B to the last hot cue, the whole track without", () => {

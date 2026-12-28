@@ -34,6 +34,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SetupCard, WelcomeScreen } from "./components/setup/Setup";
 import { VolumeControl } from "./components/VolumeControl";
 import { SetBuilderPage } from "./components/set-builder/SetBuilderPage";
+import { AskAboutLibrary } from "./components/set-builder/SetPanel";
 import { SongRequestsPage } from "./components/song-requests/SongRequestsPage";
 import { Segmented } from "./components/ui/segmented";
 import { Button } from "./components/ui/button";
@@ -276,6 +277,7 @@ function App() {
   return (
     <div className="flex flex-col w-full h-full">
       <Toaster position="bottom-right" />
+      <AskAboutLibrary />
 
       {/* top bar: the song search fills the room the sides leave, so it never runs under the buttons.
           In DJ mode the decks take a row of their own below (DjDecks) */}
