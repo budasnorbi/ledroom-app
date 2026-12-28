@@ -16,6 +16,7 @@ import {
   DJ_LAYER_SEGMENT_NAME,
   isAppSegment,
   layerBlendMode,
+  MAX_REGION_LAYER,
   MULTIPLY_BLEND_MODE,
   regionLayerSegmentName,
   WLED_STREAM_INTERVAL_MS
@@ -381,7 +382,16 @@ export class DeckMixService implements OnModuleDestroy {
       // abs: Windows sets its clock back by seconds at times, the lights must not wait for it
       if (Math.abs(wall - (this.sentAt.get(device.host) ?? 0)) < WLED_STREAM_INTERVAL_MS) continue;
       // ahead of deck 2; with nothing playing the strip is Home Assistant's, and a set-up lights it
-      if (decks.some((d) => d?.playing)) this.overlays.ensure(device, LAYER_NAME);
+      if (decks.some((d) => d?.playing)) {
+        // deck 1's layers before it, where they all fit: made later they'd take over deck 2's
+        // segments in the middle of a mix (LayerSegments keeps deck 2 on top)
+        const catalog = this.wled.cachedCatalog(device.host);
+        const own = this.ownSegIds(device).length;
+        if (catalog && own * (MAX_REGION_LAYER + 2) <= catalog.maxSegments)
+          for (let layer = 1; layer <= MAX_REGION_LAYER; layer++)
+            this.overlays.ensure(device, regionLayerSegmentName(layer));
+        this.overlays.ensure(device, LAYER_NAME);
+      }
       const times: ShowTime[] = [];
       const segments = this.deviceState(device, decks, times);
       if (segments.length) this.wled.streamSegments(device.host, segments);

@@ -767,4 +767,17 @@ describe("DeckMixService", () => {
     tick();
     expect(ensure).toHaveBeenCalled();
   });
+
+  it("makes deck 1's layers before deck 2's, where the strip has room for all", () => {
+    const cached = vi.spyOn(wled, "cachedCatalog").mockImplementation(() => catalog as never);
+    const made = () => {
+      const ensure = vi.spyOn(overlays, "ensure").mockClear();
+      tick();
+      return [...new Set(ensure.mock.calls.map(([, name]) => name))];
+    };
+    expect(made()).toEqual(["LEDroom layer 2", "LEDroom layer 3", DJ_LAYER_SEGMENT_NAME]);
+    catalog.maxSegments = 7; // two own segments, three sets over them: eight
+    expect(made()).toEqual([DJ_LAYER_SEGMENT_NAME]);
+    cached.mockRestore();
+  });
 });
