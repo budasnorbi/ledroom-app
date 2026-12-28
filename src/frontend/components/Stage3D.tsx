@@ -1,5 +1,5 @@
 import type { StageObject, WledCatalog } from "@backend/nest/features/led/led.types";
-import { ledPositions, PlacedDevice, stripLedCount } from "@render/utils/stage";
+import { ledPositions3D, PlacedDevice, stripLedCount } from "@render/utils/stage";
 import type { Frame } from "@render/utils/stage-frames";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
@@ -22,6 +22,9 @@ const HDR_BOOST = 4;
 /** An unlit LED: barely there, so the strips' shapes still show. */
 const LED_OFF = new THREE.Color(0.012, 0.012, 0.012);
 
+/** The camera as the user left it (another page meanwhile), until the app closes. */
+let leftCamera: { stageId?: string; position: THREE.Vector3; target: THREE.Vector3 } | null = null;
+
 /**
  * The stage in 3D: every LED a glowing dot, lit with its strip's live colors,
  * floating in the dark. Drag to orbit, scroll to zoom, right-drag to pan.
@@ -31,12 +34,15 @@ export function Stage3D({
   objects,
   catalogs,
   live,
+  stageId,
   fitCount
 }: {
   strips: PlacedDevice[];
   objects: StageObject[];
   catalogs: Map<string, WledCatalog>;
   live: { current: Map<string, Frame> };
+  /** The stage shown: another one's camera is not taken over. */
+  stageId?: string;
   /** Bumped by the Fit button: aim the camera at the strips again. */
   fitCount: number;
 }) {
@@ -49,6 +55,8 @@ export function Stage3D({
     scene: THREE.Scene;
     fit: (box: THREE.Box3) => void;
     fitted: boolean;
+    /** Moved by the user since it was last aimed: kept when the page is left. */
+    moved: boolean;
   } | null>(null);
   const ledsRef = useRef<{
     mesh: THREE.InstancedMesh;
@@ -56,6 +64,9 @@ export function Stage3D({
     /** Draws the dots with this radius (m). */
     resize: (radius: number) => void;
   } | null>(null);
+
+  const stageIdRef = useRef(stageId);
+  stageIdRef.current = stageId;
 
   // renderer, camera, bloom and the frame loop: once
   useEffect(() => {
@@ -87,18 +98,25 @@ export function Stage3D({
       // as near as every corner still shows, the ones towards the camera too
       let distance = 1;
       for (const x of [box.min.x, box.max.x])
-        for (const z of [box.min.z, box.max.z]) {
-          const p = new THREE.Vector3(x, center.y, z).sub(center);
-          const beside = Math.max(Math.abs(p.dot(right)) / camera.aspect, Math.abs(p.dot(up)));
-          distance = Math.max(distance, p.dot(back) + beside / tan);
-        }
+        for (const y of [box.min.y, box.max.y])
+          for (const z of [box.min.z, box.max.z]) {
+            const p = new THREE.Vector3(x, y, z).sub(center);
+            const beside = Math.max(Math.abs(p.dot(right)) / camera.aspect, Math.abs(p.dot(up)));
+            distance = Math.max(distance, p.dot(back) + beside / tan);
+          }
       controls.target.copy(center);
       camera.position.copy(center).addScaledVector(back, distance);
       controls.update();
     };
-    const view = { scene, fit, fitted: false };
+    const view = { scene, fit, fitted: false, moved: false };
     sceneRef.current = view;
-    controls.addEventListener("start", () => (view.fitted = true));
+    if (leftCamera?.stageId === stageId && leftCamera) {
+      camera.position.copy(leftCamera.position);
+      controls.target.copy(leftCamera.target);
+      controls.update();
+      view.fitted = true;
+    }
+    controls.addEventListener("start", () => (view.fitted = view.moved = true));
 
     const resize = () => {
       const { clientWidth: w, clientHeight: h } = container;
@@ -147,6 +165,12 @@ export function Stage3D({
     raf = requestAnimationFrame(tick);
 
     return () => {
+      if (view.moved)
+        leftCamera = {
+          stageId: stageIdRef.current,
+          position: camera.position.clone(),
+          target: controls.target.clone()
+        };
       cancelAnimationFrame(raf);
       observer.disconnect();
       controls.dispose();
@@ -175,7 +199,7 @@ export function Stage3D({
   useEffect(() => {
     const view = sceneRef.current;
     if (!view) return;
-    const leds = ledPositions(layout, objects);
+    const leds = ledPositions3D(layout, objects);
     const mesh = new THREE.InstancedMesh(
       new THREE.SphereGeometry(LED_RADIUS, 10, 6),
       new THREE.MeshBasicMaterial({ toneMapped: false }),
@@ -191,7 +215,7 @@ export function Stage3D({
       const m = new THREE.Matrix4().makeScale(scale, scale, scale);
       leds.forEach((l, n) => {
         // plan x/y become the floor's x/z
-        m.setPosition(l.x / PX_PER_M, 0, l.y / PX_PER_M);
+        m.setPosition(l.x / PX_PER_M, l.height / PX_PER_M, l.y / PX_PER_M);
         mesh.setMatrixAt(n, m);
       });
       mesh.instanceMatrix.needsUpdate = true;
@@ -213,10 +237,15 @@ export function Stage3D({
     };
   }, [layoutKey]);
 
+  // not on opening: a new scene is aimed at its strips anyway, or keeps the camera left
+  const lastFit = useRef(fitCount);
   useEffect(() => {
     const view = sceneRef.current;
     const shown = ledsRef.current;
-    if (!fitCount || !view || !shown) return;
+    if (fitCount === lastFit.current || !view || !shown) return;
+    lastFit.current = fitCount;
+    leftCamera = null;
+    view.moved = false;
     // an empty stage: aimed at its first strip once that is added
     view.fitted = lengthsKnown;
     if (shown.leds.length) view.fit(new THREE.Box3().setFromObject(shown.mesh));

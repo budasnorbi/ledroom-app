@@ -8,13 +8,17 @@ export type StageLayout = "stacked" | "columns";
 
 const LAYOUTS = {
   // stage height; the timeline above keeps at least `minTimeline` px
-  stacked: { key: "ledroom.stageHeight", initial: 416, min: 120, minTimeline: 360 },
+  stacked: { key: "ledroom.stageHeight", min: 120, minTimeline: 360 },
   // stage width; the timeline on the left keeps at least `minTimeline` px
-  columns: { key: "ledroom.stageWidth", initial: 880, min: 320, minTimeline: 560 }
+  columns: { key: "ledroom.stageWidth", min: 320, minTimeline: 560 }
 } as const;
 
-export const DEFAULT_STAGE_HEIGHT = LAYOUTS.stacked.initial;
-export const DEFAULT_STAGE_WIDTH = LAYOUTS.columns.initial;
+/** The stage's size until the user drags the bar: in a small window the timeline gets more of it. */
+export const defaultStageSize = (layout: StageLayout): number =>
+  layout === "columns"
+    ? Math.min(880, Math.round(window.innerWidth * 0.46))
+    : Math.min(416, Math.max(200, window.innerHeight - 664));
+
 export const MIN_TIMELINE_HEIGHT = LAYOUTS.stacked.minTimeline;
 export const MIN_TIMELINE_WIDTH = LAYOUTS.columns.minTimeline;
 /** Thickness of the splitter bar itself (px, `h-3` / `w-3`). */
@@ -25,7 +29,8 @@ export const COLUMNS_QUERY = "(min-width: 1400px)";
 const KEY_STEP = 16;
 
 const readStageSize = (layout: StageLayout): number => {
-  const { key, initial, min } = LAYOUTS[layout];
+  const { key, min } = LAYOUTS[layout];
+  const initial = defaultStageSize(layout);
   try {
     const stored = Number(localStorage.getItem(key));
     return stored >= min ? stored : initial;
@@ -73,7 +78,7 @@ export const LayoutSplitter: FC<{
   onResize: (s: number) => void;
   onDone: (s: number) => void;
 }> = ({ layout = "stacked", size, total, onResize, onDone }) => {
-  const { initial, min, minTimeline } = LAYOUTS[layout];
+  const { min, minTimeline } = LAYOUTS[layout];
   const columns = layout === "columns";
   const grow = columns ? "ArrowLeft" : "ArrowUp";
   const shrink = columns ? "ArrowRight" : "ArrowDown";
@@ -102,7 +107,7 @@ export const LayoutSplitter: FC<{
         const step = (e.shiftKey ? 4 : 1) * KEY_STEP * (e.key === grow ? 1 : -1);
         onDone(
           e.key === "Home"
-            ? Math.min(max, initial)
+            ? Math.min(max, defaultStageSize(layout))
             : Math.max(min, Math.min(max, Math.min(size, max) + step))
         );
       }}
@@ -130,7 +135,7 @@ export const LayoutSplitter: FC<{
         el.addEventListener("pointerup", up);
         el.addEventListener("pointercancel", up);
       }}
-      onDoubleClick={() => onDone(initial)}
+      onDoubleClick={() => onDone(defaultStageSize(layout))}
     >
       <span
         className={
