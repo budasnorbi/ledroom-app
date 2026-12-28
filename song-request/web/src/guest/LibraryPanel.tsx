@@ -204,7 +204,8 @@ function AlphaIndex({ present }: { present: Set<string> }) {
   return (
     <nav
       aria-label="A-Z"
-      className="fixed top-[calc(max(0.5rem,env(safe-area-inset-top))+5.5rem)] right-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex w-6 touch-none flex-col items-center justify-center"
+      // below the search box where it is on an unscrolled page: it covers what is behind it
+      className="fixed top-[calc(max(1.5rem,env(safe-area-inset-top))+11.5rem)] right-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex w-6 touch-none flex-col items-center justify-center"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId)
         last.current = ""
@@ -216,7 +217,7 @@ function AlphaIndex({ present }: { present: Set<string> }) {
         <span
           key={l}
           data-letter={l}
-          className="w-full py-px text-center text-[11px] leading-[1.15] font-semibold text-sky-400"
+          className="w-full py-px text-center text-[min(11px,1.6svh)] leading-[1.15] font-semibold text-sky-400"
         >
           {l}
         </span>
