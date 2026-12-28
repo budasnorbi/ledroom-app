@@ -30,7 +30,7 @@ type Made = {
 
 type Looks = Record<
   string,
-  number | { swing: number } | { motion: number } | { light: number; both?: number }
+  number | { swing: number } | { motion: number; depth?: number } | { light: number; both?: number }
 >;
 
 const BEAT_MS = 500;
@@ -51,6 +51,7 @@ function makeShow(
   level: {
     drums?: (beat: number) => number;
     bass?: (beat: number) => number;
+    vocals?: (beat: number) => number;
     kick?: (sixteenth: number) => number;
     /** The 16ths of a bar the bass plays on, the beats without a beat, how loud lead and bass are (0..1). */
     riff?: number[];
@@ -60,7 +61,9 @@ function makeShow(
   /** The bass's note at a beat; the main looks have a Size slider then. */
   bassNote?: (beat: number) => number,
   /** How loud the voice sings (0..1) at a time in ms; it leads the drops then. */
-  voice?: (ms: number) => number
+  voice?: (ms: number) => number,
+  /** What the other songs use (db.ts `used`). */
+  used: { intros?: Record<string, number> } = {}
 ): Made[] {
   let beat = 1;
   const cut = phrases.map(([kind, bars, fill]) => {
@@ -95,7 +98,7 @@ function makeShow(
       allin1: { segments: [] },
       bands: { low: per(1, 0.3), mid: per(1, 0.5), high: per(1, 0.3) },
       stems: {
-        vocals: per(voice ? 1 : 0, 0),
+        vocals: per(voice ? 1 : 0, 0).map((v, b) => level.vocals?.(b) ?? v),
         drums: per(1, 0.2).map((v, b) => level.drums?.(b) ?? v),
         bass: per(1, 0.2).map((v, b) => level.bass?.(b) ?? v),
         other: Array.from({ length: n }, (_, b) => other(b))
@@ -136,7 +139,7 @@ function makeShow(
     }),
     "strip",
     out,
-    file("used.json", {}),
+    file("used.json", used),
     file(
       "profiles.json",
       Object.fromEntries(
@@ -679,17 +682,60 @@ describe("sections start where the kick and the bass do", () => {
     expect(intro.every((r) => !r.layer)).toBe(true);
   });
 
+  describe("the intro (the DJ on 249627288, 2026-12-28)", () => {
+    const PULSE = { motion: 1, depth: 1 };
+    const LOOKS: Looks = { "Fest Bars Run": PULSE, "Fest Dots Run": PULSE, "Fest Rings": PULSE };
+    const intro = (used = {}) =>
+      base(
+        makeShow([["intro", 8], ["chorus", 8], ["outro", 8]], 0, 0, undefined, undefined, LOOKS, undefined, undefined, undefined, used) // prettier-ignore
+      )[0];
+
+    it("is one region on one look, from half its light up", () => {
+      const { startMs, endMs, automation } = intro();
+      expect([startMs, endMs]).toEqual([0, bar(9) - 2 * BEAT_MS]); // up to the flash into the drop
+      const light = automation!.bri!.map((k) => k.v);
+      expect(light[0]).toBeGreaterThanOrEqual(60);
+      expect(light.at(-1)).toBeGreaterThan(1.7 * light[0]);
+    });
+
+    it("takes the look fewest songs open with, in other colors when one song has it", () => {
+      const [a, b] = Object.keys(LOOKS).filter((n) => n !== "Fest Bars Run"); // the drop's
+      expect(intro({ intros: { [a]: 1 } }).effect!.fxName).toBe(b);
+      expect(intro({ intros: { [b]: 1 } }).effect!.fxName).toBe(a);
+      const again = intro({ intros: { [a]: 1, [b]: 2 } }).effect!;
+      expect(again.fxName).toBe(a);
+      expect(again.col[0]).not.toEqual(intro({ intros: { [b]: 1 } }).effect!.col[0]);
+    });
+
+    it("never takes a look the DJ does not want because no song opens with it", () => {
+      const looks: Looks = { "Fest Bars Run": PULSE, "Fest Negative": PULSE };
+      const [first] = base(
+        makeShow([["intro", 8], ["chorus", 8], ["outro", 8]], 0, 0, undefined, undefined, looks, undefined, undefined, undefined, { intros: { "Fest Bars Run": 2 } }) // prettier-ignore
+      );
+      expect(first.effect!.fxName).toBe("Fest Bars Run");
+    });
+  });
+
+  it("a pad in the vocal stem gets no glow, a singer does (249627288 bars 15-20)", () => {
+    const glows = (loud: number) =>
+      makeShow([["intro", 8], ["down", 8], ["chorus", 8], ["outro", 8]], 0, 0, undefined, undefined, undefined, { vocals: (b) => (inBars(9, 16)(b) ? loud : 0) }, undefined, () => 1) // prettier-ignore
+        .filter((r) => r.label?.startsWith("Vocal")).length;
+    expect(glows(1)).toBeGreaterThan(0);
+    expect(glows(0.6)).toBe(0);
+  });
+
   it("every drop has a white hit on its first beat, a beat before the riff's next one", () => {
     const hits = (riff: number[]) =>
       makeShow([["intro", 8], ["chorus", 8], ["chorus", 8], ["outro", 8]], 0, 0, undefined, undefined, undefined, {
         riff
       })
         .filter((r) => r.label?.startsWith("Hit"))
-        .map((r) => r.automation!.bri!.filter((k) => k.v > 0).map((k) => (r.startMs + k.t) / BEAT_MS)); // prettier-ignore
-    const [first, second] = hits([2, 10]);
-    expect(first.slice(0, 3)).toEqual([32, 34.5, 36.5]);
-    expect(second[0]).toBe(64.5); // the same drop going on: the riff alone
-    expect(hits([])).toEqual([[32]]); // no riff: only this one
+        .flatMap((r) => r.automation!.bri!.filter((k) => k.v > 0).map((k) => (r.startMs + k.t) / BEAT_MS)); // prettier-ignore
+    const riff = hits([2, 10]);
+    expect(riff.slice(0, 3)).toEqual([32, 34.5, 36.5]);
+    // the same drop going on: the riff alone
+    expect(riff.filter((beat) => beat >= 64)[0]).toBe(64.5);
+    expect(hits([])).toEqual([32]); // no riff: only this one
   });
 
   it("the rise covers a drop's whole last bar when kick and bass leave (158998567 bar 49)", () => {

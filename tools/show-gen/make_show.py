@@ -282,6 +282,10 @@ if faults := broken(SONG, DEEP):
 OUT = sys.argv[5]
 USED = json.load(open(sys.argv[6])) if len(sys.argv) > 6 else {}
 TASTE, USED_COLORS, RECENT = USED.get("taste", {}), USED.get("palettes", {}), USED.get("recent", {})
+OPENED = USED.get("intros", {})  # effect -> how many other songs open with it
+INTROS = {}  # the same by effect family
+for _name, _songs in OPENED.items():
+    INTROS[fx_family(_name)] = INTROS.get(fx_family(_name), 0) + _songs
 USED = USED.get("effects", {})
 LIBRARY = json.load(open(sys.argv[8])) if len(sys.argv) > 8 else {}
 PROFILES = json.load(open(sys.argv[7])) if len(sys.argv) > 7 else {}
@@ -1344,6 +1348,10 @@ def pick(key, role):
         calm = [n for n in suited if not strobes(role, n) and not stands(role, n)
                 and (n != "Beat Dynamic" or role.startswith("drop"))]
         order = [n for n in order[:FIT_TOP] if n in calm] or rank(calm)
+        if key == "intro" and order:  # an opening of the song's own (the DJ, 2026-12-28): what fewest songs open with
+            order = rank(calm)  # without the looks the DJ never wants
+            opened = {n: (INTROS.get(fx_family(n), 0), OPENED.get(n, 0)) for n in order}
+            order = [n for n in order if opened[n] == min(opened.values())]
         # different means looks different: one too close to a look of this show or of the song
         # before goes behind the rest (stable sort keeps the variety ranking otherwise)
         # beat roles keep fit's choice: there visual distance cost fit 0.07 and brought looks
@@ -1422,10 +1430,10 @@ stays = {"key": None, "end": -9, "beats": 0, "part": None, "other": False}  # th
 part_looks = {}  # (key, its part of the song) -> on the key's other look
 
 
-def own_look(key, x, y, part, rising=False):
+def own_look(key, x, y, part):
     """`key` for beats [x, y) of `part` (a, b), or its other look: where the part before had it and sounds
     clearly different (83114349 bar 9: the kick comes in under the intro's look), and after 32 bars on
-    one (193442525 stood 73 bars of break on Plasma). `rising`: the intro keeps its one look."""
+    one (193442525 stood 73 bars of break on Plasma)."""
     on = key == stays["key"] and x - stays["end"] <= 4
     if (key, part) not in part_looks:
         new = on and stays["part"] != part and unlike(stays["part"], part)
@@ -1434,8 +1442,8 @@ def own_look(key, x, y, part, rising=False):
     if beats and beats + y - x > 2 * LONG:  # with this part counted: 29982795 stood 40 bars (97-136) on one
         part_looks[key, part] ^= True
         beats = 0
-    other = part_looks[key, part] and not rising
-    stays.update(key=key, end=y, beats=0 if rising else beats + y - x, part=part, other=other)
+    other = part_looks[key, part]
+    stays.update(key=key, end=y, beats=beats + y - x, part=part, other=other)
     return key + "_other" * other
 
 
@@ -1726,6 +1734,9 @@ def drop(s, base):
                       why=why + ": the run's last 8 bars, glitter gently rising")
 
 
+VOICE_PEAK = float(os.environ.get("SHOW_GEN_VOICE_PEAK", 0.7))  # a sung line's loudest bar reaches this
+
+
 def vocal_overlay(a, b, why, k=1):
     """A soft glow on layer 2 over the bars where the vocal stem sings, `k` times its light."""
     bars = list(range(a, b, 4))
@@ -1743,6 +1754,11 @@ def vocal_overlay(a, b, why, k=1):
         while j + 1 < len(bars) and sings[j + 1]:
             j += 1
         start, end = bars[i], min(b, bars[j] + 4)
+        # a pad or riser in the vocal stem, not a singer (the DJ on 249627288 bars 15-20: "not needed
+        # here"): as loud as 0.55-0.66 all along, where the song's voice reaches 0.97
+        if max(mean(VOX, x, min(b, x + 4)) for x in bars[i:j + 1]) < VOICE_PEAK:
+            i = j + 1
+            continue
         # a line one bar short of the phrase edge covers the whole phrase (one bar in looks random)
         start = a if start - a <= 4 else start
         end = b if b - end <= 4 else end
@@ -1808,37 +1824,45 @@ def groove_class(x, y):
 def groove(s, base):
     """Follows what plays by the music's own units (its motif, 2 to 8 bars): each sound and
     pattern its own base look, alike units the same. On top, where the lead plays a riff, an
-    accent look flashing softly on its notes; a shimmer where the hats run. The intro is its
-    base look alone, coming up out of the dark (the DJ's edit)."""
+    accent look flashing softly on its notes; a shimmer where the hats run. The intro is one
+    look alone, the song's own, getting brighter over all of it (the DJ, 2026-12-28)."""
     intro = any(s is x for x in INTRO)  # one rekordbox names later in the song is a groove
     spans = pieces(s)
+    if intro:
+        a, b = INTRO[0]["a"], INTRO[-1]["b"]
+        role, what = groove_class(a, b)
+        # the DJ's 120 at its end, more for a look that gives little light: Bump kept 16 bars of
+        # 239044968's kick at 0-6 %. From half of it: out of the dark it was too pale (249627288)
+        top = max(120, bri("intro", role, [255], INTRO_TOP / LIGHT[role])[0])
+        # fewer looks suit an intro than there are songs: every other song with this one runs it the
+        # other way, or with its colors swapped where it can't
+        turn = {}
+        if OPENED.get(pick("intro", role), 0) % 2:
+            turn = {"dir": -1} if can_turn("intro", role) else {"col": answer(role)}
+        for pa, pb in spans:
+            label, mk = make("intro", role, **turn)
+            place(label, pa, pb, mk(), {"bri": ramp(pa, pb, a, b, round(top / 2), top)},
+                  why=f"{base}: {what}; the intro is one look of the song's own, rising over all of it")
+        # what sounds like the intro after it goes on with its look (own_look)
+        key = f"groove_{role}_0"
+        picked[key] = picked["intro"]
+        if "intro" in period_of:
+            period_of[key] = period_of["intro"]
+        stays.update(key=key, end=b, beats=0, part=(a, b), other=False)
+        return
     for pa, pb in spans:
-        for x, y, lab in units(pa, s["b"] if s.get("cut") and pb == s["b"] - 2 else pb):
-            y = min(y, pb)
+        for x, y, lab in units(pa, pb):
             role, what = groove_class(x, y)
             key = f"groove_{role}_{0 if lab < 2 else lab}"  # B: A's look answering, colors swapped
-            key = own_look(key, x, y, (s["a"], body(s)), intro)
+            key = own_look(key, x, y, (s["a"], body(s)))
             # the DJ's kick pulse (song 236069467): the bars narrow a little
             bars = role == "pulse" and pick(key, role).startswith("Fest Bars Pulse")
 
-            # the intro's curve is the DJ's own, one rise over the whole intro; the other
-            # grooves follow the brightness plan
             lo, hi = bri(key, role, [150, 210])
-            if intro:
-                i0, i1 = beat_ms(INTRO[0]["a"]), beat_ms(INTRO[-1]["b"])
-                # the DJ's 120, more for a look that gives little light: Bump kept 16 bars of
-                # 239044968's kick at 0-6 %, the plan for an intro is about 10 % over its rise
-                top = max(120, bri(key, role, [255], INTRO_TOP / LIGHT[role])[0])
-                lo, hi = (round(top * (beat_ms(i) - i0) / (i1 - i0)) for i in (x, y))
 
             def auto(L, bars=bars, lo=lo, hi=hi):
                 return {"bri": [kf(0, lo), kf(L, hi)]} | ({"ix": [kf(0, 120), kf(L, 105)]} if bars else {})
             why = f"{base}: {what}, pattern {'ABC'[lab]} (bars {x // 4 + 1}-{y // 4})"
-            if intro:  # its own region: each part goes on where the one before it stopped
-                label, mk = make(key, role, col=answer(role) if lab == 1 else None)
-                place(label, x, y, mk(), auto(beat_ms(y) - beat_ms(x)),
-                      why=why + ", rising out of the dark over the whole intro")
-                continue
             if role == "flow" and "sound" in FACTS:
                 follow_sound(key, role, x, y, hi, why)
                 continue
@@ -1857,8 +1881,6 @@ def groove(s, base):
                     continue
             use(key, role, x, y, auto, why=why + (", the answer: A's look, colors swapped" if lab == 1 else ""),
                 at="_b" if lab == 1 else "", col=answer(role) if lab == 1 else None)
-    if intro:
-        return
     # soft, on top of a moving look; under a steady kick too (208483693 sang 15 bars without a light)
     vocal_overlay(s["a"], body(s), base, 0.5)
     for pa, pb in spans:
@@ -1954,8 +1976,6 @@ for k, s in enumerate(sections):
             and sections[k + 1]["kind"] == "chorus" and s["b"] - s["a"] >= 4:
         # every drop gets its one flash, also straight out of the intro (the DJ, 2026-12-28)
         flash_at = s["b"] - 2
-        # the intro's parts stay as they are, the last one only ends for the flash
-        s["cut"] = s["kind"] == "intro" and all(fb < s["b"] for _, fb in s["fills"])
         s["fills"] = [(fa, min(fb, flash_at)) for fa, fb in s["fills"] if fa < flash_at] + [(flash_at, s["b"])]
         s["flash"] = True
 for s in sections:
@@ -2019,6 +2039,54 @@ for s, prev in zip(sections[1:], sections):
     if len(why) >= 2:
         doubts.append(f"drop at bar {x // 4 + 1}: " + ", ".join(why))
 
+
+
+def join_alike():
+    """Neighbours that play the very same look become one region: cut into 2-bar pieces the DJ looked
+    for what changed between them (249627288's intro, 2026-12-28). The light stays the same."""
+    by_id = {r["id"]: r for r in regions}
+    parents = {r["parentId"] for r in regions if "parentId" in r}
+
+    def played(r):
+        """Its look and curves, a copy's taken from its original."""
+        own = by_id.get(r.get("parentId"), r)
+        length = r["endMs"] - r["startMs"]
+        curves = own.get("automation", {})
+        if own is not r and curves and abs(own["endMs"] - own["startMs"] - length) > 1:
+            return None  # cut or held: left as it is
+        return own["label"], own["effect"], curves
+
+    gone = set()
+    last = {}
+    for i in sorted(range(len(regions)), key=lambda i: regions[i]["startMs"]):
+        r = regions[i]
+        layer = r.get("layer", 0)
+        j = last.get(layer)
+        last[layer] = i
+        if j is None:
+            continue
+        q = regions[j]
+        a, b = played(q), played(r)
+        if not a or not b or abs(q["endMs"] - r["startMs"]) > 0.01 or a[:2] != b[:2] \
+                or a[2].keys() != b[2].keys() or "periodFit" in a[1] or r["id"] in parents:
+            continue
+        if a[2]:  # its own region: a copy's curves are its original's
+            shift = r["startMs"] - q["startMs"]
+            q.pop("parentId", None)
+            q.update(label=a[0], effect=a[1], automation={
+                k: keys + [dict(p, t=round(p["t"] + shift, 3)) for p in b[2][k]
+                           if p["t"] > 0 or p["v"] != keys[-1]["v"]] for k, keys in a[2].items()})
+        q["endMs"] = r["endMs"]
+        why = reasons[j]
+        why.update(beats=[why["beats"][0], reasons[i]["beats"][1]], bars=[why["bars"][0], reasons[i]["bars"][1]])
+        why["why"] = why["why"].split("; the same look goes on")[0] + f"; the same look goes on to bar {why['bars'][1]}"
+        gone.add(i)
+        last[layer] = j
+    for i in sorted(gone, reverse=True):
+        del regions[i], reasons[i]
+
+
+join_alike()
 design = {"mood": MOOD, "energy": round(ENERGY, 3), "effects": picked}
 json.dump({"songId": SONG["id"], "palette": [M, A], "regions": regions, "reasons": reasons, "design": design,
            "doubts": doubts},

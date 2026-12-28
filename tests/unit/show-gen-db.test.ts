@@ -94,6 +94,12 @@ describe("tools/show-gen/db.ts", () => {
     expect(JSON.parse(await db("marks", "t"))).toEqual({ t: [] });
   });
 
+  it("tells which look the other songs open with", async () => {
+    await db("write", file);
+    expect(JSON.parse(await db("used", "other")).intros).toEqual({ "Fest Laser": 1 });
+    expect(JSON.parse(await db("used", "s")).intros).toEqual({});
+  });
+
   it("leaves no half backup under a backup's name when the disk is full", async () => {
     const backup = path.join(path.dirname(file), "backup.db");
     vi.doMock("better-sqlite3", () => ({

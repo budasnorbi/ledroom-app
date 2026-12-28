@@ -6,26 +6,21 @@ import { trpc } from "@render/utils/trpc";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
 import { useDjStore } from "../store/dj.store";
+import { changeNote, changeReview, useReview } from "../store/review.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { regionSpanText } from "../utils/region-span";
 import { useShowCatalog } from "../utils/show-device";
-import { EMPTY_REVIEW, type Review, reviewMessage, reviewOrder } from "../utils/show-review";
-
-const keyOf = (songId: string) => `ledroom.review.${songId}`;
-
-const load = (songId: string): Review => {
-  try {
-    return { ...EMPTY_REVIEW, ...JSON.parse(localStorage.getItem(keyOf(songId)) ?? "{}") };
-  } catch {
-    return EMPTY_REVIEW;
-  }
-};
+import { EMPTY_REVIEW, reviewMessage, reviewOrder } from "../utils/show-review";
 
 /** Starts and ends the review of the open song's show. */
-export const ReviewButton: FC = () => {
+export const ReviewButton: FC<{ songId: string }> = ({ songId }) => {
   const { reviewing, setReviewing } = useWavesurferStore();
   const empty = useWavesurferStore((s) => Object.keys(s.ledRegions).length === 0);
   const djMode = useDjStore((s) => s.enabled);
+  const { notes } = useReview(songId);
+  const count = useWavesurferStore(
+    (s) => Object.keys(notes).filter((id) => notes[id].trim() && s.ledRegions[id]).length
+  );
   if (empty) return null;
   return (
     <Button
@@ -42,21 +37,23 @@ export const ReviewButton: FC = () => {
     >
       <LucideListChecks aria-hidden />
       Review
+      {count > 0 && <span className="opacity-70 tabular-nums">{count}</span>}
     </Button>
   );
 };
 
 /**
  * Looks through the show region by region: each plays in a loop with a box for a note,
- * Enter goes on. The last step copies every note as one message for Claude. Where the DJ
+ * Enter goes on, a click on a region in the timeline goes to that one. The last step copies every note as one message for Claude. Where the DJ
  * was and what they wrote is kept for each song until they start over.
  */
 export const ShowReview: FC<{ songId: string; title: string }> = ({ songId, title }) => {
-  const { ledRegions, barTimesMs, loopRegionId, setLoopRegionId } = useWavesurferStore();
+  const { ledRegions, barTimesMs, loopRegionId, setLoopRegionId, regionsPlugin } =
+    useWavesurferStore();
   const regions = useMemo(() => reviewOrder(ledRegions), [ledRegions]);
   const catalog = useShowCatalog();
   const generated = useQuery(trpc.generatedShow.queryOptions({ songId }));
-  const [review, setReview] = useState(() => load(songId));
+  const review = useReview(songId);
   /** After the last region: the whole show, and the message. */
   const [atEnd, setAtEnd] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -67,12 +64,6 @@ export const ShowReview: FC<{ songId: string; title: string }> = ({ songId, titl
   );
   const region = atEnd ? undefined : regions[index];
   const notes = regions.filter((r) => review.notes[r.id]?.trim()).length;
-
-  const change = (next: Partial<Review>) => {
-    const all = { ...review, ...next };
-    setReview(all);
-    localStorage.setItem(keyOf(songId), JSON.stringify(all));
-  };
 
   const regionId = region?.id ?? null;
   useEffect(() => {
@@ -85,8 +76,22 @@ export const ShowReview: FC<{ songId: string; title: string }> = ({ songId, titl
   const go = (to: number) => {
     const seen = region ? [...new Set([...review.seen, region.id])] : review.seen;
     setAtEnd(to >= regions.length);
-    change({ seen, at: regions[Math.min(to, regions.length - 1)]?.id });
+    changeReview(songId, { seen, at: regions[Math.min(to, regions.length - 1)]?.id });
   };
+  const goRef = useRef(go);
+  useEffect(() => {
+    goRef.current = go;
+  });
+  useEffect(
+    () =>
+      regionsPlugin?.on("region-clicked", ({ id }) => {
+        const to = reviewOrder(useWavesurferStore.getState().ledRegions).findIndex(
+          (r) => r.id === id
+        );
+        if (to >= 0) goRef.current(to);
+      }),
+    [regionsPlugin]
+  );
   const next = () => go(index + 1);
 
   const effectOf = (fx: number) => catalog.data?.effects[fx]?.replace(/^Fest /, "");
@@ -123,11 +128,9 @@ export const ShowReview: FC<{ songId: string; title: string }> = ({ songId, titl
         rows={2}
         value={region ? (review.notes[region.id] ?? "") : review.overall}
         onChange={(e) =>
-          change(
-            region
-              ? { notes: { ...review.notes, [region.id]: e.target.value } }
-              : { overall: e.target.value }
-          )
+          region
+            ? changeNote(songId, region.id, e.target.value)
+            : changeReview(songId, { overall: e.target.value })
         }
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || !region) return;
@@ -183,10 +186,10 @@ export const ShowReview: FC<{ songId: string; title: string }> = ({ songId, titl
               title="Clears this song's notes and goes back to the first region"
               onClick={() => {
                 const before = review;
-                change({ ...EMPTY_REVIEW, at: undefined });
+                changeReview(songId, { ...EMPTY_REVIEW, at: undefined });
                 setAtEnd(false);
                 toast("Notes cleared", {
-                  action: { label: "Undo", onClick: () => change(before) }
+                  action: { label: "Undo", onClick: () => changeReview(songId, before) }
                 });
               }}
             >

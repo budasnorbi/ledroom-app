@@ -1,8 +1,9 @@
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import { useQuery } from "@tanstack/react-query";
 import { LucideSend } from "lucide-react";
-import { FC, useState } from "react";
+import { FC } from "react";
 import { toast } from "sonner";
+import { changeNote, useReview } from "../store/review.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { regionNoteMessage } from "../utils/region-note";
 import { regionSpanText } from "../utils/region-span";
@@ -11,21 +12,13 @@ import { trpc } from "@render/utils/trpc";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
 
-/** Notes started and not sent yet, by region: another region selected meanwhile doesn't lose them. */
-const drafts = new Map<string, string>();
-
 /**
  * A note about the selected region for Claude: Send copies it with the region's
  * whole context (regionNoteMessage) to paste into the chat, so no back and forth
- * about which region and what it plays.
+ * about which region and what it plays. The same note as in the show review.
  */
 export const RegionNote: FC<{ region: LedRegion }> = ({ region }) => {
-  const [note, setNoteState] = useState(drafts.get(region.id) ?? "");
-  const setNote = (text: string) => {
-    setNoteState(text);
-    if (text) drafts.set(region.id, text);
-    else drafts.delete(region.id);
-  };
+  const note = useReview(region.songId).notes[region.id] ?? "";
   const original = useWavesurferStore((s) =>
     region.parentId ? s.ledRegions[region.parentId] : undefined
   );
@@ -65,10 +58,7 @@ export const RegionNote: FC<{ region: LedRegion }> = ({ region }) => {
     });
     navigator.clipboard
       .writeText(message)
-      .then(() => {
-        toast("Note copied: paste it in the Claude chat (Ctrl+V)");
-        setNote("");
-      })
+      .then(() => toast("Note copied: paste it in the Claude chat (Ctrl+V)"))
       .catch(() => toast.error("Could not copy the note to the clipboard"));
   };
 
@@ -76,7 +66,7 @@ export const RegionNote: FC<{ region: LedRegion }> = ({ region }) => {
     <div className="flex items-end gap-2 text-sm">
       <Textarea
         value={note}
-        onChange={(e) => setNote(e.target.value)}
+        onChange={(e) => changeNote(region.songId, region.id, e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send();
         }}
