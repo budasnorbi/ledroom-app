@@ -31,7 +31,8 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
 2. `deep_analyse.py`: [allin1](https://github.com/mir-aidj/all-in-one) (beats and
    labelled sections, with Demucs stems), then per beat of rekordbox's grid: energy
    in three bands and vocal/drums/bass/other stem levels. `music_facts.py` adds kick and hat
-   hits per 16th note (from the drums stem), how far the kicks sit off the beat grid, which
+   hits per 16th note (from the drums stem), how far the kicks sit off the beat grid (where they
+   start, not where their low end peaks; the song is decoded by ffmpeg first, as the app plays it), which
    stems are only bleed, and the song's energy.
 3. `make_show.py`: the rules, cut on rekordbox's phrases and corrected by the stems.
    Phrases rekordbox put a beat early throughout a song are moved onto the bars; where its

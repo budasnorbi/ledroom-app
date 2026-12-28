@@ -9,6 +9,13 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "show-gen-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+/** A WAV file of silence, for the runs that only need a song ffmpeg can read. */
+const silence = (name: string) => {
+  const file = path.join(dir, name);
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "0.1", file]);
+  return file;
+};
+
 type Key = { t: number; v: number };
 type Made = {
   id: string;
@@ -657,7 +664,10 @@ def analyze(path, demix_dir, spec_dir, **_):
 `
     );
     const song = path.join(dir, "stopped.json");
-    fs.writeFileSync(song, JSON.stringify({ path: song, beats: [{ ms: 0 }, { ms: 500 }] }));
+    fs.writeFileSync(
+      song,
+      JSON.stringify({ path: silence("Title .wav"), beats: [{ ms: 0 }, { ms: 500 }] })
+    );
     const { stdout, stderr } = spawnSync(
       "python",
       ["tools/show-gen/deep_analyse.py", song, path.join(work, "deep.json"), work],
@@ -668,9 +678,51 @@ def analyze(path, demix_dir, spec_dir, **_):
     );
     expect(stderr).toContain("CUDA out of memory");
     // under a plain name: Windows has no folder "Title " for the stems of "Title .mp3"
-    expect(stdout.trim()).toBe("audio.json fresh");
+    expect(stdout.trim()).toBe("audio.wav fresh");
     expect(fs.readdirSync(work)).toEqual([]);
   });
+});
+
+it("deep_analyse.py hears an MP3 where the app plays it, not late by its encoder's silence", () => {
+  const work = path.join(dir, "delay");
+  const stubs = path.join(work, "stubs");
+  fs.mkdirSync(path.join(stubs, "scipy"), { recursive: true });
+  for (const name of ["torch", "librosa", "scipy/__init__", "scipy/signal"])
+    fs.writeFileSync(path.join(stubs, `${name}.py`), "");
+  fs.appendFileSync(
+    path.join(stubs, "torch.py"),
+    "class cuda:\n    is_available = staticmethod(lambda: True)\n"
+  );
+  // the stem split must get plain samples: demucs' own reader keeps an MP3's silence
+  fs.writeFileSync(
+    path.join(stubs, "allin1.py"),
+    `import numpy as np
+def analyze(path, **_):
+    tone = np.abs(np.fromfile(path, np.float32, offset=100)) > 0.1
+    print(np.argmax(tone) / 44100, flush=True)
+    raise RuntimeError("enough")
+`
+  );
+  // silent until 0.5 s, with the tag that tells the encoder's silence, as LAME writes
+  const mp3 = path.join(work, "song.mp3");
+  const tone = "aevalsrc=if(gte(t\\,0.5)\\,0.5*sin(2*PI*1000*t)\\,0):s=44100:d=1";
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", tone, "-b:a", "192k", mp3]);
+  const song = path.join(work, "song.json");
+  fs.writeFileSync(song, JSON.stringify({ path: mp3, beats: [{ ms: 0 }, { ms: 500 }] }));
+  const { stdout } = spawnSync(
+    "python",
+    ["tools/show-gen/deep_analyse.py", song, path.join(work, "deep.json"), work],
+    {
+      env: { ...process.env, PYTHONPATH: stubs, PYTHONDONTWRITEBYTECODE: "1" },
+      encoding: "utf8"
+    }
+  );
+  expect(Math.abs(Number(stdout) - 0.5)).toBeLessThan(0.005);
+});
+
+const hasLibrosa = spawnSync("python", ["-c", "import librosa, scipy.signal"]).status === 0;
+it.skipIf(!hasLibrosa)("music_facts.py passes its own checks", { timeout: 60_000 }, () => {
+  execFileSync("python", ["tools/show-gen/music_facts.py"], { stdio: "pipe" });
 });
 
 it("deep_analyse.py splits a song the same way each time: demucs draws the same random shift", () => {
@@ -697,7 +749,10 @@ def analyze(*_, **__):
 `
   );
   const song = path.join(work, "song.json");
-  fs.writeFileSync(song, JSON.stringify({ path: song, beats: [{ ms: 0 }, { ms: 500 }] }));
+  fs.writeFileSync(
+    song,
+    JSON.stringify({ path: silence("seeded.wav"), beats: [{ ms: 0 }, { ms: 500 }] })
+  );
   const split = () =>
     spawnSync(
       "python",
