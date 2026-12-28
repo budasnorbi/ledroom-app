@@ -1,9 +1,12 @@
 /** @vitest-environment jsdom */
 import type { Region } from "@backend/nest/features/led/led.types";
 import { ReviewButton, ShowReview } from "@render/plugins/ShowReview";
+import { RegionNote } from "@render/plugins/RegionNote";
+import { changeReview } from "@render/store/review.store";
+import { EMPTY_REVIEW } from "@render/utils/show-review";
 import { useDjStore } from "@render/store/dj.store";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -32,6 +35,7 @@ const region = (id: string, startMs: number, endMs: number, layer = 0, hidden = 
 
 beforeEach(() => {
   localStorage.clear();
+  changeReview("s", { ...EMPTY_REVIEW, at: undefined });
   useWavesurferStore.getState().setLedRegions({
     c: region("c", 8000, 12_000),
     b: region("b", 0, 8000, 1),
@@ -87,9 +91,33 @@ it("goes on where the DJ stopped, with the notes kept", async () => {
   expect(looped()).toBe("b");
 });
 
+it("goes to the region clicked in the timeline, and shows its note there and under the region", async () => {
+  const user = userEvent.setup();
+  let click = (_: { id: string }) => {};
+  const plugin = { on: (_: string, f: typeof click) => ((click = f), () => {}) };
+  useWavesurferStore.getState().setRegionsPlugin(plugin as never);
+  const view = show();
+  await user.keyboard("too dark");
+  act(() => click({ id: "c" }));
+  expect(screen.getByText("Region 3 of 3")).toBeInTheDocument();
+  expect(looped()).toBe("c");
+  expect(note()).toHaveValue("");
+  act(() => click({ id: "a" }));
+  expect(note()).toHaveValue("too dark");
+  view.unmount();
+  useWavesurferStore.getState().setRegionsPlugin(null);
+  // the review closed: the region's own settings show it, and an edit there counts in the review
+  const own = render(<RegionNote region={region("a", 0, 8000)} />);
+  expect(note()).toHaveValue("too dark");
+  await user.type(note(), "!");
+  own.unmount();
+  show();
+  expect(note()).toHaveValue("too dark!");
+});
+
 it("cannot start in DJ mode, where rekordbox plays", () => {
   useDjStore.setState({ enabled: true });
-  render(<ReviewButton />);
+  render(<ReviewButton songId="s" />);
   expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
   useDjStore.setState({ enabled: false });
 });

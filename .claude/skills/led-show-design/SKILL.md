@@ -92,7 +92,8 @@ stems (drums, bass, vocals, other).
 - **Parts that sound alike share looks.** Compare stem and band levels, not labels.
 - **The song's patterns on more than brightness** (the DJ, 2026-12-27): a look's size follows
   the voice, the lead's or the bass's notes. *Awaiting the DJ's verdict.*
-- **Never one look for a long stretch** (a 28-bar groove on one look was "too lazy"). After 32 bars
+- **Never one look for a long stretch** (a 28-bar groove on one look was "too lazy"); a long
+  intro is the exception, and neighbors on the very same look are one region. After 32 bars
   a break or groove takes another look, then comes back (193442525 stood 73 bars of break on one).
   *Awaiting the DJ's verdict.*
 
@@ -134,8 +135,13 @@ the same brightness value. *Awaiting the DJ's verdict.*
 ## Section by section
 
 ### Intro
-**Its base look alone, coming up out of the dark** (brightness 0 to 120, no accents or hats
-on top: the DJ's edit of 236069467), up to the flash where a drop follows.
+**One look alone over the whole intro, in one region, rising from half its light** (the DJ on
+249627288, 2026-12-28: out of the dark was "too pale", and cut into 2-bar regions they looked
+for what had changed). No accents, hats or vocal glow on top;
+up to the flash where a drop follows. A long intro that stays the same
+is fine, do not cut it up.
+**An opening of the song's own:** the look the fewest other songs open with; one that comes
+round again runs the other way or in swapped colors.
 
 ### Grooves
 Follow what plays, each sound its own base look: kick alone a restrained beat pulse, bass
@@ -188,6 +194,8 @@ bar looks randomly placed.
   whole line was "too much"). Its brightness follows the vocal stem: **up exactly when the
   voice comes in, never before** (judged per beat it was a beat early), dark in the
   breaths. Syllables ripple it, they do not blink.
+- A pad or riser in the vocal stem is no singer: a line whose loudest bar stays under 0.7 gets
+  no glow (249627288 bars 15-20, "not needed here").
 - Span the whole phrase when the line is only a bar short of either edge; skip lines
   shorter than 2 bars.
 
@@ -195,7 +203,7 @@ bar looks randomly placed.
 Fades down over the whole outro to the song's end: no dead last bar, no closing strobe.
 
 ## Open questions for the DJ
-- Fest Heartbeat, the flash into each drop, the white hits and the intro rising from dark
+- Fest Heartbeat, the flash into each drop and the white hits
   are the same in every song: a signature to keep, or should they vary too?
 - Verdicts on the four sections marked *awaiting*.
 

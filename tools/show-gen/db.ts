@@ -4,7 +4,8 @@
  * takes the open song's new show (LedService.takeOutsideShow).
  *   db.cjs <timeline.db> devices          prints the strips as JSON
  *   db.cjs <timeline.db> used <songId>    prints what the other songs' shows use, and the DJ's taste:
- *                                          {effects: {name: songs}, palettes: {colors: songs},
+ *                                          {effects: {name: songs}, intros: {name: songs that
+ *                                           open with it}, palettes: {colors: songs},
  *                                           taste: {name: added minus removed by the DJ},
  *                                           recent: {name: last generated songs using it, the
  *                                                    latest weighing 1, then 1/2, 1/3, ...},
@@ -168,12 +169,20 @@ if (command === "devices") {
   // effect name -> how many other songs' shows use it (linked copies carry no effect of their own)
   const songId = file;
   const used: Record<string, number> = {};
+  /** The look each song opens with: every song gets an intro of its own. */
+  const intros: Record<string, number> = {};
   for (const other of Object.keys(repo.countRegionsBySong())) {
     if (other === songId) continue;
     const names = new Set(
       repo.listRegions(other).map((r) => ("effect" in r ? r.effect.fxName : undefined))
     );
     for (const name of names) if (name) used[name] = (used[name] ?? 0) + 1;
+    const opening = repo
+      .listRegions(other)
+      .filter((r) => !r.layer && !r.hidden)
+      .sort((a, b) => a.startMs - b.startMs)[0];
+    const name = opening && "effect" in opening ? opening.effect.fxName : undefined;
+    if (name) intros[name] = (intros[name] ?? 0) + 1;
   }
   const palettes: Record<string, number> = {};
   for (const { songId: other, palette } of repo.listSongSettings())
@@ -195,7 +204,7 @@ if (command === "devices") {
   recentSongs.forEach((names, i) => {
     for (const name of names) recent[name] = (recent[name] ?? 0) + 1 / (i + 1);
   });
-  console.log(JSON.stringify({ effects: used, palettes, taste, recent, recentSongs }));
+  console.log(JSON.stringify({ effects: used, intros, palettes, taste, recent, recentSongs }));
 } else if (command === "untouched") {
   const generated = allGenerated();
   const songs = Object.keys(repo.countRegionsBySong());

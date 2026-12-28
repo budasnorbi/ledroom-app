@@ -38,8 +38,9 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    Phrases rekordbox put a beat early throughout a song are moved onto the bars; where its
    count slips on the way (1 or 2 beats, 1 or 2 bars), they move to where the drums and bass
    change (`slips`). Drums or
-   bass more than 25 dB under the loudest stem count as not playing. The intro is one rise
-   out of the dark, the outro fades until the music has ended.
+   bass more than 25 dB under the loudest stem count as not playing. The intro is one look in
+   one region, rising from half its light: the one the fewest other songs open with (`intros` of
+   `db.ts used`), the other way or in swapped colors when it comes round again. The outro fades until the music has ended.
    A Chorus bar is a drop only with kick (drums stem) and bass together: a Chorus
    without them is still the build, one that gets them later starts its drop there
    (at its first bar with both, or with the kick and both over the next 4 bars together),
@@ -88,7 +89,9 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    end they belong to the break or build after it. A drop bar with 2+ silent beats is a down bar even
    without rekordbox's fill. No strobes (the DJ finds them disturbing). A
    vocal glow on layer 3 while the vocal stem sings, over the whole phrase when
-   it is only a bar short of either edge.
+   it is only a bar short of either edge; none where its loudest bar stays under 0.7
+   (`SHOW_GEN_VOICE_PEAK`): a pad in the vocal stem. At the end neighboring regions with the
+   very same look and curves become one (`join_alike`).
 
    **Every song its own effects.** The main looks (groove, accents, drop, breaks, vocal)
    draw from every effect the app can draw (Fest and Beat, about 250), the one-job roles
