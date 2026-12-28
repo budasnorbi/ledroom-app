@@ -95,6 +95,8 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
   private busy = false;
   private pending = false;
   private destroyed = false;
+  /** Server id → why it refused the login: a retry by itself leaves it alone (it may lock out). */
+  private readonly refused = new Map<string, string>();
 
   /** `store` optional: tests run without the app DB (navidrome.json then). */
   constructor(
@@ -185,6 +187,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       return;
     }
     this.pending = true;
+    this.refused.clear();
     if (!this.busy) this.status = { ...this.status, state: "pending" };
     if (this.destroyed) return;
     if (this.timer) clearTimeout(this.timer);
@@ -216,13 +219,19 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       const errors: string[] = [];
       let skipped = 0;
       for (const server of this.servers) {
+        const refusal = this.refused.get(server.id);
+        if (refusal) {
+          errors.push(refusal);
+          continue;
+        }
         try {
           skipped = Math.max(skipped, await this.syncServer(server, sets, paths));
         } catch (error) {
           const message = `${server.url}: ${(error as Error).message}`;
           this.logger.error(`Syncing the sets to Navidrome failed: ${message}`);
           errors.push(message);
-          again ||= !(error instanceof LoginRefused);
+          if (error instanceof LoginRefused) this.refused.set(server.id, message);
+          else again = true;
         } finally {
           this.save(); // playlist ids made before a failure are kept
         }

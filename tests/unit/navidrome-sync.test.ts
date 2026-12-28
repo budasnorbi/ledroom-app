@@ -372,6 +372,33 @@ describe("NavidromeSyncService", () => {
     expect(service.getStatus().state).toBe("synced");
   });
 
+  it("does not ask the server that refused again while another one is away", async () => {
+    vi.useFakeTimers();
+    sets.create("Friday");
+    server("http://nd1"); // nd2 is away
+    const service = makeService();
+    await service.saveServers([
+      { url: "http://nd1", username: "dj", password: "wrong" },
+      { url: "http://nd2", username: "dj", password: "secret" }
+    ]);
+    await vi.advanceTimersByTimeAsync(10);
+    const reach = vi.spyOn(globalThis, "fetch");
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    const asked = reach.mock.calls.map(([url]) => new URL(String(url)).host);
+    expect(new Set(asked)).toEqual(new Set(["nd2"]));
+    const nd2 = server("http://nd2"); // back
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(nd2.playlists.size).toBe(1);
+    expect(service.getStatus()).toMatchObject({
+      state: "error",
+      error: "http://nd1: wrong username or password"
+    });
+    service.request(); // an edit asks all of them again
+    reach.mockClear();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(reach.mock.calls.some(([url]) => String(url).startsWith("http://nd1"))).toBe(true);
+  });
+
   it("saves passwords encrypted, never shows them, and keeps them when left empty", async () => {
     const nd = server("http://nd1");
     const service = makeService();
