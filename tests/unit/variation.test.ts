@@ -2,6 +2,7 @@ import {
   onStrip,
   spreadVariations,
   swappedColors,
+  uncorrected,
   withVariation
 } from "@backend/nest/features/led/variation";
 import { encodeStatePacket, StreamSegment } from "@backend/nest/features/led/wled.stream";
@@ -102,6 +103,30 @@ describe("spreadVariations", () => {
       { mirror: true, offset: 0.75, swapColors: true }
     ]);
     expect(spreadVariations(1)).toEqual([{ mirror: false, offset: 0, swapColors: false }]);
+  });
+});
+
+describe("a strip's color correction", () => {
+  const purple = { ...segment, effect: { ...segment.effect!, col: [[150, 0, 255], [0, 0, 0], [255, 255, 255]] } } as StreamSegment; // prettier-ignore
+  const variation = { mirror: false, offset: 0, swapColors: false, white: [255, 230, 180] as [number, number, number] }; // prettier-ignore
+  const corrected = [[150, 0, 180], [0, 0, 0], [255, 230, 180]]; // prettier-ignore
+
+  it("turns the strip's channels down, on its own and as part of the canvas", () => {
+    const window = { from: 0, to: 40, total: 80 };
+    expect(onStrip(purple, undefined, { flip: false }, variation).effect!.col).toEqual(corrected);
+    expect(onStrip(purple, "flow", { flip: false, flow: window }, variation).effect!.col).toEqual(
+      corrected
+    );
+  });
+
+  it("leaves a darkening layer alone: the light under it is corrected already", () => {
+    const dark = { ...purple, multiply: true };
+    expect(onStrip(dark, undefined, { flip: false }, variation).effect).toEqual(dark.effect);
+  });
+
+  it("is taken back for the stage, which shows the colors as picked", () => {
+    const sent = Uint8Array.from(corrected.flat());
+    expect([...uncorrected(sent, variation.white)]).toEqual([150, 0, 255, 0, 0, 0, 255, 255, 255]);
   });
 });
 

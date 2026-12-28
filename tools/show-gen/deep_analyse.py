@@ -103,6 +103,13 @@ def main():
             t = librosa.frames_to_time(np.arange(rms.size), sr=SR, hop_length=HOP)
             stems[name] = scale(per_beat(rms, t)).round(3).tolist()
 
+    # kept on request (nas/worker.py): the facts can be measured again without the graphics card
+    keep = os.environ.get("SHOW_GEN_STEMS")
+    if keep:
+        for name in ("vocals", "drums", "bass", "other"):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", os.path.join(stem_dir, f"{name}.wav"),
+                            os.path.join(keep, f"{name}.flac")], check=True)
+
     json.dump({
         "version": 2,  # ANALYSIS in run.mjs: raise both when a song must be analysed again
         "allin1": {"bpm": res.bpm, "beats": res.beats, "downbeats": res.downbeats,

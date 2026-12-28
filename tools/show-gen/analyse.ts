@@ -3,6 +3,7 @@
  * Electron as Node (the rekordbox library needs Electron's native modules).
  * Writes beats, the app's structure detection, rekordbox's phrases and the cues.
  * Usage: analyse.cjs <songId> <out.json> <timeline.db>
+ *        analyse.cjs --list <timeline.db>   prints the ids of every song rekordbox has analysed
  */
 import { FoldersSchema, setSavedFolders } from "../../src/backend/nest/features/app-config/folders";
 import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
@@ -16,11 +17,15 @@ import fs from "fs";
 const RATE = 22050;
 
 async function main() {
-  const [id, out, timelineDb] = process.argv.slice(2);
+  const [id, out, timelineDb = out] = process.argv.slice(2);
   // the rekordbox folder picked in the app
   const folders = SqliteTimelineRepository.tryOpen(timelineDb)?.getAppData("folders");
   setSavedFolders(FoldersSchema.safeParse(folders).data ?? {});
   const repo = new RekordboxRepository();
+  if (id === "--list") {
+    console.log(JSON.stringify(await new RekordboxDBService(repo).getAnalysedIds()));
+    process.exit(0);
+  }
   const song = await new RekordboxDBService(repo).getSongDetails(id);
   // every step after this cuts the song by them; said now, not after minutes of analysis
   if (!song.phrases?.phrases.length)
@@ -52,7 +57,7 @@ async function main() {
   const pcm = execFileSync(
     "ffmpeg",
     ["-v", "error", "-i", song.FolderPath, "-f", "f32le", "-ac", "2", "-ar", String(RATE), "-"],
-    { maxBuffer: 1 << 30 }
+    { windowsHide: true, maxBuffer: 1 << 30 }
   );
   const all = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
   // the stem split divides by the loudness: it would end in "cannot convert float NaN to integer"

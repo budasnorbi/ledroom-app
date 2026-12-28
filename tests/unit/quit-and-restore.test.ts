@@ -7,10 +7,12 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 const env = vi.hoisted(() => ({ userData: "", rekordboxOpen: false }));
 // rekordbox not running: the real tasklist takes seconds on a busy machine, and may find it open
 vi.mock("child_process", () => ({
-  execFile: (cmd: string, _args: string[], cb: (e: unknown, out?: string) => void) =>
-    cmd === "tasklist"
+  execFile: (cmd: string, ...rest: unknown[]) => {
+    const cb = rest.at(-1) as (e: unknown, out?: string) => void;
+    return cmd === "tasklist"
       ? cb(null, env.rekordboxOpen ? "rekordbox.exe" : "")
-      : cb(env.rekordboxOpen ? null : { code: 1 })
+      : cb(env.rekordboxOpen ? null : { code: 1 });
+  }
 }));
 vi.mock("electron", () => ({
   app: { getPath: () => env.userData, isPackaged: false, quit: () => undefined },

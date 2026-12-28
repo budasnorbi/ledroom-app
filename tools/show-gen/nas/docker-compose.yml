@@ -1,0 +1,29 @@
+# Analyses every packed song on all graphics cards: docker compose up --build
+# Stopped or restarted, it goes on where it was. PER_CARD: songs at once on each card.
+services:
+  analysis:
+    build: .
+    init: true
+    shm_size: 8gb
+    # who the results belong to: `id -u` and `id -g`
+    user: "${PUID:-0}:${PGID:-0}"
+    volumes:
+      - .:/data
+      # the songs, when they were packed with --songs-there; only read
+      - ${MUSIC:-./songs}:/music:ro
+    environment:
+      PER_CARD: ${PER_CARD:-2}
+      # the models are downloaded once
+      HOME: /data/models
+      XDG_CACHE_HOME: /data/models
+      HF_HOME: /data/models/hf
+      TORCH_HOME: /data/models/torch
+      NUMBA_CACHE_DIR: /tmp/numba
+      MPLCONFIGDIR: /tmp/mpl
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, utility]

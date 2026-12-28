@@ -12,10 +12,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // rekordbox not running: tasklist finds nothing, pgrep exits 1
 const env = vi.hoisted(() => ({ open: false, userData: "" }));
 vi.mock("child_process", () => ({
-  execFile: (cmd: string, _args: string[], cb: (e: unknown, out?: string) => void) =>
-    cmd === "tasklist"
+  execFile: (cmd: string, ...rest: unknown[]) => {
+    const cb = rest.at(-1) as (e: unknown, out?: string) => void;
+    return cmd === "tasklist"
       ? cb(null, env.open ? "rekordbox.exe" : "")
-      : cb(env.open ? null : { code: 1 })
+      : cb(env.open ? null : { code: 1 });
+  }
 }));
 vi.mock("electron", () => ({
   app: { getPath: () => env.userData, commandLine: { hasSwitch: () => false } }
