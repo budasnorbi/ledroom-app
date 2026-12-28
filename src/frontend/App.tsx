@@ -23,6 +23,7 @@ import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
 import { SongPalette } from "./components/SongPalette";
 import { ShowFileButtons } from "./components/ShowFileButtons";
 import { ApproveButton } from "./components/ApproveButton";
+import { NoShowNote } from "./components/NoShowNote";
 import { RekordboxVersion } from "./components/RekordboxVersion";
 import { PluginSlot } from "./plugins";
 import { usePlugin } from "./plugins/use-plugin";
@@ -460,6 +461,7 @@ function App() {
                             .join(" · ")}
                         </div>
                       )}
+                      <NoShowNote songId={selectedSong.ID} />
                     </div>
                     {/* stacked: height is scarce and the header is wide, so no row of its own */}
                     {!columns && <PlayerTransport />}

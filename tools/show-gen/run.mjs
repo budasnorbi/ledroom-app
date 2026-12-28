@@ -114,22 +114,35 @@ if (remake) {
   console.log(`Backup: ${backup}`);
   const untouched = () => JSON.parse(db("untouched"));
   const songs = untouched().filter((id) => !ids.length || ids.includes(id));
+  let made = 0;
   const failed = [];
+  const left = ids.filter((id) => !songs.includes(id));
   const strip = stripName ? ["--strip", stripName] : [];
   songs.forEach((id, i) => {
-    if (!untouched().includes(id)) return; // edited while the songs before it were made
+    if (!untouched().includes(id)) return void left.push(id); // edited while the songs before it were made
     console.log(`${i + 1}/${songs.length} ${id}`);
     try {
       // --if-untouched: the DJ may edit it during its own minutes of analysis too
       const self = fileURLToPath(import.meta.url);
-      run(process.execPath, [self, id, "--reuse", "--write", "--if-untouched", ...strip]);
+      const said = run(process.execPath, [
+        self,
+        id,
+        "--reuse",
+        "--write",
+        "--if-untouched",
+        ...strip
+      ]);
+      if (said.includes("not written")) left.push(id);
+      else made++;
     } catch {
       failed.push(id); // its error is printed already
     }
   });
-  console.log(
-    `${songs.length - failed.length} shows made again, failed: ${failed.join(" ") || "none"}`
-  );
+  console.log(`${made} shows made again, failed: ${failed.join(" ") || "none"}`);
+  if (left.length)
+    console.log(
+      `Left alone (edited or approved by the DJ, or no generated show): ${left.join(" ")}`
+    );
   process.exit(failed.length ? 1 : 0);
 }
 
@@ -176,11 +189,12 @@ if (report) {
   process.exit(0);
 }
 
+/** The analysis the generator needs (deep_analyse.py writes it as `version`): older ones are made again. */
+const ANALYSIS = 2;
 const song = path.join(work, "song.json");
 const deep = path.join(work, "deep.json");
 const show = path.join(work, "show.json");
 // --reuse: the last run's analysis, for trying generator changes in seconds
-// not one from before the generator listened to the lead, the melody and the loudness
 // a file cut short when LEDroom quit during its writing counts as missing: else every later run fails on it
 const saved = (file) => {
   try {
@@ -189,10 +203,7 @@ const saved = (file) => {
     return undefined;
   }
 };
-const complete = () => {
-  const facts = saved(deep)?.facts;
-  return !!(facts?.melody && facts.sound && facts.hits.lead && (facts.notes || !analyseOnly));
-};
+const complete = () => saved(deep)?.version === ANALYSIS;
 const beats = (file) => JSON.stringify(saved(file)?.beats);
 // always: the grid, phrases or cues may have been corrected in rekordbox since
 console.log(`1/4 reading the song from rekordbox`);
@@ -215,6 +226,8 @@ if (reuse) {
 } else {
   console.log(`2/4 allin1, stems, bands and hits (a minute or two)`);
   run(python, [path.join(here, "deep_analyse.py"), song, deep, work]);
+  if (!complete())
+    throw new Error("The analysis gave no usable result (very short songs have too few beats)");
 }
 
 // kept with the app's data (the work folder is temporary): the curves offered in its editor

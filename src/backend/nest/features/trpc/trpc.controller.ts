@@ -166,6 +166,9 @@ export class TrpcControllerService {
     generatedShow: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .query(({ input }) => this.ledService.getGeneratedShow(input.songId)),
+    noShowReason: this.trpc.procedure
+      .input(z.object({ songId: z.string() }))
+      .query(({ input }) => this.showAutoGen.noShowReason(input.songId)),
     /** What plays during a region (voice, melody, bass...), for curves from the music. */
     musicPatterns: this.trpc.procedure
       .input(z.object({ songId: z.string(), startMs: z.number().min(0), endMs: z.number().min(0) }))

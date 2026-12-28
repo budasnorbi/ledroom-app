@@ -204,6 +204,64 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       expect(await fail(failed)).toMatch(/^Error: Command failed/); // Python itself crashed
     });
 
+    it("tells the DJ why a song has no show", async () => {
+      const { service, timeline } = start(async () => ["new", "old"]);
+      timeline.saveAppData("autoShowKnown", ["old"]);
+      const why = (id: string) => service.noShowReason(id);
+      spawn.mockImplementation(() =>
+        Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
+      );
+      service.onModuleInit();
+      expect(why("old").text).toMatch(/not new/);
+      expect(why("new").text).toMatch(/once no music plays/);
+      const trace = "    at Module._compile (node:internal/modules/cjs/loader:1929:14)\n".repeat(
+        50
+      );
+      for (let i = 0; i < MAX_TRIES; i++) {
+        await vi.advanceTimersByTimeAsync(35 * MINUTE);
+        expect(why("new")).toEqual({ text: "Its show is being made", failed: false });
+        const text = `Error opening input files: No such file or directory\n${trace}Node.js v24\n`;
+        childOf(i).stderr.emit("data", Buffer.from(text));
+        childOf(i).emit("exit", 1);
+      }
+      expect(why("new")).toEqual({
+        text: "Making its show failed, given up after 3 tries: Error opening input files: No such file or directory",
+        failed: true
+      });
+      // as an earlier version kept it
+      const run = {
+        ok: false,
+        tries: 1,
+        error: "ValueError: bad\n\nError: Command failed: x\n  at y"
+      };
+      timeline.saveAppData("autoShowRuns", { old: run });
+      expect(why("old").text).toBe("Making its show failed, it is tried again: ValueError: bad");
+      setPlugin(timeline, "show-generator", false);
+      expect(why("new")).toMatchObject({ text: expect.stringMatching(/Settings/), failed: false });
+      service.onModuleDestroy();
+    });
+
+    it("a run that ends without a word gives a reason too", async () => {
+      const { service } = start(async () => []);
+      await service.analyse("a");
+      childOf(0).emit("exit", 1);
+      expect(service.analysisState("a").error).toBe("it stopped without saying why");
+    });
+
+    it("counts a run Windows refused to start as a try, and says so", async () => {
+      const { service, timeline } = start(async () => ["new"]);
+      spawn.mockImplementation(() => {
+        throw new Error("spawn UNKNOWN");
+      });
+      service.onModuleInit();
+      await vi.advanceTimersByTimeAsync(10 * MINUTE);
+      expect(spawn).toHaveBeenCalledTimes(1); // not every minute
+      expect(timeline.getAppData("autoShowRuns")).toMatchObject({
+        new: { ok: false, tries: 1, error: "spawn UNKNOWN" }
+      });
+      service.onModuleDestroy();
+    });
+
     const MINUTE = 60_000;
     const songOf = (call: number) => spawn.mock.calls[call][1][1] as string;
     const childOf = (call: number) =>
@@ -416,6 +474,27 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       setSavedFolders({});
     }
   });
+
+  it.runIf(process.platform === "win32")(
+    "the same library written another way is no other one: its new songs stay new",
+    async () => {
+      const timeline = new InMemoryTimelineRepository();
+      const service = new ShowAutoGenService(
+        { getAnalysedIds: async () => ["a", "new"] } as never,
+        timeline,
+        ...quiet()
+      );
+      timeline.saveAppData("autoShowKnown", ["a"]);
+      timeline.saveAppData("autoShowLibrary", "D:\\Music\\rekordbox");
+      try {
+        setSavedFolders({ rekordboxDir: "d:/music/rekordbox" });
+        await (service as unknown as { tick(): Promise<void> }).tick();
+        expect(timeline.getAppData("autoShowKnown")).toEqual(["a"]);
+      } finally {
+        setSavedFolders({});
+      }
+    }
+  );
 
   it("gives up on a failing song only after a few tries, and waits between them", () => {
     expect(isHandled({ ok: true, tries: 1 })).toBe(true);

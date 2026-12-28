@@ -104,6 +104,7 @@ def main():
             stems[name] = scale(per_beat(rms, t)).round(3).tolist()
 
     json.dump({
+        "version": 2,  # ANALYSIS in run.mjs: raise both when a song must be analysed again
         "allin1": {"bpm": res.bpm, "beats": res.beats, "downbeats": res.downbeats,
                    "segments": [{"start": s.start, "end": s.end, "label": s.label} for s in res.segments]},
         "bands": bands,
