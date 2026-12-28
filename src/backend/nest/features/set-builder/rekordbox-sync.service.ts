@@ -46,7 +46,7 @@ export interface SyncStatus {
 export function rekordboxRunning(platform = process.platform): Promise<boolean> {
   return new Promise((res) => {
     if (platform === "win32") {
-      execFile("tasklist", ["/FI", "IMAGENAME eq rekordbox.exe", "/NH"], (error, out) =>
+      execFile("tasklist", ["/FI", "IMAGENAME eq rekordbox.exe", "/NH"], { windowsHide: true }, (error, out) =>
         res(!!error || /rekordbox\.exe/i.test(out))
       );
     } else {

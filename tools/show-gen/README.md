@@ -177,3 +177,19 @@ over, but the analyses already made are reused.
 
 To go back to a backup: quit LEDroom, delete `ledroom-timeline.db-wal` and `ledroom-timeline.db-shm`
 if they are there (they belong to the newer database), then copy the backup over `ledroom-timeline.db`.
+
+## The whole library at once, on another computer
+
+A computer with NVIDIA cards and Docker (a NAS) can analyse every song once. LEDroom then has the
+curves "From the music" for all of them, and making a show takes seconds.
+
+1. `node --env-file=.env tools/show-gen/library.mjs pack <folder>` puts the songs and a Docker
+   project into the folder, which can be a network share. The folder grows to about 110 GB for
+   1,000 songs (26 GB of songs, the rest stems). Song IDs behind it pack only those, for a trial.
+2. There, in that folder: `docker compose up --build`. It uses all cards, two songs at once on each
+   (`PER_CARD=3 docker compose up` for three). Stopped, it goes on where it was; `failed.txt`
+   says which songs failed and why. Files belong to root unless `PUID` and `PGID` are set.
+3. `node --env-file=.env tools/show-gen/library.mjs unpack <folder> <stems folder>` takes the
+   analyses over into LEDroom and copies the stems (FLAC, about 80 GB for 1,000 songs).
+
+A song whose beat grid or file changed since is analysed again here.

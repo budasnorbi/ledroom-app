@@ -40,7 +40,7 @@ const run = (args: string[], grid = 0, stopAfterRead = "", audio?: object) =>
 
 describe.runIf(process.platform === "win32")("tools/show-gen/run.mjs", () => {
   beforeAll(() => {
-    for (const file of ["run.mjs", "report.mjs"])
+    for (const file of ["run.mjs", "report.mjs", "library.mjs"])
       write(
         path.join(repo, "tools/show-gen", file),
         fs.readFileSync(path.join("tools/show-gen", file), "utf8")
@@ -114,6 +114,38 @@ describe.runIf(process.platform === "win32")("tools/show-gen/run.mjs", () => {
     expect(kind("tools/show-gen/deep_analyse.py", /"version": (\d+)/)).toBe(
       kind("tools/show-gen/run.mjs", /const ANALYSIS = (\d+)/)
     );
+  });
+
+  it("opens no console window for the programs it starts", () => {
+    for (const file of ["tools/show-gen/run.mjs", "tools/show-gen/analyse.ts"]) {
+      const text = fs.readFileSync(file, "utf8");
+      const starts = text.match(/execFile(Sync)?\)?\(/g)!.length;
+      expect(text.match(/windowsHide: true/g)).toHaveLength(starts);
+    }
+  });
+
+  it("takes over an analysis made on another computer, its stems too", () => {
+    const nas = path.join(dir, "nas");
+    const stems = path.join(dir, "stems");
+    write(path.join(nas, "songs/7/song.json"), JSON.stringify({ beats: [{ ms: 1 }] }));
+    write(path.join(nas, "results/7/deep.json"), deepOf("nas"));
+    for (const stem of ["vocals", "drums", "bass", "other"])
+      write(path.join(nas, `results/7/${stem}.flac`), stem);
+    const patterns = path.join(dir, "LEDroom/song-patterns/7.json");
+    fs.rmSync(patterns, { force: true });
+    const unpack = () =>
+      spawnSync(process.execPath, [path.join(repo, "tools/show-gen/library.mjs"), "unpack", nas, stems], {
+        encoding: "utf8",
+        env: { ...process.env, APPDATA: dir, TEMP: temp, TMP: temp, SHOW_GEN_PYTHON: process.execPath, GRID: "1", STOP: "", AUDIO: "{}" }
+      }); // prettier-ignore
+    fs.mkdirSync(temp, { recursive: true });
+    write(path.join(work, "run.lock"), `${process.pid}`);
+    expect(unpack().stdout).toContain("1 left out"); // its show is being made: the next time
+    fs.rmSync(path.join(work, "run.lock"));
+    expect(unpack().stderr).toBe("");
+    expect(made()).toBe("nas"); // not analysed again here
+    expect(fs.existsSync(patterns)).toBe(true);
+    expect(fs.readFileSync(path.join(stems, "7/bass.flac"), "utf8")).toBe("bass");
   });
 
   it("says that an analysis gave nothing usable, and keeps none of it", () => {

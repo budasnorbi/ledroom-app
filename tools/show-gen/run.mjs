@@ -72,6 +72,7 @@ const run = (cmd, argv, env = {}) =>
     // UTF-8 mode: song paths can hold any letter, and Windows consoles default to cp1252
     env: { ...process.env, TQDM_DISABLE: "1", PYTHONWARNINGS: "ignore", PYTHONUTF8: "1", ...env },
     stdio: ["ignore", "pipe", "inherit"],
+    windowsHide: true, // started by LEDroom, Python would open a console window over it
     maxBuffer: 1 << 28
   }).toString();
 const electron = path.join(
@@ -178,7 +179,7 @@ if (report) {
         [path.join(work, "light.cjs"), "report", catalog, shows, path.dirname(work), `${i}`].concat(
           `${REPORT_PARTS}`
         ),
-        { env: { ...process.env, ...nodeEnv }, maxBuffer: 1 << 28 }
+        { env: { ...process.env, ...nodeEnv }, windowsHide: true, maxBuffer: 1 << 28 }
       )
     )
   );
