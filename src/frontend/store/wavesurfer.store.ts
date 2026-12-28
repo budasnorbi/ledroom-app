@@ -43,6 +43,8 @@ interface WavesurferState {
   stripsOn: boolean;
   /** Region the player loops over (focus loop, L key); null when no loop runs. */
   loopRegionId: string | null;
+  /** The show is looked through region by region (ShowReview): short ones loop with a lead-in. */
+  reviewing: boolean;
   /** Song time (ms) the listener hears right now; set by the player. */
   heardTimeMs: (() => number) | null;
   /** Energy (0..1) per beat of the loaded song, from its audio (null until analysed). */
@@ -64,6 +66,7 @@ interface WavesurferState {
   setLivePreview: (on: boolean) => void;
   setStripsOn: (on: boolean) => void;
   setLoopRegionId: (id: string | null) => void;
+  setReviewing: (on: boolean) => void;
   setHeardTimeMs: (fn: (() => number) | null) => void;
   setSongEnergy: (energy: WavesurferState["songEnergy"]) => void;
   destroy: () => void;
@@ -120,6 +123,7 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     livePreview: storedShowLights !== "off",
     stripsOn: storedShowLights !== "off" && storedShowLights !== "app",
     loopRegionId: null,
+    reviewing: false,
     heardTimeMs: null,
     songEnergy: null,
 
@@ -140,6 +144,7 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
     setLivePreview: (livePreview) => set({ livePreview }),
     setStripsOn: (stripsOn) => set({ stripsOn }),
     setLoopRegionId: (loopRegionId) => set({ loopRegionId }),
+    setReviewing: (reviewing) => set({ reviewing }),
     setHeardTimeMs: (heardTimeMs) => set({ heardTimeMs }),
     setSongEnergy: (songEnergy) => set({ songEnergy }),
     setBpm: (bpm, tempo = null) => {
@@ -168,6 +173,7 @@ export const useWavesurferStore = create<WavesurferState>((set, get) => {
         tempo: null,
         previewClock: null,
         loopRegionId: null,
+        reviewing: false,
         heardTimeMs: null,
         songEnergy: null
       });

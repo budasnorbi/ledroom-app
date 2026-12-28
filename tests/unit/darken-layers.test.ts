@@ -9,7 +9,6 @@ import { encodeStatePacket } from "@backend/nest/features/led/wled.stream";
 import { multiplyOver } from "@render/utils/stage-frames";
 import { describe, expect, it } from "vitest";
 
-const BEAT = 500;
 const fx = (over: Partial<WledEffect> = {}): WledEffect => ({ ...DEFAULT_WLED_EFFECT, ...over });
 
 describe("darkening layers", () => {

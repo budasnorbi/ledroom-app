@@ -179,6 +179,8 @@ function App() {
   }, [rekordboxReady]);
 
   const bpm = useWavesurferStore((s) => s.bpm);
+  const feedback = usePlugin("show-feedback");
+  const reviewing = useWavesurferStore((s) => s.reviewing) && feedback;
 
   const mainRef = useRef<HTMLElement>(null);
   // wide windows: the stage in a column beside the timeline; narrow ones: under it
@@ -486,7 +488,14 @@ function App() {
                 </div>
                 {/* the selected region's settings, on their own line */}
                 <div className="px-3 pt-2 mb-2 border-t">
-                  <SelectedRegionEditor />
+                  {reviewing ? (
+                    <PluginSlot
+                      slot="review"
+                      props={{ songId: selectedSong.ID, title: selectedSong.Title ?? "" }}
+                    />
+                  ) : (
+                    <SelectedRegionEditor />
+                  )}
                 </div>
                 {/* focusable, so the player's keyboard shortcuts work after picking a song or effect */}
                 <div
