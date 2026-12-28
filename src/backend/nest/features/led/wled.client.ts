@@ -427,7 +427,8 @@ export class WledClient implements OnModuleDestroy {
     if (port == null) return;
     if (decks.length) {
       this.owedOffs.streamed(host, null, performance.now());
-      this.switchOn(this.connections.get(host)!);
+      // not for a deck with its fader down: another light's last look would come on
+      if (decks.some((d) => d.playing)) this.switchOn(this.connections.get(host)!);
     }
     this.connections.get(host)!.streamedAt = performance.now();
     this.streamSeq = (this.streamSeq + 1) >>> 0;

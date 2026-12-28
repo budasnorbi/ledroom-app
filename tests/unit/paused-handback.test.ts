@@ -161,3 +161,22 @@ it("paused for over 30 s, a strip found under a new address doesn't get the old 
   find("h2"); // the network scan, every 5 minutes
   expect(sent).toEqual([]);
 });
+
+it("switched off for sleep or quitting, a looped or edited song still playing lights nothing", async () => {
+  const { led, sent, run } = setUp("off");
+  led.play(0);
+  run(100);
+  await led.shutdown();
+  expect(sent.at(-1)).toBe("off 0");
+  sent.length = 0;
+  led.seek(0); // the focus loop's end
+  led.upsertRegion({ ...led.listRegions("s")[0], label: "b" });
+  run(500);
+  expect(sent).toEqual([]);
+  led.wake();
+  run(50);
+  expect(sent).toContain("stream lit 0");
+  await led.shutdown();
+  led.play(0); // by hand: the shutdown was called off, or no wake-up was told
+  expect(sent.at(-1)).toBe("stream lit 0");
+});

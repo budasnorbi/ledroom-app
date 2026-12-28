@@ -728,6 +728,15 @@ describe("WledClient", () => {
     expect(sent()).toMatchObject([{ on: true }]);
   });
 
+  it("leaves a strip switched off while its deck plays with the fader down", () => {
+    const { sent } = streaming("10.0.0.45", false);
+    const deck = { deck: 0, hash: 1, playing: false, level: 0, songMs: 0, rate: 1 };
+    client.streamTime("10.0.0.45", [deck]);
+    expect(sent()).toEqual([]);
+    client.streamTime("10.0.0.45", [{ ...deck, playing: true, level: 1 }]);
+    expect(sent()).toMatchObject([{ on: true }]);
+  });
+
   it("leaves a strip switched off when the packets only end the show", () => {
     const { sent } = streaming("10.0.0.44", false);
     client.streamTime("10.0.0.44", []);
