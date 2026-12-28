@@ -190,7 +190,12 @@ export const StripVariationSchema = z.object({
   /** Cycles shifted by this share of a cycle (0..1). */
   offset: z.number().min(0).max(1),
   /** Main and accent color swapped. */
-  swapColors: z.boolean()
+  swapColors: z.boolean(),
+  /**
+   * What white is sent as, so that colors look as picked: a strip's blue LEDs are stronger
+   * than a screen's, and purple turns blue on it. Unset: colors go out as they are.
+   */
+  white: RgbSchema.optional()
 });
 
 export const WledDeviceSchema = z.object({

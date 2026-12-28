@@ -68,10 +68,26 @@ export function withVariation(
   };
 }
 
+/** The segment with its colors corrected for the strip's LEDs (see StripVariationSchema.white). */
+function whiteCorrected(segment: StreamSegment, white: Rgb | undefined): StreamSegment {
+  // a darkening layer's colors are no light of their own: what is under it is corrected already
+  if (!white || !segment.effect || segment.multiply) return segment;
+  const col = segment.effect.col.map((c) => c.map((v, i) => Math.round((v * white[i]) / 255)));
+  return { ...segment, effect: { ...segment.effect, col: col as WledEffect["col"] } };
+}
+
+/**
+ * A strip's live view with its color correction taken back: the stage shows the colors as picked.
+ */
+export function uncorrected(rgb: Uint8Array, white: Rgb | undefined): Uint8Array {
+  if (!white) return rgb;
+  return rgb.map((v, i) => Math.min(255, Math.round((v * 255) / white[i % 3])));
+}
+
 /**
  * A region's segment as one strip shows it. Spread over the scene, the segment
- * shows its window of the canvas and the strip's variation is left out: it would
- * break the picture at the seams. Otherwise the strip plays the whole effect, varied,
+ * shows its window of the canvas and the strip's variation is left out (but for its color
+ * correction): it would break the picture at the seams. Otherwise the strip plays the whole effect, varied,
  * from its far end when it is wired backwards. Effects without a cycle clock keep
  * their own state on the device, so they can't be spread.
  */
@@ -84,12 +100,15 @@ export function onStrip(
   const window = spread && segment.clock ? place[spread] : undefined;
   if (segment.effect && window)
     // backwards runs over the whole canvas, not within each strip
-    return {
-      ...segment,
-      reverse: undefined,
-      window: segment.reverse ? mirrorWindow(window) : window
-    };
-  const varied = withVariation(segment, variation);
+    return whiteCorrected(
+      {
+        ...segment,
+        reverse: undefined,
+        window: segment.reverse ? mirrorWindow(window) : window
+      },
+      variation?.white
+    );
+  const varied = whiteCorrected(withVariation(segment, variation), variation?.white);
   return segment.effect && place.flip ? { ...varied, reverse: !varied.reverse } : varied;
 }
 

@@ -20,7 +20,7 @@ import {
   WORLD_WIDTH
 } from "@render/utils/stage";
 import { type SceneLayout, stripPlace } from "@backend/nest/features/led/canvas";
-import { spreadVariations } from "@backend/nest/features/led/variation";
+import { spreadVariations, uncorrected } from "@backend/nest/features/led/variation";
 import { Frame, LocalFest } from "@render/utils/stage-frames";
 import { queryClient, trpc } from "@render/utils/trpc";
 import Konva from "konva";
@@ -466,7 +466,9 @@ export function LedStageEditor() {
       for (const { id, variation } of stripsRef.current) {
         const last = useFrames ? received.get(id) : undefined;
         const frame =
-          last && performance.now() - last.at < LIVE_FRAME_MAX_AGE_MS ? last.frame : null;
+          last && performance.now() - last.at < LIVE_FRAME_MAX_AGE_MS
+            ? { ...last.frame, rgb: uncorrected(last.frame.rgb, variation?.white) }
+            : null;
         const composed =
           local.compose(id, catalogsRef.current.get(id), frame, variation, (segment, group) =>
             stripPlace(sceneRef.current, id, segment, group)
@@ -598,7 +600,9 @@ export function LedStageEditor() {
       objects
     ).map((id) => strips.find((s) => s.id === id)!);
     const variations = spreadVariations(around.length);
-    around.forEach((s, i) => save({ ...s, variation: variations[i] }));
+    around.forEach((s, i) =>
+      save({ ...s, variation: { ...variations[i], white: s.variation?.white } })
+    );
     toast("Strips vary the show: shifted around the booth, every other one mirrored", {
       duration: UNDO_TOAST_MS,
       action: {
@@ -1227,8 +1231,10 @@ function StripOrderFields({
 const NO_VARIATION = { mirror: false, offset: 0, swapColors: false };
 /** Cycle shifts offered for a strip (share of a cycle). */
 const OFFSETS = [0, 0.25, 0.5, 0.75];
+/** How much of a color channel a strip gets (%). */
+const CHANNEL_LEVELS = [100, 95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 45, 40];
 
-/** A strip's variation of the show: mirrored, cycles shifted, colors swapped. */
+/** A strip's variation of the show: mirrored, cycles shifted, colors swapped; and its color correction. */
 function StripVariationFields({
   device,
   onChange
@@ -1236,10 +1242,15 @@ function StripVariationFields({
   device: PlacedDevice;
   onChange: (device: PlacedDevice) => void;
 }) {
-  const v = device.variation ?? NO_VARIATION;
+  const v: NonNullable<PlacedDevice["variation"]> = device.variation ?? NO_VARIATION;
+  const white = v.white ?? [255, 255, 255];
+  const setChannel = (channel: number, percent: number) => {
+    const next = white.with(channel, Math.round(percent * 2.55)) as [number, number, number];
+    set({ white: next.every((c) => c === 255) ? undefined : next });
+  };
   const set = (change: Partial<typeof v>) => {
     const next = { ...v, ...change };
-    const plain = !next.mirror && !next.offset && !next.swapColors;
+    const plain = !next.mirror && !next.offset && !next.swapColors && !next.white;
     onChange({ ...device, variation: plain ? null : next });
   };
   return (
@@ -1273,6 +1284,25 @@ function StripVariationFields({
           label="Swap colors"
         />
       </span>
+      {([1, 2] as const).map((channel) => {
+        const name = channel === 1 ? "Green" : "Blue";
+        return (
+          <NativeSelect
+            key={name}
+            className="w-28"
+            value={Math.round(white[channel] / 2.55)}
+            onChange={(e) => setChannel(channel, Number(e.target.value))}
+            aria-label={`${name} light`}
+            title={`Turn this strip's ${name.toLowerCase()} light down until its colors look right (purple looks blue: less blue)`}
+          >
+            {CHANNEL_LEVELS.map((p) => (
+              <option key={p} value={p}>
+                {name} {p}%
+              </option>
+            ))}
+          </NativeSelect>
+        );
+      })}
     </>
   );
 }

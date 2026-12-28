@@ -5,8 +5,8 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 /** World px per metre: 4 px per LED makes a 60 LEDs/m strip. */
@@ -19,6 +19,30 @@ const MIN_LED_PX = 1.5;
 const FIT_MARGIN = 1.1;
 /** Lit LEDs are drawn this much brighter than white, so the bloom catches them. */
 const HDR_BOOST = 4;
+/**
+ * The picture for the screen: three.js's ACES curve, on the brightest channel only and the others
+ * in proportion. Curved one by one, purple would turn pink where the boosted blue has no room left.
+ */
+const COLOR_TRUE_OUTPUT = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec3 light = texture2D(tDiffuse, vUv).rgb;
+      float top = max(light.r, max(light.g, light.b));
+      float v = top / 0.6;
+      float shown = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
+      gl_FragColor = vec4(light * clamp(shown, 0.0, 1.0) / max(top, 0.00001), 1.0);
+      #include <colorspace_fragment>
+    }`
+};
 /** An unlit LED: barely there, so the strips' shapes still show. */
 const LED_OFF = new THREE.Color(0.012, 0.012, 0.012);
 
@@ -73,7 +97,6 @@ export function Stage3D({
     const container = containerRef.current!;
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(window.devicePixelRatio);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -86,7 +109,7 @@ export function Stage3D({
     composer.addPass(new RenderPass(scene, camera));
     const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.9, 0.3, 0.15);
     composer.addPass(bloom);
-    composer.addPass(new OutputPass());
+    composer.addPass(new ShaderPass(COLOR_TRUE_OUTPUT));
 
     const fit = (box: THREE.Box3) => {
       const center = box.getCenter(new THREE.Vector3());
