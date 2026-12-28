@@ -40,6 +40,7 @@ import { Button } from "./components/ui/button";
 import {
   Combobox,
   ComboboxContent,
+  ComboboxEmpty,
   ComboboxInput,
   ComboboxItem,
   ComboboxList
@@ -177,9 +178,6 @@ function App() {
 
   const bpm = useWavesurferStore((s) => s.bpm);
 
-  const [searchValue, setSearchValue] = useState("");
-  const [debouncedSearchValue] = useDebounce(searchValue, 150);
-
   const mainRef = useRef<HTMLElement>(null);
   // wide windows: the stage in a column beside the timeline; narrow ones: under it
   const columns = useMediaQuery(COLUMNS_QUERY);
@@ -187,11 +185,15 @@ function App() {
   const [stageSize, setStageSize, saveStageSize] = stageSizes[columns ? "columns" : "stacked"];
 
   const [selectedSong, setSelectedSong] = useState<SongsList[number] | null>(readLastSong);
+  const [searchValue, setSearchValue] = useState(selectedSong?.Title ?? "");
+  const [debouncedSearchValue] = useDebounce(searchValue, 150);
   // the open song's regions are logged as training data (show-log.ts)
   const logsShows = usePlugin("show-log");
   useShowLog(logsShows ? (selectedSong?.ID ?? null) : null);
   const selectSong = (song: SongsList[number]) => {
     setSelectedSong(song);
+    // the box follows the open song, unless something is being searched in it
+    setSearchValue((text) => (text === (selectedSong?.Title ?? "") ? (song.Title ?? "") : text));
     try {
       localStorage.setItem(LAST_SONG_KEY, JSON.stringify(song));
     } catch {
@@ -219,18 +221,27 @@ function App() {
       return query ? songs.filter((song) => songMatches(song, query)) : songs;
     }
 
-    if (!query) return songsList.data.slice(0, 100); // show first 100 when empty
+    if (!query) {
+      // an empty box: the first 100; the open song's title: 100 around it, the list opens there
+      const open = debouncedSearchValue
+        ? songsList.data.findIndex((song) => song.ID === selectedSong?.ID)
+        : 0;
+      const start = Math.max(0, Math.min(open - 50, songsList.data.length - 100));
+      return songsList.data.slice(start, start + 100);
+    }
 
     return songsList.data.filter((song) => songMatches(song, query)).slice(0, 100); // cap results
-  }, [songsList.data, debouncedSearchValue, playlist, selectedSong?.Title]);
+  }, [songsList.data, debouncedSearchValue, playlist, selectedSong?.ID, selectedSong?.Title]);
 
   // The remembered song as the library has it now (artist, artwork); a track removed
   // from rekordbox since is no longer opened.
   useEffect(() => {
     if (!songsList.data || !selectedSong) return;
     const current = songsList.data.find((s) => s.ID === selectedSong.ID);
-    if (!current) setSelectedSong(null);
-    else if (JSON.stringify(current) !== JSON.stringify(selectedSong)) selectSong(current);
+    if (!current) {
+      setSelectedSong(null);
+      setSearchValue((text) => (text === selectedSong.Title ? "" : text)); // no search for it
+    } else if (JSON.stringify(current) !== JSON.stringify(selectedSong)) selectSong(current);
   }, [songsList.data]);
 
   // DJ mode: the main player shows the song on rekordbox deck 1
@@ -294,7 +305,12 @@ function App() {
           )}
         >
           <Select value={playlist ? playlistId : ALL_SONGS} onValueChange={setPlaylistId}>
-            <SelectTrigger aria-label="Playlist" className="w-32 shrink-0">
+            <SelectTrigger
+              aria-label="Playlist"
+              // the box is too narrow for many names
+              title={playlist?.name}
+              className="w-32 shrink-0"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -312,18 +328,16 @@ function App() {
               // Items are already filtered above. Base UI's default filter would also JSON.stringify
               // every song object per keystroke, since it can't otherwise tell what their label is.
               filter={null}
-              itemToStringLabel={(item: SongsList[number] | string) =>
-                typeof item === "string" ? item : (item.Title ?? "")
-              }
+              itemToStringLabel={(item: SongsList[number]) => item.Title ?? ""}
+              isItemEqualToValue={(item, value) => item.ID === value.ID}
               onInputValueChange={setSearchValue}
               inputValue={searchValue}
-              onValueChange={(value) => {
-                const song = songsList.data?.find((s) => s.ID === value) ?? null;
+              onValueChange={(song) => {
                 if (!song) return;
                 selectSong(song);
                 focusPlayer();
               }}
-              value={selectedSong?.Title ?? ""}
+              value={selectedSong}
             >
               <ComboboxInput
                 placeholder={playlist ? `Search ${playlist.name}…` : "Search songs or artists…"}
@@ -331,9 +345,10 @@ function App() {
               />
               {/* never narrower than a readable title, even when the search box is squeezed */}
               <ComboboxContent className="min-w-[max(var(--anchor-width),26rem)]">
+                <ComboboxEmpty>No song found.</ComboboxEmpty>
                 <ComboboxList>
                   {(item: SongsList[number]) => (
-                    <ComboboxItem key={item.ID} value={item.ID}>
+                    <ComboboxItem key={item.ID} value={item}>
                       <div className="flex items-center gap-2.5 w-full min-w-0">
                         <SongCover src={item.ImagePath} className="size-8" />
                         <span className="flex flex-col min-w-0">
@@ -424,24 +439,30 @@ function App() {
           <section className="flex flex-col flex-1 min-w-0 min-h-0 overflow-y-auto border rounded-xl bg-card text-card-foreground">
             {selectedSong ? (
               <>
-                <div className="flex items-center h-[52px] gap-3 px-3 mt-3 mb-2">
-                  <SongCover src={selectedSong.ImagePath} className="size-10" />
-                  <div className="min-w-0">
-                    <div className="font-semibold truncate" data-testid="song-title">
-                      {selectedSong.Title}
-                    </div>
-                    {(selectedSong.Artist || bpm) && (
-                      <div className="text-xs truncate text-muted-foreground tabular-nums">
-                        {[selectedSong.Artist, bpm && `${bpm.toFixed(1)} BPM`]
-                          .filter(Boolean)
-                          .join(" · ")}
+                {/* the buttons take a row of their own before they squeeze the title away */}
+                <div className="flex flex-wrap items-center min-h-[52px] gap-x-3 gap-y-2 px-3 mt-3 mb-2">
+                  <div className="flex items-center flex-1 gap-3 min-w-0 basis-60">
+                    <SongCover src={selectedSong.ImagePath} className="size-10" />
+                    <div className="min-w-0">
+                      <div
+                        className="font-semibold truncate"
+                        data-testid="song-title"
+                        title={selectedSong.Title ?? undefined}
+                      >
+                        {selectedSong.Title}
                       </div>
-                    )}
+                      {(selectedSong.Artist || bpm) && (
+                        <div className="text-xs truncate text-muted-foreground tabular-nums">
+                          {[selectedSong.Artist, bpm && `${bpm.toFixed(1)} BPM`]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                    {/* stacked: height is scarce and the header is wide, so no row of its own */}
+                    {!columns && <PlayerTransport />}
                   </div>
-                  {/* stacked: height is scarce and the header is wide, so no row of its own */}
-                  {!columns && <PlayerTransport />}
-                  <div className="flex-1" />
-                  <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                  <div className="flex items-center gap-2 ml-auto shrink-0 whitespace-nowrap">
                     <SongStructure songId={selectedSong.ID} />
                     <ApproveButton songId={selectedSong.ID} />
                     <PluginSlot

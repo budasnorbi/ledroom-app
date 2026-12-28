@@ -17,6 +17,9 @@ const killTree = vi.hoisted(() => vi.fn());
 vi.mock("@backend/nest/features/dependencies/kill-tree", () => ({ killTree }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }));
 
+/** No music: rekordbox closed, LEDroom's own player still. */
+const quiet = () => [{ getDecks: () => [] }, { isPlaying: () => false }] as never as [never, never];
+
 describe("songsToGenerate (background shows for new tracks)", () => {
   it("takes new analysed tracks without a show, once rekordbox had time to finish", () => {
     const firstSeen = new Map<string, number>();
@@ -44,7 +47,8 @@ describe("songsToGenerate (background shows for new tracks)", () => {
     const start = (timeline: InMemoryTimelineRepository, analysed: string[]) => {
       const service = new ShowAutoGenService(
         { getAnalysedIds: async () => analysed } as never,
-        timeline
+        timeline,
+        ...quiet()
       );
       const inner = service as unknown as {
         tick(): Promise<void>;
@@ -132,10 +136,10 @@ describe("songsToGenerate (background shows for new tracks)", () => {
         vi.unstubAllEnvs();
       };
     });
-    const start = (getAnalysedIds: () => Promise<string[]>) => {
+    const start = (getAnalysedIds: () => Promise<string[]>, music = quiet()) => {
       const timeline = new InMemoryTimelineRepository();
       timeline.saveAppData("autoShowKnown", []);
-      const service = new ShowAutoGenService({ getAnalysedIds } as never, timeline);
+      const service = new ShowAutoGenService({ getAnalysedIds } as never, timeline, ...music);
       return { timeline, service };
     };
 
@@ -227,6 +231,53 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       await service.analyse("a");
       await vi.advanceTimersByTimeAsync(61 * MINUTE);
       expect(service.analysisState("a").error).toMatch(/not done after 60 minutes/);
+      service.onModuleDestroy();
+    });
+
+    it.each(["a deck", "LEDroom's player"])(
+      "waits while %s plays, and a while longer",
+      async (on) => {
+        let plays = true;
+        const deck = () => ({ playing: plays, readAt: performance.now() });
+        const music = [
+          { getDecks: () => [null, on === "a deck" ? deck() : null] },
+          { isPlaying: () => plays && on !== "a deck" }
+        ] as never as [never, never];
+        const { service, timeline } = start(async () => ["new", "wish"], music);
+        timeline.saveAppData("autoShowKnown", ["wish"]);
+        service.ask("wish");
+        service.onModuleInit();
+        await vi.advanceTimersByTimeAsync(30 * MINUTE);
+        expect(spawn).not.toHaveBeenCalled();
+        expect(timeline.getAppData("autoShowAsked")).toEqual(["wish"]);
+        await service.analyse("a"); // the DJ's own button
+        expect(songOf(0)).toBe("a");
+        childOf(0).emit("exit", 0);
+        plays = false;
+        await vi.advanceTimersByTimeAsync(3 * MINUTE); // between two songs
+        plays = true;
+        await vi.advanceTimersByTimeAsync(2 * MINUTE);
+        plays = false;
+        await vi.advanceTimersByTimeAsync(4 * MINUTE);
+        expect(spawn).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(2 * MINUTE);
+        expect(songOf(1)).toBe("wish");
+        plays = true; // a run already going is finished
+        await vi.advanceTimersByTimeAsync(5 * MINUTE);
+        expect(killTree).not.toHaveBeenCalled();
+        service.onModuleDestroy();
+      }
+    );
+
+    it("a deck that says it plays but stands still holds nothing up", async () => {
+      const music = [
+        { getDecks: () => [{ playing: true, readAt: -1000 }] },
+        { isPlaying: () => false }
+      ] as never as [never, never];
+      const { service } = start(async () => ["new"], music);
+      service.onModuleInit();
+      await vi.advanceTimersByTimeAsync(4 * MINUTE);
+      expect(spawn).toHaveBeenCalledTimes(1);
       service.onModuleDestroy();
     });
 
@@ -350,7 +401,8 @@ describe("songsToGenerate (background shows for new tracks)", () => {
     let analysed = ["a"];
     const service = new ShowAutoGenService(
       { getAnalysedIds: async () => analysed } as never,
-      timeline
+      timeline,
+      ...quiet()
     );
     const tick = () => (service as unknown as { tick(): Promise<void> }).tick();
     try {

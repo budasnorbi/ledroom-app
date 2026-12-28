@@ -1,4 +1,5 @@
 import { mirrorWindow, type Spread, type StripPlace } from "./canvas";
+import { directionMode, effectDef, effectGroup, lookRecipe } from "./effect-catalog";
 import type { Rgb, WledDevice, WledEffect } from "./led.types";
 import type { StreamSegment } from "./wled.stream";
 
@@ -17,17 +18,42 @@ export function swappedColors([main, second, accent]: WledEffect["col"]): WledEf
   return [mix(main, accent), second, mix(accent, main)];
 }
 
+/** Whether an effect only travels along the strip or drifts calmly: nothing in it hits on the beat. */
+function runsFree(effect: WledEffect): boolean {
+  const name = effect.fxName;
+  if (!name || !effectDef(name)) return false;
+  const group = effectGroup(name);
+  if (group === "Calm") return true;
+  return (
+    (group === "Movement" || group === "Generated: moving") &&
+    (lookRecipe(name)?.env ?? "HOLD") === "HOLD" &&
+    directionMode(name, effect) === "mirror"
+  );
+}
+
+/**
+ * The share of a cycle a strip runs ahead with this effect: `offset`, in whole beats where
+ * the effect hits on the beat (with one beat per cycle the strips hit together). A cycle
+ * fitted to its region has no beats to keep to.
+ */
+export function cycleOffset(effect: WledEffect, offset: number): number {
+  const { period, periodFit } = effect;
+  if (!offset || !period || periodFit || runsFree(effect)) return offset;
+  return Math.round(offset * period) / period;
+}
+
 /**
  * A strip's variation of the show (strips around the booth play the same show,
  * each a little different): played backwards, cycles shifted by `offset` of a
- * cycle, main and accent color swapped. Applies to streamed segments (festival_fx).
+ * cycle (see cycleOffset), main and accent color swapped. Applies to streamed segments (festival_fx).
  */
 export function withVariation(
   segment: StreamSegment,
   variation: StripVariation | undefined
 ): StreamSegment {
   if (!segment.effect) return segment;
-  const { mirror = false, offset = 0, swapColors = false } = variation ?? {};
+  const { mirror = false, swapColors = false } = variation ?? {};
+  const offset = cycleOffset(segment.effect, variation?.offset ?? 0);
   return {
     ...segment,
     effect: swapColors

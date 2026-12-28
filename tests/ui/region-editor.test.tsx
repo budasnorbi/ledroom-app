@@ -111,10 +111,12 @@ function show(...regions: Region[]) {
   return render(<Editor id={regions[0].id} />);
 }
 
+const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))));
 const current = (id = "r1") => useWavesurferStore.getState().ledRegions[id];
 
 describe("RegionEditor", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await frame(); // a dropdown's pick in the test before takes the focus a frame later
     backend.upsert.mockReset();
     backend.preview.mockClear();
     backend.toast.mockReset();
@@ -181,8 +183,6 @@ describe("RegionEditor", () => {
   it("gives the keys back to the player after a pick, not while arrows step through", async () => {
     show(region());
     const strips = screen.getByRole("combobox", { name: "Strips" });
-    const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))));
-    await frame(); // the test before may have left a focus change waiting
     strips.focus();
     fireEvent.keyDown(strips, { key: "ArrowRight" });
     fireEvent.change(strips, { target: { value: "left" } });
@@ -229,4 +229,22 @@ describe("RegionEditor", () => {
     await userEvent.tab();
     expect(current().label).toBe("Big drop");
   });
+});
+
+it("keeps the editor's room after a restart: the first click must not move the waveform", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(134);
+  vi.doMock("@render/plugins", () => ({ PluginSlot: () => null }));
+  const start = async () => {
+    vi.resetModules();
+    const { SelectedRegionEditor } = await import("@render/components/RegionEditor");
+    const { useWavesurferStore: fresh } = await import("@render/store/wavesurfer.store");
+    return { SelectedRegionEditor, fresh };
+  };
+  const first = await start();
+  first.fresh.setState({ ledRegions: { r1: region() }, selectedRegion: { id: "r1" } as never });
+  render(<first.SelectedRegionEditor />);
+  cleanup();
+  const { SelectedRegionEditor } = await start();
+  render(<SelectedRegionEditor />);
+  expect(screen.getByText("Select a region to edit it.").style.minHeight).toBe("134px");
 });

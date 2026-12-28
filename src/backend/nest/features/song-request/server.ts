@@ -211,7 +211,7 @@ const RATE_WINDOW_MS = 15 * 60 * 1000;
 const NIGHT_MS = 12 * 3600 * 1000; // a library song can be asked for once per night
 const COOKIE = "party_key";
 const DEVICE_COOKIE = "party_dev";
-const IP_CAP = 30; // accepted requests per IP per window, across all phones behind it
+const IP_CAP = 40; // accepted requests per IP per window, across all phones behind it
 const DEVICE_IDS_PER_IP = 40; // new device IDs per IP per window (a carrier IP may be many phones)
 const AUDIO_EXT = /\.(m4a|mp3|aac|wav|flac|aiff?|ogg|opus|webm)$/i;
 // yt-dlp's work files: "<name> [tag].m4a.part", "<name> [tag].temp.m4a" (ffmpeg), "*.ytdl"

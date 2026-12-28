@@ -198,8 +198,15 @@ const beats = (file) => JSON.stringify(saved(file)?.beats);
 console.log(`1/4 reading the song from rekordbox`);
 const read = `${song}.new`;
 asNode(path.join(work, "analyse.cjs"), [songId, read, timelineDb]);
+// a song file replaced since. An analysis from before the mark counts as this file's; one that only
+// got new tags (Mixed In Key, rekordbox) still sounds the same
+const sameAudio = () => {
+  const [now, before] = [saved(read), saved(song)];
+  const same = (part) => JSON.stringify(part(now)) === JSON.stringify(part(before));
+  return !before.audio || same((s) => s.audio) || same((s) => [s.decodedS, s.structure?.loud]);
+};
 // the analysis measures beat by beat: it is only good for the grid it was made on
-const reuse = args.includes("--reuse") && complete() && beats(read) === beats(song);
+const reuse = args.includes("--reuse") && complete() && beats(read) === beats(song) && sameAudio();
 // before the new grid takes its place: stopped in between, the old grid's analysis passed for its own
 if (!reuse) fs.rmSync(deep, { force: true });
 fs.renameSync(read, song);

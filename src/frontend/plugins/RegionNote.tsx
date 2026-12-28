@@ -11,13 +11,21 @@ import { trpc } from "@render/utils/trpc";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
 
+/** Notes started and not sent yet, by region: another region selected meanwhile doesn't lose them. */
+const drafts = new Map<string, string>();
+
 /**
  * A note about the selected region for Claude: Send copies it with the region's
  * whole context (regionNoteMessage) to paste into the chat, so no back and forth
  * about which region and what it plays.
  */
 export const RegionNote: FC<{ region: LedRegion }> = ({ region }) => {
-  const [note, setNote] = useState("");
+  const [note, setNoteState] = useState(drafts.get(region.id) ?? "");
+  const setNote = (text: string) => {
+    setNoteState(text);
+    if (text) drafts.set(region.id, text);
+    else drafts.delete(region.id);
+  };
   const original = useWavesurferStore((s) =>
     region.parentId ? s.ledRegions[region.parentId] : undefined
   );

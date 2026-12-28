@@ -681,6 +681,34 @@ describe("DeckMixService", () => {
     }
   });
 
+  it("uploads the shows again after the computer slept: the strips may have restarted", async () => {
+    const uploads: Buffer[] = [];
+    Object.assign(wled, {
+      showCapacity: () => 100_000,
+      status: () => ({ connected: true }),
+      uploadShow: async (_host: string, body: Buffer) => (uploads.push(body), true),
+      streamTime: vi.fn()
+    });
+    try {
+      grids["8"] = { bpm: 120, startOffsetMs: 0 };
+      regions["8"] = [region("8", 0, 10_000)];
+      decks = [deck("8", 1000), null];
+      const ticks = async () => {
+        for (let i = 0; i < 3; i++) {
+          tick();
+          await vi.advanceTimersByTimeAsync(0);
+        }
+      };
+      await ticks();
+      expect(uploads).toHaveLength(1);
+      await mix.shutdown();
+      await ticks();
+      expect(uploads).toHaveLength(2);
+    } finally {
+      Object.assign(wled, { showCapacity: () => 0 });
+    }
+  });
+
   it("plays live while an edited show uploads, and switches off a deck faded out just then", async () => {
     const times: { hash: number }[][] = [];
     let taken: (ok: boolean) => void = () => {};

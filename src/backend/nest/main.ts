@@ -35,5 +35,17 @@ export async function bootstrapNest() {
     await Promise.all([led.shutdown(), mix.shutdown()]).catch(() => undefined);
     await app.close();
   };
-  return { trpc, led, decks, autoGen, close };
+  let mixWasOn = false;
+  /** The computer goes to sleep or shuts down: everything LEDroom lit goes off. */
+  const sleep = async () => {
+    mixWasOn ||= mix.isEnabled();
+    await Promise.all([led.shutdown(), mix.shutdown()]).catch(() => undefined);
+  };
+  /** Awake again, or the shutdown was called off: the lights follow the music again. */
+  const wake = () => {
+    led.wake();
+    if (mixWasOn) mix.setEnabled(true);
+    mixWasOn = false;
+  };
+  return { trpc, led, decks, autoGen, close, sleep, wake };
 }

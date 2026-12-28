@@ -24,6 +24,7 @@ import { spreadVariations } from "@backend/nest/features/led/variation";
 import { Frame, LocalFest } from "@render/utils/stage-frames";
 import { queryClient, trpc } from "@render/utils/trpc";
 import Konva from "konva";
+import { LucideChevronLeft, LucideChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Group, Layer, Line, Rect, Shape, Stage, Text } from "react-konva";
 import { toast } from "sonner";
@@ -122,7 +123,7 @@ function LedStripShape({
         width={length}
         height={STRIP_THICKNESS}
         fill={colors.ledOff}
-        stroke={isSelected ? colors.primary : colors.mutedForeground}
+        stroke={isSelected ? colors.primary : colors.stageMuted}
         strokeWidth={isSelected ? 2 : 1}
         cornerRadius={3}
         shadowColor={isSelected ? colors.primary : "transparent"}
@@ -159,7 +160,7 @@ function LedStripShape({
         y={STRIP_THICKNESS + 4}
         text={`${device.name} · ${catalog ? `${ledCount} LEDs` : "offline"}`}
         fontSize={12}
-        fill={isSelected ? colors.primary : colors.mutedForeground}
+        fill={isSelected ? colors.primary : colors.stageMuted}
         fontFamily="monospace"
         listening={false}
       />
@@ -214,7 +215,7 @@ function StageObjectShape({
         <Line
           key={`o${i}`}
           points={points}
-          stroke={isSelected ? colors.primary : colors.mutedForeground}
+          stroke={isSelected ? colors.primary : colors.stageMuted}
           strokeWidth={STRIP_THICKNESS + (isSelected ? 4 : 2)}
           lineCap="square"
           shadowColor={isSelected ? colors.primary : "transparent"}
@@ -270,7 +271,7 @@ function StageObjectShape({
         y={shape.height / 2 + STRIP_THICKNESS / 2 + 4}
         text={object.name}
         fontSize={12}
-        fill={isSelected ? colors.primary : colors.mutedForeground}
+        fill={isSelected ? colors.primary : colors.stageMuted}
         fontFamily="monospace"
         listening={false}
       />
@@ -747,10 +748,7 @@ export function LedStageEditor() {
   const setup = editingStage || strips.length === 0;
 
   return (
-    <div
-      data-area="stage"
-      className="flex flex-col h-full min-h-[16rem] gap-2 px-3 pt-1 pb-3 text-sm"
-    >
+    <div data-area="stage" className="flex flex-col min-h-full gap-2 px-3 pt-1 pb-3 text-sm">
       {/* toolbar: add form, or the selected strip's settings inline */}
       <div className="flex flex-wrap items-center gap-2">
         {!adding && (
@@ -944,7 +942,9 @@ export function LedStageEditor() {
                 min={0}
                 max={1000}
                 className="w-16 h-7"
-                value={selected.latencyMs}
+                // 0 as the empty field's hint: a 0 in it would stay in front of what is typed
+                value={selected.latencyMs || ""}
+                placeholder="0"
                 onChange={(e) => {
                   const ms = Math.round(Number(e.target.value));
                   save({ ...selected, latencyMs: Math.max(0, Math.min(1000, ms)) });
@@ -1043,7 +1043,8 @@ export function LedStageEditor() {
 
       <div
         ref={containerRef}
-        className="relative flex-1 min-h-0 overflow-hidden rounded-lg"
+        // short, the plan is fitted into what is left; the block scrolls only below this height
+        className="relative flex-1 overflow-hidden rounded-lg min-h-16"
         style={{ background: stageView === "3d" ? "#000" : colors.stageBg }}
       >
         {stageView === "3d" && (
@@ -1133,7 +1134,7 @@ export function LedStageEditor() {
             </Layer>
           </Stage>
         )}
-        <span className="pointer-events-none absolute bottom-2 left-3 text-xs text-muted-foreground/70">
+        <span className="pointer-events-none absolute bottom-2 left-3 text-xs text-(--stage-muted) opacity-70">
           {strips.length === 0
             ? "Add a strip: one per WLED controller"
             : stageView === "3d"
@@ -1184,7 +1185,7 @@ function StripOrderFields({
           disabled={at <= 0}
           onClick={() => move(-1)}
         >
-          ◀
+          <LucideChevronLeft />
         </Button>
         Strip {at + 1} of {strips.length}
         <Button
@@ -1194,7 +1195,7 @@ function StripOrderFields({
           disabled={at >= strips.length - 1}
           onClick={() => move(1)}
         >
-          ▶
+          <LucideChevronRight />
         </Button>
       </span>
       <span title="Wired backwards: its first LED is at the far end">

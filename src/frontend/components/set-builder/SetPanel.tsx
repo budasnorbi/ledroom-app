@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { FC, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useSetBuilderStore } from "../../store/set-builder.store";
 import { trpc } from "../../utils/trpc";
 import { cn } from "../../utils/cn";
 import { rowId, TRACK_LIST_ATTR, trackListKeys } from "../../utils/list-nav";
@@ -85,6 +86,25 @@ export const SetPanel: FC<{
   /** The track being dragged: its row can change meanwhile (the set edited in rekordbox). */
   const dragged = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const scrollToRow = (row: number) =>
+    listRef.current?.children[row]?.scrollIntoView({ block: "nearest" });
+  // a track picked elsewhere (energy flow, library) or before this page was left: its row is shown
+  const previewRequest = useSetBuilderStore((s) => s.previewRequest);
+  const filled = tracks.length > 0;
+  useEffect(() => {
+    scrollToRow(
+      tracks[pickedRow]?.id === previewId ? pickedRow : tracks.findIndex((t) => t.id === previewId)
+    );
+  }, [previewRequest, filled]);
+  // a track just added: its row is shown
+  const listed = useRef({ activeSetId, tracks });
+  useEffect(() => {
+    const before = listed.current;
+    listed.current = { activeSetId, tracks };
+    if (before.activeSetId !== activeSetId || !before.tracks.length) return;
+    if (tracks.length !== before.tracks.length + 1) return;
+    scrollToRow(tracks.findIndex((t, i) => t.id !== before.tracks[i]?.id));
+  }, [activeSetId, tracks]);
   const pick = (id: string, row: number) => {
     onPickRow?.(row);
     onPreview(id);
@@ -221,7 +241,10 @@ export const SetPanel: FC<{
 
       <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground border-b">
         {/* one line: the sync label changes length, a wrap would shift the rows mid-drag */}
-        <span className="tabular-nums min-w-0 truncate">
+        <span
+          className="tabular-nums min-w-0 truncate"
+          title={`${tracks.length} tracks · ${fmtLength(totalS)}`}
+        >
           {tracks.length} tracks · {fmtLength(totalS)}
           {tracks.length > 0 && (
             <>
@@ -256,7 +279,7 @@ export const SetPanel: FC<{
           onSelect: onPreview,
           scrollTo: (i) => {
             onPickRow?.(i);
-            listRef.current?.children[i]?.scrollIntoView({ block: "nearest" });
+            scrollToRow(i);
           }
         })}
         className="flex-1 min-h-0 overflow-y-auto p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
@@ -349,7 +372,8 @@ const SYNC_LABEL = {
   pending: "Syncing soon…",
   waiting: "Waiting for rekordbox to close…",
   syncing: "Syncing…",
-  error: "Sync failed, retry"
+  error: "Sync failed, retry",
+  asking: "Another library: choose"
 } as const;
 
 /**
@@ -359,6 +383,7 @@ const SYNC_LABEL = {
 const RekordboxSyncButton: FC = () => {
   const status = useQuery(trpc.setsSyncStatus.queryOptions(undefined, { refetchInterval: 1000 }));
   const syncNow = useMutation(trpc.setsSyncNow.mutationOptions());
+  const answer = useMutation(trpc.setsSyncAnswer.mutationOptions());
   const state = status.data?.state ?? "pending";
   const busy = state === "waiting" || state === "syncing" || state === "pending";
 
@@ -370,31 +395,61 @@ const RekordboxSyncButton: FC = () => {
     last.current = now;
     if (!now || !prev || prev.state === now.state) return;
     if (now.state === "error") toast.error(`Syncing the sets to rekordbox failed: ${now.error}`);
+    if (now.state === "asking")
+      toast.warning(
+        "Another rekordbox library was picked: choose which tracks count (next to the set)"
+      );
     if (now.state === "synced" && now.skipped)
       toast.warning(
         `${now.skipped} set tracks are no longer in the rekordbox collection and were left out`
       );
   }, [status.data]);
 
-  return (
+  const button = (
     <button
       type="button"
-      onClick={() => syncNow.mutate()}
+      onClick={state === "asking" ? undefined : () => syncNow.mutate()}
       title={`The rekordbox folder “LedRoom Sets” mirrors these sets, one playlist each (tracks changed there come back into the set, names are overwritten). Click to back up the library and sync now.${status.data?.error ? `\n${status.data.error}` : ""}`}
       className={cn(
         "flex shrink-0 items-center gap-1 px-2 py-1 rounded-md border text-foreground whitespace-nowrap",
         state === "waiting" && "animate-pulse border-amber-500/60",
+        state === "asking" && "border-amber-500/60",
         state === "error" && "border-destructive text-destructive"
       )}
     >
       {state === "synced" ? (
         <LucideCheck className="size-3.5" />
-      ) : state === "error" ? (
+      ) : state === "error" || state === "asking" ? (
         <LucideTriangleAlert className="size-3.5" />
       ) : (
         <LucideRefreshCw className={cn("size-3.5", busy && "animate-spin")} />
       )}
       {SYNC_LABEL[state]}
     </button>
+  );
+  if (state !== "asking") return button;
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>{button}</AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Which tracks count?</AlertDialogTitle>
+          <AlertDialogDescription>
+            You picked another rekordbox library, and its “LedRoom Sets” playlists differ from your
+            sets. If it is an older copy, keep your sets: its playlists are then overwritten.
+            Nothing is synced until you choose.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Not now</AlertDialogCancel>
+          <AlertDialogAction onClick={() => answer.mutate({ wins: "library" })}>
+            Take the playlists
+          </AlertDialogAction>
+          <AlertDialogAction onClick={() => answer.mutate({ wins: "sets" })}>
+            Keep my sets
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 };

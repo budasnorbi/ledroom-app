@@ -104,6 +104,11 @@ interface Connection {
   /** Resends in a row without a command going through. */
   resends: number;
   resendTimer: NodeJS.Timeout | null;
+  /** When the last packet of the state stream was sent, and the wait for one overtaken by a command. */
+  streamedAt: number;
+  overtakenTimer: NodeJS.Timeout | null;
+  /** The strip said it is switched off (Home Assistant, its button). */
+  switchedOff: boolean;
   /** When the socket opened, and when each "ping" on it without its "pong" yet was sent. */
   openedAt: number;
   wsPings: number[];
@@ -136,6 +141,11 @@ const WS_RESEND_DELAY_MS = 30;
 const WS_STATE_RETRY_MS = 300;
 /** Segments set up per command: WLED refuses WebSocket messages over 1428 bytes, 528 on an ESP8266. */
 const WS_MAX_NEW_SEGMENTS = 4;
+/**
+ * A strip reads state packets once per frame, but takes a command at once: one sent just before the
+ * command can apply after it. By then (ms) it has, and the command is sent again.
+ */
+const LATE_PACKET_MS = 100;
 const WS_DROPPED = '{"error":3}';
 /**
  * A strip with festival_fx too busy for longer than this (ms) may be Home Assistant's again:
@@ -415,9 +425,21 @@ export class WledClient implements OnModuleDestroy {
   streamTime(host: string, decks: ShowTime[]): void {
     const port = this.connections.get(host)?.streamPort;
     if (port == null) return;
-    if (decks.length) this.owedOffs.streamed(host, null, performance.now());
+    if (decks.length) {
+      this.owedOffs.streamed(host, null, performance.now());
+      // not for a deck with its fader down: another light's last look would come on
+      if (decks.some((d) => d.playing)) this.switchOn(this.connections.get(host)!);
+    }
+    this.connections.get(host)!.streamedAt = performance.now();
     this.streamSeq = (this.streamSeq + 1) >>> 0;
     this.getUdp().send(encodeTimePacket(this.streamSeq, decks), port, host);
+  }
+
+  /** Packets of the stream light nothing on a strip switched off: only a command switches it on. */
+  private switchOn(conn: Connection): void {
+    if (!conn.switchedOff) return;
+    conn.switchedOff = false;
+    this.send(conn.host, { tt: 0, v: false });
   }
 
   /** Whether the stream takes each segment's next state ahead of time (`fahead`). */
@@ -455,7 +477,11 @@ export class WledClient implements OnModuleDestroy {
       return;
     }
     const lit = segments.filter((s) => s.effect).map((s) => s.segId);
-    if (lit.length) this.owedOffs.streamed(host, lit, performance.now());
+    if (lit.length) {
+      this.owedOffs.streamed(host, lit, performance.now());
+      this.switchOn(conn!);
+    }
+    conn!.streamedAt = performance.now();
     this.streamSeq = (this.streamSeq + 1) >>> 0;
     // the lookahead block's sender time: monotonic, the device maps it to its own clock
     const packet = encodeStatePacket(
@@ -757,6 +783,7 @@ export class WledClient implements OnModuleDestroy {
       conn.closed = true;
       if (conn.retryTimer) clearTimeout(conn.retryTimer);
       if (conn.resendTimer) clearTimeout(conn.resendTimer);
+      if (conn.overtakenTimer) clearTimeout(conn.overtakenTimer);
       conn.ws?.close();
       this.connections.delete(host);
     }
@@ -977,9 +1004,30 @@ export class WledClient implements OnModuleDestroy {
   ): void {
     const conn = this.getConnection(host);
     const command = { payload, at, sentAt: at };
+    if (at - conn.streamedAt < LATE_PACKET_MS) this.repeatOvertaking(conn);
     if (conn.ws?.readyState === WebSocket.OPEN) return this.sendOverSocket(conn, conn.ws, command);
     conn.posts = withCommand(conn.posts, command);
     this.startPosts(conn);
+  }
+
+  /** The commands that ended the stream once more, unless it goes on. */
+  private repeatOvertaking(conn: Connection): void {
+    const endedAt = conn.streamedAt;
+    if (conn.overtakenTimer) clearTimeout(conn.overtakenTimer);
+    conn.overtakenTimer = setTimeout(() => {
+      conn.overtakenTimer = null;
+      if (conn.streamedAt !== endedAt || conn.ws?.readyState !== WebSocket.OPEN) return;
+      const commands = conn.recent.filter((c) => c.at >= endedAt);
+      // out of the stream first: leaving it puts back the blend mode a darkening layer had before
+      const segs = commands.flatMap((c) => (c.payload.seg as { id: number }[] | undefined) ?? []);
+      if (segs.length)
+        this.sendOverSocket(conn, conn.ws, {
+          payload: { seg: segs.map(({ id }) => ({ id })), v: false },
+          at: performance.now(),
+          sentAt: 0
+        });
+      for (const command of commands) this.sendOverSocket(conn, conn.ws, command);
+    }, LATE_PACKET_MS);
   }
 
   private startPosts(conn: Connection): void {
@@ -1067,6 +1115,9 @@ export class WledClient implements OnModuleDestroy {
         posting: null,
         resends: 0,
         resendTimer: null,
+        streamedAt: -Infinity,
+        switchedOff: false,
+        overtakenTimer: null,
         openedAt: 0,
         wsPings: [],
         unanswered: 0
@@ -1174,6 +1225,7 @@ export class WledClient implements OnModuleDestroy {
   private readState(conn: Connection, text: string): void {
     let msg: {
       state?: {
+        on?: unknown;
         fudp?: unknown;
         faud?: unknown;
         fahead?: unknown;
@@ -1195,6 +1247,7 @@ export class WledClient implements OnModuleDestroy {
         `WLED ${conn.host}: UDP state stream ${port ? `on port ${port}` : "unavailable"}`
       );
     conn.streamPort = port;
+    conn.switchedOff = msg.state.on === false;
     conn.streamAudio = msg.state.faud === 1;
     conn.streamAhead = msg.state.fahead === 1;
     conn.windows = msg.state.fwin === 1;

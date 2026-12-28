@@ -24,7 +24,8 @@ const backend = vi.hoisted(() => ({
     skipped: number;
     setsVersion: number;
   },
-  syncNow: vi.fn()
+  syncNow: vi.fn(),
+  syncAnswer: vi.fn()
 }));
 
 vi.mock("@render/utils/trpc", async () =>
@@ -40,6 +41,9 @@ vi.mock("@render/utils/trpc", async () =>
     },
     setsSyncNow: {
       useMutation: () => ({ mutate: backend.syncNow })
+    },
+    setsSyncAnswer: {
+      useMutation: () => ({ mutate: backend.syncAnswer })
     },
     navidromeSyncStatus: {
       useQuery: () => ({ data: { state: "off", error: null, skipped: 0, servers: 0 } })
@@ -185,6 +189,7 @@ beforeEach(() => {
     libraryKeysCompatible: false,
     libraryKeysEnergy: false,
     previewId: null,
+    library: { search: "", phase: null, scrollTop: 0 },
     previewRequest: 0,
     anchorId: null
   });
@@ -334,6 +339,15 @@ describe("SetPanel", () => {
     rerender(<SetPanel {...props()} />);
     const waiting = screen.getByRole("button", { name: "Waiting for rekordbox to close…" });
     expect(waiting.className).toContain("animate-pulse");
+  });
+
+  it("asks whose tracks count when another rekordbox library was picked", () => {
+    backend.sync = { ...backend.sync, state: "asking" };
+    render(<SetPanel {...props()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Another library: choose" }));
+    expect(backend.syncNow).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep my sets" }));
+    expect(backend.syncAnswer).toHaveBeenCalledWith({ wins: "sets" });
   });
 
   it("also gives the mixed length: B to the last hot cue, the whole track without", () => {

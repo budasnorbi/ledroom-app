@@ -65,7 +65,9 @@ describe("plugins", () => {
     store.saveAppData("autoShowKnown", ["a"]);
     const service = new ShowAutoGenService(
       { getAnalysedIds: async () => ["a", "new"] } as never,
-      store
+      store,
+      { getDecks: () => [] } as never,
+      { isPlaying: () => false } as never
     );
     await (service as unknown as { tick(): Promise<void> }).tick();
     expect(store.getAppData("autoShowKnown")).toEqual(["a", "new"]);

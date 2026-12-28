@@ -76,6 +76,9 @@ const showLabel = (
     // overlap an earlier region's label down, and a full-width box always touched
     // the neighbour's.
     display: "inline-block",
+    // a region that starts left of the view keeps its name at the view's edge
+    position: "sticky",
+    left: "0",
     maxWidth: "100%",
     boxSizing: "border-box",
     padding: "6px 6px 2px",

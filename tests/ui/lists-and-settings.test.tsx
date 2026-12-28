@@ -8,7 +8,7 @@ import { queryClient, trpc } from "@render/utils/trpc";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 /** Real pages, query cache and tRPC client, fake backend. */
@@ -96,7 +96,10 @@ beforeEach(() => {
   setsVersion = 0;
   getDelay = () => 2;
   calls = [];
-  useSetBuilderStore.setState({ activeSetId: friday, previewId: null, anchorId: null });
+  useSetBuilderStore.setState({
+    ...{ activeSetId: friday, previewId: null, anchorId: null },
+    library: { search: "", phase: null, scrollTop: 0 }
+  });
   // the backend caches the library until setsRefreshLibrary, like SetBuilderService
   let cached = library;
   api = {
@@ -215,6 +218,41 @@ it("a playlist holding a track twice still lists only what matches the search", 
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Charlie"]);
 }, 15_000); // the whole app: over 5 s on a busy computer
 
+it("the song list opens at the open song, also far down a big library", async () => {
+  const { default: App } = await import("@render/App");
+  const songs = Array.from({ length: 400 }, (_, i) => ({
+    ...{ ID: `${i + 1}`, Title: `Song ${i + 1}`, Artist: "", ImagePath: null }
+  }));
+  api.appConfigStatus = () => ({
+    ...{ rekordbox: true, requests: true, firstLaunch: false, preview: false },
+    folders: { rekordboxDir: "C:\\rb" }
+  });
+  api.getSongsList = () => songs;
+  api.getPlaylists = () => [];
+  localStorage.setItem("ledroom.page", "show");
+  localStorage.setItem("ledroom.lastSong", JSON.stringify(songs[299])); // the app starts with it
+  const scrolledTo: (string | null)[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    scrolledTo.push(this.textContent);
+  };
+  try {
+    await show(<App />);
+    const search = screen.getByRole("combobox", { name: "Search songs or artists" });
+    expect(search).toHaveValue("Song 300");
+    await userEvent.click(search);
+    await settle(300);
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Song 300");
+    expect(screen.getByRole("option", { name: "Song 299" })).toBeInTheDocument();
+    expect(scrolledTo).toContain("Song 300");
+    await userEvent.clear(search); // an empty box: the library from its start
+    await settle(400);
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("Song 1");
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+}, 15_000);
+
 it("an edit made in rekordbox shows although a track was removed here at that moment", async () => {
   sets.saveTracks(friday, ["1", "2", "3"]);
   await show(<SetBuilderPage />);
@@ -290,3 +328,112 @@ it("the new rekordbox folder's songs are read also when Settings closed before i
   await settle();
   expect(queryClient.getQueryState(trpc.setsLibrary.queryKey())?.isInvalidated).toBe(true);
 });
+
+/** The rows scrolled into view while `run` goes on. */
+const scrolledRows = async (run: () => Promise<void>) => {
+  const rows: (string | undefined)[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    rows.push(/Track \d+/.exec(this.textContent ?? "")?.[0]);
+  };
+  try {
+    await run();
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+  return rows;
+};
+
+it("the set scrolls to a track just added, and to one picked outside of it", async () => {
+  await show(<SetBuilderPage />);
+  const added = await scrolledRows(async () => {
+    await userEvent.dblClick(within(libraryList()).getByText("Track 5"));
+    await settle();
+  });
+  expect(added.at(-1)).toBe("Track 5");
+  // as a click in the energy flow does
+  const picked = await scrolledRows(() =>
+    act(async () => useSetBuilderStore.getState().setPreview("2"))
+  );
+  expect(picked).toEqual(["Track 2"]);
+  // a removed track moves nothing
+  const removed = await scrolledRows(async () => {
+    await userEvent.click(within(setList()).getAllByRole("button", { name: "Remove from set" })[0]);
+    await settle();
+  });
+  expect(removed).toEqual([]);
+});
+
+it("back on the Set Builder the search, the list's place and the picked track are as left", async () => {
+  sets.saveTracks(friday, ["1", "2", "3"]);
+  await show(
+    <StrictMode>
+      <SetBuilderPage />
+    </StrictMode>
+  );
+  await userEvent.click(within(setList()).getByText("Track 3"));
+  await userEvent.type(screen.getByRole("textbox", { name: "Search library" }), "track");
+  await settle(200);
+  libraryList().scrollTop = 120;
+  cleanup(); // another page
+  const rows = await scrolledRows(() =>
+    show(
+      <StrictMode>
+        <SetBuilderPage />
+      </StrictMode>
+    )
+  );
+  expect(screen.getByRole("textbox", { name: "Search library" })).toHaveValue("track");
+  expect(libraryList().scrollTop).toBe(120);
+  expect(rows).toContain("Track 3");
+  // another search still starts at the top
+  await userEvent.type(screen.getByRole("textbox", { name: "Search library" }), " 1");
+  await settle(200);
+  expect(libraryList().scrollTop).toBe(0);
+});
+
+it("a click in the song box starts a new search, one without a match says so", async () => {
+  const { default: App } = await import("@render/App");
+  const song = (ID: string, Title: string) => ({ ID, Title, Artist: "", ImagePath: null });
+  api.appConfigStatus = () => ({
+    ...{ rekordbox: true, requests: true, firstLaunch: false, preview: false },
+    folders: { rekordboxDir: "C:\\rb" }
+  });
+  api.getSongsList = () => [song("1", "Alpha"), song("2", "Bravo")];
+  api.getPlaylists = () => [];
+  localStorage.setItem("ledroom.page", "show");
+  localStorage.setItem("ledroom.lastSong", JSON.stringify(song("1", "Alpha")));
+  await show(<App />);
+  // the buttons beside the title wrap before they squeeze it away
+  expect(screen.getByTestId("song-title").closest(".flex-wrap")).not.toBeNull();
+  const search = screen.getByRole("combobox", { name: "Search songs or artists" });
+  await userEvent.click(search);
+  await userEvent.keyboard("bravo");
+  await settle(400);
+  expect(search).toHaveValue("bravo");
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Bravo"]);
+  await userEvent.click(search); // open: the click only places the caret
+  await userEvent.keyboard("x");
+  await settle(400);
+  expect(search).toHaveValue("bravox");
+  expect(screen.getByText("No song found.")).toBeInTheDocument();
+}, 15_000);
+
+it("the song box is empty once the open song is gone from rekordbox, and follows the next one", async () => {
+  const { default: App } = await import("@render/App");
+  const song = (ID: string, Title: string) => ({ ID, Title, Artist: "", ImagePath: null });
+  api.appConfigStatus = () => ({
+    ...{ rekordbox: true, requests: true, firstLaunch: false, preview: false },
+    folders: { rekordboxDir: "C:\\rb" }
+  });
+  api.getSongsList = () => [song("1", "Alpha"), song("2", "Bravo")];
+  api.getPlaylists = () => [];
+  localStorage.setItem("ledroom.page", "show");
+  localStorage.setItem("ledroom.lastSong", JSON.stringify(song("9", "Gone")));
+  await show(<App />);
+  const search = screen.getByRole("combobox", { name: "Search songs or artists" });
+  expect(search).toHaveValue("");
+  await userEvent.click(search);
+  await settle(300);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Alpha", "Bravo"]);
+}, 15_000);

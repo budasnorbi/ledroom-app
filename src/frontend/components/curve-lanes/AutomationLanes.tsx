@@ -215,6 +215,12 @@ export const AutomationLanes: FC = () => {
     // no text selection: pressing on selected text starts the browser's own drag instead
     <div className="relative flex flex-col gap-1 pt-2 select-none">
       <LanePlayhead ws={ws} width={width} />
+      {(toX(selected.endMs) < 0 || toX(selected.startMs) > width) && (
+        // no height of its own: the lanes stay where they are when the region scrolls in
+        <div className="sticky z-10 h-0 -mb-1 text-xs truncate top-3 text-muted-foreground overflow-visible">
+          The selected region is out of view: scroll the waveform to it to see its curves.
+        </div>
+      )}
       {lanes.map((p) => (
         <LaneRow
           key={p}

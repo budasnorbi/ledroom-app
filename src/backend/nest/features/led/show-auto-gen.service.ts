@@ -8,7 +8,9 @@ import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { rekordboxDir } from "../rekordbox-db/rekordbox-paths";
 import { killTree } from "../dependencies/kill-tree";
 import { pluginEnabled } from "../plugins/plugins";
+import { DeckReaderService, deckHeld } from "./deck-reader.service";
 import { TimelineRepository } from "./timeline.repository";
+import { TransportService } from "./transport.service";
 
 /** appData: the analysed track IDs already handled (generated, given up, or there at the start). */
 const KNOWN_KEY = "autoShowKnown";
@@ -27,6 +29,8 @@ const RETRY_MS = 30 * 60_000;
 /** A run is stopped after this many ticks: a hung one would hold up all songs after it. Ticks and
  *  not the time, which goes on while the computer sleeps. */
 const MAX_RUN_TICKS = 60;
+/** Ticks without music before a show is made: a break between two songs is no end of the party. */
+const QUIET_TICKS = 5;
 
 /** An automatic run's outcome, as kept in appData. */
 interface Run {
@@ -92,7 +96,7 @@ export function showGenScript(): string | null {
  * started (song requests, new set tracks), one at a time, with tools/show-gen. Only
  * while developing: the generator, its Python venv and GPU models live in the repo.
  * The library already there on the first run is left alone, and so are the songs that come
- * while the plugin is off, until a guest asks for one (ask()).
+ * while the plugin is off, until a guest asks for one (ask()). While music plays the songs wait.
  */
 @Injectable()
 export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
@@ -100,6 +104,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private running?: ChildProcess;
   private runTicks = 0;
+  private quietTicks = QUIET_TICKS;
   /** The song an analysis was asked for, while it waits or runs, and why the last one failed. */
   private analysing: string | null = null;
   private readonly analysisErrors = new Map<string, string>();
@@ -109,8 +114,16 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly rekordbox: RekordboxDBService,
-    private readonly timeline: TimelineRepository
+    private readonly timeline: TimelineRepository,
+    private readonly decks: DeckReaderService,
+    private readonly transport: TransportService
   ) {}
+
+  /** On a deck or in LEDroom's own player. A deck whose position stands still gives no sound. */
+  private musicPlays(): boolean {
+    const onDeck = this.decks.getDecks().some((d) => d?.playing && !deckHeld(d));
+    return onDeck || this.transport.isPlaying();
+  }
 
   /** Told when a song got its show (written by the generator's own process). */
   onGenerated(listener: (songId: string) => void): void {
@@ -203,6 +216,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async tick() {
+    this.quietTicks = this.musicPlays() ? 0 : this.quietTicks + 1;
     if (this.running) {
       const off = !this.analysing && !pluginEnabled(this.timeline, "show-generator");
       if (++this.runTicks >= MAX_RUN_TICKS || off) killTree(this.running);
@@ -237,7 +251,10 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       SETTLE_MS,
       this.asked()
     );
-    if (next) await this.generate(next);
+    if (!next) return;
+    // a run takes the graphics card and much of the processor, which the music and its lights need
+    if (this.quietTicks >= QUIET_TICKS) await this.generate(next);
+    else if (!this.quietTicks) this.logger.debug(`The show for ${next} waits: music plays`);
   }
 
   /** Electron as Node: run.mjs runs the analysis and writes the show into LEDroom's DB. */

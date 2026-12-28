@@ -104,6 +104,15 @@ interface Props {
   songId: string;
 }
 
+/** Where the song closed last was: opened again right after (another page meanwhile), it goes on there. */
+let left: {
+  songId: string;
+  timeS: number;
+  pxPerSec: number;
+  scroll: number;
+  regionId?: string;
+} | null = null;
+
 export const WavesurferPlayer: FC<Props> = ({ songId }) => {
   // read when the song is opened, not again while it is: new data builds the player anew
   // (the music stops, the undo steps are gone)
@@ -192,6 +201,11 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     ws.registerPlugin(minimapPlugin);
     ws.registerPlugin(timelinePlugin);
     ws.registerPlugin(regionsPlugin);
+    // a link tag wider than its region at the song's end would make the timeline longer than the
+    // song: the curve lanes and the playhead, scaled by its width, would no longer line up
+    ws.getWrapper()
+      .querySelector<HTMLElement>('[part="regions-container"]')
+      ?.style.setProperty("overflow-x", "clip");
 
     setWs(ws);
     setRegionsPlugin(regionsPlugin);
@@ -462,12 +476,14 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const pad = 3;
       const left = Math.min(...rects.map((b) => b.left)) - wrap.left - pad;
       const top = Math.min(...rects.map((b) => b.top)) - wrap.top - pad;
+      const right = Math.max(...rects.map((b) => b.right)) - wrap.left + pad;
       Object.assign(groupFrame.style, {
         display: "block",
         borderColor: theme.regionRing,
         left: `${left}px`,
         top: `${Math.max(0, top)}px`,
-        width: `${Math.max(...rects.map((b) => b.right)) - wrap.left + pad - left}px`,
+        // not past the song's end: that would make the timeline longer
+        width: `${Math.min(wrap.width, right) - left}px`,
         height: `${Math.min(wrap.height, Math.max(...rects.map((b) => b.bottom)) - wrap.top + pad) - Math.max(0, top)}px`
       });
     };
@@ -928,6 +944,18 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           else undo();
           return;
         }
+        // every region, not the texts of the window (the browser's own Ctrl+A)
+        if (key === "a") {
+          e.preventDefault();
+          const all = regionsPlugin.getRegions();
+          if (!all.length || lastPointerArea() === "stage") return;
+          const { selectedRegion, setSelection } = useWavesurferStore.getState();
+          setSelection(
+            selectedRegion ?? all[0],
+            all.map((r) => r.id)
+          );
+          return;
+        }
         // copy / paste / duplicate the selected regions (paste at the playhead)
         const chosen = selectedData();
         if (key === "c" && chosen.length) {
@@ -959,7 +987,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         case "Delete":
         case "Backspace":
           // not after a click on the stage: there Delete removes the selected strip
-          if (selected && lastPointerArea() !== "stage") {
+          // nor held down: the press that removed a curve's point must not go on to the region
+          if (selected && !e.repeat && lastPointerArea() !== "stage") {
             const ids = useWavesurferStore.getState().selectedIds;
             if (ids.length > 1) deleteRegions(ids);
             else deleteRegion(selected);
@@ -1496,6 +1525,9 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     // the open song's show was written by another process (tools/show-gen, in the background
     // or in a terminal): taken whole as one undo step, else the next edit would mix two shows
     let regionsLoaded = false;
+    /** The view's scroll (px): when the song closes, its elements are gone already. */
+    let scrolledTo = 0;
+    ws.on("scroll", (_from, _to, scrollLeft) => (scrolledTo = scrollLeft));
     let announced = 0;
     const takeShow = async (nth: number): Promise<void> => {
       if (disposed || nth !== announced) return;
@@ -1598,6 +1630,14 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           repack();
           resetHistory();
           regionsLoaded = true;
+          // not over a seek or playback started meanwhile; in DJ mode deck 1 sets the time
+          if (left?.songId !== songId || ws.getCurrentTime() || useDjStore.getState().enabled)
+            return;
+          ws.zoom(left.pxPerSec);
+          ws.setTime(left.timeS);
+          ws.setScroll(left.scroll);
+          const { regionId } = left;
+          setSelectedRegion(regionsPlugin.getRegions().find((r) => r.id === regionId) ?? null);
         })
         .catch(logError);
     });
@@ -1688,6 +1728,14 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
 
     return () => {
       disposed = true;
+      if (regionsLoaded)
+        left = {
+          songId,
+          timeS: ws.getCurrentTime(),
+          pxPerSec: ws.options.minPxPerSec ?? MIN_PX_PER_SEC,
+          scroll: scrolledTo,
+          regionId: useWavesurferStore.getState().selectedRegion?.id
+        };
       stopCatalogWatch?.();
       stopShowWatch?.();
       stopDevControl?.();

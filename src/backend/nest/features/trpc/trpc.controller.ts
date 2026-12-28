@@ -382,6 +382,10 @@ export class TrpcControllerService {
     setsSyncStatus: this.trpc.procedure.query(() => this.rekordboxSync.getStatus()),
     /** Syncs now (backing up master.db first), or as soon as rekordbox quits. */
     setsSyncNow: this.trpc.procedure.mutation(() => this.rekordboxSync.request(true)),
+    /** Another rekordbox library was picked: whose tracks count, the sets' or its playlists'. */
+    setsSyncAnswer: this.trpc.procedure
+      .input(z.object({ wins: z.enum(["sets", "library"]) }))
+      .mutation(({ input }) => this.rekordboxSync.answer(input.wins)),
     /** The Navidrome playlist sync: servers (no passwords; saving syncs) and state. */
     navidromeServers: this.trpc.procedure.query(() => this.navidromeSync.listServers()),
     navidromeSaveServers: this.trpc.procedure

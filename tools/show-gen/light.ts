@@ -90,6 +90,19 @@ function inColors(name: string, white: WledEffect) {
   return { blinks: round(Math.max(...turns) / 2 / CYCLES / LEDS), swing: round(swing) };
 }
 
+/** The light when the third color slot is lit too, as most looks play it: Beat Chase doubles. Fest looks
+ * only blend towards that color, measured alike for all of them: skipped, it takes 10 s. */
+function bothColors(name: string, white: WledEffect) {
+  const effect = { ...white, col: [white.col[0], white.col[1], white.col[0]] as WledEffect["col"] };
+  let sum = 0;
+  for (let f = 0; f < CYCLES * STEPS; f++) {
+    const at = { cycle: Math.floor(f / STEPS), frac: (f % STEPS) / STEPS };
+    const input = { name, effect, len: LEDS, ...at, palette: null, newCycle: f % STEPS === 0 };
+    sum += light(renderFest(input)!);
+  }
+  return round(sum / CYCLES / STEPS);
+}
+
 function profile(name: string, effect: WledEffect) {
   const perStep = new Array<number>(STEPS).fill(0);
   const fluxStep = new Array<number>(STEPS).fill(0);
@@ -112,6 +125,7 @@ function profile(name: string, effect: WledEffect) {
   const max = Math.max(...perStep);
   return {
     light: round(perStep.reduce((a, b) => a + b, 0) / STEPS),
+    ...(name.startsWith("Fest ") ? {} : { both: bothColors(name, effect) }),
     /** Where in the cycle it is brightest, and how much it dips (0 = steady). */
     peak: round(perStep.indexOf(max) / STEPS),
     depth: round(max ? 1 - Math.min(...perStep) / max : 0),

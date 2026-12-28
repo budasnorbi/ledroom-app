@@ -13,7 +13,11 @@ import {
 } from "@backend/nest/features/led/canvas";
 import { withEffectName } from "@backend/nest/features/led/effect-names";
 import { isAppSegment } from "@backend/nest/features/led/led.constants";
-import { swappedColors, type StripVariation } from "@backend/nest/features/led/variation";
+import {
+  cycleOffset,
+  swappedColors,
+  type StripVariation
+} from "@backend/nest/features/led/variation";
 
 /** WLED's Solid effect: one color, drawn here so layers over it blend like on the strip. */
 const SOLID_FX = 0;
@@ -195,7 +199,7 @@ export class LocalFest {
             tRel,
             stop - start,
             held,
-            window ? 0 : (variation?.offset ?? 0),
+            window ? 0 : cycleOffset(effect, variation?.offset ?? 0),
             window
           );
       if (out) {

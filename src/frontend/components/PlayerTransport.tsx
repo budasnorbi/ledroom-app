@@ -36,7 +36,12 @@ export const PlayerTransport: FC = () => {
 
   return (
     // hidden until the song is loaded; keeps its space, so the waveform doesn't jump
-    <div className={cn("flex items-center gap-2 tabular-nums text-sm", !lengthS && "invisible")}>
+    <div
+      className={cn(
+        "flex items-center gap-2 shrink-0 whitespace-nowrap tabular-nums text-sm",
+        !lengthS && "invisible"
+      )}
+    >
       <Button
         variant="outline"
         size="icon"

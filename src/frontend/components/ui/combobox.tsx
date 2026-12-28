@@ -46,6 +46,7 @@ function ComboboxInput({
   ...props
 }: ComboboxPrimitive.Input.Props & { showTrigger?: boolean; showClear?: boolean }) {
   const inputBox = React.useContext(InputBoxContext);
+  const wasOpen = React.useRef(false);
   return (
     <div
       ref={inputBox}
@@ -65,6 +66,13 @@ function ComboboxInput({
           "placeholder:text-muted-foreground",
           "disabled:opacity-50 disabled:cursor-not-allowed"
         )}
+        // the click that opens the list selects the current choice's name: typing starts a new search
+        onPointerDownCapture={(e) => {
+          wasOpen.current = e.currentTarget.getAttribute("aria-expanded") === "true";
+        }}
+        onClick={(e) => {
+          if (!wasOpen.current) e.currentTarget.select();
+        }}
         {...props}
       />
     </div>

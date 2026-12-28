@@ -7,6 +7,7 @@ import {
   nativeImage,
   nativeTheme,
   net,
+  powerMonitor,
   protocol,
   shell
 } from "electron";
@@ -19,6 +20,7 @@ import { relaunch, startAutoUpdate } from "./auto-update";
 import {
   applyRestore,
   listBackups,
+  lostData,
   requestRestore,
   startProblem
 } from "./nest/features/backup/backup-files";
@@ -73,6 +75,9 @@ const AUDIO_TYPES: Record<string, string> = {
 const DJ_PUSH_INTERVAL_MS = 33;
 /** How often another process's writes to the show database are looked for (ms). */
 const OUTSIDE_LOOK_MS = 1000;
+
+/** Still running this long after Windows asked to shut down: the shutdown was called off (ms). */
+const SHUTDOWN_OFF_MS = 15_000;
 
 /** Longest the backend may take to close when LEDroom quits (ms). */
 const CLOSE_TIMEOUT_MS = 10_000;
@@ -197,10 +202,11 @@ async function init() {
     electronApp.setAppUserModelId("com.ledroom.app");
     // unpackaged on macOS the Dock shows Electron's own icon (the built app has LEDroom's in its bundle)
     if (!app.isPackaged) app.dock?.setIcon(icon);
+    await offerLostData();
     if (quitting) return; // quit before the app was ready: don't start the backend at all
     // assigned before it runs: a quit can come in while its first step still runs
     backend = Promise.resolve().then(bootstrapNest);
-    const { trpc, led, decks, autoGen } = await backend;
+    const { trpc, led, decks, autoGen, sleep, wake } = await backend;
     if (quitting) return; // quitting while it started: no window
     startAutoUpdate();
 
@@ -238,6 +244,22 @@ async function init() {
     const stopOnReload = (win: BrowserWindow) =>
       win.webContents.on("did-start-loading", () => led.stop());
     stopOnReload(mainWindow);
+
+    // Asleep or shut down, nothing here switches the strips off any more: they go off first.
+    const wakeUp = () => {
+      if (!quitting) wake();
+    };
+    powerMonitor.on("suspend", () => void sleep());
+    powerMonitor.on("resume", wakeUp);
+    const darkOnShutdown = (win: BrowserWindow) => {
+      win.on("query-session-end", () => {
+        void sleep();
+        setTimeout(wakeUp, SHUTDOWN_OFF_MS);
+      });
+      // certain now; the lights may be on again when another program held it up
+      win.on("session-end", () => void sleep());
+    };
+    darkOnShutdown(mainWindow);
 
     // Live LED frames (main -> renderer). The IPC tRPC bridge is request/response
     // only, so streamed data goes over a dedicated push channel.
@@ -313,6 +335,7 @@ async function init() {
       if (mainWindow.isDestroyed()) {
         mainWindow = createWindow();
         stopOnReload(mainWindow);
+        darkOnShutdown(mainWindow);
       } else {
         mainWindow.show();
       }
@@ -361,6 +384,31 @@ else {
       );
     app.quit();
   });
+}
+
+/** Before the backend opens (and makes) the databases: an empty one can come back from a backup. */
+async function offerLostData(): Promise<void> {
+  const userData = app.getPath("userData");
+  const lost = lostData(userData);
+  if (!lost) return;
+  const { backup, sets, shows } = lost;
+  const held = [shows && `${backup.songs} songs with a show`, sets && `${backup.sets} DJ sets`];
+  const { response } = await dialog.showMessageBox({
+    type: "warning",
+    title: "LEDroom",
+    message: `LEDroom's ${shows ? "shows" : "DJ sets"}${shows && sets ? " and DJ sets" : ""} are gone.`,
+    detail: `The saved data is empty, which a power cut can cause. Put back the backup of ${new Date(backup.at).toLocaleString()} (${held.filter(Boolean).join(", ")})?`,
+    buttons: ["Put the backup back", "Start empty"],
+    defaultId: 0,
+    cancelId: 1
+  });
+  if (response !== 0) return;
+  try {
+    requestRestore(userData, backup.name, sets, shows);
+    applyRestore(userData); // nothing has them open yet
+  } catch (error) {
+    dialog.showErrorBox("The backup was not put back", (error as Error).message);
+  }
 }
 
 /** A damaged database keeps LEDroom from starting, so also from Settings: offers the newest backup here. */

@@ -1,3 +1,4 @@
+import type { Phase } from "@backend/nest/features/set-builder/set-builder.schemas";
 import { create } from "zustand";
 import { isTrackSort, type TrackSort } from "../utils/track-sort";
 
@@ -70,10 +71,13 @@ interface SetBuilderState extends SetBuilderPrefs {
   anchorId: string | null;
   /** Whether the preview player is playing (the energy curve pulses with it). */
   previewPlaying: boolean;
+  /** The library list as it was left (another page opened meanwhile), until the app closes. */
+  library: { search: string; phase: Phase | null; scrollTop: number };
   set: (patch: Partial<SetBuilderPrefs>) => void;
   setPreview: (id: string | null) => void;
   setAnchor: (id: string | null) => void;
   setPreviewPlaying: (playing: boolean) => void;
+  setLibrary: (patch: Partial<SetBuilderState["library"]>) => void;
 }
 
 export const useSetBuilderStore = create<SetBuilderState>((set, get) => ({
@@ -82,6 +86,7 @@ export const useSetBuilderStore = create<SetBuilderState>((set, get) => ({
   previewRequest: 0,
   anchorId: null,
   previewPlaying: false,
+  library: { search: "", phase: null, scrollTop: 0 },
   set: (patch) => {
     set(patch);
     const s = get();
@@ -102,5 +107,6 @@ export const useSetBuilderStore = create<SetBuilderState>((set, get) => ({
   },
   setPreview: (previewId) => set((s) => ({ previewId, previewRequest: s.previewRequest + 1 })),
   setAnchor: (anchorId) => set({ anchorId }),
-  setPreviewPlaying: (previewPlaying) => set({ previewPlaying })
+  setPreviewPlaying: (previewPlaying) => set({ previewPlaying }),
+  setLibrary: (patch) => set((s) => ({ library: { ...s.library, ...patch } }))
 }));

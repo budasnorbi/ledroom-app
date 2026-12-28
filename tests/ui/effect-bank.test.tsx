@@ -261,6 +261,21 @@ describe("EffectBank", () => {
     expect(screen.getByTitle("Select regions first")).toBeDisabled();
   });
 
+  it("opens over the whole window, not cut off by its column, and stays open for the next look", async () => {
+    backend.looks = [look("1", "Drop A", "Fest Strobe", "drop")];
+    load([region("a", 0)], ["a"]);
+    const { container } = render(<EffectBank songId="s" />);
+    await open();
+    const bank = screen.getByRole("dialog", { name: "Effect bank" });
+    expect(container).not.toContainElement(bank);
+    // the number keys are not typed into its name box
+    await userEvent.keyboard("1");
+    await waitFor(() => expect(backend.upsert).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: /Drop A.*Strobe/ }));
+    await waitFor(() => expect(backend.upsert).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("dialog", { name: "Effect bank" })).toBeInTheDocument();
+  });
+
   it("closes on Escape without the key reaching the player", async () => {
     render(<EffectBank songId="s" />);
     await open();

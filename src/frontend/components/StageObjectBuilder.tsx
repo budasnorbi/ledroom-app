@@ -208,7 +208,8 @@ export const StageObjectBuilder: FC<{
                               ? "Empty space, as long as this many LEDs"
                               : undefined
                         }
-                        value={line.count}
+                        // emptied to type another number: no 0 in front of it
+                        value={line.count || ""}
                         onChange={(e) => set(i, { count: Number(e.target.value) })}
                       />
                       {gap ? "LEDs long" : "LEDs"}
@@ -235,7 +236,7 @@ export const StageObjectBuilder: FC<{
                           min={1}
                           className="h-7 w-16"
                           aria-label={`Line ${i + 1} first LED`}
-                          value={line.start + 1}
+                          value={line.start + 1 || ""}
                           onChange={(e) => set(i, { start: Number(e.target.value) - 1 })}
                         />
                       </label>

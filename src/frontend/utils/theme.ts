@@ -43,6 +43,7 @@ export interface ThemeColors {
   regionRing: string;
   stageBg: string;
   ledOff: string;
+  stageMuted: string;
 }
 
 const TOKENS: Record<keyof ThemeColors, string> = {
@@ -65,7 +66,8 @@ const TOKENS: Record<keyof ThemeColors, string> = {
   gridBeat: "--grid-beat",
   regionRing: "--region-ring",
   stageBg: "--stage-bg",
-  ledOff: "--led-off"
+  ledOff: "--led-off",
+  stageMuted: "--stage-muted"
 };
 
 /** Read the current theme tokens (style.css) from the document. */

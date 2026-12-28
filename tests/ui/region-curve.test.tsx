@@ -23,7 +23,7 @@ function lane(param: Props["param"], start: Keyframe[], pxPerMs = 0.1) {
       region: { id: "r", songId: "s", startMs: 0, endMs: LEN, automation: { [param]: keys } },
       keys,
       curved: true,
-      caption: "",
+      caption: "Speed",
       x0: 0,
       x1: LEN * pxPerMs,
       keyX: (k: Keyframe) => k.t * pxPerMs,
@@ -89,6 +89,19 @@ it("leaves a point where it is when the mouse trembles in a click", () => {
   expect(now.keys[1].t).toBe(2500);
 });
 
+it("the lane's name is drawn over the points, not under them", () => {
+  const { container } = lane("sx", [
+    { t: 0, v: 10, bend: 0 },
+    { t: 500, v: 250, bend: 0 }
+  ]);
+  const name = [...container.querySelectorAll("foreignObject")].find(
+    (e) => e.textContent === "Speed"
+  )!;
+  const over = Node.DOCUMENT_POSITION_FOLLOWING;
+  for (const point of container.querySelectorAll("[data-point]"))
+    expect(point.compareDocumentPosition(name) & over).toBeTruthy();
+});
+
 it("a dense curve shows its points once zoomed in, only those in view", () => {
   // from the music: 400 points in 8 s, on 800 px
   const dense = Array.from({ length: 401 }, (_, i) => ({ t: i * 20, v: (i % 2) * 200, bend: 0 }));
@@ -105,4 +118,14 @@ it("a dense curve shows its points once zoomed in, only those in view", () => {
   expect(container.textContent).not.toContain("zoom in");
   fireEvent.contextMenu(container.querySelector('[data-point="7"]')!);
   expect(now.keys.map((k) => k.t)).toEqual(dense.map((k) => k.t).filter((t) => t !== 140));
+});
+
+it("a color lane's band ends at the edge of the view, not past it", () => {
+  const blue: [number, number, number] = [0, 0, 255];
+  // 8 s at 0.4 px a ms: 3200 px, in a view of 800
+  const { container } = lane("col0", [{ t: 0, v: blue, bend: 0 }], 0.4);
+  const band = container.querySelector('rect[fill^="url("]')!;
+  expect(Number(band.getAttribute("x")) + Number(band.getAttribute("width"))).toBeLessThanOrEqual(
+    800
+  );
 });
