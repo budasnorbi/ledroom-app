@@ -18,7 +18,7 @@ import { pluginOn } from "../plugins/use-plugin";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { heardDecks, useDjStore } from "../store/dj.store";
 import { curveDrag } from "../utils/timeline-view";
-import { lastPointerArea } from "../utils/pointer-area";
+import { lastPointerArea, pointRemoved } from "../utils/pointer-area";
 import { isPicking, isTextField, isTypingTarget } from "../utils/shortcut-target";
 import {
   asOwnStep,
@@ -288,11 +288,13 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       api.ledPause.mutate().catch(logError);
       previewAt(ws.getCurrentTime() * 1000);
     });
+    /** The song goes back to where it was left: the strips wait for a click or play (the DJ's wish). */
+    let reopening = false;
     ws.on("seeking", (timeS) => {
       // DJ mode moves the cursor every frame to follow rekordbox: nothing to send
       if (useDjStore.getState().enabled) return;
       api.ledSeek.mutate({ timeMs: timeS * 1000 }).catch(logError);
-      if (!ws.isPlaying()) previewAt(timeS * 1000);
+      if (!ws.isPlaying() && !reopening) previewAt(timeS * 1000);
     });
     const syncClock = () => {
       const now = performance.now();
@@ -923,9 +925,39 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       return `${command.play ? "playing from" : "holding"} ${formatSongTime(timeS * 1000)} · on air: ${regions}${dark}`;
     });
 
+    /** Selects the next (1) or previous (-1) region by start; with none selected, from the playhead. */
+    const selectNeighbour = (step: 1 | -1) => {
+      const { selectedRegion, setSelection } = useWavesurferStore.getState();
+      const { ledRegions } = useWavesurferStore.getState();
+      const layer = (r: Region) => ledRegions[r.id]?.layer ?? 0;
+      const all = regionsPlugin
+        .getRegions()
+        .sort((a, b) => a.start - b.start || layer(a) - layer(b));
+      const now = ws.getCurrentTime();
+      const region = selectedRegion
+        ? all[all.findIndex((r) => r.id === selectedRegion.id) + step]
+        : step > 0
+          ? all.find((r) => r.start >= now)
+          : all.findLast((r) => r.start < now);
+      if (!region) return;
+      handPicked = region.id;
+      setSelection(region, [region.id]);
+      // scrolled into view when its start is outside it
+      const x = (region.start / (ws.getDuration() || 1)) * ws.getWrapper().clientWidth;
+      const from = ws.getScroll();
+      if (x >= from && x < from + ws.getWidth()) return;
+      setFollow(false);
+      ws.setScroll(Math.max(0, x - ws.getWidth() / 4));
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       // prevented: the bar between timeline and stage took the arrow key
       if (e.defaultPrevented || isTypingTarget(e.target)) return;
+      if (gesture && e.code === "Escape") {
+        e.preventDefault();
+        cancelGesture();
+        return;
+      }
       // a region is in the hand: only its release puts it on a free lane, an edit before that saves it over another
       if (gesture && e.code !== "Space") return;
       // Undo: Ctrl+Z / Cmd+Z. Redo: Ctrl+Y / Cmd+Y, or with Shift+Z. By key, not
@@ -987,8 +1019,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         case "Delete":
         case "Backspace":
           // not after a click on the stage: there Delete removes the selected strip
-          // nor held down: the press that removed a curve's point must not go on to the region
-          if (selected && !e.repeat && lastPointerArea() !== "stage") {
+          // nor after one that removed a curve's point: the region goes only once clicked again
+          if (selected && !e.repeat && !pointRemoved() && lastPointerArea() !== "stage") {
             const ids = useWavesurferStore.getState().selectedIds;
             if (ids.length > 1) deleteRegions(ids);
             else deleteRegion(selected);
@@ -1036,7 +1068,13 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         case "ArrowLeft":
         case "ArrowRight":
           // not after a click on the stage, like Delete
-          if (!selected || lastPointerArea() === "stage") return;
+          if (lastPointerArea() === "stage") return;
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            selectNeighbour(e.code === "ArrowLeft" ? -1 : 1);
+            return;
+          }
+          if (!selected) return;
           e.preventDefault();
           nudgeRegion(selected, e.code === "ArrowLeft" ? -1 : 1, e.shiftKey);
           break;
@@ -1221,6 +1259,18 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const at = { pointerId, clientX: pointerX, clientY: pointerY, bubbles: true };
       document.dispatchEvent(new PointerEvent("pointerup", at));
     };
+    let cancelled = false;
+    const swallowClick = (e: Event) => e.stopPropagation();
+    /** Escape: the region (or edge) in the hand goes back to where it was. */
+    const cancelGesture = () => {
+      cancelled = true;
+      handleBlur();
+      cancelled = false;
+      // the button is still down: its release is no click on the song
+      document.addEventListener("click", swallowClick, { capture: true, once: true });
+      const next = () => document.removeEventListener("click", swallowClick, true);
+      document.addEventListener("pointerdown", next, { capture: true, once: true });
+    };
     const handlePointerMove = (e: PointerEvent) => {
       freeSnap = e.shiftKey;
       pointerX = e.clientX;
@@ -1277,6 +1327,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       const original = ended?.data;
       const group = ended?.group ?? [];
       const before = settled.get(region);
+      if (cancelled) return putBack([{ region, before, data: original }, ...group]);
       // one region moved (not resized): it goes to the lane it was dropped in, when free there
       const store = useWavesurferStore.getState();
       const current = store.ledRegions[region.id];
@@ -1634,7 +1685,9 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
           if (left?.songId !== songId || ws.getCurrentTime() || useDjStore.getState().enabled)
             return;
           ws.zoom(left.pxPerSec);
+          reopening = true;
           ws.setTime(left.timeS);
+          reopening = false;
           ws.setScroll(left.scroll);
           const { regionId } = left;
           setSelectedRegion(regionsPlugin.getRegions().find((r) => r.id === regionId) ?? null);

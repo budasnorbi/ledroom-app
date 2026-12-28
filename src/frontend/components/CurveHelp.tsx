@@ -93,7 +93,10 @@ const SHORTCUTS: { keys: ReactNode; action: string }[] = [
     action: "Split the selected regions at the playhead, on the beat (Shift: exactly there)"
   },
   { keys: <Key>L</Key>, action: "Fit the selected region to the view and loop it (again: stop)" },
-  { keys: <Key>Esc</Key>, action: "Stop the loop and deselect" },
+  {
+    keys: <Key>Esc</Key>,
+    action: "Stop the loop and deselect; while dragging a region: put it back"
+  },
   {
     keys: (
       <>
@@ -101,6 +104,14 @@ const SHORTCUTS: { keys: ReactNode; action: string }[] = [
       </>
     ),
     action: "Move the selected regions one beat (Shift: one bar)"
+  },
+  {
+    keys: (
+      <>
+        <Key>Ctrl</Key> + <Key>←</Key> / <Key>→</Key>
+      </>
+    ),
+    action: "Select the previous / next region"
   },
   {
     keys: (
