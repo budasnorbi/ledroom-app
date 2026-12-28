@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from "fs";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -261,4 +262,38 @@ it("an emptied strip address shows the saved one again", async () => {
   await userEvent.clear(host);
   await userEvent.tab();
   expect(host.value).toBe("room-strip");
+});
+
+it("an emptied Offset stays empty, so a typed number has no 0 in front", async () => {
+  devices.late = [{ ...strip("late", 200), latencyMs: 35 }];
+  objects.late = [];
+  activeId = "late";
+  onSave = (device) => {
+    devices.late = [device];
+    return device;
+  };
+  open("plan");
+  await settle();
+  act(() => plan.click[100]());
+  const offset = screen.getByDisplayValue<HTMLInputElement>("35");
+  await userEvent.clear(offset);
+  await settle();
+  expect(offset.value).toBe("");
+});
+
+it("the stage's texts are readable on its dark background in both themes", () => {
+  const css = readFileSync("src/frontend/style.css", "utf8");
+  const light = (token: string) => {
+    const hex = [...css.matchAll(new RegExp(`${token}: #(\\w{6})`, "g"))].map((m) => m[1]);
+    expect(hex.length).toBeGreaterThan(0);
+    return hex.map((h) => {
+      const [r, g, b] = [0, 2, 4]
+        .map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    });
+  };
+  const contrast =
+    (Math.min(...light("--stage-muted")) + 0.05) / (Math.max(...light("--stage-bg")) + 0.05);
+  expect(contrast).toBeGreaterThan(4.5);
 });

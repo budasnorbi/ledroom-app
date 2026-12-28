@@ -50,6 +50,8 @@
   --region-ring: rgba(31, 111, 229, 0.95);
   --stage-bg: #11151c;
   --led-off: #232935;
+  /* the stage is dark in both themes, so is what its texts are read on */
+  --stage-muted: #8b94a3;
 }
 
 .dark {

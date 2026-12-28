@@ -57,3 +57,21 @@ it.each([
     !screen.getByRole<HTMLButtonElement>("button", { name }).disabled;
   expect([enabled("Line"), enabled("Save")]).toEqual([more, save]);
 });
+
+it("a number emptied to type another one leaves no 0 in front of it", () => {
+  const line = { deviceId: "A", start: 4, count: 20, turn: 0 };
+  render(
+    <StageObjectBuilder
+      object={{ name: "Wave", lines: [line] }}
+      devices={[{ id: "A", name: "A", host: "A", x: 0, y: 0, rotation: 0 }] as never}
+      catalogs={new Map([["A", { ledCount: 146 }]]) as never}
+      onSave={() => undefined}
+      onClose={() => undefined}
+    />
+  );
+  for (const was of ["20", "5"]) {
+    const field = screen.getByDisplayValue<HTMLInputElement>(was);
+    fireEvent.change(field, { target: { value: "" } });
+    expect(field.value).toBe("");
+  }
+});
