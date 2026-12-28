@@ -22,6 +22,7 @@ afterEach(() => services.splice(0).forEach((s) => void s.onModuleDestroy()));
 /** Start-up that finds "a" and "b" in the collection; `meanwhile` runs while master.db is read. */
 async function startup(sets: SetRepository, meanwhile: () => void) {
   const rekordbox = {
+    databasePath: "master.db",
     withOwnConnection: async () => {
       await Promise.resolve();
       meanwhile();

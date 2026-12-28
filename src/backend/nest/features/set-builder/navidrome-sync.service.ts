@@ -6,6 +6,7 @@ import path from "path";
 import z from "zod";
 import { TimelineRepository } from "../led/timeline.repository";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
+import { sameLibrary } from "../rekordbox-db/rekordbox-paths";
 import { writeFileAtomic } from "../song-analysis/data-dir";
 import {
   allSongs,
@@ -97,6 +98,8 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
   private destroyed = false;
   /** Server id → why it refused the login: a retry by itself leaves it alone (it may lock out). */
   private readonly refused = new Map<string, string>();
+  /** The servers that scanned for missing tracks: a retry by itself does not have them scan again. */
+  private readonly scanned = new Set<string>();
 
   /** `store` optional: tests run without the app DB (navidrome.json then). */
   constructor(
@@ -188,6 +191,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     }
     this.pending = true;
     this.refused.clear();
+    this.scanned.clear();
     if (!this.busy) this.status = { ...this.status, state: "pending" };
     if (this.destroyed) return;
     if (this.timer) clearTimeout(this.timer);
@@ -205,10 +209,19 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     if (this.busy || !this.pending) return;
     this.busy = true;
     this.pending = false;
-    let again = false;
+    /** When to try again by itself. */
+    let again: number | null = null;
     // a retry by itself keeps showing the failure until it went well
     if (this.status.state !== "error") this.status = { ...this.status, state: "syncing" };
     try {
+      // another library picked: the rekordbox sync first settles whose tracks count, as with its
+      // tracks alone the playlists would get shorter
+      const library = this.sets.library();
+      if (library && !sameLibrary(library, this.rekordbox.databasePath)) {
+        if (this.status.state !== "error") this.status = { ...this.status, state: "pending" };
+        again = DEBOUNCE_MS;
+        return;
+      }
       const paths = new Map(
         (await this.rekordbox.getLibrary()).map((t) => [String(t.ID), t.FolderPath])
       );
@@ -231,7 +244,7 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
           this.logger.error(`Syncing the sets to Navidrome failed: ${message}`);
           errors.push(message);
           if (error instanceof LoginRefused) this.refused.set(server.id, message);
-          else again = true;
+          else again = RETRY_MS;
         } finally {
           this.save(); // playlist ids made before a failure are kept
         }
@@ -244,14 +257,14 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
       };
     } catch (error) {
       this.status = { ...this.status, state: "error", error: (error as Error).message };
-      again = true;
+      again = RETRY_MS;
     } finally {
       this.busy = false;
       // switched off meanwhile: this shows it
       if (this.pending || this.isOff()) this.request(true);
       else if (again && !this.destroyed) {
         this.pending = true;
-        this.timer = setTimeout(() => void this.tick(), RETRY_MS);
+        this.timer = setTimeout(() => void this.tick(), again);
       }
     }
   }
@@ -273,8 +286,11 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     const missing = () =>
       sets.some((s) => s.trackIds.some((t) => paths.has(t) && !match(paths.get(t)!)));
     // tracks new to rekordbox may not be scanned yet: scan, then look again
-    if (missing() && (await scanLibrary(session, this.logger)))
-      match = songMatcher(await allSongs(session));
+    if (missing() && !this.scanned.has(server.id)) {
+      this.scanned.add(server.id);
+      if (await scanLibrary(session, this.logger)) match = songMatcher(await allSongs(session));
+      else this.scanned.delete(server.id);
+    }
     // none found: a fresh rekordbox library, or music the server can't reach right now,
     // which would empty every playlist
     const tracks = sets.flatMap((s) => s.trackIds);
@@ -337,6 +353,8 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
         this.save(); // now: after a quit mid-sync it would be made a second time
       }
     }
+    // the set data is new or was lost, and rekordbox's sets are not taken over yet: none was deleted
+    if (!this.sets.imported()) return skipped;
     const kept = new Set(sets.map((s) => s.id));
     for (const [setId, playlistId] of Object.entries(server.playlists)) {
       if (kept.has(setId)) continue;

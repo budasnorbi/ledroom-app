@@ -45,8 +45,13 @@ const VARIANTS: Record<string, Partial<WledEffect>> = {
   /** A build's look at its end, only for how bright that is. */
   open: { ix: 255 }
 };
-/** Spotlight's sway in builds (TUNE in make_show.py): without it, it opens a half brighter. */
-const SPOTLIGHT_OPEN = { c3: 16 };
+/** What else sets a build's look at its end, as make_show.py plays it. */
+const OPEN: Record<string, Partial<WledEffect>> = {
+  /** Its sway (TUNE): without it, it opens a half brighter. */
+  "Fest Spotlight": { c3: 16 },
+  /** They open with their Duty (OPENS), at their own count. */
+  "Fest Stripes": { ix: 48, c1: 255 }
+};
 
 const light = (rgb: Uint8Array) => {
   let sum = 0;
@@ -152,7 +157,7 @@ function profiles(catalog: WledCatalog) {
   catalog.effects.forEach((name, fx) => {
     const stock = effectWithDefaults(catalog.fxdata[fx], fx, { ...base, ...flags, col: white });
     for (const [variant, params] of Object.entries(VARIANTS)) {
-      const own = variant === "open" && name === "Fest Spotlight" ? SPOTLIGHT_OPEN : {};
+      const own = (variant === "open" && OPEN[name]) || {};
       const p = profile(name, { ...stock, ...flags, pal: 0, col: white, ...params, ...own });
       if (p) (out[name] ??= {})[variant] = p;
     }

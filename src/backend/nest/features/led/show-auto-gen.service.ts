@@ -5,7 +5,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
-import { rekordboxDir } from "../rekordbox-db/rekordbox-paths";
+import { rekordboxDir, sameLibrary } from "../rekordbox-db/rekordbox-paths";
 import { killTree } from "../dependencies/kill-tree";
 import { pluginEnabled } from "../plugins/plugins";
 import { DeckReaderService, deckHeld } from "./deck-reader.service";
@@ -77,7 +77,10 @@ export function songsToGenerate(
 function reasonOf(output: string): string {
   const errors = output.split(/\r?\n/).filter((l) => /^[\w.]*(Error|Exception)\b.*?: \S/.test(l));
   const own = errors.findLast((l) => !l.startsWith("Error: Command failed"));
-  return own ?? errors.at(-1) ?? output.trim();
+  const reason = own ?? errors.at(-1);
+  if (reason) return reason;
+  const last = output.trim().split(/\r?\n/).at(-1);
+  return `it stopped without saying why${last ? `, at "${last}"` : ""}`;
 }
 
 /** The generator, null where it can't run: an installed LEDroom, or its Python not set up. */
@@ -107,6 +110,8 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private quietTicks = QUIET_TICKS;
   /** The song an analysis was asked for, while it waits or runs, and why the last one failed. */
   private analysing: string | null = null;
+  /** The song whose show is being made. */
+  private making: string | null = null;
   private readonly analysisErrors = new Map<string, string>();
   private readonly firstSeen = new Map<string, number>();
   private stopping = false;
@@ -183,14 +188,15 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       this.analysing = null;
       if (error === undefined || this.stopping) return;
       this.logger.warn(`Analysis of ${songId} failed: ${error}`);
-      this.analysisErrors.set(songId, reasonOf(error));
+      this.analysisErrors.set(songId, error);
     };
     child.on("error", (e) => done(e.message));
     child.on("exit", (code) => done(code === 0 ? undefined : this.failure(output)));
   }
 
   private failure(output: string): string {
-    if (this.runTicks < MAX_RUN_TICKS) return output.trim();
+    this.logger.debug(output.trim()); // the DJ is only told the reason
+    if (this.runTicks < MAX_RUN_TICKS) return reasonOf(output);
     return `Error: stopped, it was not done after ${MAX_RUN_TICKS} minutes`;
   }
 
@@ -201,6 +207,27 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       running: this.analysing === songId,
       error: this.analysisErrors.get(songId) ?? null
     };
+  }
+
+  /** Why a song has no show, for the DJ; `failed`: making it went wrong. */
+  noShowReason(songId: string): { text: string; failed: boolean } {
+    const because = (text: string, failed = false) => ({ text, failed });
+    if (!showGenScript()) return because("LEDroom makes no shows by itself on this computer");
+    if (!pluginEnabled(this.timeline, "show-generator"))
+      return because("The show generator is switched off in Settings");
+    if (this.making === songId) return because("Its show is being made");
+    const run = this.runs()[songId];
+    if (run && !run.ok) {
+      const next = isHandled(run) ? `given up after ${run.tries} tries` : "it is tried again";
+      const error = run.error ?? "";
+      // earlier versions kept all that was printed
+      const reason = error.includes("\n") ? reasonOf(error) : error;
+      return because(`Making its show failed, ${next}: ${reason}`, true);
+    }
+    const known = (this.timeline.getAppData(KNOWN_KEY) ?? []) as string[];
+    if (known.includes(songId) && !this.asked().includes(songId))
+      return because("None is made by itself: the song is not new, or its show was deleted");
+    return because("Its show is made once no music plays");
   }
 
   onModuleInit() {
@@ -230,7 +257,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     const lastLibrary = this.timeline.getAppData(LIBRARY_KEY) as string | undefined;
     if (lastLibrary !== library) this.timeline.saveAppData(LIBRARY_KEY, library);
     const enabled = pluginEnabled(this.timeline, "show-generator");
-    if (!enabled || !knownList || (lastLibrary && lastLibrary !== library)) {
+    if (!enabled || !knownList || (lastLibrary && !sameLibrary(lastLibrary, library))) {
       // first run, another library picked or the plugin off: what is in it now is not new
       const all = new Set([...(knownList ?? []), ...analysed]);
       if (all.size !== knownList?.length) this.timeline.saveAppData(KNOWN_KEY, [...all]);
@@ -283,13 +310,11 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     const started = Date.now();
     let output = "";
     return new Promise((resolve) => {
-      const child = this.start(
-        [songId, "--write", "--if-empty"],
-        (text) => (output = (output + text).slice(-2000))
-      );
+      let child: ChildProcess | undefined;
       const done = (ok: boolean, error?: string) => {
         if (this.running !== child) return; // "error" and "exit" can both come
         this.running = undefined;
+        this.making = null;
         // stopped by the app quitting (tried again on the next start) or the plugin going off
         if (this.stopping || (!ok && !pluginEnabled(this.timeline, "show-generator")))
           return resolve();
@@ -321,6 +346,15 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         } else this.logger.warn(`Show generation failed for ${songId}: ${error}`);
         resolve();
       };
+      try {
+        child = this.start(
+          [songId, "--write", "--if-empty"],
+          (text) => (output = (output + text).slice(-8000))
+        );
+      } catch (e) {
+        return done(false, (e as Error).message); // Windows refused to start it: one of its tries
+      }
+      this.making = songId;
       child.on("error", (e) => done(false, e.message));
       child.on("exit", (code) => done(code === 0, code === 0 ? undefined : this.failure(output)));
     });

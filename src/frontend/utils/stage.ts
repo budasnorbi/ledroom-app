@@ -200,6 +200,30 @@ export function aroundStage(
   return places.sort((a, b) => angle(a) - angle(b)).map((p) => p.id);
 }
 
+/** A strip this near to upright on the plan (degrees) stands in the 3D view. */
+const UPRIGHT_WITHIN = 10;
+
+/**
+ * Where the LEDs are in the 3D view: on the floor as on the plan, but a strip of its own that is
+ * upright on the plan stands on its lower end (`height`), at its middle's place. Objects stay flat.
+ */
+export function ledPositions3D(
+  strips: Parameters<typeof ledPositions>[0],
+  objects: Parameters<typeof ledPositions>[1]
+): (LedPosition & { height: number })[] {
+  const inObjects = new Set(objects.flatMap((o) => o.lines.map((l) => l.deviceId)));
+  const foot = new Map(
+    strips
+      .filter((s) => !inObjects.has(s.id))
+      .filter((s) => Math.abs((((s.rotation % 180) + 180) % 180) - 90) <= UPRIGHT_WITHIN)
+      .map((s) => [s.id, { y: s.y, half: (s.ledCount * LED_PITCH) / 2 }])
+  );
+  return ledPositions(strips, objects).map((led) => {
+    const at = foot.get(led.deviceId);
+    return at ? { ...led, y: at.y, height: at.y + at.half - led.y } : { ...led, height: 0 };
+  });
+}
+
 /** One LED's center on the stage plan (world px). */
 export type LedPosition = { deviceId: string; led: number; x: number; y: number };
 

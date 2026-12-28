@@ -284,6 +284,12 @@ function StageObjectShape({
  * live colors. Adding a strip adds a device (name + IP), removing it removes the
  * device; everything is saved immediately.
  */
+/** The plan's zoom and pan as left (another page opened meanwhile), until the app closes. */
+const leftView: { stageId?: string; scale: number | null; pos: { x: number; y: number } } = {
+  scale: null,
+  pos: { x: 0, y: 0 }
+};
+
 export function LedStageEditor() {
   // The stage itself stays dark in both themes (a venue at night); chrome follows the theme.
   const colors = useThemeColors();
@@ -514,8 +520,11 @@ export function LedStageEditor() {
   widest.current.scale = Math.min(widest.current.scale, fitted.scale);
   const minScale = Math.min(coverScale, widest.current.scale);
   /** Zoom and pan set by the user; null = fitted to the strips. */
-  const [scale, setScale] = useState<number | null>(null);
-  const [pos, setPos] = useState({ x: 0, y: 0 });
+  const [scale, setScale] = useState(leftView.scale);
+  const [pos, setPos] = useState(leftView.pos);
+  useEffect(() => {
+    Object.assign(leftView, { scale, pos });
+  }, [scale, pos]);
   const fitView = () => {
     setScale(null);
     setPos({ x: 0, y: 0 });
@@ -523,7 +532,11 @@ export function LedStageEditor() {
   };
   // another stage's strips hang elsewhere: the view kept from the last one may show none of them
   const stageId = useQuery(trpc.stageList.queryOptions()).data?.activeId;
-  useEffect(fitView, [stageId]);
+  useEffect(() => {
+    if (!stageId || stageId === leftView.stageId) return;
+    leftView.stageId = stageId;
+    fitView();
+  }, [stageId]);
   const currentScale = Math.max(minScale, scale ?? fitted.scale);
   const shownPos = clampStagePos(
     scale === null ? fitted.x : pos.x,
@@ -1053,6 +1066,7 @@ export function LedStageEditor() {
             objects={objects}
             catalogs={catalogs}
             live={live}
+            stageId={stageId}
             fitCount={fitCount}
           />
         )}

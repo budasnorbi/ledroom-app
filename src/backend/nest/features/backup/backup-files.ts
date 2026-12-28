@@ -313,7 +313,7 @@ function keepSyncState(userData: string, file: string): void {
       const removed = now.prepare("SELECT id FROM removed_playlists").all() as { id: string }[];
       const remove = restored.prepare("INSERT OR IGNORE INTO removed_playlists (id) VALUES (?)");
       const unlink = restored.prepare(
-        "UPDATE sets SET rekordboxPlaylistId = NULL, rekordboxTracks = NULL WHERE rekordboxPlaylistId = ?"
+        "UPDATE sets SET rekordboxPlaylistId = NULL WHERE rekordboxPlaylistId = ?"
       );
       for (const { id } of removed) {
         remove.run(id);
@@ -323,14 +323,36 @@ function keepSyncState(userData: string, file: string): void {
         (restored.prepare("SELECT id FROM sets").all() as { id: string }[]).map((s) => s.id)
       );
       for (const s of sets)
-        if (s.rekordboxPlaylistId && !kept.has(s.id)) remove.run(s.rekordboxPlaylistId);
-      // the library these playlists are in
-      const library = now.prepare("SELECT value FROM meta WHERE key = 'library'").get() as
-        { value: string } | undefined;
-      if (library)
+        if (s.rekordboxPlaylistId && !kept.has(s.id)) {
+          remove.run(s.rekordboxPlaylistId);
+          // of a set in the backup too, when the sets were taken over from rekordbox since
+          unlink.run(s.rekordboxPlaylistId);
+        }
+      // the library these playlists are in, and that they are this app's: not taken over again
+      const meta = now.prepare("SELECT key, value FROM meta").all() as Record<string, string>[];
+      // those a deleted set had in another library
+      const nowSets = new Set(sets.map((s) => s.id));
+      const earlier = JSON.parse(
+        meta.find((m) => m.key === "earlierPlaylists")?.value ?? "{}"
+      ) as Record<string, string>;
+      for (const [id, set] of Object.entries(earlier))
+        if (!nowSets.has(set)) {
+          remove.run(id);
+          unlink.run(id);
+        }
+      const keepMeta = restored.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
+      const libraryOf = (db: Db) =>
+        (
+          db.prepare("SELECT value FROM meta WHERE key = 'library'").get() as
+            { value: string } | undefined
+        )?.value;
+      const from = libraryOf(restored);
+      for (const { key, value } of meta) keepMeta.run(key, value);
+      // tracks from another library than the present one: missing here, not deleted from it
+      if (from && from !== libraryOf(restored))
         restored
-          .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('library', ?)")
-          .run(library.value);
+          .prepare("UPDATE sets SET rekordboxTracks = '[]' WHERE rekordboxPlaylistId IS NULL")
+          .run();
     }
   } catch {
     // the present database cannot be read (why it is replaced), or is of an older version

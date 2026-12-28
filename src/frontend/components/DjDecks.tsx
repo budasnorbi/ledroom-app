@@ -160,12 +160,7 @@ export const DjDecks: FC = () => {
               )}
               {d && <span className="tabular-nums text-muted-foreground">{d.bpm.toFixed(1)}</span>}
               {d?.songId && counts.data && !counts.data[d.songId] && (
-                <span
-                  className="text-warning"
-                  title="No show yet: a generic look plays (calm pulse, drop when the bass comes back) while one is made"
-                >
-                  generic
-                </span>
+                <GenericLook songId={d.songId} />
               )}
               {/* channel fader */}
               <span
@@ -183,6 +178,19 @@ export const DjDecks: FC = () => {
         </div>
       )}
     </>
+  );
+};
+
+/** Marks a deck whose song has no show; why, when pointed at. */
+const GenericLook: FC<{ songId: string }> = ({ songId }) => {
+  const why = useQuery(trpc.noShowReason.queryOptions({ songId }, { refetchInterval: 10_000 }));
+  return (
+    <span
+      className="text-warning"
+      title={`No show: a generic look plays (calm pulse, drop when the bass comes back).${why.data ? ` ${why.data.text}` : ""}`}
+    >
+      generic
+    </span>
   );
 };
 

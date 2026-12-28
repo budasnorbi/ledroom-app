@@ -1,15 +1,19 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import type sqlite3 from "@journeyapps/sqlcipher";
 import { execFile } from "child_process";
 import { app } from "electron";
 import fs from "fs";
 import path from "path";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
+import { sameLibrary } from "../rekordbox-db/rekordbox-paths";
 import {
   collectionIds,
   readSyncFolder,
   rekordboxEdits,
+  sameTracks,
   syncFolderMatches,
   type SyncSet,
+  withNeverHere,
   writeSyncFolder
 } from "./rekordbox-playlists";
 import { NavidromeSyncService } from "./navidrome-sync.service";
@@ -50,12 +54,6 @@ export function rekordboxRunning(platform = process.platform): Promise<boolean> 
       execFile("pgrep", ["-x", "rekordbox"], (error) => res(!error || error.code !== 1));
     }
   });
-}
-
-/** Whether two paths are one library: Windows does not tell letter case apart, nor "/" and "\\". */
-function sameLibrary(a: string, b: string): boolean {
-  const [x, y] = [path.resolve(a), path.resolve(b)];
-  return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y;
 }
 
 function backupRoot(): string {
@@ -117,6 +115,8 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   private wins: "sets" | "library" | null = null;
   /** The library that was asked about: the answer counts for no other one picked since. */
   private asked: string | null = null;
+  /** The library at the last look (another one picked triggers a sync). */
+  private looked: string | null = null;
   private destroyed = false;
   /** The syncs and start-ups under way. */
   private readonly running = new Set<Promise<unknown>>();
@@ -206,24 +206,37 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     // rekordbox just quit: playlists edited there come into the sets now, before an app
     // edit could meet them (rekordbox has priority, it would undo that edit)
     if (!running && this.rekordboxOpen) this.pending = true;
-    // another one picked, or the old one again: the question on the page is no longer the right one
-    if (this.asked && this.asked !== this.rekordbox.databasePath) this.pending = true;
+    // another library picked, or the old one again: ask whose tracks count at once, or no longer
+    if (this.looked && this.looked !== this.rekordbox.databasePath) this.pending = true;
+    this.looked = this.rekordbox.databasePath;
     this.rekordboxOpen = running;
     if (!this.pending) return POLL_MS; // idle: keep watching for that quit
     if (running) {
-      // nothing to write: no need to wait for rekordbox to quit
-      const matches = await this.rekordbox
-        .withOwnConnection((db) =>
-          syncFolderMatches(db, this.syncSets(), this.sets.removedPlaylistIds())
-        )
-        .catch(() => false);
-      if (matches) {
-        // not noted yet (an update, a first import): else another one picked next asks nothing
-        if (!this.sets.library()) this.sets.saveLibrary(this.rekordbox.databasePath);
+      const source = this.rekordbox.databasePath;
+      const seen = await this.rekordbox
+        .withOwnConnection(async (db) => {
+          const sets = this.syncSets();
+          const { known, differ } = await this.look(db, sets, source);
+          // nothing to write: no need to wait for rekordbox to quit
+          if (await syncFolderMatches(db, sets, this.sets.removedPlaylistIds())) {
+            // as after a write: else a playlist changed back in rekordbox does not look edited,
+            // and another library picked next asks nothing
+            this.noteSynced(sets, (id) => known.has(id), source);
+            return "matches";
+          }
+          return this.mustAsk(differ, source) ? "ask" : "waiting";
+        })
+        .catch(() => "waiting" as const);
+      if (seen === "matches") {
         this.asked = null;
         this.pending = false;
         this.manual = false;
         this.status = { ...this.status, state: "synced", error: null };
+        return POLL_MS;
+      }
+      if (seen === "ask") {
+        this.pending = false; // the answer syncs, once rekordbox has quit
+        this.status = { ...this.status, state: "asking", error: null };
         return POLL_MS;
       }
       this.status = { ...this.status, state: "waiting" };
@@ -281,35 +294,28 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     if (sets.length) this.sets.markImported();
     const done = await this.rekordbox.withOwnConnection(async (db) => {
       // rekordbox is closed here: its hand edits since the last sync come into the sets first
-      const folder = await readSyncFolder(db);
-      const synced = this.sets.syncedTracks();
-      const known = await collectionIds(db, [
-        ...[...sets, ...folder].flatMap((s) => s.trackIds),
-        ...Object.values(synced).flat()
-      ]);
-      let edits = rekordboxEdits(sets, folder, synced, known);
-      const last = this.sets.library();
-      const moved = !!last && !sameLibrary(last, source);
-      if (moved && Object.keys(edits).length) {
-        // an older copy of the library: its older playlists look like edits made in rekordbox
-        if (!this.wins || this.asked !== source) {
-          this.wins = null;
-          this.asked = source;
-          return null;
-        }
-        if (this.wins === "sets") {
-          this.sets.saveSyncedTracks(edits); // seen, not taken
-          edits = {};
-        }
+      const seen = await this.look(db, sets, source);
+      const { held, known, synced, moved, differ } = seen;
+      let edits = seen.edits;
+      if (this.mustAsk(differ, source)) return null;
+      if (moved) {
+        if (!differ || this.wins === "sets") edits = {}; // seen, not taken
+        // what this library holds, before it is noted as the one synced with: should the write
+        // fail, the next start must not take the tracks it never had for ones deleted from it
+        this.sets.saveSyncedTracks(
+          Object.fromEntries(sets.map((s) => [s.id, held.get(s.playlistId ?? "") ?? []]))
+        );
       }
       this.wins = this.asked = null;
-      if (last !== source) this.sets.saveLibrary(source);
+      this.sets.saveLibrary(source);
       for (const set of sets) {
         if (!edits[set.id]) continue;
-        set.trackIds = edits[set.id];
+        set.trackIds = moved
+          ? edits[set.id]
+          : withNeverHere(edits[set.id], set.trackIds, known, synced[set.id]);
         this.sets.saveTracks(set.id, set.trackIds);
         // taken: should the write fail, the next sync must not take it again over edits made here
-        this.sets.saveSyncedTracks({ [set.id]: set.trackIds });
+        this.sets.saveSyncedTracks({ [set.id]: edits[set.id] });
       }
       const pulled = Object.keys(edits).length;
       // told before the write, which may fail: the page must not save its old tracks over these
@@ -318,15 +324,7 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
         this.sets.savePlaylistIds(ids)
       );
       const skipped = new Set(result.skipped);
-      this.sets.saveSyncedTracks(
-        Object.fromEntries(
-          sets.map((s) => [
-            s.id,
-            // one deleted from this collection since stays noted: the next start drops it from the set
-            s.trackIds.filter((id) => !skipped.has(id) || (!moved && synced[s.id]?.includes(id)))
-          ])
-        )
-      );
+      this.noteSynced(sets, (id) => !skipped.has(id), source);
       return { result, pulled };
     });
     if (!done) return "ask";
@@ -334,6 +332,60 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     if (pulled) this.logger.log(`Took ${pulled} playlist(s) edited in rekordbox into the sets`);
     if (result.changed) this.logger.log(`Synced ${sets.length} sets to rekordbox`);
     return result.skipped.length;
+  }
+
+  /** What the library's playlists hold and what was edited there; gives `sets` their playlists in it. */
+  private async look(db: sqlite3.Database, sets: SyncSet[], source: string) {
+    const folder = await readSyncFolder(db);
+    /** Playlist id → its tracks. */
+    const held = new Map(folder.map((p) => [p.id, p.trackIds]));
+    // an earlier library picked again: its playlist, not a second one next to it
+    const earlier = this.sets.earlierPlaylists();
+    const removed = this.sets.removedPlaylistIds();
+    for (const set of sets) {
+      if (set.playlistId && held.has(set.playlistId)) continue;
+      const own = folder.find((p) => earlier[p.id] === set.id && !removed.includes(p.id));
+      if (!own) continue;
+      set.playlistId = own.id;
+      this.sets.savePlaylistIds({ [set.id]: own.id });
+    }
+    const synced = this.sets.syncedTracks();
+    const known = await collectionIds(db, [
+      ...[...sets, ...folder].flatMap((s) => s.trackIds),
+      ...Object.values(synced).flat()
+    ]);
+    const edits = rekordboxEdits(sets, folder, synced, known);
+    const last = this.sets.library();
+    const moved = !!last && !sameLibrary(last, source);
+    // an older copy of the library: its older playlists look like edits made in rekordbox
+    const differ =
+      moved &&
+      sets.some((s) => {
+        const here = s.trackIds.filter((id) => known.has(id));
+        return !!edits[s.id] && !sameTracks(edits[s.id], here);
+      });
+    return { held, known, synced, edits, moved, differ };
+  }
+
+  /** Whether the DJ still has to say whose tracks count in this library. */
+  private mustAsk(differ: boolean, source: string): boolean {
+    if (!differ || (this.wins && this.asked === source)) return false;
+    this.wins = null;
+    this.asked = source;
+    return true;
+  }
+
+  /** The playlists of this library hold these sets now. */
+  private noteSynced(sets: SyncSet[], isHere: (track: string) => boolean, source: string) {
+    const last = this.sets.library();
+    // one deleted from this library since stays noted: the next start drops it from the set
+    const synced = !last || sameLibrary(last, source) ? this.sets.syncedTracks() : {};
+    this.sets.saveSyncedTracks(
+      Object.fromEntries(
+        sets.map((s) => [s.id, s.trackIds.filter((id) => isHere(id) || synced[s.id]?.includes(id))])
+      )
+    );
+    this.sets.saveLibrary(source);
   }
 
   private syncSets(): SyncSet[] {
@@ -360,18 +412,11 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
     try {
       if (!this.sets.imported()) {
         const playlists = await this.rekordbox.withOwnConnection(readSyncFolder);
-        // list() is newest first: the folder's first playlist gets the newest time
-        const now = Date.now();
-        for (const [i, p] of playlists.entries()) {
-          const set = this.sets.create(p.name, now - i);
-          this.sets.saveTracks(set.id, p.trackIds);
-          this.sets.savePlaylistIds({ [set.id]: p.id });
-          // or an edit here before the first sync looks like one made in rekordbox
-          this.sets.saveSyncedTracks({ [set.id]: p.trackIds });
+        // none yet: the DJ may still restore the library, or pick its folder in Settings
+        if (playlists.length) {
+          this.sets.importPlaylists(playlists);
           changed = true;
         }
-        // none yet: the DJ may still restore the library, or pick its folder in Settings
-        if (playlists.length) this.sets.markImported();
       }
       const tracks = new Map(
         this.sets.list().map(({ id }) => [id, this.sets.get(id)?.trackIds ?? []])
@@ -403,6 +448,9 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
       } else {
         throw new Error("none of the set tracks are in this rekordbox collection");
       }
+      // sets not synced yet (rekordbox open all along) are of this library: another one picked
+      // before the first sync must not have their tracks dropped
+      if (!last && tracks.size) this.sets.saveLibrary(this.rekordbox.databasePath);
     } catch (error) {
       this.logger.warn(`rekordbox sync start-up skipped: ${(error as Error).message}`);
       this.status = { ...this.status, state: "error", error: (error as Error).message };

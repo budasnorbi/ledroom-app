@@ -18,6 +18,7 @@ import {
 import { LucideRepeat } from "lucide-react";
 import { InfoTip } from "../ui/info-tip";
 import type { ColorTarget } from "./ColorPopover";
+import { notePointRemoved } from "@render/utils/pointer-area";
 import { isTypingTarget } from "@render/utils/shortcut-target";
 import { curveDrag } from "@render/utils/timeline-view";
 import { addPoint, isAnchor, movePoint, removePoint, setBend, setValue } from "./curve-keys";
@@ -174,6 +175,8 @@ export const RegionCurve: FC<{
   const keyDown = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyDown.current = (e) => {
     if (picked === null) return;
+    // Ctrl + arrow goes to the next region
+    if ((e.ctrlKey || e.metaKey) && /^Arrow(Left|Right)$/.test(e.code)) return;
     const k = keys[picked];
     const later = e.code === "ArrowRight";
     if (e.code === "ArrowUp" || e.code === "ArrowDown") {
@@ -189,6 +192,7 @@ export const RegionCurve: FC<{
       const next = removePoint(keys, picked, stepped);
       if (next) onChange(next);
       onSelectPoint(null);
+      notePointRemoved();
     } else if (e.code === "Escape") {
       onSelectPoint(null);
     } else return;

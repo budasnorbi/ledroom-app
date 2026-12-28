@@ -31,3 +31,9 @@ export const masterDbPath = () => {
 
 /** Root that djmdContent.AnalysisDataPath and ImagePath ("/PIONEER/...") are relative to. */
 export const shareDir = () => path.join(rekordboxDir(), "share");
+
+/** Whether two paths are one library: Windows does not tell letter case apart, nor "/" and "\\". */
+export function sameLibrary(a: string, b: string): boolean {
+  const [x, y] = [path.resolve(a), path.resolve(b)];
+  return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y;
+}

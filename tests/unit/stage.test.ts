@@ -12,6 +12,7 @@ import {
   chainLines,
   segmentLines,
   ledPositions,
+  ledPositions3D,
   clampToPlan,
   turned
 } from "@renderer/utils/stage";
@@ -199,6 +200,29 @@ describe("aroundStage", () => {
       expect([row.join(""), column.join("")]).toEqual(["0123456", "0123456"]);
     }
   );
+});
+
+describe("ledPositions3D", () => {
+  const strip = { id: "a", x: 100, y: 50, ledCount: 2 };
+  const places = (strips: Parameters<typeof ledPositions3D>[0], objects = [] as never[]) =>
+    ledPositions3D(strips, objects).map((l) => [l.x, l.y, l.height].map(Math.round));
+
+  it("stands a strip that is upright on the plan on its lower end, the plan's top is its top", () => {
+    expect(places([{ ...strip, rotation: 90 }])).toEqual([
+      [100, 50, 6],
+      [100, 50, 2]
+    ]);
+    expect(places([{ ...strip, rotation: -90 }])[0]).toEqual([100, 50, 2]);
+  });
+
+  it("leaves lying and slanted strips and built objects on the floor", () => {
+    for (const rotation of [0, 180, 45]) {
+      expect(places([{ ...strip, rotation }]).map((p) => p[2])).toEqual([0, 0]);
+    }
+    const line = { deviceId: "a", start: 0, count: 2, turn: 0 };
+    const object = { x: 0, y: 0, rotation: 90, lines: [line] } as never;
+    expect(places([{ ...strip, rotation: 90 }], [object]).map((p) => p[2])).toEqual([0, 0]);
+  });
 });
 
 describe("ledPositions", () => {

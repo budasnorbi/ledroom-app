@@ -1,7 +1,6 @@
 /** @vitest-environment jsdom */
 import {
-  DEFAULT_STAGE_HEIGHT,
-  DEFAULT_STAGE_WIDTH,
+  defaultStageSize,
   LayoutSplitter,
   MIN_TIMELINE_HEIGHT,
   MIN_TIMELINE_WIDTH
@@ -110,7 +109,22 @@ describe("LayoutSplitter", () => {
     const { bar, onDone } = setup(200, 2000);
     fireEvent.keyDown(bar, { key: "Home" });
     fireEvent.doubleClick(bar);
-    expect(onDone.mock.calls).toEqual([[DEFAULT_STAGE_HEIGHT], [DEFAULT_STAGE_HEIGHT]]);
+    expect(onDone.mock.calls).toEqual([
+      [defaultStageSize("stacked")],
+      [defaultStageSize("stacked")]
+    ]);
+  });
+
+  it("gives the timeline more of a small window, a big one stays as it was", () => {
+    const sizeIn = (width: number, height: number) => {
+      vi.stubGlobal("innerWidth", width);
+      vi.stubGlobal("innerHeight", height);
+      return [defaultStageSize("stacked"), defaultStageSize("columns")];
+    };
+    expect(sizeIn(1920, 1080)).toEqual([416, 880]);
+    expect(sizeIn(1440, 900)).toEqual([236, 662]);
+    expect(sizeIn(1280, 680)[0]).toBe(200);
+    vi.unstubAllGlobals();
   });
 
   it("leaves other keys to the app's shortcuts", () => {
@@ -151,7 +165,7 @@ describe("LayoutSplitter", () => {
       fireEvent.keyDown(bar, { key: "ArrowLeft", shiftKey: true });
       expect(onDone).toHaveBeenLastCalledWith(2000 - MIN_TIMELINE_WIDTH);
       fireEvent.keyDown(bar, { key: "Home" });
-      expect(onDone).toHaveBeenLastCalledWith(DEFAULT_STAGE_WIDTH);
+      expect(onDone).toHaveBeenLastCalledWith(defaultStageSize("columns"));
     });
   });
 });

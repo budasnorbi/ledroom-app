@@ -33,3 +33,33 @@ it("repeats the region without the page's frames too (window minimised)", () => 
   expect(vi.getTimerCount()).toBe(0);
   vi.useRealTimers();
 });
+
+it("loops the region the review puts in the store, a short one with the bars before it", () => {
+  let time = 0;
+  let playing = false;
+  const ws = {
+    on: () => undefined,
+    getWidth: () => 0,
+    getDuration: () => 60,
+    getCurrentTime: () => time,
+    setTime: (t: number) => (time = t),
+    isPlaying: () => playing,
+    play: async () => void (playing = true)
+  };
+  const store = useWavesurferStore.getState();
+  store.setBeatTimesMs([], [0, 2000, 4000, 6000, 8000, 10_000, 12_000]);
+  store.setLedRegions({
+    flash: { id: "flash", startMs: 7000, endMs: 8000 } as LedRegion,
+    long: { id: "long", startMs: 4000, endMs: 12_000 } as LedRegion
+  });
+  const loop = focusLoop(ws as never);
+  store.setReviewing(true);
+  store.setLoopRegionId("flash");
+  expect([time, playing]).toEqual([4, true]); // two bars, ending with the flash
+  time = 20;
+  store.setLoopRegionId("long");
+  expect(time).toBe(4); // its own start
+  store.setReviewing(false);
+  store.setLoopRegionId(null);
+  loop.dispose();
+});

@@ -13,7 +13,7 @@ import {
   LucideTrash2,
   LucideX
 } from "lucide-react";
-import { FC, useEffect, useRef, useState } from "react";
+import { FC, ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useSetBuilderStore } from "../../store/set-builder.store";
 import { trpc } from "../../utils/trpc";
@@ -376,6 +376,41 @@ const SYNC_LABEL = {
   asking: "Another library: choose"
 } as const;
 
+/** Whose tracks count in another rekordbox library; without a trigger it is open at once. */
+const LibraryQuestion: FC<{ trigger?: ReactNode }> = ({ trigger }) => {
+  const answer = useMutation(trpc.setsSyncAnswer.mutationOptions());
+  return (
+    <AlertDialog defaultOpen={!trigger}>
+      {trigger && <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>}
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Which tracks count?</AlertDialogTitle>
+          <AlertDialogDescription>
+            You picked another rekordbox library, and its “LedRoom Sets” playlists differ from your
+            sets. If it is an older copy, keep your sets: its playlists are then overwritten.
+            Nothing is synced until you choose.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Not now</AlertDialogCancel>
+          <AlertDialogAction onClick={() => answer.mutate({ wins: "library" })}>
+            Take the playlists
+          </AlertDialogAction>
+          <AlertDialogAction onClick={() => answer.mutate({ wins: "sets" })}>
+            Keep my sets
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+};
+
+/** On every page: asks as soon as another library was picked (Settings). */
+export const AskAboutLibrary: FC = () => {
+  const status = useQuery(trpc.setsSyncStatus.queryOptions(undefined, { refetchInterval: 1000 }));
+  return status.data?.state === "asking" ? <LibraryQuestion /> : null;
+};
+
 /**
  * The rekordbox playlist sync: its state, and a click to sync now (with a backup of
  * the library first). While rekordbox is open the sync waits for it to quit.
@@ -383,7 +418,6 @@ const SYNC_LABEL = {
 const RekordboxSyncButton: FC = () => {
   const status = useQuery(trpc.setsSyncStatus.queryOptions(undefined, { refetchInterval: 1000 }));
   const syncNow = useMutation(trpc.setsSyncNow.mutationOptions());
-  const answer = useMutation(trpc.setsSyncAnswer.mutationOptions());
   const state = status.data?.state ?? "pending";
   const busy = state === "waiting" || state === "syncing" || state === "pending";
 
@@ -395,10 +429,6 @@ const RekordboxSyncButton: FC = () => {
     last.current = now;
     if (!now || !prev || prev.state === now.state) return;
     if (now.state === "error") toast.error(`Syncing the sets to rekordbox failed: ${now.error}`);
-    if (now.state === "asking")
-      toast.warning(
-        "Another rekordbox library was picked: choose which tracks count (next to the set)"
-      );
     if (now.state === "synced" && now.skipped)
       toast.warning(
         `${now.skipped} set tracks are no longer in the rekordbox collection and were left out`
@@ -427,29 +457,5 @@ const RekordboxSyncButton: FC = () => {
       {SYNC_LABEL[state]}
     </button>
   );
-  if (state !== "asking") return button;
-  return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>{button}</AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Which tracks count?</AlertDialogTitle>
-          <AlertDialogDescription>
-            You picked another rekordbox library, and its “LedRoom Sets” playlists differ from your
-            sets. If it is an older copy, keep your sets: its playlists are then overwritten.
-            Nothing is synced until you choose.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Not now</AlertDialogCancel>
-          <AlertDialogAction onClick={() => answer.mutate({ wins: "library" })}>
-            Take the playlists
-          </AlertDialogAction>
-          <AlertDialogAction onClick={() => answer.mutate({ wins: "sets" })}>
-            Keep my sets
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
+  return state === "asking" ? <LibraryQuestion trigger={button} /> : button;
 };

@@ -315,13 +315,25 @@ off_grid = [x for x in range(N - 7) if sum(KICK[x:x + 8]) <= 2 and any(sum(k[x:x
 for x in off_grid:
     KICK[x:x + 8] = [1.0] * 8
 HALF_TIME = set()
-# half time (dubstep, trap): kick about once a bar under full drums and bass is a drop too (the DJ,
-# 2026-12-27). Four bars of it, so that no single kick makes one, and not under a voice (39226353 bar 73)
-for x in [x for x in range(N - 15) if KICK[x] and sum(KICK[x:x + 16]) < 8
-          and sum(any(KICK[y:y + 4]) for y in range(x, x + 16, 4)) >= 3
-          and mean(DRUMS, x, x + 16) > 0.88 and mean(BASS, x, x + 16) > 0.85 and mean(VOX, x, x + 16) < 0.5]:
-    HALF_TIME.update(range(x, x + 16))
-KICK = [float(k or i in HALF_TIME) for i, k in enumerate(KICK)]
+KICKED = list(KICK)  # as it plays: under a half-time beat KICK counts as steady
+
+
+def half_time(a, b, bass, voice):
+    """Half time (dubstep, trap): kick about once a bar under full drums and bass is a drop too (the DJ,
+    2026-12-27). Four bars of it, so that no single kick makes one."""
+    for x in range(a, b - 15):
+        if KICKED[x] and sum(KICKED[x:x + 16]) < 8 and sum(any(KICKED[y:y + 4]) for y in range(x, x + 16, 4)) >= 3 \
+                and mean(DRUMS, x, x + 16) > 0.88 and mean(BASS, x, x + 16) > bass and mean(VOX, x, x + 16) < voice:
+            HALF_TIME.update(range(x, x + 16))
+            KICK[x:x + 16] = [1.0] * 16
+
+
+def slow(a, b):
+    """Beats a to b are mostly half time: the light moves at half speed there (the DJ, 2026-12-28)."""
+    return sum(i in HALF_TIME for i in range(a, b)) * 2 > b - a
+
+
+half_time(0, N, 0.85, 0.5)
 HAT = [float(FACTS["hits"]["hat"][4 * i + 2] > 0.4) for i in range(N)]
 
 
@@ -505,8 +517,15 @@ if not phrases:
     fail("rekordbox's phrases lie outside the song's beats: analyse it in rekordbox again")
 
 
+# in rekordbox's Chorus also under a voice, and with a bass that rests between its slow notes (39226353
+# bars 73-89, a drop to the DJ)
+for p in phrases:
+    if p["kind"] == "chorus":
+        half_time(p["a"], p["b"], 0.6, 2)
+
+
 def drop_bar(x):
-    return drop_like(KICK, DRUMS, BASS, x, x + 4)
+    return HALF_TIME.issuperset(range(x, x + 4)) or drop_like(KICK, DRUMS, BASS, x, x + 4)
 
 
 # Sections: rekordbox's phrases corrected by the stems. kind: intro, groove (an Up that
@@ -549,9 +568,8 @@ for p in phrases:
     way_out = None
     if kind == "outro" and a < LAST_OUTRO or kind == "intro" and any(s["kind"] != "intro" for s in sections):
         # in the middle of a mash-up: no way out, no way in. Its light faded away under music that ran on
+        # Nor a drop, with full kick and bass either (the DJ, 2026-12-28)
         kind = still_kind(a, body_end)
-        if prev_kind in ("chorus", "down", "up") and bars and sum(drop_bar(x) for x in bars) * 2 > len(bars):
-            kind = "chorus"
         notes.append(f"rekordbox calls it {p['kind'].title()} in the middle of the song: what plays")
     if kind == "outro" and prev_kind == "up" and sum(drop_bar(x) for x in bars) * 2 > len(bars):
         # a song that ends in its last drop: a build, then the fading outro over 15 bars of full kick
@@ -574,7 +592,7 @@ for p in phrases:
         s["kind"] = "groove"  # a steady kick without the build's rise (a verse without bass too)
         s["notes"].append(f"rekordbox calls it Up but the kick runs steady (low {low:.2f})")
     elif kind == "chorus":
-        first = next((x for x in range(a, body_end - 3, 4) if drop_starts(KICK, DRUMS, BASS, x)), None)
+        first = next((x for x in range(a, body_end - 3, 4) if drop_bar(x) or drop_starts(KICK, DRUMS, BASS, x)), None)
         if first is None:
             s["kind"] = "up"
             s["notes"].append(f"rekordbox Chorus at bar {a // 4 + 1} without kick and bass together: still building")
@@ -726,6 +744,11 @@ def stands_still(fa, fb):
         and (mean(DRUMS, fa, fb) <= 0.88 or mean(BASS, fa, fb) < 0.5)
 
 
+def leaves(b):
+    """Kick and bass are out for the bar before beat b."""
+    return sum(KICK[b - 4:b]) <= 1 and mean(BASS, b - 4, b) < 0.6
+
+
 # Fill-ins, corrected by the DJ's edits:
 for s in sections:
     if s["kind"] == "chorus":
@@ -758,6 +781,9 @@ for s in sections:
     # the full look ran on over them (68225382 bars 119-120)
     s["fills"] = [f if silent(*f) or s["kind"] == "chorus" and stands_still(*f)
                   else (max(f[0], f[1] - 2), f[1]) for f in s["fills"]]
+    # kick and bass leave for a drop's last bar: the rise is that whole bar (the DJ, 2026-12-28)
+    if s["kind"] == "chorus" and s["fills"] and s["fills"][-1] == (s["b"] - 2, s["b"]) and leaves(s["b"]):
+        s["fills"][-1] = (max([s["b"] - 4] + [fb for _, fb in s["fills"][:-1]]), s["b"])
 
 
 def body(s):
@@ -1041,8 +1067,8 @@ ROLES = {
     "accent": (OPEN, 2, "A", "Accent"),
     "hats": (pool("", "Fest Twinkle", "Fest Shimmer", "Fest Sparkle Base", "Fest Sparks", "Fest Glitter",
                   "Fest Sparks Mix"), 0.5, "W", "Hats"),
-    # something growing from empty to full over the build, its first slider (ix) automated:
-    # Level, Width (Ends close in, Center Burst rings up to a solid fill) or more Stripes. No Pulse
+    # something growing from empty to full over the build, its opening slider (OPENS) automated:
+    # Level, Width (Ends close in, Center Burst rings up to a solid fill) or Stripes' Duty. No Pulse
     # Wave: fully open it gives 20 % light, the others 50-80 % (111332310 bars 49-55 never rose)
     "build": (pool("", "Fest Meter", "Fest Spotlight", "Fest Ends", "Fest Center Burst", "Fest Stripes"),
               1, "A", "Build"),
@@ -1050,6 +1076,7 @@ ROLES = {
     "build_top": (pool(r"Fest Sparks(?!.*Swell)( .*)?", "Fest Glitter", "Fest Twinkle", "Fest Chase Sparkle",
                        "Fest Sparkle Base"), 1, "W", "Glitter"),
     "drop_base": (OPEN, 1, "MA", "Drop"),
+    "drop_half": (OPEN, 2, "MA", "Drop"),  # half time: on the slow beat
     "drop_overlay": (OPEN, 2, "A", "Drop accent"),
     # quick sparkle-like, never a solid flash (the DJ's bar-32 edit)
     "drop_fill": (pool(r"Fest Sparks(?!.*Swell)( .*)?", "Fest Glitter", "Fest Chase Sparkle", "Fest Twinkle",
@@ -1068,6 +1095,10 @@ ROLES = {
 # role-specific settings that make an effect fit its job
 TUNE = {"Fest Meter": dict(c1=40, c2=120), "Fest Spotlight": dict(c3=16), "Fest Sparkle Base": dict(c2=0)}
 
+# the slider that opens a build's look, else ix. More stripes are not more light: half lit from the first
+# beat (142671348 bars 60-66), so they get thicker
+OPENS = {"Fest Stripes": "c1"}
+
 
 def tune(role, name):
     """Only in builds and on top of another look: as a break's own look Sparkle Base without its
@@ -1081,7 +1112,7 @@ def tune(role, name):
 # Read off the DJ's own versions of 25433969 and 236069467: breaks and grooves about 0.2,
 # drops 0.25-0.5, the outro under 0.2. Builds, impacts and fills keep the DJ's own curves.
 LIGHT = {"pulse": 0.18, "motion": 0.25, "flow": 0.2, "accent": 0.08, "hats": 0.08, "break": 0.18,
-         "vocal": 0.2, "drop_base": 0.4, "drop_overlay": 0.32}
+         "vocal": 0.2, "drop_base": 0.4, "drop_half": 0.4, "drop_overlay": 0.32}
 LAST_DROP = 1.2  # the song's last drop run over the ones before it
 OUTRO = 0.16
 BUILD_TOP = 0.65  # the light a build climbs to: Ends and Meter, fully open, lit the whole strip (232476182 bar 114)
@@ -1092,7 +1123,7 @@ SETTINGS = {"stock": {}, "copies": dict(c3=31), "wide": dict(ix=200), "full": di
             # the DJ's kick pulse (song 236069467): full Tail and Amount, most Copies, wide
             "tuned": dict(ix=112, c1=255, c2=255, c3=31)}
 # On the beat, or it looks late: a Swell is dark on the beat and peaks halfway to the next
-BEAT_ROLES = ("pulse", "motion", "accent", "drop_base", "drop_overlay")
+BEAT_ROLES = ("pulse", "motion", "accent", "drop_base", "drop_half", "drop_overlay")
 # looks made to move on the beat, and the Fade/Swell envelopes: never in quiet parts
 BEAT_MOTION = re.compile(r"\b(Sweep|Swing|Bounce|Sway|Jump|Glide|Orbit|Rush|Pulse|Chase|Scan|Wipe|Running|Odd Even"
                          r"|Step|Bump|Accent|Collide|Laser|Fade|Swell)\b|^Beat (?!Dynamic)")
@@ -1140,7 +1171,7 @@ def role_setting(role, name):
         return None
     if role == "vocal" and (p["motion"] > 1 or p["depth"] > 0.4):  # Glow breathes at 0.37
         return None
-    if role == "pulse" and not pulses or role in ("motion", "drop_base") and not moves:
+    if role == "pulse" and not pulses or role in ("motion", "drop_base", "drop_half") and not moves:
         return None
     return found
 
@@ -1156,7 +1187,7 @@ def stands(role, name):
     """A drop look that reads as a still wall: Glow's faint breath (182477226, 23 bars of plain blue),
     31 beams melted into one (Beams Sweep, 158274133 bar 49). Measured in color: in white they move."""
     p = PROFILES.get(name, {}).get(role_setting(role, name), {})
-    return role == "drop_base" and p.get("swing", 1) < 0.4
+    return role in ("drop_base", "drop_half") and p.get("swing", 1) < 0.4
 
 
 def bri(key, role, values, k=1):
@@ -1206,7 +1237,7 @@ AVOID = set(filter(None, os.environ.get("SHOW_GEN_AVOID", "").split("|")))
 # 0.06 (correlation, light.ts hitFit) over the Christmas batch: on the beat, but deaf to it.
 # Each role keeps its period: by kick alone fit would put every look on every beat, and the DJ
 # set the kick pulse to 2 beats (calm, not hectic)
-FIT_PERIODS = {r: (ROLES[r][1],) for r in ("pulse", "drop_base", "drop_overlay", "motion", "accent")}
+FIT_PERIODS = {r: (ROLES[r][1],) for r in ("pulse", "drop_base", "drop_half", "drop_overlay", "motion", "accent")}
 FIT_TOP = int(os.environ.get("SHOW_GEN_FIT_TOP", 6))  # how far down the variety ranking fit may reach (1: off)
 FIT_GAIN = 0.05  # how much better a fit must be to pass a more varied effect
 DROP_REACH = float(os.environ.get("SHOW_GEN_DROP_REACH", 0.85))  # share of the drop light a fit drop look must give
@@ -1373,7 +1404,7 @@ def make(key, role, col=None, **params):
     """(label, maker) for the effect picked for `key`."""
     name = pick(key, role)
     _, period, spec, label = ROLES[role]
-    period = period_of.get(key, period)
+    period = params.pop("period", period_of.get(key, period))
     kw = SETTINGS[role_setting(role, name) or "stock"] | tune(role, name) | params
     return f"{label}: {name.removeprefix('Fest ')}", lambda: effect(name, col or colors(spec), period, **kw)
 
@@ -1440,6 +1471,9 @@ def predrop(a, b, why):
     flash(b - 2, b, why + ": a short white strobe into the drop", col=W)
 
 
+GLIMMER = 50  # brightness of a stop fill's beats while a synth plays on at its loudest
+
+
 def fill(a, b, why, in_drop=False):
     """A fill-in over beats [a, b): stop hits when the music stops (in a drop quick
     sparkles in the drop look's colors, fading out over the silent beats), else a
@@ -1473,9 +1507,12 @@ def fill(a, b, why, in_drop=False):
     bri = []
     for i in range(a, b):
         t0, t1 = beat_ms(i) - s, beat_ms(i + 1) - s
-        bri += [kf(t0, 0), kf(t1, 0)] if i in gaps else [kf(t0, 255), kf(t1, 40)]
+        if i not in gaps:
+            bri += [kf(t0, 255), kf(t1, 40)]
+        else:  # only the kick stops: a dim light follows the synth (the DJ, 2026-12-28), black in silence
+            bri += [kf(t0 + p["t"], p["v"]) for p in vocal_bri(i, i + 1, GLIMMER, "sound")[0]]
     place("Fill stop", a, b, effect("Solid", [M]), {"bri": bri},
-          why=f"{why}; silent beats {[g - a + 1 for g in gaps]} go black")
+          why=f"{why}; beats {[g - a + 1 for g in gaps]} without a beat: a dim light as loud as the synth, black in silence")
 
 
 def pieces(s):
@@ -1533,11 +1570,14 @@ def build(s, base):
         sx = rise if rise - x >= 8 else x
         label, mk = make("build", "build")
         opening = ramp(sx, y, rise, end, 10, 255)
-        full = PROFILES.get(pick("build", "build"), {}).get("open", {}).get("light", 0)
+        grower = pick("build", "build")
+        full = PROFILES.get(grower, {}).get("open", {}).get("light", 0)
         top = 255 * min(1, BUILD_TOP / full if full else 1) * BUILD
-        if swells:  # opens as far as the riser has swelled
+        # opens as far as the riser has swelled; Stripes always from nearly dark to full (the DJ, 2026-12-28):
+        # with a loud riser they stood thick from the first beat and flickered between the beats
+        if swells and grower not in OPENS:
             opening = [kf(p["t"], 10 + round(p["v"] * 245 / 255)) for p in vocal_bri(sx, y, 255, "sound")[0]]
-        place(label, sx, y, mk(), {"ix": opening,
+        place(label, sx, y, mk(), {OPENS.get(grower, "ix"): opening,
                                    "bri": out(ramp(sx, y, rise, end, round(110 * BUILD), round(top)), sx, y),
                                    "col0": ramp(sx, y, rise, end, A, M)},
               why=base + f": build from bar {rise // 4 + 1}, where {grows}: opening to full by the drop")
@@ -1561,10 +1601,15 @@ def build(s, base):
                   layer=2, why=base + ": the hats get denser: glitter getting denser too")
 
 
-def riff(key, role, a, b, src, top, why, layer=1, col=None, decay=0.5):
+def riff(key, role, a, b, src, top, why, layer=1, col=None, decay=0.5, per_bar=2, lands=False):
     """`key`'s look on `layer` over [a, b), its brightness flashing on `src`'s accents (the
-    riff's shape). Own region: its curve follows these notes. False when the riff has none."""
-    keys = spikes(a, b, accents(a, b, src), top, decay)
+    riff's shape). Own region: its curve follows these notes. False when the riff has none.
+    `lands`: a drop starts here, a flash on its first beat whatever the riff plays."""
+    slots = accents(a, b, src, per_bar)
+    if lands and 4 * a not in slots:  # a beat apart from the next: with the flash before it no strobe
+        b = b if slots else min(b, a + 4)  # no riff: only this one, the layer stays free
+        slots = [4 * a] + [q for q in slots if q >= 4 * a + 4]
+    keys = spikes(a, b, slots, top, decay)
     if not keys:
         return False
     label, mk = make(key, role, col=col)
@@ -1593,6 +1638,11 @@ def next_drop_look(key, x, coming, lead):
     now = picked.get(key + ("_other" if key in held["other"] else ""))
     if on_air(now, x, lead) and held["beats"] + min(32, coming) > (SUNG_HOLD if lead == "vocal" else DROP_HOLD):
         held["other"] ^= {key}
+
+
+def drop_key(c, role, lab=0):
+    """The look of drop sound `c` for a pattern: B answers A with A's look, not a new one."""
+    return f"drop{c}_{'half_' if role == 'drop_half' else ''}{0 if lab < 2 else lab}"
 
 
 def drop(s, base):
@@ -1631,25 +1681,26 @@ def drop(s, base):
     for pa, pb in pieces(s):
         prev = None
         for x, y, lab in units(pa, pb):
-            key = f"drop{c}_{0 if lab < 2 else lab}"  # B answers A with A's look: not a new one
+            role = "drop_half" if slow(x, y) else "drop_base"
+            key = drop_key(c, role, lab)
             if (x - a) % 32 == 0:
                 next_drop_look(key, x, body(s) - x, lead)
             key += "_other" if key in held["other"] else ""
             # backwards only a look that moves without pulsing: a pulse played backwards peaks
             # between the beats (Laser on 39226353)
-            turnable = can_turn(key, "drop_base")
+            turnable = can_turn(key, role)
             rev = lab == prev and turnable
             prev = None if rev else lab  # every other repeat flips
-            level = bri(key, "drop_base", [255], k)[0]
+            level = bri(key, role, [255], k)[0]
             before = held["beats"] if on_air(picked[key], x, lead) else 0
             held.update(name=picked[key], beats=before + y - x, end=y)
             turns = melody_dir(x, y) if lead == "lead" and turnable else None
             flip = rev != (lab == 1 and turnable)  # the answer runs the other way; a repeat flips it again
-            label, mk = make(key, "drop_base", col=answer("drop_base") if lab == 1 else None, bri=level,
+            label, mk = make(key, role, col=answer(role) if lab == 1 else None, bri=level,
                              **({"dir": -1} if flip else {}))
             unit_why = why + f": pattern {'ABC'[lab]} ({(y - x) // 4} bars)" + (
                 ", the answer: A's look, colors swapped, the other way" if lab == 1 else "")
-            size = size_curve(key, "drop_base", x, y, lead, lands=s["run_i"] == 0 and x == a)
+            size = size_curve(key, role, x, y, lead, lands=s["run_i"] == 0 and x == a)
             if turns or size:
                 auto = {"dir": [kf(p["t"], -p["v"] if flip else p["v"]) for p in turns]} if turns else {}
                 place(label, x, y, mk(), auto | ({"ix": size} if size else {}),
@@ -1658,7 +1709,9 @@ def drop(s, base):
             else:
                 look(f"{key}{'_b' if lab == 1 else ''}{at}{'_rev' if rev else ''}", x, y, label, mk,
                      why=unit_why + (", reversed: the pattern repeats" if rev else ""))
-        riff("hit", "hit", pa, pb, "kick" if lead == "vocal" else lead, round(150 * k), why, col=[W, K, K])
+        half = slow(pa, pb)  # one hit a bar, on its kick
+        riff("hit", "hit", pa, pb, "kick" if lead == "vocal" or half else lead, round(150 * k), why, col=[W, K, K],
+             per_bar=1 if half else 2, lands=s["run_i"] == 0 and pa == a)
     if lead == "vocal":
         vocal_overlay(a, b, base)
     # the DJ, 2026-12-21: a drop repeats its unit, and its last 32 beats bring in something
@@ -1760,7 +1813,8 @@ def groove(s, base):
     intro = any(s is x for x in INTRO)  # one rekordbox names later in the song is a groove
     spans = pieces(s)
     for pa, pb in spans:
-        for x, y, lab in units(pa, pb):
+        for x, y, lab in units(pa, s["b"] if s.get("cut") and pb == s["b"] - 2 else pb):
+            y = min(y, pb)
             role, what = groove_class(x, y)
             key = f"groove_{role}_{0 if lab < 2 else lab}"  # B: A's look answering, colors swapped
             key = own_look(key, x, y, (s["a"], body(s)), intro)
@@ -1846,7 +1900,8 @@ def breakdown(s, base):
                 for px, py in stretches(x, y):
                     turn = px - beating["end"] <= 4 and not beating["answer"]
                     beating.update(end=py, answer=turn)
-                    use("heartbeat", "heartbeat", px, py, at="_b" if turn else "",
+                    half = slow(px, py)
+                    use("heartbeat", "heartbeat", px, py, at="_b" * turn + "_half" * half, period=1 + half,
                         col=[A, K, K] if turn else None,
                         why=base + f": drums and bass in the breakdown (drums {mean(DRUMS, px, py):.2f}, "
                                    f"bass {mean(BASS, px, py):.2f}): a heartbeat on the beat, nothing on top")
@@ -1883,7 +1938,8 @@ def breakdown(s, base):
 for c in range(len(clusters)):
     first = next(s for s in sections if s.get("cluster") == c)
     span = (first["a"], max(body(first), first["a"] + 4))  # fit to the run's first drop
-    pick(f"drop{c}_0", "drop_base")
+    role = "drop_half" if slow(first["a"], first["a"] + 8) else "drop_base"
+    pick(drop_key(c, role), role)
 
 prev_kind = None
 for k, s in enumerate(sections):
@@ -1894,10 +1950,12 @@ for k, s in enumerate(sections):
         n = last[1] - last[0] if last and 4 <= last[1] - last[0] <= 8 else 4
         s["fills"] = [f for f in s["fills"] if f[1] <= s["b"] - n] + [(s["b"] - n, s["b"])]
         s["predrop"] = True
-    elif s["kind"] in ("up", "groove", "down") and k + 1 < len(sections) \
+    elif s["kind"] in ("up", "groove", "down", "intro") and k + 1 < len(sections) \
             and sections[k + 1]["kind"] == "chorus" and s["b"] - s["a"] >= 4:
-        # every drop gets its one flash; the intro stays its base look alone
+        # every drop gets its one flash, also straight out of the intro (the DJ, 2026-12-28)
         flash_at = s["b"] - 2
+        # the intro's parts stay as they are, the last one only ends for the flash
+        s["cut"] = s["kind"] == "intro" and all(fb < s["b"] for _, fb in s["fills"])
         s["fills"] = [(fa, min(fb, flash_at)) for fa, fb in s["fills"] if fa < flash_at] + [(flash_at, s["b"])]
         s["flash"] = True
 for s in sections:

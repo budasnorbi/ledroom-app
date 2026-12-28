@@ -23,6 +23,7 @@ import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
 import { SongPalette } from "./components/SongPalette";
 import { ShowFileButtons } from "./components/ShowFileButtons";
 import { ApproveButton } from "./components/ApproveButton";
+import { NoShowNote } from "./components/NoShowNote";
 import { RekordboxVersion } from "./components/RekordboxVersion";
 import { PluginSlot } from "./plugins";
 import { usePlugin } from "./plugins/use-plugin";
@@ -34,6 +35,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SetupCard, WelcomeScreen } from "./components/setup/Setup";
 import { VolumeControl } from "./components/VolumeControl";
 import { SetBuilderPage } from "./components/set-builder/SetBuilderPage";
+import { AskAboutLibrary } from "./components/set-builder/SetPanel";
 import { SongRequestsPage } from "./components/song-requests/SongRequestsPage";
 import { Segmented } from "./components/ui/segmented";
 import { Button } from "./components/ui/button";
@@ -177,6 +179,8 @@ function App() {
   }, [rekordboxReady]);
 
   const bpm = useWavesurferStore((s) => s.bpm);
+  const feedback = usePlugin("show-feedback");
+  const reviewing = useWavesurferStore((s) => s.reviewing) && feedback;
 
   const mainRef = useRef<HTMLElement>(null);
   // wide windows: the stage in a column beside the timeline; narrow ones: under it
@@ -276,6 +280,7 @@ function App() {
   return (
     <div className="flex flex-col w-full h-full">
       <Toaster position="bottom-right" />
+      <AskAboutLibrary />
 
       {/* top bar: the song search fills the room the sides leave, so it never runs under the buttons.
           In DJ mode the decks take a row of their own below (DjDecks) */}
@@ -458,6 +463,7 @@ function App() {
                             .join(" · ")}
                         </div>
                       )}
+                      <NoShowNote songId={selectedSong.ID} />
                     </div>
                     {/* stacked: height is scarce and the header is wide, so no row of its own */}
                     {!columns && <PlayerTransport />}
@@ -482,7 +488,14 @@ function App() {
                 </div>
                 {/* the selected region's settings, on their own line */}
                 <div className="px-3 pt-2 mb-2 border-t">
-                  <SelectedRegionEditor />
+                  {reviewing ? (
+                    <PluginSlot
+                      slot="review"
+                      props={{ songId: selectedSong.ID, title: selectedSong.Title ?? "" }}
+                    />
+                  ) : (
+                    <SelectedRegionEditor />
+                  )}
                 </div>
                 {/* focusable, so the player's keyboard shortcuts work after picking a song or effect */}
                 <div

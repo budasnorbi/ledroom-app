@@ -1,6 +1,11 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { performance } from "perf_hooks";
-import { isAppSegment, OVERLAY_BLEND_MODE, regionLayerSegmentName } from "./led.constants";
+import {
+  DJ_LAYER_SEGMENT_NAME,
+  isAppSegment,
+  OVERLAY_BLEND_MODE,
+  regionLayerSegmentName
+} from "./led.constants";
 import { WledDevice } from "./led.types";
 import { SeenSegment, WledClient } from "./wled.client";
 
@@ -8,6 +13,8 @@ import { SeenSegment, WledClient } from "./wled.client";
 const RETRY_MS = 30000;
 /** The same after a device didn't answer: it may be back before that request timed out (ms). */
 const UNANSWERED_RETRY_MS = 5000;
+/** The sets from the lowest up: deck 2 lies over deck 1's layers, whose darkening is not for it. */
+const FROM_BELOW = [regionLayerSegmentName(1), regionLayerSegmentName(2), DJ_LAYER_SEGMENT_NAME];
 /** Time for a device to make newly set-up segments before its reported state must show them (ms). */
 const SETTLE_MS = 3000;
 
@@ -116,9 +123,11 @@ export class LayerSegments {
         throw new Error(`WLED ${catalog.ver} can't blend segments, layers need version 16`);
       const own = catalog.segments.filter((s) => !isAppSegment(s.name));
       // WLED blends in the order of the ids, and a darkening layer must lie over the layer under
-      // it: segments of the layer above that were made first become this one's, it gets new ones
-      const above = name === regionLayerSegmentName(1) ? regionLayerSegmentName(2) : null;
-      const existing = catalog.segments.filter((s) => s.name === name || s.name === above);
+      // it: segments of a set above that were made first become this one's, it gets new ones
+      const above = FROM_BELOW.slice(FROM_BELOW.indexOf(name) + 1);
+      const existing = catalog.segments
+        .filter((s) => s.name === name || above.includes(s.name ?? ""))
+        .sort((a, b) => a.id - b.id);
       const map = new Map<number, number>();
       const missing: typeof own = [];
       for (const s of own) {
@@ -156,8 +165,9 @@ export class LayerSegments {
         })
       );
       if (sent === false) return; // the strip left the stage: again once it is back
-      const handedDown = existing.some((l) => l.name === above && [...map.values()].includes(l.id));
-      if (handedDown) this.maps.delete(`${device.host}|${above}`);
+      const mine = new Set(map.values());
+      for (const l of existing)
+        if (l.name !== name && mine.has(l.id)) this.maps.delete(`${device.host}|${l.name}`);
       this.maps.set(key, map);
       this.setUpAt.set(key, performance.now());
     } catch (err) {

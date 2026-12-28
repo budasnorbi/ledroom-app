@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import type { FolderPlaylist } from "./rekordbox-playlists";
 import type { DjSet, DjSetSummary } from "./set-builder.schemas";
 
 /**
@@ -23,6 +24,8 @@ export abstract class SetRepository {
   /** Set id → the rekordbox playlist it is synced to. */
   abstract playlistIds(): Record<string, string>;
   abstract savePlaylistIds(ids: Record<string, string>): void;
+  /** Playlist id → its set, of the ones a set had before: they may be in another library. */
+  abstract earlierPlaylists(): Record<string, string>;
   /** The rekordbox playlists of deleted sets: the only ones a sync may remove there. */
   abstract removedPlaylistIds(): string[];
   /** Set id → the tracks its rekordbox playlist held after the last sync (to spot hand edits there). */
@@ -31,6 +34,20 @@ export abstract class SetRepository {
   /** The rekordbox library (master.db) the sets were last synced with. */
   abstract library(): string | null;
   abstract saveLibrary(file: string): void;
+
+  /** Takes the sets over from rekordbox, once (imported()). */
+  importPlaylists(playlists: FolderPlaylist[]): void {
+    // list() is newest first: the folder's first playlist gets the newest time
+    const now = Date.now();
+    for (const [i, p] of playlists.entries()) {
+      const { id } = this.create(p.name, now - i);
+      this.saveTracks(id, p.trackIds);
+      this.savePlaylistIds({ [id]: p.id });
+      // or an edit here before the first sync looks like one made in rekordbox
+      this.saveSyncedTracks({ [id]: p.trackIds });
+    }
+    this.markImported();
+  }
 
   /** A new set with the tracks and energy target of `id`; null for an unknown set. */
   duplicate(id: string, name: string): DjSet | null {
@@ -49,6 +66,7 @@ export class InMemorySetRepository extends SetRepository {
   private playlists: Record<string, string> = {};
   private synced: Record<string, string[]> = {};
   private removed = new Set<string>();
+  private earlier: Record<string, string> = {};
   private wasImported = false;
   private syncedLibrary: string | null = null;
 
@@ -97,13 +115,20 @@ export class InMemorySetRepository extends SetRepository {
     return Object.fromEntries(Object.entries(this.playlists).filter(([id]) => this.sets.has(id)));
   }
   savePlaylistIds(ids: Record<string, string>): void {
-    Object.assign(this.playlists, ids);
-    // deleted while the sync ran
-    for (const [id, playlist] of Object.entries(ids))
+    for (const [id, playlist] of Object.entries(ids)) {
+      const old = this.playlists[id];
+      if (old && old !== playlist) this.earlier[old] = id;
+      this.playlists[id] = playlist;
+      // deleted while the sync ran
       if (!this.sets.has(id)) this.removed.add(playlist);
+    }
+  }
+  earlierPlaylists(): Record<string, string> {
+    return { ...this.earlier };
   }
   removedPlaylistIds(): string[] {
-    return [...this.removed];
+    const orphans = Object.keys(this.earlier).filter((p) => !this.sets.has(this.earlier[p]));
+    return [...new Set([...this.removed, ...orphans])];
   }
   syncedTracks(): Record<string, string[]> {
     return Object.fromEntries(Object.entries(this.synced).filter(([id]) => this.sets.has(id)));
@@ -240,13 +265,26 @@ export class SqliteSetRepository extends SetRepository {
     this.db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('hadSets', '1')").run();
   }
 
-  library(): string | null {
-    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'library'").get();
+  /** All or nothing: cut off in between, the next start would make the first ones again. */
+  importPlaylists(playlists: FolderPlaylist[]): void {
+    this.db.transaction(() => super.importPlaylists(playlists))();
+  }
+
+  private meta(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
     return (row as { value: string } | undefined)?.value ?? null;
   }
 
+  private saveMeta(key: string, value: string): void {
+    this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, value);
+  }
+
+  library(): string | null {
+    return this.meta("library");
+  }
+
   saveLibrary(file: string): void {
-    this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('library', ?)").run(file);
+    this.saveMeta("library", file);
   }
 
   rename(id: string, name: string): void {
@@ -291,6 +329,16 @@ export class SqliteSetRepository extends SetRepository {
     const update = this.db.prepare("UPDATE sets SET rekordboxPlaylistId = ? WHERE id = ?");
     const removed = this.db.prepare("INSERT OR IGNORE INTO removed_playlists (id) VALUES (?)");
     this.db.transaction(() => {
+      const before = this.playlistIds();
+      const changed = Object.keys(ids).filter((id) => before[id] && before[id] !== ids[id]);
+      if (changed.length)
+        this.saveMeta(
+          "earlierPlaylists",
+          JSON.stringify({
+            ...this.earlierPlaylists(),
+            ...Object.fromEntries(changed.map((id) => [before[id], id]))
+          })
+        );
       for (const [id, playlistId] of Object.entries(ids)) {
         const { changes } = update.run(playlistId, id) as { changes: number };
         if (!changes) removed.run(playlistId); // deleted while the sync ran
@@ -298,9 +346,15 @@ export class SqliteSetRepository extends SetRepository {
     })();
   }
 
+  earlierPlaylists(): Record<string, string> {
+    return JSON.parse(this.meta("earlierPlaylists") ?? "{}") as Record<string, string>;
+  }
+
   removedPlaylistIds(): string[] {
     const rows = this.db.prepare("SELECT id FROM removed_playlists").all() as { id: string }[];
-    return rows.map((r) => r.id);
+    const sets = new Set(this.list().map((s) => s.id));
+    const orphans = Object.entries(this.earlierPlaylists()).filter(([, set]) => !sets.has(set));
+    return [...new Set([...rows.map((r) => r.id), ...orphans.map(([id]) => id)])];
   }
 
   syncedTracks(): Record<string, string[]> {

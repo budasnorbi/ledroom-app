@@ -28,6 +28,11 @@ vi.mock("@render/utils/trpc", async () =>
     getSongsList: { useQuery: () => ({ data: [{ ID: "42", Title: "Opening Track" }] }) },
     // song 42 has a show, song 7 hasn't
     ledRegionCounts: { useQuery: () => ({ data: { "42": 12 } }) },
+    noShowReason: {
+      useQuery: ({ songId }: { songId: string }) => ({
+        data: { text: `Making the show of ${songId} failed: no phrases`, failed: true }
+      })
+    },
     wledListDevices: { useQuery: () => ({ data: [{ id: "dev" }] }) },
     wledGetCatalog: { useQuery: () => ({ data: trpcMock.catalog }) }
   })
@@ -37,6 +42,8 @@ vi.mock("@tanstack/react-query", async (actual) =>
 );
 
 const { DjDecks } = await import("@render/components/DjDecks");
+const { NoShowNote } = await import("@render/components/NoShowNote");
+const { useWavesurferStore } = await import("@render/store/wavesurfer.store");
 const { useDjStore, deckTimeMs } = await import("@render/store/dj.store");
 
 const push = (over: Partial<DjDecksPush> = {}): DjDecksPush => ({
@@ -138,5 +145,17 @@ describe("deckTimeMs (renderer)", () => {
     render(<DjDecks />);
     act(() => useDjStore.getState().setDecks(push()));
     expect(screen.getAllByText("generic")).toHaveLength(1);
+    expect(screen.getByText("generic").title).toContain("Making the show of 7 failed: no phrases");
+  });
+
+  it("says under an empty song's title why its show could not be made", () => {
+    const region = { id: "r" } as never;
+    useWavesurferStore.setState({ ledRegions: {} });
+    const { rerender } = render(<NoShowNote songId="7" />);
+    expect(screen.getByText("Making the show of 7 failed: no phrases")).toBeInTheDocument();
+    act(() => useWavesurferStore.setState({ ledRegions: { r: region } })); // the DJ makes one
+    rerender(<NoShowNote songId="7" />);
+    expect(screen.queryByText(/failed/)).not.toBeInTheDocument();
+    act(() => useWavesurferStore.setState({ ledRegions: {} }));
   });
 });

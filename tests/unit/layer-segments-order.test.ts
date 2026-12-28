@@ -1,5 +1,8 @@
 import { LayerSegments } from "@backend/nest/features/led/layer-segments";
-import { regionLayerSegmentName } from "@backend/nest/features/led/led.constants";
+import {
+  DJ_LAYER_SEGMENT_NAME,
+  regionLayerSegmentName
+} from "@backend/nest/features/led/led.constants";
 import type { WledDevice } from "@backend/nest/features/led/led.types";
 import type { WledClient } from "@backend/nest/features/led/wled.client";
 import { beforeEach, expect, it } from "vitest";
@@ -24,10 +27,11 @@ beforeEach(() => {
   } as unknown as WledClient);
 });
 
-const use = async (layer: number) => {
-  layers.ensure(device, regionLayerSegmentName(layer));
+const set = async (name: string) => {
+  layers.ensure(device, name);
   await layers.idle(device.host);
 };
+const use = (layer: number) => set(regionLayerSegmentName(layer));
 
 it("a darkening layer stays over the layer under it, whichever the song needs first", async () => {
   await use(2);
@@ -47,4 +51,16 @@ it("nothing moves when the layers were made in order", async () => {
   expect(layers.get(device.host, regionLayerSegmentName(1), 0)).toBe(1);
   expect(layers.get(device.host, regionLayerSegmentName(2), 0)).toBe(2);
   expect(onStrip).toHaveLength(3);
+});
+
+it("deck 2 stays over deck 1's layers, made before them: a darkening one is not for it", async () => {
+  const names = [regionLayerSegmentName(1), regionLayerSegmentName(2), DJ_LAYER_SEGMENT_NAME];
+  await set(DJ_LAYER_SEGMENT_NAME);
+  await use(2);
+  await use(1);
+  for (let i = 0; i < 2; i++) for (const name of [...names].reverse()) await set(name);
+  expect(onStrip.map((s) => s.name)).toEqual(["", ...names]);
+  expect(names.map((n) => layers.get(device.host, n, 0))).toEqual(
+    onStrip.slice(1).map((s) => s.id)
+  );
 });

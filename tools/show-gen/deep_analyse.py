@@ -47,9 +47,11 @@ def main():
     beat_len = np.median(np.diff(beat_s))
     edges = np.append(beat_s, beat_s[-1] + beat_len)
 
-    # a plain name: demucs names its folder after the song, and Windows can't write into "Title "
-    audio = os.path.join(work, "audio" + os.path.splitext(song["path"])[1])
-    shutil.copyfile(song["path"], audio)
+    # a plain name: demucs names its folder after the song, and Windows can't write into "Title ".
+    # Decoded by ffmpeg, as the app plays it: demucs' own reader keeps the 25 ms of silence encoders
+    # put before an MP3, and every hit, note and voice came that much late on the beat grid
+    audio = os.path.join(work, "audio.wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", song["path"], "-c:a", "pcm_f32le", audio], check=True)
     res = allin1.analyze(audio, out_dir=os.path.join(work, "struct"),
                          demix_dir=os.path.join(work, "demix"), spec_dir=os.path.join(work, "spec"),
                          keep_byproducts=True, multiprocess=False,
@@ -102,6 +104,7 @@ def main():
             stems[name] = scale(per_beat(rms, t)).round(3).tolist()
 
     json.dump({
+        "version": 2,  # ANALYSIS in run.mjs: raise both when a song must be analysed again
         "allin1": {"bpm": res.bpm, "beats": res.beats, "downbeats": res.downbeats,
                    "segments": [{"start": s.start, "end": s.end, "label": s.label} for s in res.segments]},
         "bands": bands,

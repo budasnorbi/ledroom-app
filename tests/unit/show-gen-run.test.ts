@@ -15,6 +15,7 @@ const write = (file: string, text: string) => {
 };
 const deepOf = (made: string) =>
   JSON.stringify({
+    version: 2,
     made,
     facts: { melody: [], sound: {}, notes: {}, hits: { lead: [] }, energy: [1] }
   });
@@ -99,6 +100,44 @@ describe.runIf(process.platform === "win32")("tools/show-gen/run.mjs", () => {
     expect(made.stderr).toBe("");
     expect(made.stdout).toContain("4/4 not written");
     expect(Object.keys(JSON.parse(fs.readFileSync(library, "utf8")))).toEqual(["7"]);
+  });
+
+  it("analyses a song again whose analysis is of an older kind", () => {
+    run(["--analyse"], 1);
+    const deep = path.join(work, "deep.json");
+    const { version: _, ...old } = JSON.parse(fs.readFileSync(deep, "utf8"));
+    fs.writeFileSync(deep, JSON.stringify(old));
+    expect(run(["--analyse", "--reuse"], 1).stdout).not.toContain("reused");
+    expect(run(["--analyse", "--reuse"], 1).stdout).toContain("reused");
+    // the real script writes the kind run.mjs asks for
+    const kind = (file: string, text: RegExp) => fs.readFileSync(file, "utf8").match(text)?.[1];
+    expect(kind("tools/show-gen/deep_analyse.py", /"version": (\d+)/)).toBe(
+      kind("tools/show-gen/run.mjs", /const ANALYSIS = (\d+)/)
+    );
+  });
+
+  it("says that an analysis gave nothing usable, and keeps none of it", () => {
+    const script = path.join(repo, "tools/show-gen/deep_analyse.py");
+    const good = fs.readFileSync(script, "utf8");
+    // Python writes NaN, which is no JSON, for a song of a single beat
+    fs.writeFileSync(
+      script,
+      `require("fs").writeFileSync(process.argv[3], '{"version": 2, "facts": {"energy": NaN}}')`
+    );
+    const patterns = path.join(dir, "LEDroom/song-patterns/7.json");
+    fs.rmSync(patterns, { force: true }); // the tests' before
+    const { stderr, status } = run(["--analyse"], 1);
+    fs.writeFileSync(script, good);
+    expect(status).toBe(1);
+    expect(stderr).toMatch(/^Error: The analysis gave no usable result/m);
+    expect(fs.existsSync(patterns)).toBe(false);
+  });
+
+  it("names the songs it was told to make again and left alone", () => {
+    const { stdout, status } = run(["--remake"]);
+    expect(status).toBe(0);
+    expect(stdout).toContain("0 shows made again, failed: none");
+    expect(stdout).toMatch(/Left alone .*: 7/);
   });
 
   it("doesn't start a second run of a song, and starts after one that was killed", () => {

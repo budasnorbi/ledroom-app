@@ -5,6 +5,7 @@ import { RegionInputSchema } from "@backend/nest/features/led/led.schemas";
 import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import { WavesurferPlayer } from "@render/components/WavesurferPlayer";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
+import { notePointRemoved } from "@render/utils/pointer-area";
 import { clashes } from "@render/utils/region-clash";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -22,6 +23,7 @@ const h = vi.hoisted(() => {
     regions: [] as any[],
     upserts: [] as any[],
     edits: 0,
+    frames: 0,
     song: null as any,
     onCreate: undefined as ((ws: any) => void) | undefined
   };
@@ -37,6 +39,7 @@ vi.mock("@render/utils/trpc", async () =>
           get: (_, proc: string) => ({
             query: async () => (proc === "ledListRegions" ? h.regions : []),
             mutate: async (input: unknown) => {
+              if (proc === "ledPreviewAt") h.frames++;
               if (proc === "ledSaveRegions")
                 h.edits += h.upserts.push(...(input as any).regions) ? 1 : 0;
             }
@@ -526,4 +529,74 @@ it("a link tag wider than its region cannot make the timeline longer than the so
   await open([region("a", 59000, 60000)]);
   const box = h.ws.getWrapper().querySelector('[part="regions-container"]') as HTMLElement;
   expect(box.style.getPropertyValue("overflow-x")).toBe("clip");
+});
+
+it("Escape puts a dragged region back, and the release after it is no click", async () => {
+  await open([region("a", 12000, 14000), region("b", 20000, 22000)]);
+  act(() => store().setSelection(shown("a"), ["a", "b"]));
+  await grab(shown("a").element!, 215, [205, 65]);
+  expect(store().ledRegions.a.startMs).toBe(3000);
+  h.upserts = [];
+  fireEvent.keyDown(window, { code: "Escape" });
+  const at = (id: string) => [store().ledRegions[id].startMs, shown(id).start * 1000];
+  expect([at("a"), at("b")]).toEqual([
+    [12000, 12000],
+    [20000, 20000]
+  ]);
+  expect(store().selectedIds).toEqual(["a", "b"]); // the drag only, not the selection
+  const clicked = vi.fn();
+  h.ws.getWrapper().addEventListener("click", clicked);
+  fireEvent.pointerMove(document, { clientX: 30, clientY: 10, pointerId: 1 });
+  await new Promise((r) => setTimeout(r, 30)); // the plugin itself holds clicks back for 10 ms
+  fireEvent.click(shown("a").element!);
+  expect(clicked).not.toHaveBeenCalled();
+  expect(at("a")).toEqual([12000, 12000]);
+  fireEvent.pointerDown(document.body);
+  fireEvent.click(shown("a").element!);
+  expect(clicked).toHaveBeenCalledOnce();
+});
+
+it("Delete after one that removed a curve's point leaves the region until something is clicked", async () => {
+  await open([region("a", 1000, 3000)]);
+  select("a");
+  notePointRemoved();
+  fireEvent.keyDown(window, { code: "Delete" });
+  expect(store().ledRegions.a).toBeDefined();
+  fireEvent.pointerDown(document.body);
+  fireEvent.keyDown(window, { code: "Delete" });
+  expect(store().ledRegions.a).toBeUndefined();
+});
+
+it("Ctrl + arrows select the next and the previous region, from the playhead when none is", async () => {
+  await open([
+    region("c", 8000, 9000),
+    region("a", 1000, 3000),
+    region("b2", 4000, 6000, { layer: 1 }),
+    region("b", 4000, 6000)
+  ]);
+  act(() => store().setSelectedRegion(null));
+  const press = (code: string) => {
+    fireEvent.keyDown(window, { code, ctrlKey: true });
+    return store().selectedIds.join();
+  };
+  const right = Array.from({ length: 5 }, () => press("ArrowRight"));
+  expect(right).toEqual(["a", "b", "b2", "c", "c"]);
+  expect(press("ArrowLeft")).toBe("b2");
+  expect(store().ledRegions.a.startMs).toBe(1000); // nothing moved
+});
+
+it("a song going back to where it was left sends no still frame to the strips", async () => {
+  const regions = [region("a", 2000, 9000)];
+  act(() => useWavesurferStore.setState({ livePreview: true }));
+  const ui = await open(regions, "left2");
+  h.frames = 0;
+  act(() => h.ws.setTime(5));
+  expect(h.frames).toBe(1); // control: a click shows it
+  ui.unmount();
+  h.frames = 0;
+  await open(regions, "left2");
+  expect(h.ws.getCurrentTime()).toBe(5);
+  expect(h.frames).toBe(0);
+  act(() => h.ws.setTime(6));
+  expect(h.frames).toBe(1);
 });
