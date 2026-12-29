@@ -498,7 +498,8 @@ function meanLight(r: LedRegion, catalog: WledCatalog, tempo: Tempo): number {
 
 /**
  * Where in its cycle (0-1) a look has to start for its light to peak on the beat, not between two
- * (the DJ: "I need to show red light on the beat"); undefined where it does or hardly pulses.
+ * (the DJ: "I need to show red light on the beat"); undefined where it does or hardly pulses, or
+ * lights up at once at its start (Pulse Wave): that is its hit, however much it grows after.
  */
 function startOnBeat({ effect, automation, label }: LedRegion, catalog: WledCatalog) {
   if (CLIMBS.test(label) || /^build/i.test(label)) return undefined; // one climb over the whole part
@@ -520,7 +521,8 @@ function startOnBeat({ effect, automation, label }: LedRegion, catalog: WledCata
   const peak = light.indexOf(top) / STEPS;
   const pulses = Math.min(...light) < 0.7 * top;
   const late = Math.min(peak, 1 - peak) * (effect.period ?? 1) > 1 / 12;
-  return pulses && late ? peak : undefined;
+  const hits = light[0] - light[STEPS - 1] >= 0.25 * top;
+  return pulses && late && !hits ? peak : undefined;
 }
 
 /** Curves that mean the same on every effect. */

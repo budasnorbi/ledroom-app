@@ -3,7 +3,7 @@ import type { Keyframe } from "@backend/nest/features/led/led.types";
 import { anchored } from "./curve-keys";
 
 /** Points this close (ms) count as the same time: beat times are whole ms, so grid copies drift by ~1. */
-const SAME_TIME_MS = 2;
+export const SAME_TIME_MS = 2;
 
 const sameKey = (a: Keyframe, b: Keyframe) =>
   Math.abs(a.t - b.t) <= SAME_TIME_MS &&

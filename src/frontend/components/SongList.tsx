@@ -16,6 +16,15 @@ type Song = SongsList[number];
 const ALL_SONGS = "all";
 /** The picker's list of songs whose generated arrangement is doubtful. */
 const DOUBTFUL = "doubtful";
+/** The picked playlist, so the app reopens in it. */
+const PLAYLIST_KEY = "ledroom.playlist";
+const readPlaylistId = () => {
+  try {
+    return localStorage.getItem(PLAYLIST_KEY) ?? ALL_SONGS;
+  } catch {
+    return ALL_SONGS;
+  }
+};
 const ROW_HEIGHT = 44;
 const LIST_ID = "song-list";
 const rowId = (song: Song) => `song-${song.ID}`;
@@ -32,7 +41,15 @@ export const SongList: FC<{
   const [text, setText] = useState("");
   const [search] = useDebounce(text.trim().toLowerCase(), 150);
   const playlists = useQuery(trpc.getPlaylists.queryOptions());
-  const [playlistId, setPlaylistId] = useState(ALL_SONGS);
+  const [playlistId, setPlaylistId] = useState(readPlaylistId);
+  const pickPlaylist = (id: string) => {
+    setPlaylistId(id);
+    try {
+      localStorage.setItem(PLAYLIST_KEY, id);
+    } catch {
+      // storage unavailable: the playlist just isn't remembered
+    }
+  };
   const doubts = useQuery(trpc.showDoubts.queryOptions(undefined, { refetchInterval: 10_000 }));
   const playlist = useMemo(
     () =>
@@ -75,7 +92,8 @@ export const SongList: FC<{
     setPicked(null);
     view.scrollToTop();
     if (!search) reveal(openRow(), true);
-  }, [search, playlistId]);
+    // !!playlist: a remembered playlist arrives after the first render
+  }, [search, playlistId, !!playlist]);
   const openRow = () => rows.findIndex((song) => song.ID === open?.ID);
   // opened from elsewhere (DJ mode follows the deck)
   useEffect(() => reveal(openRow(), true), [open?.ID]);
@@ -89,7 +107,7 @@ export const SongList: FC<{
   return (
     <section aria-label="Songs" className="flex flex-col h-full min-h-0">
       <div className="flex flex-col gap-1.5 p-2 border-b">
-        <Select value={playlist ? playlistId : ALL_SONGS} onValueChange={setPlaylistId}>
+        <Select value={playlist ? playlistId : ALL_SONGS} onValueChange={pickPlaylist}>
           <SelectTrigger aria-label="Playlist" title={playlist?.name} className="w-full">
             <SelectValue />
           </SelectTrigger>

@@ -88,6 +88,40 @@ it("leaves a point where it is when the mouse trembles in a click", () => {
   expect(now.keys[1].t).toBe(2500);
 });
 
+it("drags a vertical line sideways, both points together, up to the next point", () => {
+  const { now, container } = lane("sx", [
+    { t: 0, v: 200, bend: 0 },
+    { t: 2000, v: 200, bend: 0 },
+    { t: 2001, v: 20, bend: 0 },
+    { t: 5000, v: 20, bend: 0 }
+  ]);
+  const jumps = container.querySelectorAll("[data-jump]");
+  expect(jumps).toHaveLength(1);
+  const fire = (on: EventTarget, type: string, clientX: number) =>
+    act(() => {
+      const event = new MouseEvent(type, { bubbles: true, clientX, clientY: 40, button: 0 });
+      on.dispatchEvent(Object.assign(event, { pointerId: 1 }));
+    });
+  const at = () => now.keys.slice(1, 3).map((k) => [k.t, k.v]);
+  fire(jumps[0], "pointerdown", 200);
+  fire(jumps[0], "pointermove", 300);
+  expect(at()).toEqual([
+    [3000, 200],
+    [3001, 20]
+  ]);
+  fire(jumps[0], "pointermove", 100);
+  expect(at()).toEqual([
+    [1000, 200],
+    [1001, 20]
+  ]);
+  fire(jumps[0], "pointermove", 700);
+  fire(window, "pointerup", 700);
+  expect(at()).toEqual([
+    [4999, 200],
+    [5000, 20]
+  ]);
+});
+
 it("a dense curve shows its points once zoomed in, only those in view", () => {
   // from the music: 400 points in 8 s, on 800 px
   const dense = Array.from({ length: 401 }, (_, i) => ({ t: i * 20, v: (i % 2) * 200, bend: 0 }));

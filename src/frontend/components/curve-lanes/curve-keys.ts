@@ -58,6 +58,15 @@ export function movePoint(
   return setValue(keys, i, v, stepped).map((k, j) => (j === i ? { ...k, t: time } : k));
 }
 
+/** Points `i` and `i + 1` (a jump) moved together so the first is at `t`, between their neighbours. */
+export function moveJump(keys: Keyframe[], i: number, t: number): Keyframe[] {
+  const gap = keys[i + 1].t - keys[i].t;
+  const time = Math.max(keys[i - 1].t, Math.min(keys[i + 2].t - gap, t));
+  return keys.map((k, j) =>
+    j === i ? { ...k, t: time } : j === i + 1 ? { ...k, t: time + gap } : k
+  );
+}
+
 /** A new point at (t, v), between the points around it. */
 export function addPoint(keys: Keyframe[], t: number, v: Keyframe["v"]): Keyframe[] {
   return [...keys, { t, v, bend: 0 }].sort((a, b) => a.t - b.t);

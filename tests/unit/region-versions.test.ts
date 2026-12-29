@@ -383,6 +383,21 @@ it("starts a look that peaks between the beats at its peak, so it lands on them"
   expect(played("Rise: Meteor").effect.startCycle).toBeUndefined();
 });
 
+it("keeps a look that lights up at once at its cycle's start there, so no hit comes before its beat", () => {
+  const all = {
+    ...catalog,
+    effects: [...effects, "Fest Pulse Wave"],
+    fxdata: [...catalog.fxdata, ";;!;1;sx=200,ix=24,c1=32,c2=64"] // the strip's own defaults for it
+  } as WledCatalog;
+  const base = region("a", "Drop: Meteor", 0);
+  const v = { key: "x", look: ["Fest Pulse Wave", 1] as Look };
+  const { a } = versionOf(byId(base), base, v, all, tempo, [BLUE, CYAN]);
+  expect(a.effect.startCycle).toBeUndefined();
+  // just before the region ends the last wave is out, no new one has started
+  const lit = (ms: number) => lightAt([a], all, tempo, ms).reduce((sum, x) => sum + x, 0);
+  expect(lit(a.endMs - 30)).toBeLessThan(0.1 * lit(0));
+});
+
 it("opens a build's look with its own slider, from what opened the look before", () => {
   const all = { ...catalog, effects: [...effects, "Fest Step Chase"] } as WledCatalog;
   const build = region("a", "Build: Meteor", 0);

@@ -218,6 +218,26 @@ it("a playlist holding a track twice still lists only what matches the search", 
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Charlie"]);
 }, 15_000); // the whole app: over 5 s on a busy computer
 
+it("the app reopens in the playlist it was closed in", async () => {
+  const { default: App } = await import("@render/App");
+  const song = (ID: string, Title: string) => ({ ID, Title, Artist: "", ImagePath: null });
+  api.appConfigStatus = () => ({
+    ...{ rekordbox: true, requests: true, firstLaunch: false, preview: false },
+    folders: { rekordboxDir: "C:\\rb" }
+  });
+  api.getSongsList = () => [song("1", "Alpha"), song("2", "Bravo")];
+  api.getPlaylists = () => [{ id: "p", name: "Friday", songIds: ["2"] }];
+  localStorage.setItem("ledroom.page", "show");
+  await show(<App />);
+  await userEvent.click(screen.getByRole("combobox", { name: "Playlist" }));
+  await userEvent.click(await screen.findByRole("option", { name: "Friday" }));
+  cleanup();
+  queryClient.clear();
+  await show(<App />);
+  expect(screen.getByRole("combobox", { name: "Playlist" })).toHaveTextContent("Friday");
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Bravo"]);
+}, 15_000);
+
 it("songs with a doubtful arrangement are a list of their own", async () => {
   const { default: App } = await import("@render/App");
   const song = (ID: string, Title: string) => ({ ID, Title, Artist: "", ImagePath: null });

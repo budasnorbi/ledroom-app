@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type { Region, Rgb } from "@backend/nest/features/led/led.types";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +11,19 @@ const backend = vi.hoisted(() => ({
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
     songSettings: { useQuery: () => backend.settings },
+    listSongSettings: {
+      useQuery: () => ({
+        data: [
+          {
+            songId: "2",
+            palette: [
+              [255, 0, 0],
+              [0, 0, 255]
+            ]
+          }
+        ]
+      })
+    },
     updateSongSettings: { useMutation: () => ({ mutate: backend.update }) },
     useUtils: () => ({ songSettings: { setData: vi.fn() } })
   })
@@ -89,32 +102,31 @@ describe("SongPalette", () => {
     expect(useWavesurferStore.getState().ledRegions.a.label).toBe("Drop");
   });
 
-  it("only saves the colors when recoloring is off", async () => {
+  it("generates new colors for every region once confirmed, as one undo step", async () => {
     render(<SongPalette songId="1" />);
     await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
-    await userEvent.click(screen.getByRole("switch"));
-    fireEvent.change(screen.getByLabelText("Main"), { target: { value: "#00ff00" } });
-    // saved once the picker pauses
+    await userEvent.click(screen.getByRole("button", { name: "Generate new colors" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Every region's effect");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(backend.update).not.toHaveBeenCalled();
-    await waitFor(() =>
-      expect(backend.update).toHaveBeenCalledWith({ songId: "1", palette: [[0, 255, 0], BLUE] })
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Generate new colors" }));
+    const dialog = within(screen.getByRole("alertdialog"));
+    await userEvent.click(dialog.getByRole("button", { name: "Generate new colors" }));
+    const [main, accent] = backend.update.mock.calls[0][0].palette;
+    expect(main).not.toEqual(RED);
+    expect(cols()).toEqual([
+      [main, [0, 0, 0], accent],
+      [main, main, accent]
+    ]);
+    undo();
     expect(cols()[0]).toEqual([RED, [0, 0, 0], BLUE]);
-  });
-
-  it("goes back to automatic colors", async () => {
-    backend.settings = { data: { songId: "1", palette: [RED, BLUE] } };
-    render(<SongPalette songId="1" />);
-    await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
-    await userEvent.click(screen.getByRole("button", { name: "Automatic colors" }));
-    expect(backend.update).toHaveBeenCalledWith({ songId: "1", palette: null });
   });
 
   it("closes on Escape", async () => {
     render(<SongPalette songId="1" />);
     await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
-    expect(screen.getByRole("button", { name: "Automatic colors" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Main")).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("button", { name: "Automatic colors" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Main")).not.toBeInTheDocument();
   });
 });

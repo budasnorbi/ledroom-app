@@ -1,6 +1,13 @@
 import type { Region, Rgb } from "@backend/nest/features/led/led.types";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
-import { recolorRegions, showColors, usesColors } from "@render/utils/recolor";
+import { hueGap, hueOf, newPair } from "@backend/nest/features/led/song-palette";
+import {
+  recolorRegions,
+  showColors,
+  unifyColors,
+  usedColors,
+  usesColors
+} from "@render/utils/recolor";
 import { describe, expect, it } from "vitest";
 
 const RED: Rgb = [255, 0, 0];
@@ -39,6 +46,55 @@ describe("recolorRegions", () => {
     } as Region;
     const { a } = recolorRegions({ a: r }, [RED, BLUE], [PINK, CYAN]);
     expect(a.automation!.col0!.map((k) => k.v)).toEqual([PINK, WHITE]);
+  });
+});
+
+describe("new colors", () => {
+  it("puts every region in the two colors, also ones left in older colors", () => {
+    const VIOLET: Rgb = [115, 0, 255];
+    const curve = {
+      ...region("c", [CYAN, BLACK, BLACK]),
+      automation: { col0: [CYAN, [8, 200, 255], WHITE].map((v, t) => ({ t, v, bend: 0 })) }
+    } as Region;
+    const show = {
+      a: region("a", [PINK, BLACK, CYAN]),
+      old: region("old", [VIOLET, WHITE, [0, 89, 255]]),
+      c: curve
+    };
+    const out = unifyColors(show, [PINK, CYAN], [RED, BLUE]);
+    expect(out.a.effect.col).toEqual([RED, BLACK, BLUE]);
+    expect(out.old.effect.col).toEqual([RED, WHITE, BLUE]);
+    expect(usedColors([out.c])).toEqual([BLUE, BLACK, WHITE]);
+  });
+
+  it("are a pair no other song has, clearly other than the song's own", () => {
+    const used: [Rgb, Rgb][] = [];
+    for (let i = 0; i < 20; i++) {
+      const [main, accent] = newPair(used, [PINK, CYAN]);
+      const pairs = used.flatMap(([m, a]) => [`${m} ${a}`, `${a} ${m}`]);
+      expect(pairs).not.toContain(`${main} ${accent}`);
+      expect(hueGap(hueOf(main).h, hueOf(accent).h)).toBeGreaterThan(59);
+      expect(hueGap(hueOf(main).h, hueOf(PINK).h)).toBeGreaterThan(29);
+      used.push([main, accent]);
+    }
+  });
+
+  it("keep changing when asked again and again, not back and forth between two pairs", () => {
+    const used: [Rgb, Rgb][] = [
+      [RED, BLUE],
+      [PINK, CYAN],
+      [
+        [128, 0, 255],
+        [255, 128, 0]
+      ]
+    ];
+    let now: [Rgb, Rgb] = [PINK, CYAN];
+    const seen = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      now = newPair(used, now);
+      seen.add(now.join(" "));
+    }
+    expect(seen.size).toBeGreaterThan(20);
   });
 });
 

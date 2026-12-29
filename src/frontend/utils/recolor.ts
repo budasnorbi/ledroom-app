@@ -1,6 +1,6 @@
 import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
 import { COLOR_PARAMS } from "@backend/nest/features/led/automation";
-import { hueOf } from "@backend/nest/features/led/song-palette";
+import { hueGap, hueOf } from "@backend/nest/features/led/song-palette";
 
 /** Colors less saturated than this are black, white or grey: not one of the song's two colors. */
 const MIN_SAT = 0.15;
@@ -84,6 +84,38 @@ export function recolorRegions(
       const automation = recolorCurves(r.automation, swap);
       if (!changed && automation === r.automation) return [id, r];
       return [id, { ...r, effect: changed ? { ...r.effect, col } : r.effect, automation }];
+    })
+  );
+}
+
+/**
+ * Every region in the two colors `to`, also those holding others (left from older colors,
+ * picked by hand): each color becomes the one whose old color in `from` is nearer in hue, and
+ * the first two in a region's slots stay two. Black, white and greys stay.
+ */
+export function unifyColors(
+  regions: Record<string, LedRegion>,
+  from: [Rgb, Rgb],
+  to: [Rgb, Rgb]
+): Record<string, LedRegion> {
+  const [main, accent] = from.map((c) => hueOf(c).h);
+  /** Below 0: nearer to the main color. */
+  const lean = (c: Rgb) => hueGap(hueOf(c).h, main) - hueGap(hueOf(c).h, accent);
+  return Object.fromEntries(
+    Object.entries(regions).map(([id, r]) => {
+      if (!r.effect) return [id, r];
+      const colors = usedColors([r]).filter((c) => !isNeutral(c));
+      const swap = new Map(colors.map((c) => [key(c), to[lean(c) <= 0 ? 0 : 1]]));
+      const slots = colors.filter((c) => r.effect.col.some((x) => key(x) === key(c)));
+      if (slots.length > 1) {
+        const first = lean(slots[0]) <= lean(slots[1]) ? 0 : 1;
+        swap.set(key(slots[0]), to[first]).set(key(slots[1]), to[1 - first]);
+      }
+      const col = r.effect.col.map((c) => swap.get(key(c)) ?? c) as LedRegion["effect"]["col"];
+      return [
+        id,
+        { ...r, effect: { ...r.effect, col }, automation: recolorCurves(r.automation, swap) }
+      ];
     })
   );
 }

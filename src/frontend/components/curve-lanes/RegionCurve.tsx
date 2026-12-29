@@ -19,8 +19,16 @@ import type { ColorTarget } from "./ColorPopover";
 import { notePointRemoved } from "@render/utils/pointer-area";
 import { isTypingTarget } from "@render/utils/shortcut-target";
 import { curveDrag } from "@render/utils/timeline-view";
-import { addPoint, isAnchor, movePoint, removePoint, setBend, setValue } from "./curve-keys";
-import { CurvePattern, findPattern } from "./curve-pattern";
+import {
+  addPoint,
+  isAnchor,
+  moveJump,
+  movePoint,
+  removePoint,
+  setBend,
+  setValue
+} from "./curve-keys";
+import { CurvePattern, findPattern, SAME_TIME_MS } from "./curve-pattern";
 import {
   CAPTION_HEIGHT,
   COLOR_BAND_HEIGHT,
@@ -129,6 +137,8 @@ export const RegionCurve: FC<{
   /** Point whose value is shown (hovered or dragged), and whether it is dragged. */
   const [active, setActive] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
+  /** First point of the jump (vertical line) being dragged. */
+  const [draggedJump, setDraggedJump] = useState<number | null>(null);
   /** The pattern whose repeat handle is dragged, and where the handle is (ms in the region). */
   const [repeating, setRepeating] = useState<CurvePattern | null>(null);
   const [repeatAt, setRepeatAt] = useState<number | null>(null);
@@ -325,6 +335,15 @@ export const RegionCurve: FC<{
   for (const i of [active, picked])
     if (i !== null && keys[i] && !points.includes(i)) points.push(i);
   points.sort((a, b) => a - b); // moved in the page, a held one would lose the pointer
+  /** Vertical lines, by their first point: two points at the same time, neither on the region's edge. */
+  const jumps = color
+    ? []
+    : keys.flatMap((k, i) => {
+        if (i === draggedJump) return [i]; // also out of view: the drag needs its element
+        const next = keys[i + 1];
+        if (crowded || !next || isAnchor(keys, i) || isAnchor(keys, i + 1)) return [];
+        return next.t - k.t <= SAME_TIME_MS && inView(keyX(k)) ? [i] : [];
+      });
 
   return (
     <g ref={root} opacity={selected ? 1 : OTHER_REGION_OPACITY}>
@@ -442,6 +461,33 @@ export const RegionCurve: FC<{
                 </rect>
               );
             })}
+
+          {/* under the points, so those stay easy to grab */}
+          {jumps.map((i) => (
+            <line
+              key={`j${i}`}
+              data-jump={i}
+              x1={keyX(keys[i])}
+              x2={keyX(keys[i])}
+              y1={yOf(keys[i])}
+              y2={yOf(keys[i + 1])}
+              strokeWidth={HIT_RADIUS}
+              pointerEvents="stroke"
+              className="cursor-ew-resize stroke-transparent hover:stroke-primary/30"
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                onSelectPoint(null);
+                setDraggedJump(i);
+                drag(
+                  e,
+                  ({ x, free }) => onChange(moveJump(keys, i, timeAt(x, free))),
+                  () => setDraggedJump(null)
+                );
+              }}
+            >
+              <title>Drag left/right: move both points</title>
+            </line>
+          ))}
 
           {points.map((i) => {
             const k = keys[i];

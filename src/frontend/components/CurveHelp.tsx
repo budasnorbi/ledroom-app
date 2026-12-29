@@ -19,6 +19,10 @@ const SHORTCUTS: { keys: ReactNode; action: string }[] = [
     action: "Move a point (snaps to beats and values); the end points only go up and down"
   },
   {
+    keys: <Key>Drag a vertical line</Key>,
+    action: "Move its two points left / right together"
+  },
+  {
     keys: (
       <>
         <Key>Alt</Key> + <Key>Drag</Key>
