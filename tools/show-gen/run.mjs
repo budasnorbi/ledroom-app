@@ -2,6 +2,8 @@
 //   node tools/show-gen/run.mjs <songId> [--write] [--strip "WLED-Room"]
 //   node tools/show-gen/run.mjs <songId> --write --if-empty   not over a show the song has
 //   node tools/show-gen/run.mjs <songId> --reuse   skips the analysis when an earlier run's is there
+//   node tools/show-gen/run.mjs <songId> --write --again   another show: other effects than the song's last
+//                                                          ones, the parts the DJ changed or picked stay
 //   node tools/show-gen/run.mjs <songId> --arrangement   only where the look would change: a plain color a part
 //   node tools/show-gen/run.mjs <songId> --analyse   only the analysis, for the app's curves from the music
 //   node tools/show-gen/run.mjs <songId> --marks   prints the moments the DJ marked as off (M key)
@@ -27,7 +29,7 @@ const ids = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--stri
 const report = args.includes("--report");
 const songId = remake ? "remake" : report ? "report" : ids[0]; // their own work folders
 const write = args.includes("--write");
-const only = args.filter((a) => a === "--if-empty" || a === "--if-untouched");
+const only = args.filter((a) => ["--if-empty", "--if-untouched", "--again"].includes(a));
 const stripName = args.includes("--strip") ? args[args.indexOf("--strip") + 1] : undefined;
 if (!songId)
   throw new Error("Usage: node tools/show-gen/run.mjs <songId> [--write] [--strip name]");
@@ -249,7 +251,7 @@ if (analyseOnly) process.exit(0);
 
 // every song's show unique: the effects other songs already use are picked last
 const used = path.join(work, "used.json");
-fs.writeFileSync(used, asNode(path.join(work, "db.cjs"), [timelineDb, "used", songId]));
+fs.writeFileSync(used, asNode(path.join(work, "db.cjs"), [timelineDb, "used", songId, ...only]));
 // the library's songs by energy, so a song's colors are chosen against the others
 const libraryFile = path.join(userData, "show-gen-library.json");
 const library = saved(libraryFile) ?? {}; // damaged: starts again, every later run would fail on it

@@ -8,6 +8,7 @@ import {
   LucideLayoutGrid,
   LucidePlay,
   LucideRefreshCw,
+  LucideShuffle,
   LucideSquare
 } from "lucide-react";
 import { FC, useEffect, useMemo, useRef, useState } from "react";
@@ -148,6 +149,8 @@ const Versions: FC<{
       onError: (e) => void toast.error(`Your pick was not saved: ${e.message}`)
     })
   );
+  const generated = useQuery(trpc.generatedShow.queryOptions({ songId }));
+  const remake = useMutation(trpc.anotherShow.mutationOptions());
   const bySong = stored.data ?? NO_PICKS;
   const songPicks = bySong[songId] ?? NO_SONG_PICKS;
   /** Region id (a part's first) → the picked version's key, or "none". */
@@ -265,6 +268,15 @@ const Versions: FC<{
     toast(`${changes.length} part${changes.length === 1 ? "" : "s"} changed (Ctrl+Z to undo)`);
     onDone();
   };
+  const another = () => {
+    if (changes.length) apply(); // they stay in the next one
+    onDone();
+    toast.promise(remake.mutateAsync({ songId }), {
+      loading: "Making another show…",
+      success: "Another show is there. What you changed or picked stayed",
+      error: (e: Error) => `No other show: ${e.message}`
+    });
+  };
   const copy = async () => {
     const bars = useWavesurferStore.getState().barTimesMs;
     const lines = parts.flatMap(({ base, versions }) => {
@@ -324,6 +336,17 @@ const Versions: FC<{
         >
           Pick the rest for me
         </Button>
+        {generated.data && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={another}
+            title="Makes this song a new show with other effects. The parts you changed or picked stay."
+          >
+            <LucideShuffle aria-hidden />
+            Another show
+          </Button>
+        )}
         <Button size="sm" variant="outline" onClick={copy} disabled={!picked.length}>
           Copy for Claude
         </Button>

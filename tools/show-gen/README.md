@@ -194,6 +194,14 @@ their build and looks off the beat most, then long stretches without a change, t
 the light misses. It uses the analyses of earlier runs: a song without one is listed as not checked.
 A score says where to look first, not whether the DJ will like the show.
 
+## Another show of a song
+
+`node tools/show-gen/run.mjs <songId> --write --again`, or "Another show" in LEDroom's Versions: a new
+show on the same parts of the song, without the effects of its last three. It takes seconds when the
+analysis is still there. The stretches the DJ worked on stay as they are (`keep.ts`): where a region or
+what lies over it is no longer as generated, and the looks they picked again in Versions ("now"). A
+show made by hand is never replaced. In LEDroom it comes as one undo step.
+
 ## Making all shows again
 
 `node tools/show-gen/run.mjs --remake` makes every generated show again that the DJ has not

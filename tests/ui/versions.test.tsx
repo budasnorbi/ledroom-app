@@ -12,7 +12,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const save = vi.hoisted(() => vi.fn());
 const approve = vi.hoisted(() => vi.fn());
+const another = vi.hoisted(() => vi.fn(async () => undefined));
 const state = vi.hoisted(() => ({
+  generated: undefined as object | undefined,
   review: null as string | null,
   picks: {} as Record<string, unknown[]>
 }));
@@ -21,7 +23,8 @@ vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
     songSettings: { useQuery: () => ({ data: { songId: "s", review: state.review } }) },
     updateSongSettings: { useMutation: () => ({ mutate: approve }) },
-    generatedShow: { useQuery: () => ({ data: undefined }) },
+    generatedShow: { useQuery: () => ({ data: state.generated }) },
+    anotherShow: { useMutation: () => ({ mutateAsync: another }) },
     wledListDevices: { useQuery: () => ({ data: [{ id: "d" }] }) },
     wledGetCatalog: {
       useQuery: () => ({
@@ -43,6 +46,8 @@ beforeEach(() => {
   localStorage.clear();
   state.review = null;
   state.picks = {};
+  state.generated = undefined;
+  another.mockClear();
   save.mockClear();
   approve.mockClear();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -123,6 +128,23 @@ it("picks the rest after earlier picks, marked as not the DJ's own until they pi
   view.rerender(<VersionsButton songId="s" title="Song" />);
   await user.click(screen.getByRole("button", { name: "Put my picks in the show" }));
   expect(inShow()).toBe("Fest Shutter");
+});
+
+it("makes another show, with the picks put in this one first; not of one made by hand", async () => {
+  await open();
+  expect(screen.queryByRole("button", { name: "Another show" })).toBeNull();
+  cleanup();
+  state.generated = {};
+  const { user, view, part } = await open();
+  const buttons = part.getAllByRole("button", { name: /^Pick/ });
+  await user.click(buttons[0]);
+  const { offers } = lastSaved()[0];
+  await user.click(buttons[offers.findIndex((o) => o.effect !== "Fest Meteor")]);
+  view.rerender(<VersionsButton songId="s" title="Song" />);
+  await user.click(screen.getByRole("button", { name: "Another show" }));
+  expect(inShow()).not.toBe("Fest Meteor");
+  expect(another).toHaveBeenCalledWith({ songId: "s" });
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("shows four more on request, unnamed, and can go back and pick from them", async () => {

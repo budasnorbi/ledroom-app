@@ -78,6 +78,8 @@ export interface GeneratedShow {
   /** Why each region looks as it does, and the song's design choices, as the generator said. */
   reasons?: unknown[];
   design?: unknown;
+  /** The effects of the song's shows before this one, latest first, when it was asked for as another one. */
+  takes?: string[][];
 }
 
 /** The device's controls of an effect (labels from its fxdata). */

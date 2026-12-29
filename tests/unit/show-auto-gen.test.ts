@@ -180,6 +180,34 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       service.onModuleDestroy();
     });
 
+    it("makes another show when asked, never two runs at once, and tells the app and the DJ", async () => {
+      const { service, timeline } = start(async () => []);
+      const told = vi.fn();
+      service.onGenerated(told);
+      const children = () =>
+        spawn.mock.results.map((r) => r.value as EventEmitter & { stdout: EventEmitter });
+      spawn.mockImplementation(() =>
+        Object.assign(new EventEmitter(), { stdout: new EventEmitter() })
+      );
+      const first = service.again("a");
+      expect(spawn.mock.calls[0][1].slice(1)).toEqual(["a", "--reuse", "--write", "--again"]);
+      await expect(service.again("b")).rejects.toThrow("try again");
+      expect(service.noShowReason("a").text).toBe("Its show is being made");
+      children()[0].emit("exit", 0);
+      await first;
+      expect(told).toHaveBeenCalledWith("a");
+      const byHand = service.again("a");
+      children()[1].stdout.emit("data", Buffer.from("a: not written, the song has a show"));
+      children()[1].emit("exit", 0);
+      await expect(byHand).rejects.toThrow("made by hand");
+      const failed = service.again("a");
+      children()[2].emit("exit", 1);
+      await expect(failed).rejects.toThrow("stopped");
+      expect(told).toHaveBeenCalledTimes(1);
+      setPlugin(timeline, "show-generator", false);
+      await expect(service.again("a")).rejects.toThrow("switched off");
+    });
+
     it("says why an analysis failed, not how the programs it runs end their output", async () => {
       const { service } = start(async () => []);
       const fail = async (...printed: string[]) => {
