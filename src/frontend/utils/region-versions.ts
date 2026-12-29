@@ -482,6 +482,9 @@ export function lightAt(regions: LedRegion[], catalog: WledCatalog, tempo: Tempo
   return strip;
 }
 
+/** Regions of the show whose light was asked for: every version of a part asks again. */
+const lightOfRegion = new WeakMap<LedRegion, number>();
+
 /** Mean light of one region alone (0-1). */
 function meanLight(r: LedRegion, catalog: WledCatalog, tempo: Tempo): number {
   const steps = 200;
@@ -581,7 +584,8 @@ function withLook(
     return next;
   }
   // an effect the app can't draw has no light to match
-  const before = meanLight(region, catalog, tempo);
+  const before = lightOfRegion.get(region) ?? meanLight(region, catalog, tempo);
+  lightOfRegion.set(region, before);
   const factor = before > 0.005 ? before / Math.max(0.01, meanLight(next, catalog, tempo)) : 1;
   const scaled = (bri: number) => Math.round(Math.max(0, Math.min(255, bri * factor)));
   next.effect.bri = scaled(next.effect.bri ?? 255);

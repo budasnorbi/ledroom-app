@@ -186,6 +186,14 @@ const Versions: FC<{
     [firstParts, songPicks, catalog.data]
   );
 
+  // one part after another: all at once the window stood still for up to 2 s
+  const [drawn, setDrawn] = useState(1);
+  useEffect(() => {
+    if (drawn >= parts.length) return;
+    const timer = setTimeout(() => setDrawn(drawn + 1));
+    return () => clearTimeout(timer);
+  }, [drawn, parts.length]);
+
   const stop = () => {
     const { ws, loopRegionId, setLoopRegionId } = useWavesurferStore.getState();
     if (!loopRegionId) return;
@@ -298,7 +306,7 @@ const Versions: FC<{
   return (
     <>
       <div className="min-h-0 -mx-4 overflow-y-auto border-y">
-        {parts.map((part) => (
+        {parts.slice(0, drawn).map((part) => (
           <PartVersions
             key={part.base.id}
             part={part}
@@ -387,9 +395,11 @@ const PartVersions: FC<{
     const at = part.versions.findIndex((v) => v.key === picked);
     return at < 0 ? rounds - 1 : Math.floor(at / ROUND);
   });
+  // by their keys: a pick elsewhere makes the same versions again, and their pictures take a while
+  const keys = part.versions.map((v) => v.key).join();
   const versions = useMemo(
     () => part.versions.slice(round * ROUND, (round + 1) * ROUND),
-    [part.versions, round]
+    [keys, round]
   );
   const bars = useWavesurferStore((s) => s.barTimesMs);
   /** What is on air during the part, for each version. */
