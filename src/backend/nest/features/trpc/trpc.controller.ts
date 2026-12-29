@@ -231,8 +231,9 @@ export class TrpcControllerService {
         if (!this.deckMix.isEnabled()) this.ledService.play(input?.fromMs);
         return this.ledService.getState();
       }),
-    ledPause: this.trpc.procedure.mutation(() => {
-      this.ledService.pause();
+    ledPause: this.trpc.procedure.input(z.object({ hold: z.boolean() })).mutation(({ input }) => {
+      // in DJ mode the strips follow rekordbox
+      this.ledService.pause(input.hold && !this.deckMix.isEnabled());
       return this.ledService.getState();
     }),
     ledStop: this.trpc.procedure.mutation(() => {

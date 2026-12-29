@@ -137,6 +137,7 @@ describe("DeckReaderService", () => {
     it("keeps playing, and is back at the loop's start in time", () => {
       update(reading(deck(10)));
       goRound(25);
+      expect(reader.snapshot().decks[0]!.rate).toBeGreaterThan(0); // the cursor moves on
       const d = reader.getDecks()[0]!;
       expect(d.playing).toBe(true);
       expect(d.loop!.endMs).toBeCloseTo(10_400);
@@ -179,6 +180,7 @@ describe("DeckReaderService", () => {
       now += 20;
       update(reading(deck(10.02, 0)));
       expect(reader.getDecks()[0]!.playing).toBe(true);
+      expect(reader.snapshot().decks[0]).toMatchObject({ rate: 0, readMs: 10_020 }); // the cursor waits
       reader.onChange(listener);
       now += 200;
       expect(reader.deckTimeMs(0, now)).toBe(10_020); // held meanwhile, not run on

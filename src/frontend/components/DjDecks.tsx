@@ -39,7 +39,10 @@ export const DjDecks: FC = () => {
     dj.setEnabled(state.data.enabled);
     // the first readout before any push arrives
     if (!dj.decks) {
-      dj.setDecks({ ...state.data, decks: state.data.decks.map((d) => d && { ...d, rate: 1 }) });
+      dj.setDecks({
+        ...state.data,
+        decks: state.data.decks.map((d) => d && { ...d, readMs: d.timeMs, rate: 1 })
+      });
     }
   }, [state.data]);
 

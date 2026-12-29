@@ -85,7 +85,9 @@ const SAME_LOOP_MS = 40;
 /** A paused deck started again inside its loop: known by this many steps at playing speed. */
 const LOOP_STEPS = 4;
 
-const inRoll = (d: DeckState): boolean => !!d.loop?.sure && d.loop.endMs - d.loop.startMs < ROLL_MS;
+/** Whether a deck goes round in a roll: its lights hold at the roll's start. */
+export const inRoll = (d: DeckState): boolean =>
+  !!d.loop?.sure && d.loop.endMs - d.loop.startMs < ROLL_MS;
 
 /** Whether a playing deck's lights hold: its position stands still, or a roll goes round. */
 export const deckHeld = (d: DeckState, now = performance.now()): boolean =>
@@ -161,10 +163,13 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
           ? {
               songId: d.songId,
               timeMs: this.deckTimeMs(i, now) ?? d.timeMs,
+              readMs: d.timeMs,
               bpm: d.bpm,
               playing: d.playing,
               fader: d.fader,
-              rate: deckHeld(d, now) ? 0 : d.rate
+              // just reported standing: the cursor waits. The last step may come with the
+              // report, only a second one shows that the deck goes on in a loop.
+              rate: deckHeld(d, now) || (d.loopSteps ?? 2) < 2 ? 0 : d.rate
             }
           : null
       )

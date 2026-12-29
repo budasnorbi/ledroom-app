@@ -180,3 +180,22 @@ it("switched off for sleep or quitting, a looped or edited song still playing li
   led.play(0); // by hand: the shutdown was called off, or no wake-up was told
   expect(sent.at(-1)).toBe("stream lit 0");
 });
+
+it("a pause with live preview freezes the strip in one step, without switching it off", () => {
+  const { led, sent, run } = setUp("off");
+  led.play(0);
+  run(500);
+  sent.length = 0;
+  led.pause(true);
+  expect(sent).toEqual(["lit 0"]);
+});
+
+it("a pause freezes a strip at the time it was sent last, ahead of the music", () => {
+  const { led, device, sent, run } = setUp("off");
+  led.upsertDevice({ ...device, latencyMs: 600 });
+  led.play(0);
+  run(500); // the strip is at 1100 ms: past the region's end
+  sent.length = 0;
+  led.pause(true);
+  expect(sent.filter((s) => s.startsWith("lit"))).toEqual([]);
+});

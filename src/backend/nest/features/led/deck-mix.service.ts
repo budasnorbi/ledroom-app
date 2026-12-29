@@ -7,7 +7,7 @@ import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
 import { shareDir } from "../rekordbox-db/rekordbox-paths";
 import { COVER_SIZE, dominantColors } from "./cover-colors";
 import { deckLevel } from "./deck-level";
-import { deckHeld, DeckReaderService, DeckState } from "./deck-reader.service";
+import { deckHeld, DeckReaderService, DeckState, inRoll } from "./deck-reader.service";
 import { LedService } from "./led.service";
 import { DropGuess, genericEffect, sectionAt, sectionsOf, type Section } from "./generic-look";
 import { LayerSegments } from "./layer-segments";
@@ -32,6 +32,8 @@ import { BuiltShow, buildShowSteps, showInputs, ShowTarget } from "./show-upload
 
 /** How often the mix is evaluated (ms). Packets go out at most every WLED_STREAM_INTERVAL_MS. */
 const MIX_TICK_MS = 10;
+/** A strip last sent to longer ago (ms) was out of reach: where it is now is not known. */
+const MAX_STRIP_RUN_ON_MS = 250;
 /** A device whose effect list couldn't be read is asked again after this long (ms). */
 const CATALOG_RETRY_MS = 5000;
 /** A measured deck speed this close to 1 is no pitch, only noise. */
@@ -139,6 +141,8 @@ export class DeckMixService implements OnModuleDestroy {
   private readonly lit = new Map<string, Set<number>>();
   /** The decks heard last, standing still where they were (withFrozen). */
   private frozen: (DeckState | null)[] = [];
+  /** Per "host#deck": the song position last sent, and when (performance.now()). */
+  private readonly lastSent = new Map<string, { ms: number; at: number; held: boolean }>();
   /** Whether a deck was heard at the last tick. */
   private heard = false;
   /** The stage at the last tick. */
@@ -435,9 +439,16 @@ export class DeckMixService implements OnModuleDestroy {
       // the deck's position on rekordbox's time line, which its beat grid shares
       const held = deckHeld(deck, now);
       const lead = this.leadMs(device);
-      const deckT =
+      let deckT =
         (deck.readAt === -Infinity ? null : this.reader.deckTimeMs(index, now, lead)) ??
         deck.timeMs + lead; // frozen: not where the deck is now
+      // stopped: the strip stays where it is by now, its clock having run on since the last
+      // packet. Back at the deck's own position it would jump.
+      const key = `${device.host}#${index}`;
+      const last = this.lastSent.get(key);
+      if (held && !inRoll(deck) && last && now - last.at <= MAX_STRIP_RUN_ON_MS)
+        deckT = last.held ? last.ms : last.ms + (now - last.at) * this.speedOf(deck);
+      this.lastSent.set(key, { ms: deckT, at: now, held });
       // the song loaded now, which a frozen deck no longer is: its show is uploaded meanwhile
       const songId = this.reader.getDecks()[index]?.songId;
       const ready = songId ? this.showOf(device, index, songId) : null;

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 const deck = (songId: string, over = {}) => ({
   songId,
   timeMs: 1000,
+  readMs: 1000,
   bpm: 120,
   playing: true,
   fader: 1,

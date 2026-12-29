@@ -558,6 +558,24 @@ describe("DeckMixService", () => {
     expect(tick()[0].hold).toBeFalsy();
   });
 
+  it("stops a strip where its own clock has run on to since the last packet, not back", () => {
+    regions["7"] = [region("7", 0, 10_000)];
+    regions["7"][0].effect = { ...regions["7"][0].effect, clock: true, period: 4 };
+    grids["7"] = { bpm: 120, startOffsetMs: 0 };
+    decks = [deck("7", 1000, { bpm: 120 }), null];
+    vi.mocked(performance.now).mockReturnValue(200);
+    tick();
+    const { position } = tick()[0].clock!;
+    vi.mocked(performance.now).mockReturnValue(300);
+    const stopped = tick()[0];
+    expect(stopped.hold).toBe(true);
+    expect(stopped.clock!.position).toBeCloseTo(position + 100 / 2000);
+    vi.mocked(performance.now).mockReturnValue(500);
+    expect(tick()[0].clock!.position).toBe(stopped.clock!.position); // and stays there
+    decks = [deck("7", 1000, { playing: false }), null];
+    expect(tick()[0]).toMatchObject({ hold: true, clock: stopped.clock }); // frozen: the same
+  });
+
   it("uploads a deck's show once the device takes shows, then streams only the deck's time", async () => {
     const w = wled as unknown as Record<string, unknown>;
     const uploads: Buffer[] = [];

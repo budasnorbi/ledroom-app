@@ -16,6 +16,8 @@ type DjDecksPush = {
   decks: ({
     songId: string | null;
     timeMs: number;
+    /** The position rekordbox reported last, not moved on. */
+    readMs: number;
     bpm: number;
     playing: boolean;
     fader: number;

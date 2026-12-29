@@ -21,29 +21,32 @@ export function playerTransport(ws: WaveSurfer, heardTimeMs: () => number) {
   /**
    * While paused with live preview on, show the still frame of `timeMs`: every
    * region on air then, every layer (strips + Stage view alike); outside every
-   * region, stop the preview.
+   * region, stop the preview. With `pausing`, playback stops too: the strips stay
+   * where they are.
    */
-  const previewAt = (atMs: number) => {
+  const previewAt = (atMs: number, pausing = false) => {
     const timeMs = atMs + TIME_ROUNDING_MS;
     const { livePreview, ledRegions, setPreviewClock } = useWavesurferStore.getState();
-    if (!livePreview) return;
+    const pause = (hold: boolean) => trpcClient.ledPause.mutate({ hold }).catch(logError);
+    if (!livePreview) return void (pausing && pause(false));
     const hit = Object.values(ledRegions).find(
       (r) => !r.hidden && timeMs >= r.startMs && timeMs < r.endMs
     );
     if (!hit) {
+      if (pausing) pause(false);
       setPreviewClock(null);
       trpcClient.wledEndPreview.mutate().catch(logError);
       return;
     }
     setPreviewClock({ regionId: hit.id, atMs: timeMs });
+    if (pausing) return void pause(true);
     trpcClient.ledPreviewAt.mutate({ timeMs }).catch(logError);
   };
 
   ws.on("pause", () => {
     // The backend switches off what playback turned on; with live preview on,
-    // the region at the pause point shows its frame of that moment.
-    trpcClient.ledPause.mutate().catch(logError);
-    previewAt(ws.getCurrentTime() * 1000);
+    // the strips freeze as they are.
+    previewAt(ws.getCurrentTime() * 1000, true);
   });
   /** The song goes back to where it was left: the strips wait for a click or play (the DJ's wish). */
   let reopening = false;

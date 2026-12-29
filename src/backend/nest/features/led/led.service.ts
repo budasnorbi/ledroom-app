@@ -100,6 +100,8 @@ export class LedService implements OnModuleDestroy {
   private orphaned = false;
   /** Song time of the still frame held now (previewAt), null when none: a late re-send checks it. */
   private stillAt: number | null = null;
+  /** Its song time per device id where the strip stopped ahead of it (pause); others: stillAt. */
+  private stillOn: ReadonlyMap<string, number> = new Map();
   /** When a still frame was last sent (performance.now()). */
   private stillSentAt = -Infinity;
   /** The same, not counting frames sent again to a strip that reconnected. */
@@ -843,24 +845,29 @@ export class LedService implements OnModuleDestroy {
    * The still frame of the song at `atMs` (paused with live preview on): every
    * region on air then, on every strip it plays on, each layer on its overlay
    * segment with its blend, as playback shows that moment and the stage view
-   * draws it. Exactly at `atMs` (no early switch as in playback). Segments
-   * previewed before and not on air now switch off.
+   * draws it. Exactly at `atMs` (no early switch as in playback), or for the
+   * devices in `on` at their own time. Segments previewed before and not on air
+   * now switch off.
    */
-  previewAt(atMs: number): void {
+  previewAt(atMs: number, on: ReadonlyMap<string, number> = new Map()): void {
     if (!this.enabled) return;
     const held = this.heldKeys(); // before the new frame counts as sent
     this.stillSentAt = this.stillAskedAt = performance.now();
     this.stillAt = atMs;
+    this.stillOn = on;
     this.previewing = null;
+    const timeOn = (device: WledDevice) => on.get(device.id) ?? atMs;
+    const latest = Math.max(atMs, ...on.values());
     const run = ++this.stillRun;
     const owners = new Map<string, { device: WledDevice; seg: number; region: Region }>();
     /** Strips whose overlay segments for a layer on air are still being set up. */
     const pending = new Map<WledDevice, Region[]>();
     // sorted by start: on overlap within a layer the later region wins, as in playback
     for (const region of this.regions) {
-      if (region.startMs > atMs) break;
-      if (region.hidden || atMs >= region.endMs) continue;
+      if (region.startMs > latest) break;
+      if (region.hidden) continue;
       for (const device of this.devices.values()) {
+        if (timeOn(device) < region.startMs || timeOn(device) >= region.endMs) continue;
         const segs = this.segmentsOf(region, device);
         if (!segs.length && this.ownSegmentsOf(region, device).length)
           pending.set(device, [...(pending.get(device) ?? []), region]);
@@ -874,12 +881,12 @@ export class LedService implements OnModuleDestroy {
         if (!regions.some((region) => this.segmentsOf(region, device).length)) return;
         // sent again meanwhile: that call waits for the strips left, else each of n strips doubles the calls
         if (this.stillRun !== run) return;
-        if (this.stillAt === atMs && !this.transport.isPlaying()) this.previewAt(atMs);
+        if (this.stillAt === atMs && !this.transport.isPlaying()) this.previewAt(atMs, on);
       });
     const lit = new Set(owners.keys());
     this.switchOff(new Set([...held.filter((k) => !lit.has(k)), ...this.bareUnder(lit)]));
     for (const { device, seg, region } of owners.values()) {
-      const anchor = { regionStartMs: region.startMs, atMs };
+      const anchor = { regionStartMs: region.startMs, atMs: timeOn(device) };
       this.applyStill(device, seg, region, anchor);
     }
     this.previewed = lit;
@@ -1023,13 +1030,23 @@ export class LedService implements OnModuleDestroy {
     this.startLoop();
   }
 
-  /** The strip follows playback: pausing switches off what the timeline turned on. */
-  pause(): void {
+  /**
+   * The strip follows playback: pausing switches off what the timeline turned on, or with
+   * `hold` (live preview) freezes it at the time last sent, so it neither blinks nor jumps.
+   */
+  pause(hold = false): void {
     this.transport.pause();
     this.stopLoop();
+    const lit = new Set([...this.applied.keys(), ...this.kept]);
+    if (hold) {
+      const on = new Map([...this.devices.values()].map((d) => [d.id, this.sentAt(d)]));
+      this.previewAt(this.transport.currentTimeMs(), on);
+      for (const key of this.previewed) lit.delete(key);
+    }
     // kept effects too: nothing is sent from here on, so after 30 s the strip is Home Assistant's
     // again, and switching them off later would switch off its light
-    this.switchOff(new Set([...this.applied.keys(), ...this.kept]));
+    this.switchOff(lit);
+    this.kept.clear();
     this.applied.clear();
     this.waiting.clear();
   }
@@ -1151,7 +1168,7 @@ export class LedService implements OnModuleDestroy {
   /** Paused: the held frame again, on the strips and places as they are now. */
   private resendStill(): void {
     if (this.transport.isPlaying()) return;
-    if (this.stillAt !== null) this.previewAt(this.stillAt);
+    if (this.stillAt !== null) this.previewAt(this.stillAt, this.stillOn);
     else if (this.previewing) this.preview(this.previewing.region, this.previewing.anchor);
   }
 

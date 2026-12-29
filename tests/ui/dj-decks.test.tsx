@@ -50,8 +50,16 @@ const { useDjStore, deckTimeMs } = await import("@render/store/dj.store");
 const push = (over: Partial<DjDecksPush> = {}): DjDecksPush => ({
   connected: true,
   decks: [
-    { songId: "42", timeMs: 65_400, bpm: 128, playing: false, fader: 0.75, rate: 1 },
-    { songId: "7", timeMs: 1000, bpm: 124.5, playing: false, fader: 0, rate: 1 }
+    {
+      songId: "42",
+      timeMs: 65_400,
+      readMs: 65_400,
+      bpm: 128,
+      playing: false,
+      fader: 0.75,
+      rate: 1
+    },
+    { songId: "7", timeMs: 1000, readMs: 1000, bpm: 124.5, playing: false, fader: 0, rate: 1 }
   ],
   ...over
 });
@@ -122,8 +130,31 @@ describe("deckTimeMs (renderer)", () => {
       decks: { connected: true, decks: [{ ...push().decks[0]!, playing: true, rate: 1.02 }, null] }
     });
     expect(deckTimeMs(0, 1200)).toBeCloseTo(65_400 + 200 * 1.02);
-    expect(deckTimeMs(0, 1500)).toBe(65_400); // no pushes: held by its platter
+    expect(deckTimeMs(0, 1500)).toBeCloseTo(65_400 + 250 * 1.02); // no pushes: held
     expect(deckTimeMs(1, 1500)).toBeNull();
+  });
+
+  it("stays where it is when the deck stops, and follows it when it goes back", () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const at = (timeMs: number, over: object = {}, readMs = timeMs) =>
+      useDjStore.getState().setDecks({
+        connected: true,
+        decks: [{ ...push().decks[0]!, timeMs, readMs, playing: true, rate: 1, ...over }, null]
+      });
+    useDjStore.setState({ decks: null });
+    at(1000);
+    now.mockReturnValue(80); // shown at 1080 by now
+    at(1050, { rate: 0 });
+    expect(deckTimeMs(0, 200)).toBe(1080);
+    at(1050, { playing: false });
+    expect(deckTimeMs(0, 900)).toBe(1080);
+    at(1060); // plays on: slower until the deck has caught up, never back
+    expect(deckTimeMs(0, 180)).toBeCloseTo(1080 + 100 * 0.9);
+    at(1040, { playing: false }); // moved back by hand
+    expect(deckTimeMs(0, 900)).toBe(1040);
+    at(9000);
+    expect(deckTimeMs(0, 80)).toBe(9000);
+    now.mockRestore();
   });
 
   it("marks a deck song without a show as playing the generic look", () => {
