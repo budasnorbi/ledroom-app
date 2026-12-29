@@ -262,7 +262,9 @@ const Versions: FC<{
     const rest = restPicks(parts, picks, catalog.data, show, [...(before ?? []), ...songPicks]);
     keep(rest.map(({ part, picked }) => ({ ...pickOf(part, picked), auto: true })));
     const n = rest.filter((r) => r.picked !== "now").length;
-    toast(`${n} of ${rest.length} parts changed after your picks, the others stay as they are`);
+    toast(`${n} of ${rest.length} parts changed after your picks, the others stay as they are`, {
+      position: "top-center" // bottom right it lay over the buttons pressed next
+    });
   };
   const changes = picked.filter(
     (p) => picks[p.base.id] !== "now" && p.versions.some((v) => v.key === picks[p.base.id])
