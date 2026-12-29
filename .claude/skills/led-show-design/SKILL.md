@@ -115,6 +115,8 @@ stems (drums, bass, vocals, other).
 - **Effects from the whole catalog** (about 250), picked by what the role needs, then by
   how few songs (the last generated ones first) use them. Variants of one effect (In, Out,
   Fade, Mix, Duo, Spread, Hue...) count as the same effect.
+- **An effect may come back, its look may not**: every song plays it with slider settings of its own, and
+  what the DJ picked in Versions comes more often (2026-12-29). *Awaiting the DJ's verdict.*
 - **Structure from the song's own patterns, no template** (the DJ, 2026-12-23: "don't keep
   the structure, re-invent based on the patterns in the music"). Looks change where the
   music's pattern changes (its motif, 2-4 bar units, a call and its answer); accents land
@@ -139,8 +141,8 @@ stems (drums, bass, vocals, other).
   A look that pulses must peak on the beat; a Swell peaks halfway and is out. The DJ
   prefers a new effect over an app-side switch when no existing look does the job.
 - **Quiet parts show what plays** ("when nothing is happening, pulsating is bad"). Breaks
-  and synth-led or kickless grooves take still looks, never a pulse of their own, their
-  brightness following how loud the music bed plays. *Awaiting the DJ's verdict.*
+  and synth-led or kickless grooves take still looks or slow glides with soft edges, never a pulse of their own,
+  their brightness following how loud the music bed plays. *Awaiting the DJ's verdict.*
 - Rules must not depend on the DJ's room (green walls, 4 wall segments): it is a test rig.
 
 ## Brightness

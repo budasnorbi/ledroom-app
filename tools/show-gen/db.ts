@@ -9,7 +9,9 @@
  *                                           taste: {name: added minus removed by the DJ},
  *                                           recent: {name: last generated songs using it, the
  *                                                    latest weighing 1, then 1/2, 1/3, ...},
- *                                           recentSongs: [[names] of each, latest first]}
+ *                                           recentSongs: [[names] of each, latest first],
+ *                                           settings: {"effect|ix c1 c2 c3": songs},
+ *                                           picks: {song: the DJ's picks in Versions}}
  *   db.cjs <timeline.db> write <show.json> replaces the song's regions, sets its colors,
  *                                          keeps the show as generated (song data generatedShows)
  *                                          and the DJ's edited one it replaces (showCorrections);
@@ -176,12 +178,22 @@ if (command === "devices") {
   const used: Record<string, number> = {};
   /** The look each song opens with: every song gets an intro of its own. */
   const intros: Record<string, number> = {};
+  /** How many other songs play an effect with these very sliders. */
+  const settings: Record<string, number> = {};
   for (const other of Object.keys(repo.countRegionsBySong())) {
     if (other === songId) continue;
     const names = new Set(
       repo.listRegions(other).map((r) => ("effect" in r ? r.effect.fxName : undefined))
     );
     for (const name of names) if (name) used[name] = (used[name] ?? 0) + 1;
+    const looks = new Set(
+      repo.listRegions(other).map((r) => {
+        if (!("effect" in r) || !r.effect.fxName) return "";
+        const { fxName, ix, c1, c2, c3 } = r.effect;
+        return `${fxName}|${ix} ${c1} ${c2} ${c3}`;
+      })
+    );
+    for (const look of looks) if (look) settings[look] = (settings[look] ?? 0) + 1;
     const opening = repo
       .listRegions(other)
       .filter((r) => !r.layer && !r.hidden)
@@ -209,7 +221,10 @@ if (command === "devices") {
   recentSongs.forEach((names, i) => {
     for (const name of names) recent[name] = (recent[name] ?? 0) + 1 / (i + 1);
   });
-  console.log(JSON.stringify({ effects: used, intros, palettes, taste, recent, recentSongs }));
+  const picks = Object.fromEntries(repo.listSongData("versionPicks"));
+  console.log(
+    JSON.stringify({ effects: used, intros, palettes, taste, recent, recentSongs, settings, picks })
+  );
 } else if (command === "untouched") {
   const generated = allGenerated();
   const songs = Object.keys(repo.countRegionsBySong());

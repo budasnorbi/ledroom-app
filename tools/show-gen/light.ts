@@ -1,7 +1,8 @@
 /**
  * How much light the effects and shows give, drawn with the app's own renderer.
- *   light.cjs profiles <catalog.json> <out.json>
- *       every effect the app can draw over a cycle, for each of VARIANTS: light, beat position, movement
+ *   light.cjs profiles <catalog.json> <out.json> [part parts]
+ *       every effect the app can draw over a cycle, for each of VARIANTS: light, beat position, movement;
+ *       and the slider settings that make another look of it (ownSettings)
  *   light.cjs show <catalog.json> <song.json> <show.json> [out.json]
  *       a show's light, all layers together: printed per rekordbox phrase, per beat in out.json
  *   light.cjs check <catalog.json> <song.json> <show.json> <deep.json>
@@ -108,10 +109,14 @@ function bothColors(name: string, white: WledEffect) {
   return round(sum / CYCLES / STEPS);
 }
 
-function profile(name: string, effect: WledEffect) {
+/** `shape` alone: what tells looks apart, in a third of the time. */
+function profile(name: string, effect: WledEffect, shape = false) {
   const perStep = new Array<number>(STEPS).fill(0);
   const fluxStep = new Array<number>(STEPS).fill(0);
   let motion = 0;
+  let shapes = 0;
+  let lit = 0;
+  let edge = 0;
   let prev: Uint8Array | null = null;
   for (let cycle = 0; cycle < CYCLES; cycle++)
     for (let s = 0; s < STEPS; s++) {
@@ -119,6 +124,13 @@ function profile(name: string, effect: WledEffect) {
       const rgb = renderFest({ ...input, newCycle: s === 0 });
       if (!rgb) return null;
       perStep[s] += light(rgb) / CYCLES;
+      for (let i = 0; i < LEDS; i++) {
+        const v = rgb[i * 3] / 255;
+        const before = i ? rgb[i * 3 - 3] / 255 : 0;
+        if (v > 0.25) lit++;
+        if (v > 0.25 && before <= 0.25) shapes++;
+        if (Math.abs(v - before) > 0.35) edge++;
+      }
       if (prev) {
         let d = 0;
         for (let i = 0; i < rgb.length; i++) d += Math.abs(rgb[i] - prev[i]) / 255;
@@ -128,15 +140,20 @@ function profile(name: string, effect: WledEffect) {
       prev = rgb;
     }
   const max = Math.max(...perStep);
+  const frames = CYCLES * STEPS;
   return {
+    /** What the eye tells looks apart by: how many shapes, the share they cover, how many of their edges are hard. */
+    shapes: round(shapes / frames),
+    lit: round(lit / frames / LEDS),
+    sharp: round(shapes ? Math.min(1, edge / shapes / 2) : 0),
     light: round(perStep.reduce((a, b) => a + b, 0) / STEPS),
-    ...(name.startsWith("Fest ") ? {} : { both: bothColors(name, effect) }),
+    ...(shape || name.startsWith("Fest ") ? {} : { both: bothColors(name, effect) }),
     /** Where in the cycle it is brightest, and how much it dips (0 = steady). */
     peak: round(perStep.indexOf(max) / STEPS),
     depth: round(max ? 1 - Math.min(...perStep) / max : 0),
     /** Share of the strip's light that changes over a cycle. */
     motion: round(motion / CYCLES / LEDS / 3),
-    ...inColors(name, effect),
+    ...(shape ? { blinks: 0, swing: 0 } : inColors(name, effect)),
     /** The light over one cycle (STEPS frames, 1 = its brightest): what fits it to a region's hits. */
     env: perStep.map((v) => Math.round((max ? v / max : 0) * 100) / 100),
     /** How much the strip changes into each frame of the cycle (1 = the most): movement on the beat. */
@@ -144,7 +161,61 @@ function profile(name: string, effect: WledEffect) {
   };
 }
 
-function profiles(catalog: WledCatalog) {
+type Profile = NonNullable<ReturnType<typeof profile>>;
+
+/** A profile as a point: near ones look alike. */
+const seenAs = (p: Profile) => [
+  Math.log2(1 + p.shapes),
+  2 * p.lit,
+  p.sharp,
+  Math.min(p.motion, 4) / 2,
+  p.depth,
+  ...p.env.filter((_, i) => i % 4 === 0).map((v) => v / 3),
+  ...p.flux.filter((_, i) => i % 4 === 0).map((v) => v / 3)
+];
+const apart = (a: Profile, b: Profile) => {
+  const [x, y] = [seenAs(a), seenAs(b)];
+  return Math.hypot(...x.map((v, i) => v - y[i]));
+};
+
+/** Slider settings tried per effect, and how many of them are kept. */
+const TRIES = 60;
+const KEPT = 24;
+/** Two settings of an effect this far apart are two looks: 3 of 4 effects have another family's nearer. */
+const APART = 0.55;
+
+/**
+ * Slider settings that make another look of an effect, the most different first: with only the stock
+ * ones an effect looked the same in every song. Spread evenly over the sliders the effect has.
+ */
+function ownSettings(name: string, sliders: string, stock: WledEffect, known: Profile) {
+  const has = sliders.split(",");
+  const params = (["ix", "c1", "c2", "c3"] as const).filter((_, i) => has[i + 1]);
+  if (!params.length) return [];
+  const tried = Array.from({ length: TRIES }, (_, n) => {
+    const set: Partial<WledEffect> = {};
+    params.forEach((param, i) => {
+      // a step no two sliders share fills their space evenly
+      const at = ((n + 1) * [0.618034, 0.754878, 0.819173, 0.856675][i]) % 1;
+      set[param] = param === "c3" ? Math.round(at * at * 24) : Math.round(16 + at * 224);
+    });
+    return { set, p: profile(name, { ...stock, ...set }, true) };
+  });
+  const seen = [known];
+  const out: (Profile & { set: Partial<WledEffect> })[] = [];
+  while (out.length < KEPT) {
+    const left = tried.flatMap(({ set, p }) =>
+      p ? [{ set, p, far: Math.min(...seen.map((q) => apart(p, q))) }] : []
+    );
+    const best = left.sort((a, b) => b.far - a.far)[0];
+    if (!best || best.far < APART) break;
+    seen.push(best.p);
+    out.push({ set: best.set, ...profile(name, { ...stock, ...best.set })! });
+  }
+  return out;
+}
+
+function profiles(catalog: WledCatalog, part = 0, parts = 1) {
   const white: WledEffect["col"] = [
     [255, 255, 255],
     [0, 0, 0],
@@ -155,12 +226,18 @@ function profiles(catalog: WledCatalog) {
   const out: Record<string, Record<string, unknown>> = {};
   // every effect the app can draw (Fest and Beat ones); profile() skips the rest
   catalog.effects.forEach((name, fx) => {
+    if (fx % parts !== part) return;
     const stock = effectWithDefaults(catalog.fxdata[fx], fx, { ...base, ...flags, col: white });
     for (const [variant, params] of Object.entries(VARIANTS)) {
       const own = (variant === "open" && OPEN[name]) || {};
       const p = profile(name, { ...stock, ...flags, pal: 0, col: white, ...params, ...own });
       if (p) (out[name] ??= {})[variant] = p;
     }
+    const known = out[name]?.stock as Profile | undefined;
+    if (!known) return;
+    const white1 = { ...stock, ...flags, pal: 0, col: white };
+    for (const own of ownSettings(name, catalog.fxdata[fx].split(";")[0], white1, known))
+      out[name][`own ${Object.entries(own.set).flat().join(" ")}`] = own;
   });
   return out;
 }
@@ -459,7 +536,7 @@ const usualBeat = (beats: number[]) => {
   const mean = (beats[beats.length - 1] - beats[0]) / (beats.length - 1);
   return Math.abs(mean - median(beats)) < 1 ? mean : median(beats);
 };
-if (command === "profiles") fs.writeFileSync(files[0], JSON.stringify(profiles(catalog)));
+if (command === "profiles") fs.writeFileSync(files[0], JSON.stringify(profiles(catalog, Number(files[1] ?? 0), Number(files[2] ?? 1))));
 else if (command === "show") {
   const song = read(files[0]);
   const beats = (song.beats as { ms: number }[]).map((b) => b.ms);

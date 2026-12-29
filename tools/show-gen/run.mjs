@@ -11,6 +11,7 @@
 // Without --write it only prints the plan. Needs ffmpeg, and the Python venv from
 // tools/show-gen/README.md (.venv-showgen, or SHOW_GEN_PYTHON for another one).
 import { execFile, execFileSync } from "child_process";
+import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -153,8 +154,8 @@ if (args.includes("--marks")) {
   process.exit(0);
 }
 
-/** Processes the report's songs are shared out to. */
-const REPORT_PARTS = Math.max(1, Math.min(8, os.availableParallelism() - 2));
+/** Processes the report's songs, or the effects to measure, are shared out to. */
+const PARTS = Math.max(1, Math.min(8, os.availableParallelism() - 2));
 
 const analyseOnly = args.includes("--analyse");
 
@@ -174,11 +175,11 @@ if (report) {
   const shows = path.join(work, "shows.json");
   asNode(path.join(work, "db.cjs"), [timelineDb, "shows", shows]);
   const parts = await Promise.all(
-    Array.from({ length: REPORT_PARTS }, (_, i) =>
+    Array.from({ length: PARTS }, (_, i) =>
       promisify(execFile)(
         electron,
         [path.join(work, "light.cjs"), "report", catalog, shows, path.dirname(work), `${i}`].concat(
-          `${REPORT_PARTS}`
+          `${PARTS}`
         ),
         { env: { ...process.env, ...nodeEnv }, windowsHide: true, maxBuffer: 1 << 28 }
       )
@@ -259,8 +260,29 @@ fs.writeFileSync(libraryPart, JSON.stringify(library));
 fs.renameSync(libraryPart, libraryFile);
 // how much light each effect gives and whether it moves: what the looks are picked by
 const light = path.join(work, "light.cjs");
-const profiles = path.join(work, "profiles.json");
-asNode(light, ["profiles", catalog, profiles]);
+const { effects, fxdata } = saved(catalog);
+// the same for every song until the firmware or the app's drawing changes: kept, it takes half a minute
+const state = createHash("sha1")
+  .update(JSON.stringify([effects, fxdata]))
+  .update(fs.readFileSync(light));
+const profiles = path.join(path.dirname(work), `profiles-${state.digest("hex")}.json`);
+if (!saved(profiles)) {
+  const parts = await Promise.all(
+    Array.from({ length: PARTS }, async (_, i) => {
+      const part = path.join(work, `profiles-${i}.json`);
+      await promisify(execFile)(electron, [light, "profiles", catalog, part, `${i}`, `${PARTS}`], {
+        env: { ...process.env, ...nodeEnv },
+        windowsHide: true
+      });
+      const looks = JSON.parse(fs.readFileSync(part, "utf8"));
+      fs.rmSync(part);
+      return looks;
+    })
+  );
+  const part = `${profiles}.${process.pid}.tmp`; // renamed when whole: other songs read it too
+  fs.writeFileSync(part, JSON.stringify(Object.assign({}, ...parts)));
+  fs.renameSync(part, profiles);
+}
 console.log(`3/4 the show for ${device.name}`);
 const fxNames = JSON.parse(fs.readFileSync(catalog, "utf8")).effects;
 // looks the timing check finds peaking between the beats (in the song's real colors, which the

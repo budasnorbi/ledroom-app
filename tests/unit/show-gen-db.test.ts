@@ -120,6 +120,18 @@ describe("tools/show-gen/db.ts", () => {
     expect(JSON.parse(await db("marks", "t"))).toEqual({ t: [] });
   });
 
+  it("tells the sliders other songs play an effect with, and the DJ's picks in Versions", async () => {
+    await db("write", file);
+    const pick = { at: "1", regionId: "r", kind: "Drop", picked: "now", offers: [] };
+    repo.saveSongData("versionPicks", "s", [pick]);
+    const used = JSON.parse(await db("used", "other"));
+    const { fxName, ix, c1, c2, c3 } = show.regions.find((r) => r.effect?.fxName === "Fest Laser")!
+      .effect!;
+    expect(used.settings[`${fxName}|${ix} ${c1} ${c2} ${c3}`]).toBe(1);
+    expect(used.picks).toEqual({ s: [pick] });
+    expect(JSON.parse(await db("used", "s")).settings).toEqual({});
+  });
+
   it("tells which look the other songs open with", async () => {
     await db("write", file);
     expect(JSON.parse(await db("used", "other")).intros).toEqual({ "Fest Laser": 1 });

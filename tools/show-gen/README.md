@@ -133,13 +133,17 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    Drops aim 15% over their planned light (`SHOW_GEN_DROP_LIFT`): fit's pulsing drop looks dip
    between the kicks, and at the plan 7 of 9 drops came out a hair under their builds. The
    calm roles (flow, break, vocal, hats, glitter; not the build) skip a look that _looks_ like
-   one already in the show or the song before: profiles closer than `SHOW_GEN_SIMILAR` (0.5)
-   by light curve, movement curve, motion and dip. In a simulated batch of the Christmas
+   one already in the show or the song before: profiles closer than `SHOW_GEN_SIMILAR` (0.25)
+   by their shapes, light curve, movement curve, motion and dip, with the sliders they get. In a simulated batch of the Christmas
    playlist this put looks within a song 28% further apart and to the song before 67%.
-   Of those it takes the one the fewest of the last 12 generated songs use (the song just
-   before weighing most, so a playlist batch does not repeat itself), then the one the fewest
-   other songs in LEDroom use (`db.ts used`, written to `used.json`), and the drop picks first.
-   Generate a playlist in its order, one song after the other. The recent songs weigh 1,
+   **Another look of the same effect in every song.** `light.ts` also tries 60 slider settings of each effect
+   and keeps those that look clearly different (`ownSettings`; 1,500 looks from 244 effects). A role plays the
+   setting the fewest other songs play (`settings` of `db.ts used`), so an effect may come back without the
+   look coming back. In simulated libraries of 20 songs, with the timing check's retries, 3% of the drop looks
+   were also in another song, not 77%; breaks 2%, not 91% (2026-12-29). `SHOW_GEN_OWN=0` turns it off.
+   It takes no effect of the two songs before if it can, then a look no song has yet, then what the DJ picked in
+   LEDroom's Versions for that kind of part (`PICK`: like six songs fewer) and what few songs use.
+   Generate a playlist in its order, one song after the other. The last 12 songs weigh 1,
    1/2, 1/3, ... from the latest; once a show takes a look from one of them, that song's
    other looks weigh four times, so a show never brings back an earlier song's whole look. A song seed breaks ties, so a re-run on an
    unchanged library gives the same show. The DJ's edits count too

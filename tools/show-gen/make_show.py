@@ -16,6 +16,7 @@ import re
 import sys
 import uuid
 import zlib
+from bisect import bisect_left, bisect_right
 
 # never: the DJ finds strobes disturbing (Flash, Gate, Blink and Theater looks strobe too);
 # rainbows ignore the song's colors (the DJ is happy with the colors)
@@ -37,18 +38,42 @@ def pearson(x, y):
     return sxy / math.sqrt(sxx * syy) if sxx > 1e-9 and syy > 1e-9 else None
 
 
-def choose(pool, used, taken, seed, taste={}, recent={}):
+def choose(pool, used, taken, seed, taste={}, recent={}, beside=()):
     """The best of ranked(...)."""
-    order = ranked(pool, used, taken, seed, taste, recent)
+    order = ranked(pool, used, taken, seed, taste, recent, beside=beside)
     return order[0] if order else None
 
 
-def ranked(pool, used, taken, seed, taste={}, recent={}):
+PICK = float(os.environ.get("SHOW_GEN_PICK", 6))  # a look the DJ likes ranks as if this many fewer songs used it
+
+
+def liked_in(picks):
+    """What the DJ picked in Versions, as the app reads it (likedIn in region-versions.ts): by the kind of
+    part, effect or "~family" -> picked +1, passed over for another -1/3, all of them refused -1."""
+    out = {}
+    for p in picks:
+        score = out.setdefault(p["kind"], {})
+        for o in p["offers"]:
+            n = 1 if o["key"] == p["picked"] else -1 if p["picked"] in ("none", "more") else -1 / 3
+            for name in o["effect"].split(" + "):
+                for k in (name, "~" + fx_family(name)):
+                    score[k] = score.get(k, 0) + n
+    return out
+
+
+def liking(score, name):
+    """1: the DJ likes `name` in this kind of part, -1: refused, 0: not known."""
+    n = score.get(name, 0) + score.get("~" + fx_family(name), 0) / 2
+    return 1 if n > 0 else -1 if n <= -1 else 0
+
+
+def ranked(pool, used, taken, seed, taste={}, recent={}, played={}, beside=()):
     """The pool's effects, best first: the one whose family (its variants look alike) the fewest of the last
     generated songs use (`recent`: a playlist's batch), then the fewest other songs (the DJ's
     taste counts for or against it like as many songs), not yet taken in this show if one is
     left, a family not yet in it first; the song's seed rotates the pool, so equals differ
-    from song to song."""
+    from song to song. `played`: how many songs have it with the very sliders it would get here;
+    `beside`: the effects of the two songs before, which come last."""
     pool = [n for n in pool if not any(w in n for w in NO_GO)]
     if not pool:
         return []
@@ -60,8 +85,14 @@ def ranked(pool, used, taken, seed, taste={}, recent={}):
     near = {}
     for n, w in recent.items():
         near[fx_family(n)] = near.get(fx_family(n), 0) + w
-    # sorted keeps the first of equals
-    return sorted(free, key=lambda n: (near.get(fx_family(n), 0), recent.get(n, 0), used.get(n, 0) - taste.get(n, 0)))
+    # Songs further back only weigh in: with sliders of its own an effect is another look in another song, and
+    # sorted by them first, what the DJ likes never counted. sorted keeps the first of equals
+    next_to = {fx_family(n) for n in beside}
+
+    def cost(n):
+        w = near.get(fx_family(n), 0)
+        return fx_family(n) in next_to, played.get(n, 0), used.get(n, 0) - taste.get(n, 0) + 3 * w
+    return sorted(free, key=cost)
 
 
 # On and off this often a beat at most, or a look reads as a strobe (3 a second, at 120 BPM): 31
@@ -311,12 +342,17 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert pearson([0.1, 0.1, 1, 0.1] * 4, kick) < 0
     assert pearson([0.5] * 16, kick) is None
     # a batch: the song before used the library's rarest effect, so the next one takes another
-    assert choose(["Fest A", "Fest C"], {"Fest A": 1, "Fest C": 9}, set(), 0, {}, {"Fest A": 1}) == "Fest C"
+    assert choose(["Fest A", "Fest C"], {"Fest A": 1, "Fest C": 9}, set(), 0, beside=["Fest A"]) == "Fest C"
     # a variant of an effect the song before used counts as that effect
     assert choose(["Fest Bars Sway In", "Fest Dots Orbit"], {"Fest Dots Orbit": 5}, set(), 0, {},
-                  {"Fest Bars Sway Out Hue": 1}) == "Fest Dots Orbit"
+                  beside=["Fest Bars Sway Out Hue"]) == "Fest Dots Orbit"
     assert choose(["Fest Bars Sway In", "Fest Dots Orbit"], {}, {"Fest Bars Sway Out"}, 0) == "Fest Dots Orbit"
     assert choose(["Beat Theater", "Beat Rainbow"], {}, set(), 0) is None
+    picks = [dict(kind="Drop", picked="a", offers=[dict(key="a", effect="Fest Waves Fade"), dict(key="b", effect="Fest Fire")]),
+             dict(kind="Drop", picked="more", offers=[dict(key="c", effect="Fest Laser + Fest Noise")])]
+    liked = liked_in(picks)["Drop"]
+    assert [liking(liked, n) for n in ("Fest Waves Fade", "Fest Waves Swell", "Fest Fire", "Fest Laser", "Fest Noise",
+                                       "Fest Drift")] == [1, 1, 0, -1, -1, 0]
     ramp = [(0, 0), (1, 0), (2, 0), (3, 1), (4, 1), (5, 1.05), (6, 1)]
     assert simplify(ramp, 0.1) == [(0, 0), (2, 0), (3, 1), (6, 1)]
     kicks, loud = [1.0] * 32, [0.98] * 32
@@ -385,6 +421,9 @@ OPENED = USED.get("intros", {})  # effect -> how many other songs open with it
 INTROS = {}  # the same by effect family
 for _name, _songs in OPENED.items():
     INTROS[fx_family(_name)] = INTROS.get(fx_family(_name), 0) + _songs
+PICKS = {k: liked_in(p for picks in USED.get("picks", {}).values() for p in picks if p["kind"] == k)[k]
+         for k in {p["kind"] for picks in USED.get("picks", {}).values() for p in picks}}
+USED_SETTINGS = USED.get("settings", {})  # "effect|ix c1 c2 c3" -> how many other songs play it so
 USED = USED.get("effects", {})
 LIBRARY = json.load(open(sys.argv[8])) if len(sys.argv) > 8 else {}
 PROFILES = json.load(open(sys.argv[7])) if len(sys.argv) > 7 else {}
@@ -455,18 +494,20 @@ MOOD = SONG["phrases"].get("mood") or "mid"
 
 
 def energy_rank(own, library):
-    """Where the song stands among the library's, 0 (calmest) to 1, over all measures."""
+    """Where the song stands among the library's (measure -> its songs' values, sorted), 0 (calmest) to 1,
+    over all measures; equals count half."""
     ranks = []
     for k, v in own.items():
-        others = [song[k] for song in library if k in song]
-        ranks.append(sum((o < v) + (o == v) / 2 for o in others) / len(others) if others else 0.5)
+        others = library.get(k)
+        ranks.append((bisect_left(others, v) + bisect_right(others, v)) / 2 / len(others) if others else 0.5)
     return sum(ranks) / len(ranks)
 
 
 # the ranks' means crowd around the middle: ranked once more, a third of the songs per family
 SONGS = list(LIBRARY.values())
-MEANS = [energy_rank(song, SONGS) for song in SONGS]
-OWN = energy_rank(FACTS["energy"], SONGS)
+MEASURES = {k: sorted(song[k] for song in SONGS if k in song) for k in {k for song in SONGS for k in song}}
+MEANS = [energy_rank(song, MEASURES) for song in SONGS]
+OWN = energy_rank(FACTS["energy"], MEASURES)
 ENERGY = sum(m < OWN for m in MEANS) / len(MEANS) if len(MEANS) >= 10 else 0.5
 level = min(2, int(ENERGY * 3))
 if MOOD == "low":
@@ -1422,33 +1463,75 @@ BEAT_ROLES = ("pulse", "motion", "accent", "drop_base", "drop_half", "drop_overl
 # looks made to move on the beat, and the Fade/Swell envelopes: never in quiet parts
 BEAT_MOTION = re.compile(r"\b(Sweep|Swing|Bounce|Sway|Jump|Glide|Orbit|Rush|Pulse|Chase|Scan|Wipe|Running|Odd Even"
                          r"|Step|Bump|Accent|Collide|Laser|Fade|Swell)\b|^Beat (?!Dynamic)")
+# one even movement a cycle, no steps and no envelope
+SLOW_GLIDE = re.compile(r"^Fest \w+ (Sweep|Sway|Orbit)( (In|Out|Mix|Duo|Spread|Hue))*$")
 picked, taken = {}, set()
 
 
 def fill_setting(name):
     """The mildest setting that gives a drop's down bar light to fade from: Ripple's 1 % read as
     the hard black the DJ never wants there. None when the effect has none."""
-    return next((n for n, p in PROFILES.get(name, {}).items() if n not in ONE_JOB and p["light"] >= FILL_LIGHT), None)
+    return next((n for n, p in PROFILES.get(name, {}).items()
+                 if n in SETTINGS and n not in ONE_JOB and p["light"] >= FILL_LIGHT), None)
+
+
+def sliders(name, setting_name):
+    """What a slider setting (SETTINGS, or one of light.ts ownSettings) sets."""
+    return SETTINGS[setting_name] if setting_name in SETTINGS else PROFILES[name][setting_name]["set"]
+
+
+OWN = os.environ.get("SHOW_GEN_OWN", "1") == "1"  # a slider setting of the song's own
+settings_of = {}  # (role, effect) -> its setting in this show
+ways = {}  # (role, effect) -> how many settings suit: how many songs it can be another look in
 
 
 def role_setting(role, name):
-    """The slider setting that gives `role` its light with this effect, None if it can't."""
+    """The slider setting `role` plays this effect with, None if none suits: of those that do the one the
+    fewest other songs play, so the same effect is another look in another song."""
+    if (role, name) not in settings_of:
+        found = role_first(role, name)
+        own = [n for n in PROFILES.get(name, {}) if n.startswith("own")] if OWN else []
+        if found != "tuned" and role in LIGHT and role != "vocal" and not tune(role, name):
+            light = LIGHT[role] * (LAST_DROP if role.startswith("drop") else 1)
+            least = light * (DROP_REACH if role.startswith("drop") else 1)
+            own = [n for n in own if PROFILES[name][n]["light"] >= least and suits(role, name, n)
+                   and not strobes(role, name, n) and not stands(role, name, n)]
+            ways[role, name] = len(own) + 1
+            order = [found] * (found is not None) + own
+            k = (SEED + zlib.crc32(name.encode())) % len(order) if order else 0
+            songs = lambda n: USED_SETTINGS.get(slider_key(name, n), 0)
+            found = min(order[k:] + order[:k], key=songs, default=None)
+        settings_of[role, name] = found
+    return settings_of[role, name]
+
+
+def slider_key(name, setting_name):
+    e = effect(name, [M], **sliders(name, setting_name))
+    return f"{name}|{e['ix']} {e['c1']} {e['c2']} {e['c3']}"
+
+
+def role_first(role, name):
+    """The mildest usual setting that gives `role` its light with this effect, None if it can't."""
     if role == "drop_fill" and name in PROFILES:
         return "stock" if fill_setting(name) else None
     if role not in LIGHT or name not in PROFILES or tune(role, name):
         return "stock"
+    if role == "pulse" and re.match(r"Fest (Bars|Dots) Pulse", name) and "Swell" not in name:
+        p = PROFILES[name]["tuned"]
+        return "tuned" if max(p["motion"], p["depth"]) >= ALIVE else None
+    found = setting({n: p for n, p in PROFILES[name].items() if n in SETTINGS},
+                    LIGHT[role] * (LAST_DROP if role.startswith("drop") else 1))
+    return found if found and suits(role, name, found) else None
+
+
+def suits(role, name, found):
+    """The effect does `role`'s job with this setting."""
     if role in BEAT_ROLES and "Swell" in name:
-        return None
+        return False
     # Swing with a Fade envelope peaks between the beats in the song's colors though its white
     # profile peaks on them (the timing check: 57081165, 39226353, 49043902, 265787543)
     if role in BEAT_ROLES and re.search(r"\bSwing\b.*\bFade\b", name):
-        return None
-    if role == "pulse" and re.match(r"Fest (Bars|Dots) Pulse", name):
-        p = PROFILES[name]["tuned"]
-        return "tuned" if max(p["motion"], p["depth"]) >= ALIVE else None
-    found = setting(PROFILES[name], LIGHT[role] * (LAST_DROP if role.startswith("drop") else 1))
-    if not found:
-        return None
+        return False
     p = PROFILES[name][found]
     pulses, peak = pulsing(name, found)
     moves = p["motion"] >= ALIVE
@@ -1456,32 +1539,36 @@ def role_setting(role, name):
     # timing check (1/12 beat) at the role's own period (Laser peaks at 0.6 of its cycle: 19
     # looks between the beats on 39226353)
     if role in BEAT_ROLES and pulses and min(peak, 1 - peak) * ROLES[role][1] > 1 / 12:
-        return None
+        return False
     # quiet parts show what plays, never a pulse of their own (no Fade or Swell variant even
     # where a milder setting hides it); the vocal glow is soft: slow breathing, little motion
     # Nor beat-locked motion: a jump once a cycle measures as near still (Dots Jump: 0.25)
-    if role in ("flow", "break", "vocal") and BEAT_MOTION.search(name):
-        return None
+    # but gliding slowly with soft edges is calm (sliders of light.ts ownSettings): 17 effects for the
+    # breaks of 1050 songs, nearly every one the same as another song's. Awaiting the DJ's verdict
+    calm = role != "vocal" and SLOW_GLIDE.search(name) and p.get("sharp", 1) <= 0.25
+    if role in ("flow", "break", "vocal") and BEAT_MOTION.search(name) and not calm:
+        return False
     if role in ("flow", "break") and pulses:
-        return None
+        return False
     if role == "vocal" and (p["motion"] > 1 or p["depth"] > 0.4):  # Glow breathes at 0.37
-        return None
+        return False
     if role == "pulse" and not pulses or role in ("motion", "drop_base", "drop_half") and not moves:
-        return None
-    return found
+        return False
+    # in quiet parts the light follows the music: a slow drift is alive enough
+    return max(p["motion"], p["depth"]) >= (ALIVE / 2 if role in ("flow", "break") else ALIVE)
 
 
-def strobes(role, name):
+def strobes(role, name, setting_name=None):
     """The look blinks too fast at this role's period. No wider setting instead: there the copies
     merge into one still wall (Dots Swing, 14780634)."""
-    p = PROFILES.get(name, {}).get(role_setting(role, name), {})
+    p = PROFILES.get(name, {}).get(setting_name or role_setting(role, name), {})
     return role in LIGHT and p.get("blinks", 0) > MAX_BLINKS * ROLES[role][1]
 
 
-def stands(role, name):
+def stands(role, name, setting_name=None):
     """A drop look that reads as a still wall: Glow's faint breath (182477226, 23 bars of plain blue),
     31 beams melted into one (Beams Sweep, 158274133 bar 49). Measured in color: in white they move."""
-    p = PROFILES.get(name, {}).get(role_setting(role, name), {})
+    p = PROFILES.get(name, {}).get(setting_name or role_setting(role, name), {})
     return role in ("drop_base", "drop_half") and p.get("swing", 1) < 0.4
 
 
@@ -1602,24 +1689,23 @@ def best_fit(order, role, key):
     return top[2], top[3]
 
 
-SIMILAR = float(os.environ.get("SHOW_GEN_SIMILAR", 0.5))  # profile distance under which two looks look alike
+SIMILAR = float(os.environ.get("SHOW_GEN_SIMILAR", 0.25))  # profile distance under which two looks look alike
 
 
-def look_vec(n):
-    """A look as its stock profile: light and movement over a cycle, how much it moves and dips."""
-    v = PROFILES[n]["stock"]
-    return ([x / 2 for x in v.get("env", [0] * 32)] + [x / 2 for x in v.get("flux", [0] * 32)]
-            + [min(v["motion"], 4) / 2, v["depth"]])
+def look_vec(n, setting_name="stock"):
+    """A look as a point, near ones look alike (seenAs in light.ts): its shapes, movement and light over a cycle."""
+    v = PROFILES[n].get(setting_name) or PROFILES[n]["stock"]
+    return ([math.log2(1 + v.get("shapes", 0)), 2 * v.get("lit", 0), v.get("sharp", 0), min(v["motion"], 4) / 2, v["depth"]]
+            + [x / 3 for x in v.get("env", [0] * 32)[::4]] + [x / 3 for x in v.get("flux", [0] * 32)[::4]])
 
 
-def look_dist(a, b):
-    return math.dist(look_vec(a), look_vec(b))
+# the looks of this show and, at their stock sliders, of the song before
+seen_looks = [look_vec(n) for n in (RECENT_SONGS[0] if RECENT_SONGS else []) if n in PROFILES]
 
 
-def alike_seen(n):
-    """`n` looks like a look of this show or of the song before."""
-    seen = [m for m in taken | set(RECENT_SONGS[0] if RECENT_SONGS else []) if m in PROFILES]
-    return n in PROFILES and any(look_dist(n, m) < SIMILAR for m in seen)
+def alike_seen(n, role):
+    """`n` with the sliders it gets in `role` looks like a look of this show or of the song before."""
+    return n in PROFILES and any(math.dist(look_vec(n, role_setting(role, n)), v) < SIMILAR for v in seen_looks)
 
 
 def pick(key, role):
@@ -1630,7 +1716,12 @@ def pick(key, role):
         avoid = {fx_family(n) for n in AVOID}
         suited = [n for n in ROLES[role][0] if role_setting(role, n) and fx_family(n) not in avoid]
         recent = recent_now()
-        rank = lambda names: ranked(names, USED, taken, SEED + zlib.crc32(key.encode()), TASTE, recent)
+        picks = PICKS.get(ROLES[role][3], {})  # what the DJ picked for this kind of part counts like many songs
+        likes = {n: TASTE.get(n, 0) + PICK * liking(picks, n) for n in suited}
+        beside = {n for names in RECENT_SONGS[:2] for n in names}
+        used = {n: USED.get(n, 0) / ways.get((role, n), 1) for n in suited}
+        played = {n: USED_SETTINGS.get(slider_key(n, role_setting(role, n)), 0) for n in suited}
+        rank = lambda names: ranked(names, used, taken, SEED + zlib.crc32(key.encode()), likes, recent, played, beside)
         order = rank(suited)
         # left out only now, not from the pool: a smaller pool turns the seed's order, and with it
         # the looks of songs that had no strobing one (25433969, approved)
@@ -1650,7 +1741,7 @@ def pick(key, role):
         # nor the build: its few looks have one job, and Center Burst, pushed forward, peaked
         # between the beats in 5 of 9 songs
         if role not in FIT_PERIODS and role != "build":
-            order.sort(key=alike_seen)
+            order.sort(key=lambda n: alike_seen(n, role))
         name = None
         if order:
             name, period = best_fit(order, role, key)
@@ -1662,6 +1753,8 @@ def pick(key, role):
             fail(f"no effect for {role} on this strip's catalog")
         picked[key] = name
         taken.add(name)
+        if name in PROFILES:
+            seen_looks.append(look_vec(name, role_setting(role, name)))
         if ROLES[role][0] is OPEN:  # a main look; the few fills and risers every song shares do not count
             borrowed.update(i for i, names in enumerate(RECENT_SONGS)
                             if fx_family(name) in {fx_family(n) for n in names})
@@ -1704,7 +1797,7 @@ def make(key, role, col=None, **params):
     name = pick(key, role)
     _, period, spec, label = ROLES[role]
     period = params.pop("period", period_of.get(key, period))
-    kw = SETTINGS[role_setting(role, name) or "stock"] | tune(role, name) | params
+    kw = sliders(name, role_setting(role, name) or "stock") | tune(role, name) | params
     return f"{label}: {name.removeprefix('Fest ')}", lambda: effect(name, col or colors(spec), period, **kw)
 
 
@@ -2360,7 +2453,8 @@ def join_alike():
 
 
 join_alike()
-design = {"mood": MOOD, "energy": round(ENERGY, 3), "effects": picked}
+design = {"mood": MOOD, "energy": round(ENERGY, 3), "effects": picked,
+          "settings": {f"{r} {n}": f for (r, n), f in settings_of.items() if n in taken and f}}
 json.dump({"songId": SONG["id"], "palette": [M, A], "regions": regions, "reasons": reasons, "design": design,
            "doubts": doubts},
           open(OUT, "w"))
