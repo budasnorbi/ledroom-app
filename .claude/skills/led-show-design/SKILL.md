@@ -83,6 +83,9 @@ stems (drums, bass, vocals, other).
   89 songs without a drop got one). *Awaiting the DJ's verdict.*
 - **A drop starts at the bar the kick comes in** when the music changes there and the bass is only a
   little under the limit: one bar earlier at most, never more (236069467). *Awaiting the DJ's verdict.*
+- **A Chorus where kick, drums and bass all come in at once is a drop from there**, with a bass a little
+  under the limit too (over 0.6); never where the bass played before (83039025 bars 33 and 97).
+  *Awaiting the DJ's verdict.*
 - **A half-time drop is a drop** (dubstep, trap): kick about once a bar for 4 bars, drums and bass at
   the same limits, no voice leading (the DJ, 2026-12-27). In rekordbox's Chorus also under a voice and
   with a bass that rests between its notes (over 0.6): 39226353 bars 73-89. **The light moves with the

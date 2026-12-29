@@ -257,6 +257,15 @@ def drop_starts(kick, drums, bass, x):
         sum(kick[x:x + 4]) >= 2 and drop_like(kick, drums, bass, x, x + 16))
 
 
+def jumps_in(kick, drums, bass, x):
+    """Kick, drums and bass all come in at beat x at once, the bass a little too quiet for a drop's limit
+    (83039025 bars 33 and 97: the drop's look came two bars late). 45 of 1,050 songs get
+    more drop by it; 19 of the 36 drops it starts carry a cue of the DJ's, like 47 % of the other drops."""
+    up = lambda xs: mean(xs, x, x + 4) - mean(xs, x - 4, x) >= 0.4
+    return (x >= 4 and sum(kick[x:x + 4]) >= 3 and sum(kick[x - 4:x]) <= 1 and mean(drums, x, x + 4) > DROP_DRUMS
+            and mean(bass, x, x + 4) >= 0.6 and up(drums) and up(bass))
+
+
 def keep(on, n):
     """On or off per bar, a run under n bars (a breath, a stray hit) taken as what was before it."""
     out, i = list(on), 0
@@ -383,6 +392,9 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert not drop_starts(kicks, loud, [0.81] * 32, 0)  # the DJ's build in 236069467
     assert not drop_starts([0.0] * 4 + kicks[4:], loud, loud, 0)  # no kick yet: a bar later
     assert drop_starts([0.0] * 4 + kicks[4:], loud, loud, 4)
+    comes = lambda level, before=0.1: [before] * 4 + [level] * 28
+    assert jumps_in(comes(1, 0), comes(0.94), comes(0.74), 4)
+    assert not jumps_in(comes(1, 0), comes(0.94), comes(0.82, 0.8), 4)  # the bass played before: 236069467
     assert song_limits(kicks, loud, [0.8] * 32, [(0, 32)])[1] < 0.8
     assert song_limits(kicks, loud, [0.1] * 32, [(0, 32)]) == (0.88, 0.85)  # no bass, no drop
     assert song_limits([0.0] * 32, loud, [0.8] * 32, [(0, 32)]) == (0.88, 0.85)  # no kick either
@@ -705,6 +717,7 @@ def drop_bar(x):
 sections = []
 LEAD_IN = set()  # a Chorus whose kick and bass come a bar late: the bar before, a part of its own
 LOWERED = False
+JUMPS = False  # whether jumps_in() may start a drop: only once the song's limits are chosen
 heard_end = max((i + 1 for i in range(N) if max(LOW[i], MID[i], HIGH[i]) > 0.1), default=0)
 
 
@@ -735,6 +748,7 @@ for p in reversed(phrases):
 def cut_sections():
     """Fills `sections` from the phrases."""
     sections.clear()
+    LEAD_IN.clear()
     for p in phrases:
         a, b = p["a"], p["b"]
         body_end = p["fill"] if p["fill"] is not None else b
@@ -769,7 +783,8 @@ def cut_sections():
             s["kind"] = "groove"  # a steady kick without the build's rise (a verse without bass too)
             s["notes"].append(f"rekordbox calls it Up but the kick runs steady (low {low:.2f})")
         elif kind == "chorus":
-            first = next((x for x in range(a, body_end - 3, 4) if drop_bar(x) or drop_starts(KICK, DRUMS, BASS, x)), None)
+            first = next((x for x in range(a, body_end - 3, 4) if drop_bar(x) or drop_starts(KICK, DRUMS, BASS, x)
+                          or JUMPS and x <= a + 4 and jumps_in(KICK, DRUMS, BASS, x)), None)
             if first is not None:
                 first = drop_start(KICK, DRUMS, BASS, change, a, first)
                 if LOWERED:
@@ -831,6 +846,10 @@ if not any(s["kind"] == "chorus" for s in sections):
         for a, b in choruses:
             half_time(a, b, DROP_BASS, 2)
         cut_sections()
+if not LOWERED or not any(s["kind"] == "chorus" for s in sections):
+    # last, or the one drop it finds would keep a song's others from its own lower limits (251345440)
+    JUMPS = True
+    cut_sections()
 
 # After a drop the kick runs on without the bass and no other drop comes: the song's way out, no
 # climb (20419457 bars 109-115 fell from the drop to 5 % light and rose again to nothing). Nor
