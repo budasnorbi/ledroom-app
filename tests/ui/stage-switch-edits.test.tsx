@@ -37,6 +37,7 @@ import { queryClient } from "@render/utils/trpc";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { PYTHON } from "../python";
 
 afterEach(cleanup);
 
@@ -220,7 +221,7 @@ it.each([500, 468.75, 60000 / 126])("spikes() flashes on every eighth note, beat
   const source = fs.readFileSync("tools/show-gen/make_show.py", "utf8").replace(/\r/g, "");
   const def = (name: string) =>
     new RegExp(`^def ${name}\\(.*?(?=\\n\\n\\n)`, "ms").exec(source)![0];
-  const out = execFileSync("python", [
+  const out = execFileSync(PYTHON, [
     "-c",
     `import json
 BEAT = [i * ${beat} for i in range(9)]; N = 9; END_MS = 9 * ${beat}; OFFSET = 10

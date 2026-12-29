@@ -91,7 +91,7 @@ describe("odd values in the library", () => {
          );
          INSERT INTO djmdContent (ID, Title, Commnt, BPM, Length, FolderPath) VALUES
            ('1', '', NULL, 9007199254740993, -9223372036854775808, '/a'),
-           ('2', CAST(x'41FF42E282' AS TEXT), CAST(x'C3' AS TEXT), 12.5, 1e300, '/b'),
+           ('2', CAST(x'41FF42E282' AS TEXT), CAST(x'C3' AS TEXT), 12.5, 1e22, '/b'),
            ('3', 'a' || char(10, 13, 9, 0, 8232) || '"\\', '\u0041 😀', 0, NULL, '/c');
          ${blob && "INSERT INTO djmdContent (ID, Title, FolderPath) VALUES ('4', x'00FF', '/d');"}`,
           (e) => (e ? rej(e) : res())

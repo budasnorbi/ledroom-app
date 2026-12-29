@@ -398,8 +398,10 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   async updateYtdlp(): Promise<{ ok: boolean; output: string }> {
     const ytdlp = this.findYtdlp();
     if (!ytdlp) return { ok: false, output: "yt-dlp not found" };
+    // on macOS `python` can be Python 2, or missing
+    const python = process.platform === "win32" ? "python" : "python3";
     const r = /python/i.test(ytdlp)
-      ? await run("python", ["-m", "pip", "install", "--user", "-U", "-q", "yt-dlp"], 180_000)
+      ? await run(python, ["-m", "pip", "install", "--user", "-U", "-q", "yt-dlp"], 180_000)
       : await run(ytdlp, ["-U"], 180_000);
     this.ytdlpVersion = null; // read the new version on the next status
     return { ok: r.ok, output: r.out || (r.ok ? "up to date" : "update failed") };
