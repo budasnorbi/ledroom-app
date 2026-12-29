@@ -19,7 +19,7 @@ const SONG = "Song";
 const SWAPPED = "Swapped";
 type Colors = typeof SONG | typeof SWAPPED | undefined;
 
-type Look = [effect: string, period: number, set?: Partial<LedRegion["effect"]>];
+export type Look = [effect: string, period: number, set?: Partial<LedRegion["effect"]>];
 
 /**
  * What Robin (24, an invented rave fan) likes in each kind of part: slow wide light in breaks, one
@@ -497,6 +497,33 @@ function meanLight(r: LedRegion, catalog: WledCatalog, tempo: Tempo): number {
   return sum / steps / PREVIEW_LEDS / 255;
 }
 
+/**
+ * Where in its cycle (0-1) a look has to start for its light to peak on the beat, not between two
+ * (the DJ: "I need to show red light on the beat"); undefined where it does or hardly pulses.
+ */
+function startOnBeat({ effect, automation, label }: LedRegion, catalog: WledCatalog) {
+  if (CLIMBS.test(label) || /^build/i.test(label)) return undefined; // one climb over the whole part
+  const STEPS = 48;
+  const CYCLES = 4;
+  const now = effectAt(effect, automation, 0);
+  const palette = paletteLut(now.pal, catalog.paletteDefs[String(now.pal)], now.col);
+  const light = Array.from({ length: STEPS }, (_, step) => {
+    let sum = 0;
+    for (let cycle = 0; cycle < CYCLES; cycle++) {
+      const at = { cycle, frac: step / STEPS, palette, newCycle: step === 0 };
+      const rgb = renderFest({ name: effect.fxName!, effect: now, len: PREVIEW_LEDS, ...at });
+      for (let i = 0; rgb && i < rgb.length; i += 3)
+        sum += Math.max(rgb[i], rgb[i + 1], rgb[i + 2]);
+    }
+    return sum;
+  });
+  const top = Math.max(...light);
+  const peak = light.indexOf(top) / STEPS;
+  const pulses = Math.min(...light) < 0.7 * top;
+  const late = Math.min(peak, 1 - peak) * (effect.period ?? 1) > 1 / 12;
+  return pulses && late ? peak : undefined;
+}
+
 /** Curves that mean the same on every effect. */
 const KEPT = ["bri", "dir", "col0", "col1", "col2"] as const;
 
@@ -614,8 +641,12 @@ export function versionOf(
 ): Record<string, LedRegion> {
   if (!v.look && !v.colors) return regions;
   const colored = (r: LedRegion) => inColors(r, v.colors, show);
+  const onBeat = (r: LedRegion): LedRegion => ({
+    ...r,
+    effect: { ...r.effect, startCycle: startOnBeat(r, catalog) }
+  });
   const out = { ...regions };
-  out[base.id] = colored(v.look ? withLook(base, v.look, catalog, tempo) : base);
+  out[base.id] = v.look ? onBeat(colored(withLook(base, v.look, catalog, tempo))) : colored(base);
   for (const line of linesOn(regions, base)) {
     const before = line.startMs < base.startMs - EDGE_MS;
     const after = line.endMs > base.endMs + EDGE_MS;
@@ -643,7 +674,7 @@ export function versionOf(
     const top = withLook(base, v.second, catalog, tempo);
     const id = crypto.randomUUID();
     const turned = inColors(top, v.colors === SWAPPED ? SONG : SWAPPED, show);
-    out[id] = dimmed({ ...turned, id, parentId: undefined, layer });
+    out[id] = dimmed({ ...onBeat(turned), id, parentId: undefined, layer });
   }
   return out;
 }

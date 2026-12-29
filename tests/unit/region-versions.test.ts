@@ -4,12 +4,14 @@ import { steadyTempo } from "@backend/nest/features/led/tempo";
 import type { VersionPick } from "@backend/nest/features/led/version-picks";
 import {
   effectsOf,
+  lightAt,
   moreVersions,
   partsOf,
   restPicks,
   versionOf,
   withOffers,
   withPicks,
+  type Look,
   type Part
 } from "@render/utils/region-versions";
 import { expect, it } from "vitest";
@@ -356,4 +358,27 @@ it("picks the rest after the DJ's picks: another liked family, else the part sta
   expect(rest([liked("Fest Shutter")], { a: shutter.key })).toEqual(kept.slice(1));
   // what was picked for them teaches nothing
   expect(rest([liked("Fest Shutter", { auto: true })])).toEqual(kept);
+});
+
+it("starts a look that peaks between the beats at its peak, so it lands on them", () => {
+  const all = {
+    ...catalog,
+    effects: [...effects, "Fest Fills Swing In Swell"],
+    fxdata: [...catalog.fxdata, ";;!;1;sx=200,c1=32,c3=1"] // the strip's own defaults for it
+  } as WledCatalog;
+  const base = region("a", "Drop: Meteor", 0);
+  const lit = (r: Region, beat: number) =>
+    lightAt([r], all, tempo, beat * 500).reduce((sum, v) => sum + v, 0);
+  const played = (label: string) => {
+    const from = { ...base, label };
+    const look: Look = ["Fest Fills Swing In Swell", 2];
+    const v = { key: "x", look };
+    return versionOf(byId(from), from, v, all, tempo, [BLUE, CYAN]).a;
+  };
+  const drop = played("Drop: Meteor");
+  expect(drop.effect.startCycle).toBeCloseTo(0.5, 1);
+  // half the cycle later, on the beat between two moves, it is dark
+  expect(lit(drop, 2)).toBeGreaterThan(3 * lit(drop, 3));
+  // a rise climbs once over its length: from its start
+  expect(played("Rise: Meteor").effect.startCycle).toBeUndefined();
 });

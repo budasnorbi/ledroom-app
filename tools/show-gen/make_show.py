@@ -1571,6 +1571,24 @@ def role_first(role, name):
     return found if found and suits(role, name, found) else None
 
 
+# looks peaking between the beats start at their peak (startCycle), so it lands on the beat; left out as
+# before with 0. Over 42 songs 61 effects instead of 46 on the parts with a beat, none off it, a third
+# fewer retries
+SHIFT = os.environ.get("SHOW_GEN_SHIFT", "1") == "1"
+
+
+def off_beat(peak, period):
+    return min(peak, 1 - peak) * period > 1 / 12
+
+
+def start_at(role, name, setting_name, period):
+    """Where in its cycle a look starts, so that its peak lands on the beat; None: at its start."""
+    if not SHIFT or role not in BEAT_ROLES or not period or name not in PROFILES:
+        return None
+    pulses, peak = pulsing(name, setting_name)
+    return round(peak, 3) if pulses and off_beat(peak, period) else None
+
+
 def suits(role, name, found):
     """The effect does `role`'s job with this setting."""
     if role in BEAT_ROLES and "Swell" in name:
@@ -1585,7 +1603,7 @@ def suits(role, name, found):
     # a look that pulses must peak on the beat, as the Swell rule says, within one frame of the
     # timing check (1/12 beat) at the role's own period (Laser peaks at 0.6 of its cycle: 19
     # looks between the beats on 39226353)
-    if role in BEAT_ROLES and pulses and min(peak, 1 - peak) * ROLES[role][1] > 1 / 12:
+    if role in BEAT_ROLES and pulses and off_beat(peak, ROLES[role][1]) and not SHIFT:
         return False
     # quiet parts show what plays, never a pulse of their own (no Fade or Swell variant even
     # where a milder setting hides it); the vocal glow is soft: slow breathing, little motion
@@ -1674,7 +1692,7 @@ span = None  # the beats [a, b) the look being picked is first used over (use())
 period_of = {}  # key -> the period fit chose
 
 
-def fit(name, setting_name, period, a, b):
+def fit(name, setting_name, period, a, b, start=0):
     """Correlation of the look's light with the kick over beats [a, b), None when unknown."""
     prof = PROFILES.get(name, {}).get(setting_name, {})
     if "env" not in prof or b - a < 4:
@@ -1691,7 +1709,7 @@ def fit(name, setting_name, period, a, b):
         n = len(curve)
         # a sixteenth's share of the curve: the frames it spans, averaged
         per = max(1, round(n * 0.25 / period))
-        x = [sum(curve[(int(((s - 4 * a) / 4 / period) % 1 * n) + j) % n] for j in range(per)) / per
+        x = [sum(curve[(int(((s - 4 * a) / 4 / period + start) % 1 * n) + j) % n] for j in range(per)) / per
              for s in range(4 * a, 4 * b)]
         c = pearson(x, kick)
         if c is not None and (out is None or c > out):
@@ -1702,7 +1720,7 @@ def fit(name, setting_name, period, a, b):
 def on_beat(name, setting_name, period):
     """A pulsing look's peak lands within 1/12 beat of the beat at this period (role_setting's rule)."""
     pulses, peak = pulsing(name, setting_name)
-    return not pulses or min(peak, 1 - peak) * period <= 1 / 12
+    return not pulses or not off_beat(peak, period)
 
 
 def best_fit(order, role, key):
@@ -1720,9 +1738,10 @@ def best_fit(order, role, key):
                 and PROFILES[name][found]["light"] < LIGHT[role] * LAST_DROP * DROP_REACH):
             continue
         for period in FIT_PERIODS[role]:
-            if not found or not on_beat(name, found, period):
+            start = start_at(role, name, found, period) if found else None
+            if not found or start is None and not on_beat(name, found, period):
                 continue
-            f = fit(name, found, period, a, b)
+            f = fit(name, found, period, a, b, start or 0)
             if f is not None:
                 scored.append((f, -rank, name, period))
     if os.environ.get("SHOW_GEN_DEBUG"):
@@ -1844,7 +1863,11 @@ def make(key, role, col=None, **params):
     name = pick(key, role)
     _, period, spec, label = ROLES[role]
     period = params.pop("period", period_of.get(key, period))
-    kw = sliders(name, role_setting(role, name) or "stock") | tune(role, name) | params
+    found = role_setting(role, name) or "stock"
+    kw = sliders(name, found) | tune(role, name) | params
+    start = start_at(role, name, found, period)
+    if start is not None:
+        kw["startCycle"] = start
     return f"{label}: {name.removeprefix('Fest ')}", lambda: effect(name, col or colors(spec), period, **kw)
 
 

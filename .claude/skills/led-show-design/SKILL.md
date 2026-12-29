@@ -139,7 +139,9 @@ stems (drums, bass, vocals, other).
   new alternatives"). Every drop, also one straight out of the intro, gets a lead-in instead (see Builds).
 - **Calm, not hectic**, except where the music asks for punch (drops, the heartbeat).
 - **Light on the beat, not between** (39226353: "I need to show red light on the beat").
-  A look that pulses must peak on the beat; a Swell peaks halfway and is out. The DJ
+  A look that pulses must peak on the beat; a Swell peaks halfway and is out. Others that peak
+  between the beats start at their peak, so they land on it (a third more effects for drops and
+  grooves; *awaiting the DJ's verdict*). The DJ
   prefers a new effect over an app-side switch when no existing look does the job.
 - **Quiet parts show what plays** ("when nothing is happening, pulsating is bad"). Breaks
   and synth-led or kickless grooves take still looks or slow glides with soft edges, never a pulse of their own,
