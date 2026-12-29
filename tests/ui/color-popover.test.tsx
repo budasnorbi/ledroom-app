@@ -20,6 +20,7 @@ vi.mock("@tanstack/react-query", async (actual) =>
   (await import("./trpc-mock")).reactQueryModule(await actual())
 );
 
+const { useWavesurferStore } = await import("@render/store/wavesurfer.store");
 const { ColorPopover } = await import("@render/components/curve-lanes/ColorPopover");
 
 const RED: Rgb = [255, 0, 0];
@@ -38,6 +39,22 @@ describe("ColorPopover", () => {
     expect(screen.getAllByRole("textbox")).toHaveLength(1);
     const names = screen.getAllByRole("button").map((b) => b.title);
     expect(names).toEqual(["Main", "Accent", "#008000", "White", "Black"]);
+    // the song's own two are named, apart from the others
+    expect(screen.getByRole("group", { name: "Song colors" })).toHaveTextContent("MainAccent");
+  });
+
+  it("offers every color the show uses, once, also those from color curves", () => {
+    const region = {
+      id: "a",
+      startMs: 0,
+      effect: { col: [[255, 170, 0], RED, [0, 128, 0]] },
+      automation: { col1: [{ t: 0, v: [0, 220, 255] }] }
+    };
+    useWavesurferStore.setState({ ledRegions: { a: region } as never });
+    render(<ColorPopover target={target()} onClose={() => {}} />);
+    useWavesurferStore.setState({ ledRegions: {} });
+    const names = screen.getAllByRole("button").map((b) => b.title);
+    expect(names).toEqual(["Main", "Accent", "#FFAA00", "#008000", "#00DCFF", "White", "Black"]);
   });
 
   it("applies a typed color and keeps it for the song when it closes", async () => {

@@ -7,7 +7,7 @@ import { Popover } from "radix-ui";
 import { FC, useEffect, useRef, useState } from "react";
 import { HexColorInput } from "react-colorful";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
-import { showColors } from "../../utils/recolor";
+import { showColors, usedColors } from "../../utils/recolor";
 
 /**
  * Delay before a color picked in the picker is applied, so dragging in it doesn't
@@ -34,7 +34,7 @@ export interface ColorTarget {
 
 /**
  * Color picker at a lane point: the song's two colors (picked, else the show's),
- * the colors used in its regions before, white and black as swatches, and a hex
+ * the colors in its regions now, those picked before, white and black as swatches, and a hex
  * field. Closing it applies a change still waiting and keeps a new color for the
  * song.
  */
@@ -45,18 +45,21 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
   const [value, setValue] = useState(rgbToHex(target.value));
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const settings = useQuery(trpc.songSettings.queryOptions({ songId: target.songId }));
+  // as they were when it opened, so the color being replaced can be picked again
+  const [used] = useState(() =>
+    usedColors(Object.values(useWavesurferStore.getState().ledRegions)).map(rgbToHex)
+  );
   const songColors =
     settings.data?.palette ?? showColors(Object.values(useWavesurferStore.getState().ledRegions));
-  const fixed: { rgb: Rgb; name: string }[] = [
-    ...(songColors ?? []).map((rgb, i) => ({ rgb, name: i ? "Accent" : "Main" })),
+  const main = (songColors ?? []).map((rgb, i) => ({ rgb, name: i ? "Accent" : "Main" }));
+  const neutral: { rgb: Rgb; name: string }[] = [
     { rgb: WHITE, name: "White" },
     { rgb: BLACK, name: "Black" }
   ];
-  const known = new Set(fixed.map(({ rgb }) => rgbToHex(rgb)));
-  const saved = (settings.data?.colors ?? [])
-    .filter((rgb) => !known.has(rgbToHex(rgb)))
-    .map((rgb) => ({ rgb, name: rgbToHex(rgb).toUpperCase() }));
-  const swatches = [...fixed.slice(0, -2), ...saved, ...fixed.slice(-2)];
+  const known = new Set([...main, ...neutral].map(({ rgb }) => rgbToHex(rgb)));
+  const saved = [...new Set([...used, ...(settings.data?.colors ?? []).map(rgbToHex)])]
+    .filter((hex) => !known.has(hex))
+    .map((hex) => ({ rgb: hexToRgb(hex), name: hex.toUpperCase() }));
 
   // the last color applied: kept for the song when the picker goes away
   const applied = useRef<Rgb | null>(null);
@@ -123,8 +126,27 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
           collisionPadding={8}
           className="z-50 flex flex-col gap-2 p-2 border rounded-lg shadow-xl bg-popover text-popover-foreground"
         >
-          <div className="flex flex-wrap gap-1.5 max-w-52" aria-label="Song colors">
-            {swatches.map(({ rgb, name }) => (
+          {main.length > 0 && (
+            <div className="flex gap-3" role="group" aria-label="Song colors">
+              {main.map(({ rgb, name }) => (
+                <button
+                  key={name}
+                  type="button"
+                  title={name}
+                  className="group flex items-center gap-1.5 text-xs"
+                  onClick={() => now(rgb)}
+                >
+                  <span
+                    className="border rounded-md size-7 border-border group-hover:ring-2 group-hover:ring-ring"
+                    style={{ background: rgbToHex(rgb) }}
+                  />
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-1.5 max-w-52" role="group" aria-label="Other colors">
+            {[...saved, ...neutral].map(({ rgb, name }) => (
               <button
                 key={name}
                 type="button"

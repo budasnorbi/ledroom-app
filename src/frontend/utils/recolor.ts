@@ -46,6 +46,17 @@ function recolorCurves(
   return out;
 }
 
+/** Every color in the regions' color slots and color curves, once each. */
+export function usedColors(regions: LedRegion[]): Rgb[] {
+  const all = regions.flatMap((r): Rgb[] => [
+    ...r.effect.col,
+    ...COLOR_PARAMS.flatMap((p) =>
+      (r.automation?.[p] ?? []).flatMap((k) => (Array.isArray(k.v) ? [k.v] : []))
+    )
+  ]);
+  return [...new Map(all.map((c) => [key(c), c])).values()];
+}
+
 /** Whether the show has every one of these colors. */
 export const usesColors = (regions: LedRegion[], colors: readonly Rgb[]): boolean => {
   const shown = new Set(regions.flatMap((r) => r.effect.col.map(key)));
