@@ -48,23 +48,28 @@ PICK = float(os.environ.get("SHOW_GEN_PICK", 6))  # a look the DJ likes ranks as
 
 
 def liked_in(picks):
-    """What the DJ picked in Versions, as the app reads it (likedIn in region-versions.ts): by the kind of
-    part, effect or "~family" -> picked +1, passed over for another -1/3, all of them refused -1."""
-    out = {}
+    """What the DJ picked in Versions for one kind of part: effect or "~family" -> picked +1, passed over for
+    another -1/3, never under 0. What they refused does not count: Waves, refused for one song's kick pulse,
+    was the pick in the next (2026-12-29: with refusals the picks of other songs told nothing)."""
+    score = {}
     for p in picks:
-        score = out.setdefault(p["kind"], {})
+        if p["picked"] in ("none", "more"):
+            continue
         for o in p["offers"]:
-            n = 1 if o["key"] == p["picked"] else -1 if p["picked"] in ("none", "more") else -1 / 3
             for name in o["effect"].split(" + "):
                 for k in (name, "~" + fx_family(name)):
-                    score[k] = score.get(k, 0) + n
-    return out
+                    score[k] = score.get(k, 0) + (1 if o["key"] == p["picked"] else -1 / 3)
+    return {k: v for k, v in score.items() if v > 0}
+
+
+def picked_in(picks):
+    """The effects the DJ picked, one at a time or two at once."""
+    return {n for p in picks for o in p["offers"] if o["key"] == p["picked"] for n in o["effect"].split(" + ")}
 
 
 def liking(score, name):
-    """1: the DJ likes `name` in this kind of part, -1: refused, 0: not known."""
-    n = score.get(name, 0) + score.get("~" + fx_family(name), 0) / 2
-    return 1 if n > 0 else -1 if n <= -1 else 0
+    """Whether the DJ likes `name`, or another variant of it, in this kind of part."""
+    return name in score or "~" + fx_family(name) in score
 
 
 def ranked(pool, used, taken, seed, taste={}, recent={}, played={}, beside=()):
@@ -73,7 +78,7 @@ def ranked(pool, used, taken, seed, taste={}, recent={}, played={}, beside=()):
     taste counts for or against it like as many songs), not yet taken in this show if one is
     left, a family not yet in it first; the song's seed rotates the pool, so equals differ
     from song to song. `played`: how many songs have it with the very sliders it would get here;
-    `beside`: the effects of the two songs before, which come last."""
+    `beside`: the effects of the song before, which come last."""
     pool = [n for n in pool if not any(w in n for w in NO_GO)]
     if not pool:
         return []
@@ -350,9 +355,10 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert choose(["Beat Theater", "Beat Rainbow"], {}, set(), 0) is None
     picks = [dict(kind="Drop", picked="a", offers=[dict(key="a", effect="Fest Waves Fade"), dict(key="b", effect="Fest Fire")]),
              dict(kind="Drop", picked="more", offers=[dict(key="c", effect="Fest Laser + Fest Noise")])]
-    liked = liked_in(picks)["Drop"]
-    assert [liking(liked, n) for n in ("Fest Waves Fade", "Fest Waves Swell", "Fest Fire", "Fest Laser", "Fest Noise",
-                                       "Fest Drift")] == [1, 1, 0, -1, -1, 0]
+    liked = liked_in(picks)
+    assert [liking(liked, n) for n in ("Fest Waves Fade", "Fest Waves Swell", "Fest Fire", "Fest Laser")] \
+        == [True, True, False, False]
+    assert picked_in(picks) == {"Fest Waves Fade"}
     ramp = [(0, 0), (1, 0), (2, 0), (3, 1), (4, 1), (5, 1.05), (6, 1)]
     assert simplify(ramp, 0.1) == [(0, 0), (2, 0), (3, 1), (6, 1)]
     kicks, loud = [1.0] * 32, [0.98] * 32
@@ -421,8 +427,12 @@ OPENED = USED.get("intros", {})  # effect -> how many other songs open with it
 INTROS = {}  # the same by effect family
 for _name, _songs in OPENED.items():
     INTROS[fx_family(_name)] = INTROS.get(fx_family(_name), 0) + _songs
-PICKS = {k: liked_in(p for picks in USED.get("picks", {}).values() for p in picks if p["kind"] == k)[k]
-         for k in {p["kind"] for picks in USED.get("picks", {}).values() for p in picks}}
+BY_KIND = {}  # kind of part ("Drop") -> the DJ's picks in Versions, of every song
+for _picks in USED.get("picks", {}).values():
+    for _pick in _picks:
+        BY_KIND.setdefault(_pick["kind"], []).append(_pick)
+LIKED = {k: liked_in(p) for k, p in BY_KIND.items()}
+PICKED = {k: picked_in(p) for k, p in BY_KIND.items()}
 USED_SETTINGS = USED.get("settings", {})  # "effect|ix c1 c2 c3" -> how many other songs play it so
 USED = USED.get("effects", {})
 LIBRARY = json.load(open(sys.argv[8])) if len(sys.argv) > 8 else {}
@@ -1357,6 +1367,41 @@ def size_curve(key, role, a, b, src, lands=False):
 FOLLOWS = {"vocal": "the voice", "lead": "the lead melody", "bass": "the bass line"}
 
 
+MUSIC_COUNT = os.environ.get("SHOW_GEN_COUNT", "1") == "1"
+MAX_COPIES = 6  # MAX_LOOK_COPIES in fest-looks.ts
+
+
+def note_counts(a, b, src):
+    """How many notes `src` plays in each bar of its motif over beats [a, b), the repeats averaged: the
+    riff's own shape, one number a bar."""
+    L = motif(a, b)
+    bars = [sum(hit(src, s) > 0.45 and hit(src, s - 1) <= 0.45 for s in range(4 * x, 4 * x + 16))
+            for x in range(a, b - 3, 4)]
+    return [sum(bars[i::L]) / len(bars[i::L]) for i in range(min(L, len(bars)))]
+
+
+def count_curve(key, role, a, b, src):
+    """Keyframes for `key`'s Copies: as many shapes in a bar as the riff has notes there, up to 2 more or fewer
+    than the look has. They change on the bar lines only. None without the slider or a riff whose bars
+    differ (2026-12-29, awaiting the DJ's verdict)."""
+    name = pick(key, role)
+    params = CATALOG["fxdata"][FX.index(name)].split(";")[0].split(",")
+    if not MUSIC_COUNT or len(params) < 5 or params[4] != "Copies" or b - a < 16:
+        return None
+    notes = note_counts(a, b, "lead" if src == "vocal" else src)
+    low, high = min(notes), max(notes)
+    if high - low < 1.5:
+        return None
+    own = min(MAX_COPIES, max(1, make(key, role)[1]()["c3"]))
+    least, most = max(1, own - 2), min(MAX_COPIES, own + 2)
+    keys = []
+    for i, x in enumerate(range(a, b, 4)):
+        n = round(least + (notes[i % len(notes)] - low) / (high - low) * (most - least))
+        if not keys or keys[-1]["v"] != n:
+            keys.append(kf(beat_ms(x) - beat_ms(a), n))
+    return keys if len(keys) > 1 else None
+
+
 def rising(a, b):
     """What grows over [a, b): ("drums" | "lead" | "vocal", the bar it starts climbing), the
     one growing most from the first quarter to the last; (None, None) when nothing grows."""
@@ -1501,6 +1546,8 @@ def role_setting(role, name):
             k = (SEED + zlib.crc32(name.encode())) % len(order) if order else 0
             songs = lambda n: USED_SETTINGS.get(slider_key(name, n), 0)
             found = min(order[k:] + order[:k], key=songs, default=None)
+            if not found and name in PICKED.get(ROLES[role][3], ()):
+                found = "stock"  # the DJ's own pick for this kind of part: no rule here knows better
         settings_of[role, name] = found
     return settings_of[role, name]
 
@@ -1716,9 +1763,9 @@ def pick(key, role):
         avoid = {fx_family(n) for n in AVOID}
         suited = [n for n in ROLES[role][0] if role_setting(role, n) and fx_family(n) not in avoid]
         recent = recent_now()
-        picks = PICKS.get(ROLES[role][3], {})  # what the DJ picked for this kind of part counts like many songs
+        picks = LIKED.get(ROLES[role][3], {})  # what the DJ picked for this kind of part counts like many songs
         likes = {n: TASTE.get(n, 0) + PICK * liking(picks, n) for n in suited}
-        beside = {n for names in RECENT_SONGS[:2] for n in names}
+        beside = {n for names in RECENT_SONGS[:1] for n in names}
         used = {n: USED.get(n, 0) / ways.get((role, n), 1) for n in suited}
         played = {n: USED_SETTINGS.get(slider_key(n, role_setting(role, n)), 0) for n in suited}
         rank = lambda names: ranked(names, used, taken, SEED + zlib.crc32(key.encode()), likes, recent, played, beside)
@@ -2067,6 +2114,8 @@ def drop(s, base):
             size = size_curve(key, role, x, y, lead, lands=s["run_i"] == 0 and x == a)
             if size:
                 place(label, x, y, mk(), {"ix": size}, why=f"{unit_why}, its size following {FOLLOWS[lead]}")
+            elif count := count_curve(key, role, x, y, lead):
+                place(label, x, y, mk(), {"c3": count}, why=f"{unit_why}, as many shapes as the riff has notes in a bar")
             else:
                 look(f"{key}{at}{'_turned' if turned else ''}", x, y, label, mk, why=unit_why)
         if s.get("extra") in HITS_OF:  # a soft second look, no hits: they were strobe-like (the DJ, 2026-12-28)
@@ -2223,6 +2272,11 @@ def groove(s, base):
                 label, mk = make(key, role, col=col)
                 place(label, x, y, mk(), auto(beat_ms(y) - beat_ms(x)) | {"ix": size},
                       why=f"{why}, its size following {FOLLOWS[led]}")
+                continue
+            if count := count_curve(key, role, x, y, led):
+                label, mk = make(key, role, col=col)
+                place(label, x, y, mk(), auto(beat_ms(y) - beat_ms(x)) | {"c3": count},
+                      why=f"{why}, as many shapes as the riff has notes in a bar")
                 continue
         use(key, role, x, y, auto, why=why, at="_b" * turn, col=col)
     # soft, on top of a moving look; under a steady kick too (208483693 sang 15 bars without a light)

@@ -22,6 +22,7 @@ import { resolveRegions } from "../../src/backend/nest/features/led/region-links
 import { steadyTempo, tempoOf, type Tempo } from "../../src/backend/nest/features/led/tempo";
 import { effectWithDefaults } from "../../src/backend/nest/features/led/effect-defaults";
 import { paletteLut, renderFest } from "../../src/frontend/utils/fest-render";
+import { MAX_LOOK_COPIES } from "../../src/frontend/utils/fest-looks";
 import { screenOver } from "../../src/frontend/utils/stage-frames";
 import fs from "fs";
 import path from "path";
@@ -188,7 +189,7 @@ const APART = 0.55;
  * Slider settings that make another look of an effect, the most different first: with only the stock
  * ones an effect looked the same in every song. Spread evenly over the sliders the effect has.
  */
-function ownSettings(name: string, sliders: string, stock: WledEffect, known: Profile) {
+function ownSettings(name: string, sliders: string, stock: WledEffect, known: Profile[]) {
   const has = sliders.split(",");
   const params = (["ix", "c1", "c2", "c3"] as const).filter((_, i) => has[i + 1]);
   if (!params.length) return [];
@@ -197,11 +198,13 @@ function ownSettings(name: string, sliders: string, stock: WledEffect, known: Pr
     params.forEach((param, i) => {
       // a step no two sliders share fills their space evenly
       const at = ((n + 1) * [0.618034, 0.754878, 0.819173, 0.856675][i]) % 1;
-      set[param] = param === "c3" ? Math.round(at * at * 24) : Math.round(16 + at * 224);
+      // a look has at most 6 copies; other counts (steps, zones) go up to 16 or 31
+      const count = has[4] === "Copies" ? 1 + Math.floor(at * MAX_LOOK_COPIES) : Math.round(at * 31);
+      set[param] = param === "c3" ? count : Math.round(16 + at * 224);
     });
     return { set, p: profile(name, { ...stock, ...set }, true) };
   });
-  const seen = [known];
+  const seen = [...known];
   const out: (Profile & { set: Partial<WledEffect> })[] = [];
   while (out.length < KEPT) {
     const left = tried.flatMap(({ set, p }) =>
@@ -233,8 +236,9 @@ function profiles(catalog: WledCatalog, part = 0, parts = 1) {
       const p = profile(name, { ...stock, ...flags, pal: 0, col: white, ...params, ...own });
       if (p) (out[name] ??= {})[variant] = p;
     }
-    const known = out[name]?.stock as Profile | undefined;
-    if (!known) return;
+    if (!out[name]) return;
+    const usual = Object.entries(out[name]).filter(([variant]) => variant !== "open");
+    const known = usual.map(([, p]) => p as Profile);
     const white1 = { ...stock, ...flags, pal: 0, col: white };
     for (const own of ownSettings(name, catalog.fxdata[fx].split(";")[0], white1, known))
       out[name][`own ${Object.entries(own.set).flat().join(" ")}`] = own;

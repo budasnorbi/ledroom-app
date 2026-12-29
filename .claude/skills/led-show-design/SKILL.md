@@ -124,7 +124,8 @@ stems (drums, bass, vocals, other).
   grows with what really rises in it. *Awaiting the DJ's verdict.*
 - **Parts that sound alike share looks.** Compare stem and band levels, not labels.
 - **The song's patterns on more than brightness** (the DJ, 2026-12-27): a look's size follows
-  the voice, the lead's or the bass's notes. *Awaiting the DJ's verdict.*
+  the voice, the lead's or the bass's notes, or a bar shows as many shapes as the riff has notes in it.
+  *Awaiting the DJ's verdict.*
 - **Never one look for a long stretch** (a 28-bar groove on one look was "too lazy"); a long
   intro is the exception, and neighbors on the very same look are one region. After 32 bars
   a break or groove takes another look, then comes back (193442525 stood 73 bars of break on one).

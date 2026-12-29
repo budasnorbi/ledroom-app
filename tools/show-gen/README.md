@@ -137,12 +137,15 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    by their shapes, light curve, movement curve, motion and dip, with the sliders they get. In a simulated batch of the Christmas
    playlist this put looks within a song 28% further apart and to the song before 67%.
    **Another look of the same effect in every song.** `light.ts` also tries 60 slider settings of each effect
-   and keeps those that look clearly different (`ownSettings`; 1,500 looks from 244 effects). A role plays the
+   and keeps those that look clearly different (`ownSettings`; 1,100 looks from 244 effects). A role plays the
    setting the fewest other songs play (`settings` of `db.ts used`), so an effect may come back without the
-   look coming back. In simulated libraries of 20 songs, with the timing check's retries, 3% of the drop looks
-   were also in another song, not 77%; breaks 2%, not 91% (2026-12-29). `SHOW_GEN_OWN=0` turns it off.
-   It takes no effect of the two songs before if it can, then a look no song has yet, then what the DJ picked in
-   LEDroom's Versions for that kind of part (`PICK`: like six songs fewer) and what few songs use.
+   look coming back. In simulated libraries of 32 songs 14% of the drop looks looked like one of another song,
+   not 90%; grooves 12%, not 51%; breaks 38%, not 97% (few effects are calm enough for them; 2026-12-29).
+   `SHOW_GEN_OWN=0` turns it off. It takes no effect of the song before if it can, then a look no song has yet,
+   then what the DJ picked in LEDroom's Versions for that kind of part (`PICK`: like six songs fewer; an effect
+   they picked is always allowed there, one they refused is not held against it) and what few songs use.
+   **Shapes by the riff.** Where a drop or bass groove look has Copies and no size curve, each bar shows as many
+   shapes as the riff has notes in it (`count_curve`, off with `SHOW_GEN_COUNT=0`): changed on bar lines only.
    Generate a playlist in its order, one song after the other. The last 12 songs weigh 1,
    1/2, 1/3, ... from the latest; once a show takes a look from one of them, that song's
    other looks weigh four times, so a show never brings back an earlier song's whole look. A song seed breaks ties, so a re-run on an
