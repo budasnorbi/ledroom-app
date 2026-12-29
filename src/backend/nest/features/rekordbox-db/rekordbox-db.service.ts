@@ -147,7 +147,10 @@ export class RekordboxDBService {
       }
 
       if (!song.AnalysisDataPath) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Not analyzed" });
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Not analysed yet: analyse this song in rekordbox"
+        });
       }
 
       // BEAT GRID
@@ -163,7 +166,10 @@ export class RekordboxDBService {
       const beatGrid = RekordboxAnalysisService.datParser(beatGridFile);
 
       if (!beatGrid) {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "rekordbox found no beats in this song: set its beat grid there"
+        });
       }
 
       const encoderDelayMs = await getEncoderDelayMs(song.FolderPath, song);
