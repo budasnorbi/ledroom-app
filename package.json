@@ -96,12 +96,5 @@
     "wavesurfer.js": "^7.12.12",
     "zod": "4.6.7",
     "zustand": "^5.1.0"
-  },
-  "config": {
-    "forge": {
-      "electronRebuildConfig": {
-        "onlyModules": []
-      }
-    }
   }
 }

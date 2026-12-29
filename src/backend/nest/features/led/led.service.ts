@@ -41,14 +41,7 @@ import { LayerSegments } from "./layer-segments";
 import { SavedLooksSchema, type SavedLook } from "./look-library";
 import { StageObjectSchema, StagesSchema, StoredRegionSchema } from "./led.schemas";
 import z from "zod";
-import {
-  isChild,
-  NO_GRID,
-  promoteChildren,
-  resolveRegions,
-  songGrid,
-  type SongGrid
-} from "./region-links";
+import { isChild, NO_GRID, resolveRegions, songGrid, type SongGrid } from "./region-links";
 import { TimelineRepository } from "./timeline.repository";
 import { beatMsAt, steadyTempo, type Tempo } from "./tempo";
 import { TransportService } from "./transport.service";
@@ -553,19 +546,6 @@ export class LedService implements OnModuleDestroy {
     return this.timeline.countRegionsBySong();
   }
 
-  /** Replaces all of a song's regions (a generated show, saved by the batch). */
-  replaceSongRegions(songId: string, regions: RegionInput[]): number {
-    // all or nothing: an invalid region must not leave the song with half a show
-    this.timeline.replaceRegions(
-      songId,
-      regions.map((region) =>
-        isChild(region) ? { ...region, songId } : this.namedEffect({ ...region, songId })
-      )
-    );
-    if (songId === this.songId) this.refreshRegions();
-    return regions.length;
-  }
-
   upsertRegion(input: RegionInput): Region {
     const [stored] = this.saveRegions([input]);
     const regions = stored.songId === this.songId ? this.regions : this.resolved(stored.songId);
@@ -627,45 +607,6 @@ export class LedService implements OnModuleDestroy {
     if (taken || !whole)
       throw new Error("This song's show was just replaced from outside the editor");
     this.replaced.clear();
-  }
-
-  /** Deletes a region; a parent's children stay, its longest child takes over as the parent. */
-  deleteRegion(id: string): void {
-    this.takeOutsideShow();
-    const gone = this.timeline.getRegion(id);
-    this.timeline.deleteRegion(id);
-    const loaded = gone?.songId === this.songId;
-    if (!gone) this.refreshRegions(); // removed by another process: memory may still have it
-    if (gone && !isChild(gone)) {
-      // the loaded song's regions are already resolved in memory: a batch delete stays off the database
-      const rest = loaded
-        ? this.regions.filter((r) => r.id !== id)
-        : resolveRegions(
-            this.timeline.listRegions(gone.songId).concat(gone),
-            NO_GRID
-          ).regions.filter((r) => r.id !== id);
-      const promoted = promoteChildren(rest, id);
-      for (const r of promoted) this.timeline.upsertRegion(r);
-      if (loaded) {
-        const byId = new Map(promoted.map((r) => [r.id, r]));
-        const others = this.regions.filter((r) => r.id !== id).map((r) => byId.get(r.id) ?? r);
-        this.setRegions(resolveRegions(others, this.grid).regions);
-      }
-    } else if (loaded) {
-      this.setRegions(
-        resolveRegions(
-          this.regions.filter((r) => r.id !== id),
-          this.grid
-        ).regions
-      );
-    }
-    for (const [key, regionId] of this.applied) {
-      if (regionId === id) this.applied.set(key, STALE);
-    }
-    if (this.transport.isPlaying()) this.tick();
-    // paused: the still frame without it
-    else if (this.stillAt !== null) this.previewAt(this.stillAt);
-    else this.endPreview(); // also one that waits for its overlay segments
   }
 
   // --- WLED devices ---

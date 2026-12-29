@@ -147,7 +147,7 @@ it("doesn't light a deleted region that waited for its overlay segments", async 
   strip.answers = false;
   led.upsertRegion(region("a", 1));
   led.preview(region("a", 1));
-  led.deleteRegion("a");
+  led.saveRegions([], ["a"]);
   await settle();
   strip.answers = true;
   overlays.clear();

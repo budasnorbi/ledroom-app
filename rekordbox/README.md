@@ -169,7 +169,7 @@ see AGENTS.md): `sh tools/live.sh cycle` (build, install, start, log gate), then
 
 [node/](node/) is the rekordbox-reader Node package: it reports deck values
 (play position, BPM, faders, knobs, song ID) of a running rekordbox through
-`trackChanges` (the legacy 16-value array for decks 1–2) and `trackState` (the
+`trackState` (the
 full published block: `deckCount`, `crossfader`, four decks with stems, trim,
 EQ, CFX knob on Windows) and looks up tracks through `getSongByID`. It requires StemMixer to be
 installed first (`install.ps1`, rekordbox closed) in addition to rekordbox
@@ -208,9 +208,8 @@ with Electron 45.4.1) without an Electron-specific rebuild. `getSongByID` loads
 its sqlcipher module only on first use.
 
 ```js
-const { trackChanges, trackState, getSongByID } = require("rekordbox-reader");
+const { trackState, getSongByID } = require("rekordbox-reader");
 
-trackChanges((changes) => console.log(changes)); // 16 values, or [] while no publisher
 const stop = trackState((state) => console.log(state)); // full block, or null while no publisher
 stop(); // unsubscribe: no more callbacks, the process may exit
 ```

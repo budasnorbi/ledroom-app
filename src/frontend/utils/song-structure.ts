@@ -110,28 +110,6 @@ export function beatFeatures(
   return { loud: scaleDb(loudDb), bass: scaleDb(bassDb) };
 }
 
-/** Mean energy of the beats starting in [startMs, endMs) (null when none does). */
-export function energyBetween(
-  beatMs: number[],
-  energy: number[],
-  startMs: number,
-  endMs: number
-): number | null {
-  // first beat at or after startMs (binary search)
-  let lo = 0;
-  let hi = beatMs.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (beatMs[mid] < startMs) lo = mid + 1;
-    else hi = mid;
-  }
-  let sum = 0;
-  let n = 0;
-  for (let i = lo; i < beatMs.length && i < energy.length && beatMs[i] < endMs; i++, n++)
-    sum += energy[i];
-  return n ? sum / n : null;
-}
-
 /** Block starts: 0, then every BLOCK_BEATS from the first downbeat, and the beat count. */
 export function blockBoundaries(firstBar: number, beats: number): number[] {
   const out = [0];

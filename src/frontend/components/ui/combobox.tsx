@@ -4,8 +4,7 @@ import { Combobox as ComboboxPrimitive } from "@base-ui/react";
 import * as React from "react";
 
 import { cn } from "@render/utils/cn";
-import { CheckIcon, ChevronDownIcon, SearchIcon, XIcon } from "lucide-react";
-import { Button } from "./button";
+import { CheckIcon, SearchIcon } from "lucide-react";
 
 /**
  * The popup is placed against the whole input box (icon included), not the bare
@@ -21,23 +20,6 @@ const Combobox = ((props: ComboboxPrimitive.Root.Props<unknown>) => {
     </InputBoxContext.Provider>
   );
 }) as typeof ComboboxPrimitive.Root;
-
-function ComboboxValue({ ...props }: ComboboxPrimitive.Value.Props) {
-  return <ComboboxPrimitive.Value data-slot="combobox-value" {...props} />;
-}
-
-function ComboboxTrigger({ className, children, ...props }: ComboboxPrimitive.Trigger.Props) {
-  return (
-    <ComboboxPrimitive.Trigger
-      data-slot="combobox-trigger"
-      className={cn("[&_svg:not([class*='size-'])]:size-4", className)}
-      {...props}
-    >
-      {children}
-      <ChevronDownIcon className="pointer-events-none text-muted-foreground size-4" />
-    </ComboboxPrimitive.Trigger>
-  );
-}
 
 function ComboboxInput({
   className,
@@ -198,90 +180,8 @@ function ComboboxEmpty({ className, ...props }: ComboboxPrimitive.Empty.Props) {
   );
 }
 
-function ComboboxSeparator({ className, ...props }: ComboboxPrimitive.Separator.Props) {
-  return (
-    <ComboboxPrimitive.Separator
-      data-slot="combobox-separator"
-      className={cn("bg-border -mx-1 my-1 h-px", className)}
-      {...props}
-    />
-  );
-}
-
-function ComboboxChips({
-  className,
-  ...props
-}: React.ComponentPropsWithRef<typeof ComboboxPrimitive.Chips> & ComboboxPrimitive.Chips.Props) {
-  return (
-    <ComboboxPrimitive.Chips
-      data-slot="combobox-chips"
-      className={cn(
-        "flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-input bg-field",
-        "px-2.5 py-1 text-sm transition-colors focus-within:border-ring",
-        "has-data-[slot=combobox-chip]:px-1",
-        className
-      )}
-      {...props}
-    />
-  );
-}
-
-function ComboboxChip({
-  className,
-  children,
-  showRemove = true,
-  ...props
-}: ComboboxPrimitive.Chip.Props & { showRemove?: boolean }) {
-  return (
-    <ComboboxPrimitive.Chip
-      data-slot="combobox-chip"
-      className={cn(
-        "flex h-5.5 w-fit items-center justify-center gap-1 rounded-sm px-1.5",
-        "bg-secondary text-xs font-medium text-secondary-foreground whitespace-nowrap",
-        "has-data-[slot=combobox-chip-remove]:pr-0",
-        "has-disabled:pointer-events-none has-disabled:opacity-50",
-        className
-      )}
-      {...props}
-    >
-      {children}
-      {showRemove && (
-        <ComboboxPrimitive.ChipRemove
-          className="-ml-1 opacity-50 hover:opacity-100"
-          data-slot="combobox-chip-remove"
-          render={
-            <Button variant="ghost" size="icon-xs">
-              <XIcon className="pointer-events-none" />
-            </Button>
-          }
-        />
-      )}
-    </ComboboxPrimitive.Chip>
-  );
-}
-
-function ComboboxChipsInput({ className, ...props }: ComboboxPrimitive.Input.Props) {
-  return (
-    <ComboboxPrimitive.Input
-      data-slot="combobox-chip-input"
-      className={cn(
-        "min-w-16 flex-1 bg-transparent outline-none text-foreground placeholder:text-muted-foreground",
-        className
-      )}
-      {...props}
-    />
-  );
-}
-
-function useComboboxAnchor() {
-  return React.useRef<HTMLDivElement | null>(null);
-}
-
 export {
   Combobox,
-  ComboboxChip,
-  ComboboxChips,
-  ComboboxChipsInput,
   ComboboxCollection,
   ComboboxContent,
   ComboboxEmpty,
@@ -289,9 +189,5 @@ export {
   ComboboxInput,
   ComboboxItem,
   ComboboxLabel,
-  ComboboxList,
-  ComboboxSeparator,
-  ComboboxTrigger,
-  ComboboxValue,
-  useComboboxAnchor
+  ComboboxList
 };

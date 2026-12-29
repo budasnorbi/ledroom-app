@@ -364,7 +364,7 @@ describe.skipIf(!sqliteAvailable)(
         other.replaceRegions("s", newShow);
         if (first === "song")
           led.loadSong("t", { bpm: 120, startOffsetMs: 0, beats: [], encoderDelayMs: 0 } as never);
-        else if (first === "delete") led.deleteRegion("old1");
+        else if (first === "delete") led.saveRegions([], ["old1"]);
         else catalog();
         await vi.waitFor(() => expect(told, first).toEqual(["s"]));
         expect(() => led.upsertRegion(region("old2", 2100, 1)), first).toThrow("replaced");
@@ -421,7 +421,7 @@ describe.skipIf(!sqliteAvailable)(
       led.takeOutsideShow();
       led.takeOutsideShow();
       expect(told).toEqual([null, null]);
-      led.deleteRegion("old2"); // LEDroom's own writes are no news
+      led.saveRegions([], ["old2"]); // LEDroom's own writes are no news
       led.takeOutsideShow();
       expect(told).toEqual([null, null]);
       expect(ids()).toEqual(["old1", "copy"]);

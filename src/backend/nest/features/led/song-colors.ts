@@ -1,5 +1,5 @@
 import type { Rgb } from "./led.types";
-import { cleanPair } from "./song-palette";
+import { cleanPair, hsvToRgb } from "./song-palette";
 
 /**
  * A song's two colors (main and accent): the user's own, else its cover art's,
@@ -20,19 +20,11 @@ function seeded(text: string): () => number {
   };
 }
 
-function hsv(h: number, s: number, v: number): Rgb {
-  const f = (n: number) => {
-    const k = (n + h / 60) % 6;
-    return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))));
-  };
-  return [f(5), f(3), f(1)];
-}
-
 /** The song's main and accent color when it has no palette or cover. */
 function songColors(random: () => number): [Rgb, Rgb] {
   const hue = HUES[Math.floor(random() * HUES.length) % HUES.length];
   // accent: a strong contrast, a little off the complement so it doesn't look flat
-  return [hsv(hue, 1, 1), hsv((hue + 150) % 360, 0.85, 1)];
+  return [hsvToRgb(hue, 1, 1), hsvToRgb((hue + 150) % 360, 0.85, 1)];
 }
 
 /** The song's two colors: the user's own, else the cover's or picked ones, cleaned up for LEDs. */

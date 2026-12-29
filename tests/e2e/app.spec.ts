@@ -194,7 +194,7 @@ test.describe.serial("LEDroom", () => {
         period: 1
       }
     }));
-    await call(win, "ledReplaceSongRegions", { songId, regions });
+    await call(win, "ledSaveRegions", { regions, deleteIds: [] });
     await call(win, "setPlugin", { id: "show-log", enabled: true }); // off on a new install
     // the open song comes back after a reload, with its regions
     await win.reload();
@@ -441,19 +441,11 @@ test.describe.serial("LEDroom", () => {
       )
       .toEqual([19, 87, 155]);
     await expect.poll(async () => (await colorsOf()).has(main)).toBe(true);
-    // back as it was: one undo step, and automatic colors
+    // back as it was: one undo step
     await win.keyboard.press("Escape");
     await win.locator("#waveform-player").focus();
     await win.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await colorsOf()).has(main)).toBe(false);
-    await win.getByRole("button", { name: "Song colors" }).click();
-    await win.getByRole("button", { name: "Automatic colors" }).click();
-    await expect
-      .poll(
-        async () => (await call<{ palette?: unknown }>(win, "songSettings", { songId })).palette
-      )
-      .toBeNull();
-    await win.keyboard.press("Escape");
   });
 
   test("the effect bank saves a look and puts it on other regions with a number key", async () => {

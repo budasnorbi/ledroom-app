@@ -49,7 +49,6 @@ struct Work
     std::atomic<int> refs{2};
     std::vector<unsigned char> data; // latest DeckStateBlock; empty = rekordbox not running
     Napi::ThreadSafeFunction tsfn;
-    bool fullState = false;          // true: pass the whole block as an object (trackState)
     uint64_t id = 0;
 };
 
@@ -97,28 +96,6 @@ static bool PayloadEqual(const DeckStateBlock &a, const DeckStateBlock &b)
            memcmp(reinterpret_cast<const char *>(&a) + kAfter,
                   reinterpret_cast<const char *>(&b) + kAfter,
                   sizeof(DeckStateBlock) - kAfter) == 0;
-}
-
-// The legacy 16-value array (ChangeIndexes in index.d.ts): fader, position,
-// bpm, playing, contentId, eqLow/Mid/Hi for decks 1-2. Every uint32 field fits
-// a double exactly.
-static Napi::Value BuildChanges(Napi::Env env, const DeckStateBlock &blk)
-{
-    Napi::Array arr = Napi::Array::New(env, 16);
-    uint32_t index = 0;
-    for (uint32_t d = 0; d < 2; d++)
-    {
-        const DeckState &ds = blk.deck[d];
-        arr.Set(index++, Napi::Number::New(env, ds.fader));
-        arr.Set(index++, Napi::Number::New(env, ds.positionSec));
-        arr.Set(index++, Napi::Number::New(env, ds.bpm));
-        arr.Set(index++, Napi::Boolean::New(env, ds.playing != 0));
-        arr.Set(index++, Napi::Number::New(env, static_cast<double>(ds.contentId)));
-        arr.Set(index++, Napi::Number::New(env, ds.eqLow));
-        arr.Set(index++, Napi::Number::New(env, ds.eqMid));
-        arr.Set(index++, Napi::Number::New(env, ds.eqHi));
-    }
-    return arr;
 }
 
 // The full block as an object (trackState). Fields stay raw exactly as the
@@ -172,15 +149,15 @@ static void CallJs(Napi::Env env, Napi::Function callback, Work *work, std::null
             return;
         data = work->data;
     }
-    // No publisher: trackChanges gets an empty array, trackState null.
+    // No publisher: trackState gets null.
     if (data.size() < sizeof(DeckStateBlock))
     {
-        callback.Call({work->fullState ? env.Null() : Napi::Array::New(env, 0)});
+        callback.Call({env.Null()});
         return;
     }
     DeckStateBlock blk;
     memcpy(&blk, data.data(), sizeof(blk));
-    callback.Call({work->fullState ? BuildState(env, blk) : BuildChanges(env, blk)});
+    callback.Call({BuildState(env, blk)});
 }
 
 using Tsfn = Napi::TypedThreadSafeFunction<Work, std::nullptr_t, CallJs>;
@@ -347,7 +324,7 @@ static void Finalize(Napi::Env, void *, Work *work)
     Release(work);
 }
 
-// The function trackChanges/trackState return. Idempotent.
+// The function trackState returns. Idempotent.
 static Napi::Value Stop(const Napi::CallbackInfo &info)
 {
     const auto id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(info.Data()));
@@ -364,7 +341,7 @@ static Napi::Value Stop(const Napi::CallbackInfo &info)
     return info.Env().Undefined();
 }
 
-static Napi::Value StartPolling(const Napi::CallbackInfo &info, bool fullState)
+static Napi::Value TrackState(const Napi::CallbackInfo &info)
 {
     Napi::Env env = info.Env();
     if (info.Length() < 1 || !info[0].IsFunction())
@@ -378,7 +355,6 @@ static Napi::Value StartPolling(const Napi::CallbackInfo &info, bool fullState)
         return env.Undefined();
 
     Work *work = new Work();
-    work->fullState = fullState;
     work->id = id;
     // queue size 0 = unlimited (Publish keeps at most one call queued), one thread (the reader)
     Tsfn tsfn = Tsfn::New(env, info[0].As<Napi::Function>(), "rekordbox-reader", 0, 1, work, Finalize, static_cast<void *>(nullptr));
@@ -392,19 +368,8 @@ static Napi::Value StartPolling(const Napi::CallbackInfo &info, bool fullState)
     return stop;
 }
 
-static Napi::Value TrackChanges(const Napi::CallbackInfo &info)
-{
-    return StartPolling(info, false);
-}
-
-static Napi::Value TrackState(const Napi::CallbackInfo &info)
-{
-    return StartPolling(info, true);
-}
-
 static Napi::Object Init(Napi::Env env, Napi::Object exports)
 {
-    exports.Set("trackChanges", Napi::Function::New(env, TrackChanges, "trackChanges"));
     exports.Set("trackState", Napi::Function::New(env, TrackState, "trackState"));
     return exports;
 }

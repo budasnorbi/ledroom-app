@@ -47,7 +47,7 @@ test("a show deleted by mistake comes back with a backup restored in Settings", 
     const region = { songId: "song", label: "Drop", startMs: 0, endMs: 1000, effect };
     const { id } = await call<{ id: string }>(win, "ledUpsertRegion", region);
     await call(win, "backupNow");
-    await call(win, "ledDeleteRegion", { id });
+    await call(win, "ledSaveRegions", { regions: [], deleteIds: [id] });
     expect(await shows(win)).toEqual([]);
 
     await win.getByRole("button", { name: "Settings" }).click();

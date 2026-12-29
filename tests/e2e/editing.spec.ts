@@ -57,6 +57,11 @@ const el = (win: Page, id: string) => win.locator(`[part~="region"][part~="${id}
 const selectedEls = (win: Page) => win.locator('[part~="region"][data-selected="1"]');
 const stored = (win: Page, songId: string) =>
   call<StoredRegion[]>(win, "ledListRegions", { songId });
+const replaceShow = async (win: Page, songId: string, regions: object[]) =>
+  call(win, "ledSaveRegions", {
+    regions,
+    deleteIds: (await stored(win, songId)).map((r) => r.id)
+  });
 const byLabel = async (win: Page, songId: string, label: string) =>
   (await stored(win, songId)).find((r) => r.label === label)!;
 
@@ -143,7 +148,7 @@ test.describe.serial("LEDroom editing", () => {
       endMs: beatMs[i * 16 + 16],
       effect: look(1)
     }));
-    await call(win, "ledReplaceSongRegions", { songId, regions });
+    await replaceShow(win, songId, regions);
     await win.reload();
     await expect(regionEls(win).first()).toBeAttached({ timeout: 120_000 });
     await zoom(win, 30);
@@ -562,6 +567,15 @@ test.describe.serial("LEDroom editing", () => {
       .poll(async () => (await stored(win, songId)).filter((r) => r.parentId === a.id).length)
       .toBe(1);
     const copy = (await stored(win, songId)).find((r) => r.parentId === a.id)!;
+    // hovering the original outlines its copy, but not while several regions are selected
+    await win.keyboard.press("Escape");
+    await el(win, a.id).hover();
+    await expect(el(win, copy.id)).toHaveCSS("outline-style", "dashed");
+    const [c, d] = await Promise.all(["C", "D"].map((l) => byLabel(win, songId, l)));
+    await el(win, c.id).click({ modifiers: ["Alt"] });
+    await el(win, d.id).click({ modifiers: ["ControlOrMeta"] });
+    await el(win, a.id).hover();
+    await expect(el(win, copy.id)).toHaveCSS("outline-style", "none");
     await el(win, copy.id).click({ modifiers: ["Alt"] });
     await expect(win.getByText("Linked copy · an edit unlinks it")).toBeVisible();
     const name = win.getByLabel("Name", { exact: true });
@@ -651,7 +665,7 @@ test.describe.serial("LEDroom editing", () => {
   });
 
   test("a show generated for the open, empty song appears; undo takes it away", async () => {
-    await call(win, "ledReplaceSongRegions", { songId, regions: [] });
+    await replaceShow(win, songId, []);
     await win.reload();
     await expect(win.locator("#waveform-player canvas").first()).toBeAttached({ timeout: 60_000 });
     await expect(win.getByText(/Loading audio|Drawing waveform/)).toHaveCount(0);
@@ -664,7 +678,7 @@ test.describe.serial("LEDroom editing", () => {
       endMs: beatMs[i * 8 + 16],
       effect: look(1)
     }));
-    await call(win, "ledReplaceSongRegions", { songId, regions });
+    await replaceShow(win, songId, regions);
     await expect
       .poll(
         async () => {
@@ -692,7 +706,7 @@ test.describe.serial("LEDroom editing", () => {
       endMs: beatMs[i * 8 + 16],
       effect: look(1)
     }));
-    await call(win, "ledReplaceSongRegions", { songId, regions });
+    await replaceShow(win, songId, regions);
     await win.reload();
     await expect(regionEls(win)).toHaveCount(2, { timeout: 60_000 });
     const before = await stored(win, songId);

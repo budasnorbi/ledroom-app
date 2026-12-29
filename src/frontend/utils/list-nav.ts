@@ -69,15 +69,6 @@ export function trackListKeys(opts: {
   };
 }
 
-/** Scrolls a list so the row at `index` (fixed `rowHeight`) is fully in view. */
-export function scrollRowIntoView(el: HTMLElement | null, index: number, rowHeight: number) {
-  if (!el) return;
-  const top = index * rowHeight;
-  const bottom = top + rowHeight;
-  if (top < el.scrollTop) el.scrollTop = top;
-  else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
-}
-
 /** Keys a track list moves by: they follow the last list used, wherever focus went. */
 const LIST_MOVE_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown"]);
 

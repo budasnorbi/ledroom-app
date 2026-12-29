@@ -1,4 +1,4 @@
-import { navIndex, scrollRowIntoView, trackListKeys } from "@render/utils/list-nav";
+import { navIndex, trackListKeys } from "@render/utils/list-nav";
 import type { KeyboardEvent } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -76,19 +76,5 @@ describe("trackListKeys", () => {
     onKeyDown(key("x"));
     expect(opts.onSelect).not.toHaveBeenCalled();
     expect(e.preventDefault).not.toHaveBeenCalled();
-  });
-});
-
-describe("scrollRowIntoView", () => {
-  const list = (scrollTop: number) => ({ scrollTop, clientHeight: 200 }) as HTMLElement;
-
-  it("scrolls up or down just enough, and not when the row shows", () => {
-    const el = list(400);
-    scrollRowIntoView(el, 5, 44); // row at 220-264: above the view
-    expect(el.scrollTop).toBe(220);
-    scrollRowIntoView(el, 12, 44); // row at 528-572: below the view
-    expect(el.scrollTop).toBe(572 - 200);
-    scrollRowIntoView(el, 10, 44); // row at 440-484: in view
-    expect(el.scrollTop).toBe(372);
   });
 });

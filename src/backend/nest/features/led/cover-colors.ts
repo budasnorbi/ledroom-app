@@ -1,4 +1,5 @@
 import type { Rgb } from "./led.types";
+import { hsvToRgb, hueGap } from "./song-palette";
 
 /**
  * A song's two colors from its cover art: the cover's strongest hue (main) and
@@ -38,19 +39,6 @@ function hsvOf(r: number, g: number, b: number): [number, number, number] {
   const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return [(h * 60 + 360) % 360, s, v];
 }
-
-function rgbOf(h: number, s: number, v: number): Rgb {
-  const f = (n: number) => {
-    const k = (n + h / 60) % 6;
-    return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))));
-  };
-  return [f(5), f(3), f(1)];
-}
-
-const hueGap = (a: number, b: number) => {
-  const d = Math.abs(a - b) % 360;
-  return Math.min(d, 360 - d);
-};
 
 /** Main and accent color from RGBA pixels (canvas image data), or null for a colorless image. */
 export function dominantColors(rgba: Uint8ClampedArray | Uint8Array): [Rgb, Rgb] | null {
@@ -92,5 +80,5 @@ export function dominantColors(rgba: Uint8ClampedArray | Uint8Array): [Rgb, Rgb]
     accentBin >= 0 && smooth[accentBin] >= MIN_ACCENT_SHARE * smooth[best]
       ? hueOfBin(accentBin)
       : (mainHue + DERIVED_ACCENT_DEG) % 360;
-  return [rgbOf(mainHue, 1, 1), rgbOf(accentHue, 0.85, 1)];
+  return [hsvToRgb(mainHue, 1, 1), hsvToRgb(accentHue, 0.85, 1)];
 }

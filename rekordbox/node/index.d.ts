@@ -2,27 +2,6 @@
 // The deck values come from StemMixer's shared-memory block (src/deckstate.h);
 // a value only means something while its valid bit is set.
 
-/** Positions in the `Changes` tuple passed to `trackChanges`. */
-export declare enum ChangeIndexes {
-  d1ChannelFader = 0,
-  d1Time = 1,
-  d1Tempo = 2,
-  d1IsPlaying = 3,
-  d1SongId = 4,
-  d1LowKnob = 5,
-  d1MidKnob = 6,
-  d1HighKnob = 7,
-
-  d2ChannelFader = 8,
-  d2Time = 9,
-  d2Tempo = 10,
-  d2IsPlaying = 11,
-  d2SongId = 12,
-  d2LowKnob = 13,
-  d2MidKnob = 14,
-  d2HighKnob = 15,
-}
-
 /** Bits of `DeckStateInfo.valid` (deckstate.h kDsValid*). */
 export declare enum DeckStateValid {
   position = 1 << 0,
@@ -83,27 +62,6 @@ export interface TrackState {
   decks: [DeckStateInfo, DeckStateInfo, DeckStateInfo, DeckStateInfo];
 }
 
-/** Decks 1 and 2 as a flat tuple (the old reader's format). Invalid values read 0. */
-export type Changes = [
-  d1ChannelFader: number,
-  d1Time: number,
-  d1Tempo: number,
-  d1IsPlaying: boolean,
-  d1SongId: number,
-  d1LowKnob: number,
-  d1MidKnob: number,
-  d1HighKnob: number,
-
-  d2ChannelFader: number,
-  d2Time: number,
-  d2Tempo: number,
-  d2IsPlaying: boolean,
-  d2SongId: number,
-  d2LowKnob: number,
-  d2MidKnob: number,
-  d2HighKnob: number
-];
-
 /**
  * Stops a subscription: no callback runs after it returns, its reader thread
  * ends, and it no longer keeps the process alive. Calling it again does nothing;
@@ -112,15 +70,12 @@ export type Changes = [
 export type Unsubscribe = () => void;
 
 /**
- * Calls `callback` whenever a published value changes (one call per change,
- * coalesced to the newest values if JS is busy), and once with `[]` when no
+ * Calls `callback` with the whole block whenever a published value changes (one call per
+ * change, coalesced to the newest values if JS is busy), and once with `null` when no
  * publisher runs (rekordbox + StemMixer closed). Polls on its own thread until
  * the returned function is called; while subscribed it keeps the process alive.
  * Throws TypeError when `callback` is not a function.
  */
-export declare function trackChanges(callback: (changes: Changes | []) => void): Unsubscribe;
-
-/** Like `trackChanges`, with the whole block; `null` when no publisher runs. */
 export declare function trackState(callback: (state: TrackState | null) => void): Unsubscribe;
 
 /**

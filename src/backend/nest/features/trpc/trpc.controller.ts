@@ -267,9 +267,6 @@ export class TrpcControllerService {
       .mutation(({ input }) => this.ledService.saveLooks(input)),
     /** How many regions each song has (songs without a show are left out). */
     ledRegionCounts: this.trpc.procedure.query(() => this.ledService.countRegionsBySong()),
-    ledReplaceSongRegions: this.trpc.procedure
-      .input(z.object({ songId: z.string(), regions: z.array(RegionInputSchema) }))
-      .mutation(({ input }) => this.ledService.replaceSongRegions(input.songId, input.regions)),
     ledListRegions: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .query(({ input }) => this.ledService.listRegions(input.songId)),
@@ -281,11 +278,6 @@ export class TrpcControllerService {
       .input(z.object({ regions: z.array(RegionInputSchema), deleteIds: z.array(z.string()) }))
       .mutation(({ input }) => {
         this.ledService.saveRegions(input.regions, input.deleteIds);
-      }),
-    ledDeleteRegion: this.trpc.procedure
-      .input(z.object({ id: z.string() }))
-      .mutation(({ input }) => {
-        this.ledService.deleteRegion(input.id);
       }),
 
     // --- WLED devices ---

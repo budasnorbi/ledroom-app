@@ -1,7 +1,6 @@
 import {
   beatFeatures,
   detectStructure,
-  energyBetween,
   blockBoundaries,
   type BeatFeatures
 } from "@render/utils/song-structure";
@@ -101,13 +100,5 @@ describe("beatFeatures", () => {
     expect(loud[0]).toBe(0);
     expect(loud[1]).toBeGreaterThan(0.9);
     expect(bass[2]).toBeGreaterThan(bass[1] + 0.3);
-  });
-});
-
-describe("energyBetween", () => {
-  it("averages the beats starting inside the window", () => {
-    const beatMs = [0, 500, 1000, 1500];
-    expect(energyBetween(beatMs, [0.2, 0.4, 0.6, 0.8], 400, 1600)).toBeCloseTo(0.6);
-    expect(energyBetween(beatMs, [0.2, 0.4, 0.6, 0.8], 2000, 3000)).toBeNull();
   });
 });

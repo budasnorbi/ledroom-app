@@ -119,44 +119,6 @@ function service() {
 const strip = { name: "strip", host: "10.0.0.9", mac: null, latencyMs: 0, idle: "off" as const };
 const placed = { x: null, y: null, rotation: 0 };
 
-describe("LedService.replaceSongRegions (a generated show saved by the batch)", () => {
-  it("saves the new show and reports how many regions it has", () => {
-    const { led, timeline } = service();
-    timeline.upsertRegion(region("old", 0));
-    expect(led.replaceSongRegions("s", [region("a", 0), region("b", 1000)])).toBe(2);
-    expect(led.listRegions("s").map((r) => r.id)).toEqual(["a", "b"]);
-  });
-
-  it("never leaves a song with half a show: an invalid region keeps the old one", () => {
-    const { led } = service();
-    led.replaceSongRegions("s", [region("old1", 0), region("old2", 1000)]);
-
-    expect(() =>
-      led.replaceSongRegions("s", [region("a", 0), broken as unknown as RegionInput])
-    ).toThrow();
-
-    expect(led.listRegions("s").map((r) => r.id)).toEqual(["old1", "old2"]);
-    expect(led.countRegionsBySong()).toEqual({ s: 2 });
-  });
-
-  it("keeps linked copies with their original", () => {
-    const { led } = service();
-    led.replaceSongRegions("s", [
-      region("parent", 0),
-      {
-        id: "child",
-        songId: "s",
-        startMs: 4000,
-        endMs: 5000,
-        parentId: "parent"
-      }
-    ] as RegionInput[]);
-    const child = led.listRegions("s").find((r) => r.id === "child");
-    expect(child?.parentId).toBe("parent");
-    expect(child?.effect.fx).toBe(1);
-  });
-});
-
 describe("LedService devices", () => {
   it("stops the live view of a deleted device, so a later one doesn't inherit it", () => {
     const { led, wled } = service();
@@ -340,15 +302,15 @@ describe("LedService: strips removed, moved and added again", () => {
     expect(wled.segmentsOffNow).toHaveBeenCalledWith("10.0.0.9", [0]);
   });
 
-  it("a deleted region goes off the paused strips", () => {
+  it("a deleted region goes off the paused strips", async () => {
     const { led, wled } = service();
     led.upsertDevice({ ...strip, ...placed });
     led.upsertRegion(region("a", 0));
     led.loadSong("s", grid);
     led.previewAt(500);
     wled.segmentOff.mockClear();
-    led.deleteRegion("a");
-    expect(wled.segmentOff).toHaveBeenCalledTimes(1);
+    led.saveRegions([], ["a"]);
+    await vi.waitFor(() => expect(wled.segmentOff).toHaveBeenCalledTimes(1));
   });
 
   it("another strip at a known strip's old address is a new one", () => {
@@ -812,7 +774,7 @@ describe("LedService with the show off (Off / Stage only)", () => {
     led.upsertRegion(region("r", 0));
     led.loadSong("s", grid);
     led.previewAt(500);
-    led.deleteRegion("r");
+    led.saveRegions([], ["r"]);
     led.previewAt(500);
     led.upsertRegion(region("r", 0));
     led.previewAt(500);

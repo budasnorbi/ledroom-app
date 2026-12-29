@@ -58,8 +58,8 @@ powershell .\uninstall.ps1 # removes them
 - `tools/` — analysis scripts (see below). `work/` — gitignored scratch
   (disassembly dumps, pkl caches, one-off probe scripts, draft `.cpp` excerpts
   that later went into `stemmixer.cpp`). `build/` — build output, gitignored.
-- `node/` — the rekordbox-reader Node package (`trackChanges`, `getSongByID`);
-  `trackChanges` reads the deck-state block StemMixer publishes in
+- `node/` — the rekordbox-reader Node package (`trackState`, `getSongByID`);
+  `trackState` reads the deck-state block StemMixer publishes in
   `Local\StemMixerDeckState` (`src/deckstate.h`); the bundled `reader.dll`
   (6.6.x pointer chains) is gone.
 - `hotcues/` — Python tools (pyrekordbox): hot cue snapshot/restore, phrase and
