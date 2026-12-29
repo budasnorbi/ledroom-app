@@ -25,6 +25,7 @@ import { steadyTempo, tempoOf, type Tempo } from "../../src/backend/nest/feature
 import { effectWithDefaults } from "../../src/backend/nest/features/led/effect-defaults";
 import { paletteLut, renderFest } from "../../src/frontend/utils/fest-render";
 import { MAX_LOOK_COPIES } from "../../src/frontend/utils/fest-looks";
+import openings from "../../src/frontend/utils/openings.json";
 import { screenOver } from "../../src/frontend/utils/stage-frames";
 import fs from "fs";
 import path from "path";
@@ -52,9 +53,7 @@ const VARIANTS: Record<string, Partial<WledEffect>> = {
 /** What else sets a build's look at its end, as make_show.py plays it. */
 const OPEN: Record<string, Partial<WledEffect>> = {
   /** Its sway (TUNE): without it, it opens a half brighter. */
-  "Fest Spotlight": { c3: 16 },
-  /** They open with their Duty (OPENS), at their own count. */
-  "Fest Stripes": { ix: 48, c1: 255 }
+  "Fest Spotlight": { c3: 16 }
 };
 
 const light = (rgb: Uint8Array) => {
@@ -235,8 +234,9 @@ function profiles(catalog: WledCatalog, part = 0, parts = 1) {
     if (fx % parts !== part) return;
     const stock = effectWithDefaults(catalog.fxdata[fx], fx, { ...base, ...flags, col: white });
     for (const [variant, params] of Object.entries(VARIANTS)) {
-      const own = (variant === "open" && OPEN[name]) || {};
-      const p = profile(name, { ...stock, ...flags, pal: 0, col: white, ...params, ...own });
+      const opens = variant === "open" && (openings as Record<string, { slider: string }>)[name];
+      const set = opens ? { ...OPEN[name], [opens.slider]: 255 } : params;
+      const p = profile(name, { ...stock, ...flags, pal: 0, col: white, ...set });
       if (p) (out[name] ??= {})[variant] = p;
     }
     if (!out[name]) return;

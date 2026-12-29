@@ -188,6 +188,8 @@ No shimmer on the hats (see "Few effects at once").
 - **Must clearly feel like a buildup**: something growing from empty to full by the drop (Stripes
   get thicker, from nearly dark to full, whatever the riser does: the DJ, 2026-12-28), getting
   brighter, its color moving to the drop's. No glitter on top (see "Few effects at once").
+  Sixteen effects do that with one slider (`openings.json`, measured), where it was five and nearly half
+  the songs had Spotlight. *Awaiting the DJ's verdict.*
 - **One region for the whole build**; only silent fills and the last fill cut it. A build is
   the climb, 16 bars at most: a longer "Up" is a verse first, shown by what plays (102289054
   had 29 bars of one build look over voice, groove and roll). *Awaiting the DJ's verdict.*

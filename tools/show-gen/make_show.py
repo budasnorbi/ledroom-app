@@ -1433,6 +1433,13 @@ SPECIAL = ("Fest Heartbeat", "Fest White Hit", "Fest Hit Hold", "Fest Fill Up", 
 # 250): the DJ, 2026-12-23, "you have 250 effects, why can't you find different ones for the
 # songs". What suits a role is measured (role_setting), not listed by name.
 OPEN = [n for n in FX if n in PROFILES and n not in SPECIAL]
+# What opens evenly from nearly dark to at least half the strip with one slider, measured over the whole
+# catalog, without strobes, glitter and rainbows: with only the first five every song's build looked the
+# same. Shared with Versions: the slider, and the beats a cycle takes to stay calm. Awaiting the DJ's verdict
+OPENINGS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                       "../../src/frontend/utils/openings.json"), encoding="utf8"))
+USUAL_OPENINGS = ("Fest Meter", "Fest Spotlight", "Fest Ends", "Fest Center Burst", "Fest Stripes")
+NEW_OPENINGS = os.environ.get("SHOW_GEN_OPENINGS", "1") == "1"
 # role: (pool, period, colors, label)
 ROLES = {
     # grooves, by what plays: kick alone (a look pulsing on the beat), bass in (moving),
@@ -1444,11 +1451,10 @@ ROLES = {
     "accent": (OPEN, 2, "A", "Accent"),
     "hats": (pool("", "Fest Twinkle", "Fest Shimmer", "Fest Sparkle Base", "Fest Sparks", "Fest Glitter",
                   "Fest Sparks Mix"), 0.5, "W", "Hats"),
-    # something growing from empty to full over the build, its opening slider (OPENS) automated:
+    # something growing from empty to full over the build, its opening slider (OPENINGS) automated:
     # Level, Width (Ends close in, Center Burst rings up to a solid fill) or Stripes' Duty. No Pulse
     # Wave: fully open it gives 20 % light, the others 50-80 % (111332310 bars 49-55 never rose)
-    "build": (pool("", "Fest Meter", "Fest Spotlight", "Fest Ends", "Fest Center Burst", "Fest Stripes"),
-              1, "A", "Build"),
+    "build": (pool("", *(OPENINGS if NEW_OPENINGS else USUAL_OPENINGS)), 1, "A", "Build"),
     # ix = Density (Sparks: Count): denser towards the drop
     "build_top": (pool(r"Fest Sparks(?!.*Swell)( .*)?", "Fest Glitter", "Fest Twinkle", "Fest Chase Sparkle",
                        "Fest Sparkle Base"), 1, "W", "Glitter"),
@@ -1475,9 +1481,7 @@ ROLES = {
 # role-specific settings that make an effect fit its job
 TUNE = {"Fest Meter": dict(c1=40, c2=120), "Fest Spotlight": dict(c3=16), "Fest Sparkle Base": dict(c2=0)}
 
-# the slider that opens a build's look, else ix. More stripes are not more light: half lit from the first
-# beat (142671348 bars 60-66), so they get thicker
-OPENS = {"Fest Stripes": "c1"}
+# More stripes are not more light: half lit from the first beat (142671348 bars 60-66), so they open by c1
 LEAD_OPENS = ("Fest Meter", "Fest Ends", "Fest Stripes", "Fest Center Burst", "Fest Spotlight")
 
 
@@ -1921,7 +1925,7 @@ def lead_in(a, b, why):
     auto = {"bri": [kf(0, 100), kf(hold, 100), kf(L, 180)], "col0": [kf(0, A), kf(hold, A), kf(L, W)]}
     name = pick(key, "lead_in")
     if name in LEAD_OPENS:
-        auto[OPENS.get(name, "ix")] = [kf(0, 10), kf(L, 255)]
+        auto[OPENINGS[name]["slider"]] = [kf(0, 10), kf(L, 255)]
     label, mk = make(key, "lead_in", **({"period": 1} if name in LEAD_OPENS else {"periodFit": 1}))
     eff = mk()
     if eff.get("periodFit"):
@@ -2013,17 +2017,19 @@ def build(s, base):
              None: "nothing rises on its own"}[what]
     for x, y in parts:
         sx = x
-        label, mk = make("build", "build")
-        opening = ramp(sx, y, rise, end, 10, 255)
         grower = pick("build", "build")
+        slider, period = OPENINGS[grower]["slider"], OPENINGS[grower]["period"]
+        label, mk = make("build", "build", period=period)
+        opening = ramp(sx, y, rise, end, 10, 255)
         full = PROFILES.get(grower, {}).get("open", {}).get("light", 0)
         top = 255 * min(1, BUILD_TOP / full if full else 1) * BUILD
-        # opens as far as the riser has swelled; Stripes always from nearly dark to full (the DJ, 2026-12-28):
+        # opens as far as the riser has swelled; Stripes always from nearly dark to full (the DJ, 2026-12-28),
+        # and so do the looks added since:
         # with a loud riser they stood thick from the first beat and flickered between the beats
-        if swells and grower not in OPENS:
+        if swells and grower in USUAL_OPENINGS and grower != "Fest Stripes":
             opening = [kf(p["t"], 10 + round(p["v"] * 245 / 255)) for p in vocal_bri(sx, y, 255, "sound")[0]]
         light = out(ramp(sx, y, rise, end, round(110 * BUILD), round(top)), sx, y)
-        place(label, sx, y, mk(), {OPENS.get(grower, "ix"): opening,
+        place(label, sx, y, mk(), {slider: opening,
                                    "bri": light,
                                    "col0": ramp(sx, y, rise, end, A, M)},
               why=base + f": build from bar {rise // 4 + 1}, where {grows}: opening to full by the drop")

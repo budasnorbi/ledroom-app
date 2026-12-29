@@ -1,0 +1,18 @@
+{
+  "Fest Meter": { "slider": "ix", "period": 1 },
+  "Fest Spotlight": { "slider": "ix", "period": 1 },
+  "Fest Ends": { "slider": "ix", "period": 1 },
+  "Fest Center Burst": { "slider": "ix", "period": 1 },
+  "Fest Stripes": { "slider": "c1", "period": 1 },
+  "Fest Bars Pulse": { "slider": "ix", "period": 1 },
+  "Fest Step Chase": { "slider": "c2", "period": 1 },
+  "Fest Bars Jump Mix": { "slider": "ix", "period": 1 },
+  "Fest Bars Jump In Spread": { "slider": "ix", "period": 1 },
+  "Fest Bars Jump Out Duo": { "slider": "ix", "period": 1 },
+  "Fest Dots Jump Out Spread": { "slider": "ix", "period": 1 },
+  "Fest Bars Sweep Out Swell": { "slider": "ix", "period": 1 },
+  "Fest Bars Sweep": { "slider": "ix", "period": 2 },
+  "Fest Dots Rush Duo": { "slider": "ix", "period": 2 },
+  "Fest Dots Orbit In Mix": { "slider": "ix", "period": 4 },
+  "Fest Dots Bounce Spread": { "slider": "ix", "period": 4 }
+}

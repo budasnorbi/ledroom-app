@@ -7,6 +7,7 @@ import type { VersionPick } from "@backend/nest/features/led/version-picks";
 import { canRenderInApp, paletteLut, renderFest } from "./fest-render";
 import { isNeutral, recolorRegions } from "./recolor";
 import { splitRegion } from "./region-split";
+import openings from "./openings.json";
 import { OWN_SETTINGS } from "./own-settings";
 import { freeLayer } from "./region-clash";
 import { reversePixels, screenOver } from "./stage-frames";
@@ -43,8 +44,8 @@ const TASTE: {
     ],
     // only effects that open (OPENS) or rise over their cycle
     more: [
+      ...Object.entries(openings).map(([name, o]): Look => [name, o.period]),
       ["Fest Meter", 1, { c1: 40, c2: 120 }],
-      ["Fest Stripes", 1],
       ["Fest Fill Up", 8],
       ["Fest Ramp", 8]
     ]
@@ -133,14 +134,8 @@ const TASTE: {
     bold: true
   }
 ];
-/** The slider that opens an effect over a build or into a drop. */
-const OPENS: Record<string, "ix" | "c1"> = {
-  "Fest Ends": "ix",
-  "Fest Spotlight": "ix",
-  "Fest Center Burst": "ix",
-  "Fest Meter": "ix",
-  "Fest Stripes": "c1"
-};
+/** The slider that opens an effect over a build or into a drop, and the beats a cycle takes then. */
+const OPENS = openings as Record<string, { slider: "ix" | "c1" | "c2"; period: number }>;
 
 /** The families `more` draws from: clear moving shapes; none that flash or chop. */
 const FAMILIES =
@@ -542,10 +537,11 @@ function withLook(
   }
   const climbs = CLIMBS.test(region.label);
   // a build has to open, and so does a fill
-  const opens = (climbs || /^build/i.test(region.label)) && OPENS[name];
+  const opens = (climbs || /^build/i.test(region.label)) && OPENS[name]?.slider;
   if (opens)
     automation[opens] = region.automation?.ix ??
-      region.automation?.c1 ?? [
+      region.automation?.c1 ??
+      region.automation?.c2 ?? [
         { t: 0, v: 10, bend: 0 },
         { t: region.endMs - region.startMs, v: 255, bend: 0 }
       ];

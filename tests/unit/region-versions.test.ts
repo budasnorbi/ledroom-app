@@ -382,3 +382,17 @@ it("starts a look that peaks between the beats at its peak, so it lands on them"
   // a rise climbs once over its length: from its start
   expect(played("Rise: Meteor").effect.startCycle).toBeUndefined();
 });
+
+it("opens a build's look with its own slider, from what opened the look before", () => {
+  const all = { ...catalog, effects: [...effects, "Fest Step Chase"] } as WledCatalog;
+  const build = region("a", "Build: Meteor", 0);
+  const v = { key: "x", look: ["Fest Step Chase", 1] as Look };
+  const { a } = versionOf(byId(build), build, v, all, tempo, [BLUE, CYAN]);
+  expect(a.automation?.c2?.map((k) => k.v)).toEqual([10, 255]);
+  const back = { key: "y", look: ["Fest Ends", 1] as Look };
+  const curve = [0, 4000, 8000].map((t, i) => ({ t, v: [5, 30, 240][i], bend: 0 }));
+  const from = { ...a, automation: { c2: curve } };
+  expect(versionOf(byId(from), from, back, all, tempo, [BLUE, CYAN]).a.automation?.ix).toEqual(
+    curve
+  );
+});
