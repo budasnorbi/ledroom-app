@@ -240,7 +240,8 @@ bar looks randomly placed.
   shorter than 2 bars.
 
 ### Outro
-Fades down over the whole outro to the song's end: no dead last bar, no closing strobe.
+Fades down over the whole outro to the song's end: no dead last bar, no closing strobe. Where the beat
+stops before the song does, the last fade starts there and ends with the last sound.
 A song that is over before its beat grid is: the light goes out with the last sound, over a bar at most, and stays
 dark in the silence. *Awaiting the DJ's verdict.*
 

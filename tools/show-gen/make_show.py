@@ -2591,14 +2591,21 @@ join_alike()
 
 
 def end_with_sound():
-    """The song is over before its beat grid is (27 of 199 songs, up to 17 s): the light fades with the last
-    sound and stays dark then. Drop looks ran on over the silence. Awaiting the DJ's verdict."""
+    """The music stops before its beat grid does (27 of 199 songs, up to 17 s), or rings out for a bar or two:
+    the light fades from the last beat that plays to the last sound and stays dark then. Drop looks ran on over
+    both. Awaiting the DJ's verdict."""
     loud = [max(x[i] for x in (DRUMS, BASS, VOX, OTHER)) for i in range(N)]
-    over = max((i + 1 for i in range(N) if loud[i] >= 0.05), default=N)
-    if over >= N - 1:
+    last = lambda least: max((i + 1 for i in range(N) if loud[i] >= least), default=N)
+    # what is left under 0.15 is an echo, unless it goes on for long
+    over = last(0.15) if last(0.05) - last(0.15) <= 8 else last(0.05)
+    fades = last(0.6)
+    if over - fades > 8:  # a quiet ending is not cut short: over its last bar at most
+        fades = next((i + 1 for i in range(over - 3, max(-1, over - 6), -1) if loud[i] >= 0.3), max(0, over - 4))
+    if over >= N - 1 and over - fades < 2:
         return
-    # from where it dies away, over its last bar at most: a quiet ending is not cut short
-    fades = next((i + 1 for i in range(over - 3, max(-1, over - 6), -1) if loud[i] >= 0.3), max(0, over - 4))
+    if sections[-1]["kind"] == "outro":  # the outro is the fade itself: the look before it does not ring out over it
+        fades = max(fades, sections[-1]["a"] + 1)
+    fades = min(fades, over - 1)
     begin, end = beat_ms(fades), beat_ms(over)
     by_id = {r["id"]: r for r in regions}
     for i in reversed(range(len(regions))):
