@@ -40,51 +40,21 @@ vi.mock("react-konva", () => {
     )
   };
 });
-vi.mock("@render/components/waveform/minimap", () => ({
-  setupMinimap: () => ({ applyTheme: () => undefined, dispose: () => undefined })
-}));
-vi.mock("@render/utils/timeline-patched", () => ({
-  default: { create: () => ({ setOptions: () => undefined }) }
-}));
-vi.mock("wavesurfer.js/dist/plugins/minimap.js", () => ({ default: { create: () => ({}) } }));
-vi.mock("wavesurfer.js/dist/webaudio.js", () => ({
-  default: class {
-    paused = true;
-    currentTime = 0;
-    destroy() {}
-  }
-}));
-vi.mock("wavesurfer.js", () => ({
-  default: {
-    create: ({ container }: { container: HTMLElement }) => {
-      const on: Record<string, Set<(...a: any[]) => void>> = {};
-      const view = container.appendChild(document.createElement("div"));
-      const wrapper = view.appendChild(document.createElement("div"));
-      const ws: any = {
-        options: {},
-        on: (e: string, f: any) => ((on[e] ??= new Set()).add(f), () => on[e].delete(f)),
-        once: (e: string, f: any) => ws.on(e, f),
-        emit: (e: string, ...a: any[]) => on[e]?.forEach((f) => f(...a)),
-        registerPlugin: (p: any) => p._init?.(ws),
-        getWrapper: () => wrapper,
-        getDuration: () => 60,
-        getDecodedData: () => null,
-        getCurrentTime: () => 0,
-        getWidth: () => 1000,
-        getScroll: () => 0,
-        setScroll: () => undefined,
-        setOptions: () => undefined,
-        zoom: () => undefined,
-        isPlaying: () => false,
-        pause: () => undefined,
-        setMuted: () => undefined,
-        setTime: () => undefined,
-        destroy: () => view.remove()
-      };
-      return (h.ws = ws);
-    }
-  }
-}));
+vi.mock("@render/components/waveform/minimap", async () =>
+  (await import("./fake-wavesurfer")).minimapModule()
+);
+vi.mock("@render/utils/timeline-patched", async () =>
+  (await import("./fake-wavesurfer")).timelineModule()
+);
+vi.mock("wavesurfer.js/dist/plugins/minimap.js", async () =>
+  (await import("./fake-wavesurfer")).minimapPluginModule()
+);
+vi.mock("wavesurfer.js/dist/webaudio.js", async () =>
+  (await import("./fake-wavesurfer")).webAudioModule()
+);
+vi.mock("wavesurfer.js", async () =>
+  (await import("./fake-wavesurfer")).waveSurferModule((ws) => (h.ws = ws))
+);
 
 import { stripPlace } from "@backend/nest/features/led/canvas";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
@@ -282,9 +252,9 @@ it("Escape closes the song's colors and leaves the selected region selected", as
   await openSong(() => [region("a")]);
   act(() => store().setSelectedRegion(store().regionsPlugin!.getRegions()[0]));
   await userEvent.click(screen.getByRole("button", { name: "Song colors" }));
-  expect(screen.getByText("Automatic colors")).toBeTruthy();
+  expect(screen.getByLabelText("Main")).toBeTruthy();
   await userEvent.keyboard("{Escape}");
-  expect(screen.queryByText("Automatic colors")).toBeNull();
+  expect(screen.queryByLabelText("Main")).toBeNull();
   expect(store().selectedRegion?.id).toBe("a");
 });
 

@@ -53,63 +53,30 @@ vi.mock("@render/utils/trpc", async () =>
 vi.mock("@tanstack/react-query", async (actual) =>
   (await import("./trpc-mock")).reactQueryModule(await actual())
 );
-vi.mock("@render/utils/show-device", () => ({
-  showCatalog: () => null,
-  fetchShowCatalog: () => new Promise(() => undefined)
-}));
-vi.mock("@render/components/waveform/minimap", () => ({
-  setupMinimap: () => ({ applyTheme: () => undefined, dispose: () => undefined })
-}));
-vi.mock("@render/utils/timeline-patched", () => ({
-  default: { create: () => ({ setOptions: () => undefined }) }
-}));
-vi.mock("wavesurfer.js/dist/plugins/minimap.js", () => ({ default: { create: () => ({}) } }));
-vi.mock("wavesurfer.js/dist/webaudio.js", () => ({
-  default: class {
-    paused = true;
-    currentTime = 0;
-    destroy() {}
-  }
-}));
-// the player around the real regions plugin: setTime tells seeking, then timeupdate, as wavesurfer does
-vi.mock("wavesurfer.js", () => ({
-  default: {
-    create: ({ container }: { container: HTMLElement }) => {
-      const on: Record<string, Set<(...a: any[]) => void>> = {};
-      const view = container.appendChild(document.createElement("div"));
-      const wrapper = view.appendChild(document.createElement("div"));
-      let time = 0;
-      const ws: any = {
-        options: {},
-        on: (e: string, f: any) => ((on[e] ??= new Set()).add(f), () => on[e].delete(f)),
-        once: (e: string, f: any) => ws.on(e, f),
-        emit: (e: string, ...a: any[]) => on[e]?.forEach((f) => f(...a)),
-        registerPlugin: (p: any) => p._init?.(ws),
-        getWrapper: () => wrapper,
-        getDuration: () => h.duration,
-        getDecodedData: () => null,
-        getCurrentTime: () => time,
-        getWidth: () => 1000,
-        getScroll: () => 0,
-        setScroll: () => undefined,
-        setOptions: () => undefined,
-        zoom: () => undefined,
-        isPlaying: () => false,
-        pause: () => undefined,
-        setMuted: () => undefined,
-        playPause: vi.fn(),
-        setTime: (t: number) => {
-          time = Math.max(0, Math.min(t, h.duration));
-          ws.emit("seeking", time);
-          ws.emit("timeupdate", time);
-        },
-        destroy: () => view.remove()
-      };
+vi.mock("@render/utils/show-device", async () =>
+  (await import("./fake-wavesurfer")).showDeviceModule()
+);
+vi.mock("@render/components/waveform/minimap", async () =>
+  (await import("./fake-wavesurfer")).minimapModule()
+);
+vi.mock("@render/utils/timeline-patched", async () =>
+  (await import("./fake-wavesurfer")).timelineModule()
+);
+vi.mock("wavesurfer.js/dist/plugins/minimap.js", async () =>
+  (await import("./fake-wavesurfer")).minimapPluginModule()
+);
+vi.mock("wavesurfer.js/dist/webaudio.js", async () =>
+  (await import("./fake-wavesurfer")).webAudioModule()
+);
+vi.mock("wavesurfer.js", async () =>
+  (await import("./fake-wavesurfer")).waveSurferModule(
+    (ws) => {
       h.onCreate?.(ws);
-      return (h.ws = ws);
-    }
-  }
-}));
+      h.ws = ws;
+    },
+    () => h.duration
+  )
+);
 
 const region = (id: string, startMs: number, endMs: number, more = {}): LedRegion =>
   ({
