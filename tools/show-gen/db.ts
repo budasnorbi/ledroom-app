@@ -40,6 +40,8 @@ import { recolorRegions } from "../../src/frontend/utils/recolor";
 import { NO_GRID, resolveRegions } from "../../src/backend/nest/features/led/region-links";
 import type { VersionPick } from "../../src/backend/nest/features/led/version-picks";
 import { djSpans, keepSpans, played } from "./keep";
+import { tempoOf, type Tempo } from "../../src/backend/nest/features/led/tempo";
+import path from "path";
 import Database from "better-sqlite3";
 import fs from "fs";
 
@@ -61,6 +63,17 @@ function ruleBreaks(regions: Region[]): string[] {
 }
 
 type Generated = Record<string, GeneratedShow>;
+
+/** The song's tempo, from what run.mjs read of it into the folder of its show. */
+function tempoBeside(show: string): Tempo | null {
+  const song = path.join(path.dirname(show), "song.json");
+  if (!fs.existsSync(song)) return null;
+  const { bpm, beats } = JSON.parse(fs.readFileSync(song, "utf8")) as {
+    bpm: number;
+    beats: { ms: number }[];
+  };
+  return tempoOf({ bpm, beats: beats.map((b) => ({ offsetMs: b.ms })), encoderDelayMs: 0 });
+}
 
 /** Another show of a song: none of its last ones over again, but what the DJ made of them stays. */
 const again = process.argv.includes("--again");
@@ -323,7 +336,7 @@ if (command === "devices") {
       const asMade = played(packed(last.regions.map(asStored)));
       const spans = djSpans(asMade, played(packed(before)), new Set(liked), canonical);
       if (spans.length) {
-        const { kept, fresh } = keepSpans(now, played(written), spans);
+        const { kept, fresh } = keepSpans(now, played(written), spans, tempoBeside(file));
         written = [...fresh.map((f) => f.region), ...kept];
         const broken = ruleBreaks(written);
         if (broken.length)

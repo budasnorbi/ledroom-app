@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { NO_GRID, resolveRegions } from "../../src/backend/nest/features/led/region-links";
 import type { Region } from "../../src/backend/nest/features/led/led.types";
+import type { Tempo } from "../../src/backend/nest/features/led/tempo";
 import { splitRegion } from "../../src/frontend/utils/region-split";
 
 /** A line reaching this little into a part (ms) doesn't play over it. */
@@ -28,7 +29,9 @@ export function djSpans(
   const lookOf = (r: Region) => `${r.label}|${r.effect.fxName}|${r.effect.col.join()}`;
   const likedLooks = new Set(now.filter((r) => liked.has(r.id)).map(lookOf));
   const spans: Span[] = [];
-  for (const r of now.filter((r) => !r.layer).sort((a, b) => a.startMs - b.startMs)) {
+  // the generated ones too: where the DJ took one out, it stays dark
+  const bases = [...now, ...generated].filter((r) => !r.layer);
+  for (const r of bases.sort((a, b) => a.startMs - b.startMs)) {
     const span: Span = [r.startMs, r.endMs];
     if (!likedLooks.has(lookOf(r)) && during(generated, span) === during(now, span)) continue;
     const last = spans.at(-1);
@@ -39,23 +42,23 @@ export function djSpans(
 }
 
 /** `r` between two song times, playing there as it did; itself when it lies within them. */
-function clip(r: Region, [from, to]: Span): Region {
+function clip(r: Region, [from, to]: Span, tempo: Tempo | null): Region {
   let part = r;
-  // shortcut: without the song's tempo a look cut in the middle may start its move anew; the parts of two
-  // shows of one song nearly always have the same edges
-  if (part.startMs < from) part = splitRegion(part, from, null, randomUUID())[1];
-  if (part.endMs > to) part = splitRegion(part, to, null, "")[0];
+  if (part.startMs < from) part = splitRegion(part, from, tempo, randomUUID())[1];
+  if (part.endMs > to) part = splitRegion(part, to, tempo, "")[0];
   return part;
 }
 
 /**
  * The new show with the DJ's stretches as they were: `kept` from the show before, `fresh` from the new
- * one in between, each with the index it had there.
+ * one in between, each with the index it had there. `tempo` null: a look cut in its middle may start its
+ * move anew.
  */
 export function keepSpans(
   before: Region[],
   next: Region[],
-  spans: Span[]
+  spans: Span[],
+  tempo: Tempo | null
 ): { kept: Region[]; fresh: { region: Region; from: number }[] } {
   const starts = [-Infinity, ...spans.map((s) => s[1])];
   const gaps = starts.map((from, i): Span => [from, spans[i]?.[0] ?? Infinity]);
@@ -64,7 +67,7 @@ export function keepSpans(
       within
         .filter((span) => over([r], span).length)
         .map((span, i) => {
-          const region = clip(r, span);
+          const region = clip(r, span, tempo);
           return { region: i ? { ...region, id: randomUUID() } : region, from };
         })
     );

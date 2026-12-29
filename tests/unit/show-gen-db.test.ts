@@ -196,6 +196,15 @@ describe("tools/show-gen/db.ts", () => {
     expect(plays().join()).not.toContain("Drift");
   });
 
+  it("another show: what the DJ took out stays dark", async () => {
+    three("Fest Laser");
+    await db("write", file);
+    repo.deleteRegion("Fest Laserc");
+    three("Fest Ends");
+    await db("write", file, "--again");
+    expect(plays()).toEqual(["Fest Ends 0: 0-8", "Fest Ends 0: 8-16", "Fest Ends 1: 0-16"]);
+  });
+
   it("another show never replaces one made by hand", async () => {
     repo.upsertRegion(show.regions[0] as never);
     expect(await db("write", file, "--again")).toContain("not written");
