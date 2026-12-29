@@ -1,5 +1,11 @@
 import type { StageObject, WledCatalog } from "@backend/nest/features/led/led.types";
-import { ledPositions3D, PlacedDevice, stripLedCount } from "@render/utils/stage";
+import {
+  ledPositions3D,
+  mixInTube,
+  PlacedDevice,
+  stripLedCount,
+  tubeRuns
+} from "@render/utils/stage";
 import type { Frame } from "@render/utils/stage-frames";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
@@ -11,14 +17,17 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 
 /** World px per metre: 4 px per LED makes a 60 LEDs/m strip. */
 const PX_PER_M = 240;
-/** LED dot radius (m). */
-const LED_RADIUS = 0.01;
-/** An LED smaller than this on screen (px across) is drawn that big: the picture would miss it. */
-const MIN_LED_PX = 1.5;
+/**
+ * Tube radius (m): 30 mm across at 144 LEDs/m, in the stage's scale of 60 LEDs/m. A ball this big
+ * on every LED overlaps its neighbours into one smooth tube.
+ */
+const TUBE_RADIUS = 0.036;
+/** A tube thinner than this on screen (px across) is drawn that thick: the picture would miss it. */
+const MIN_TUBE_PX = 1.5;
 /** Room left around the strips when the camera is aimed at them (share of the picture). */
 const FIT_MARGIN = 1.1;
-/** Lit LEDs are drawn this much brighter than white, so the bloom catches them. */
-const HDR_BOOST = 4;
+/** Lit tubes are drawn this much brighter than white, so the bloom catches them. */
+const HDR_BOOST = 2;
 /**
  * The picture for the screen: three.js's ACES curve, on the brightest channel only and the others
  * in proportion. Curved one by one, purple would turn pink where the boosted blue has no room left.
@@ -46,14 +55,14 @@ const COLOR_TRUE_OUTPUT = {
 /** The bloom's threshold shader, measuring the brightest channel instead of the luminance. */
 export const glowByBrightest = (shader: string): string =>
   shader.replace("luminance( texel.xyz )", "max( texel.r, max( texel.g, texel.b ) )");
-/** An unlit LED: barely there, so the strips' shapes still show. */
+/** An unlit tube: barely there, so the strips' shapes still show. */
 const LED_OFF = new THREE.Color(0.012, 0.012, 0.012);
 
 /** The camera as the user left it (another page meanwhile), until the app closes. */
 let leftCamera: { stageId?: string; position: THREE.Vector3; target: THREE.Vector3 } | null = null;
 
 /**
- * The stage in 3D: every LED a glowing dot, lit with its strip's live colors,
+ * The stage in 3D: every strip a glowing tube, its LEDs' live colors mixed as on a real cover,
  * floating in the dark. Drag to orbit, scroll to zoom, right-drag to pan.
  */
 export function Stage3D({
@@ -88,7 +97,11 @@ export function Stage3D({
   const ledsRef = useRef<{
     mesh: THREE.InstancedMesh;
     leds: { deviceId: string; led: number }[];
-    /** Draws the dots with this radius (m). */
+    runs: number[];
+    /** Linear r, g, b per LED: as sent, and as mixed on the tube's cover. */
+    light: Float32Array;
+    mixed: Float32Array;
+    /** Draws the tubes with this radius (m). */
     resize: (radius: number) => void;
   } | null>(null);
 
@@ -110,7 +123,7 @@ export function Stage3D({
 
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.9, 0.3, 0.15);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.2, 0.3, 0.15);
     // glow by the brightest channel: by luminance, blue stayed dull where pink as bright glowed
     bloom.materialHighPassFilter.fragmentShader = glowByBrightest(
       bloom.materialHighPassFilter.fragmentShader
@@ -166,12 +179,12 @@ export function Stage3D({
       raf = requestAnimationFrame(tick);
       const leds = ledsRef.current;
       if (leds) {
-        const { mesh } = leds;
+        const { mesh, light, mixed } = leds;
         const distance = camera.position.distanceTo(controls.target);
         const pxSize =
           (2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) /
           renderer.domElement.height;
-        leds.resize(Math.max(LED_RADIUS, (pxSize * MIN_LED_PX) / 2));
+        leds.resize(Math.max(TUBE_RADIUS, (pxSize * MIN_TUBE_PX) / 2));
         for (let n = 0; n < leds.leds.length; n++) {
           const { deviceId, led } = leds.leds[n];
           const rgb = live.current.get(deviceId)?.rgb;
@@ -182,11 +195,17 @@ export function Stage3D({
           const r = rgb?.[p * 3] ?? 0;
           const g = rgb?.[p * 3 + 1] ?? 0;
           const b = rgb?.[p * 3 + 2] ?? 0;
-          if (r + g + b === 0) color.copy(LED_OFF);
-          else
-            color.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace).multiplyScalar(HDR_BOOST);
-          mesh.setColorAt(n, color);
+          color.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace).toArray(light, n * 3);
         }
+        mixInTube(light, leds.runs, mixed);
+        for (let n = 0; n < leds.leds.length; n++)
+          mesh.setColorAt(
+            n,
+            color
+              .fromArray(mixed, n * 3)
+              .multiplyScalar(HDR_BOOST)
+              .add(LED_OFF)
+          );
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       }
       controls.update();
@@ -214,7 +233,7 @@ export function Stage3D({
   const catalogsRef = useRef(catalogs);
   catalogsRef.current = catalogs;
 
-  // the LED dots: rebuilt when the layout changes (not on every re-render); the camera fits the first one of each scene
+  // the tubes: rebuilt when the layout changes (not on every re-render); the camera fits the first one of each scene
   const layout = strips.map((s) => ({
     id: s.id,
     x: s.x,
@@ -231,7 +250,7 @@ export function Stage3D({
     if (!view) return;
     const leds = ledPositions3D(layout, objects);
     const mesh = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(LED_RADIUS, 10, 6),
+      new THREE.SphereGeometry(TUBE_RADIUS, 24, 16),
       new THREE.MeshBasicMaterial({ toneMapped: false }),
       Math.max(1, leds.length)
     );
@@ -241,7 +260,7 @@ export function Stage3D({
     const resize = (radius: number) => {
       if (Math.abs(radius - drawn) <= drawn * 0.05) return;
       drawn = radius;
-      const scale = radius / LED_RADIUS;
+      const scale = radius / TUBE_RADIUS;
       const m = new THREE.Matrix4().makeScale(scale, scale, scale);
       leds.forEach((l, n) => {
         // plan x/y become the floor's x/z
@@ -250,10 +269,17 @@ export function Stage3D({
       });
       mesh.instanceMatrix.needsUpdate = true;
     };
-    resize(LED_RADIUS);
+    resize(TUBE_RADIUS);
     mesh.computeBoundingSphere();
     view.scene.add(mesh);
-    ledsRef.current = { mesh, leds, resize };
+    ledsRef.current = {
+      mesh,
+      leds,
+      runs: tubeRuns(leds),
+      light: new Float32Array(leds.length * 3),
+      mixed: new Float32Array(leds.length * 3),
+      resize
+    };
     if (!view.fitted && leds.length) {
       view.fitted = lengthsKnown;
       view.fit(new THREE.Box3().setFromObject(mesh));

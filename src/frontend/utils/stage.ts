@@ -224,6 +224,52 @@ export function ledPositions3D(
   });
 }
 
+/** How far the tube's cover is from the LEDs, in LEDs: about 20 mm at 144 LEDs/m. */
+const COVER_DISTANCE = 3;
+/** Share of an LED's light on the cover, by how many LEDs further along it falls. */
+const COVER_LIGHT = Array.from(
+  { length: 4 * COVER_DISTANCE + 1 },
+  (_, away) => 1 / (1 + (away / COVER_DISTANCE) ** 2) ** 2
+);
+
+/** Which stretch without a gap each LED is in: light only mixes within one. */
+export function tubeRuns(leds: readonly (LedPosition & { height: number })[]): number[] {
+  let run = 0;
+  return leds.map((led, n) => {
+    const before = leds[n - 1];
+    if (
+      before &&
+      (before.deviceId !== led.deviceId ||
+        Math.hypot(led.x - before.x, led.y - before.y, led.height - before.height) >
+          1.5 * LED_PITCH)
+    )
+      run++;
+    return run;
+  });
+}
+
+/** The light on a tube's cover over each LED, its neighbours' mixed in; `light` is linear r, g, b per LED. */
+export function mixInTube(light: Float32Array, runs: readonly number[], out: Float32Array): void {
+  for (let n = 0; n < runs.length; n++) {
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let total = 0;
+    for (let away = 1 - COVER_LIGHT.length; away < COVER_LIGHT.length; away++) {
+      const from = n + away;
+      if (runs[from] !== runs[n]) continue;
+      const share = COVER_LIGHT[Math.abs(away)];
+      r += light[from * 3] * share;
+      g += light[from * 3 + 1] * share;
+      b += light[from * 3 + 2] * share;
+      total += share;
+    }
+    out[n * 3] = r / total;
+    out[n * 3 + 1] = g / total;
+    out[n * 3 + 2] = b / total;
+  }
+}
+
 /** One LED's center on the stage plan (world px). */
 export type LedPosition = { deviceId: string; led: number; x: number; y: number };
 

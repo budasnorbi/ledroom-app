@@ -13,6 +13,8 @@ import {
   segmentLines,
   ledPositions,
   ledPositions3D,
+  mixInTube,
+  tubeRuns,
   clampToPlan,
   turned
 } from "@renderer/utils/stage";
@@ -222,6 +224,33 @@ describe("ledPositions3D", () => {
     const line = { deviceId: "a", start: 0, count: 2, turn: 0 };
     const object = { x: 0, y: 0, rotation: 90, lines: [line] } as never;
     expect(places([{ ...strip, rotation: 90 }], [object]).map((p) => p[2])).toEqual([0, 0]);
+  });
+});
+
+describe("the light in a tube", () => {
+  const mix = (light: number[], runs: number[]) => {
+    const out = new Float32Array(light.length);
+    mixInTube(new Float32Array(light), runs, out);
+    return [...out];
+  };
+
+  it("spreads one LED's light evenly over its neighbours, and leaves an even color as it is", () => {
+    const one = Array.from({ length: 21 * 3 }, (_, i) => (i === 30 ? 1 : 0));
+    const red = mix(one, Array(21).fill(0)).filter((_, i) => i % 3 === 0);
+    expect(red[10]).toBeLessThan(0.3);
+    expect(red[9]).toBeCloseTo(red[11]);
+    expect(red[9]).toBeGreaterThan(red[10] * 0.7);
+    expect(red[8]).toBeLessThan(red[9]);
+    for (const v of mix(Array(30).fill(0.5), Array(10).fill(0))) expect(v).toBeCloseTo(0.5);
+  });
+
+  it("does not mix across a gap or into another strip", () => {
+    const at = (deviceId: string, x: number) => ({ deviceId, led: 0, x, y: 0, height: 0 });
+    const runs = tubeRuns([at("a", 0), at("a", 4), at("a", 40), at("b", 44)]);
+    expect(runs).toEqual([0, 0, 1, 2]);
+    expect(mix([0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0], runs)).toEqual([
+      0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0
+    ]);
   });
 });
 
