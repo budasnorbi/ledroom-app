@@ -185,6 +185,27 @@ describe("SongRequestService", { timeout: 20_000 }, () => {
     expect(forget).toHaveBeenCalledWith("42");
   });
 
+  it("knows a guest's download in rekordbox, also one taken off the list, and no other song", async () => {
+    const request = { source: "youtube", tag: "yt", url: "", status: "done", createdAt: "x" };
+    withLegacy(`OUT_DIR=${root}`, [
+      { ...request, id: 1, hidden: true, file: "D:\\Req\\A [yt].m4a" }
+    ]);
+    const track = (id: string, filePath: string) => ({ id, title: "T", artist: "A", filePath });
+    const old = [track("1", "D:/own.mp3")];
+    const shows = { requested: async (_: string) => false };
+    service = new SongRequestService(
+      // the library read before the download came is kept until it is read again
+      { getLibrary: async () => old, refresh: async () => [...old, track("2", "D:/Req/A [yt].m4a")] } as never,
+      undefined,
+      undefined,
+      shows as never
+    ); // prettier-ignore
+    vi.spyOn(service, "start").mockResolvedValue(undefined as never);
+    await service.onModuleInit();
+    expect(await shows.requested("2")).toBe(true);
+    expect(await shows.requested("1")).toBe(false);
+  });
+
   it("keeps the show of tonight's request when last week's of the same song is removed", async () => {
     const pick = { source: "library", tag: "rb-42", url: "", status: "done", createdAt: "x" };
     withLegacy(`OUT_DIR=${root}`, [

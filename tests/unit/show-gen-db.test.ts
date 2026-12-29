@@ -126,6 +126,17 @@ describe("tools/show-gen/db.ts", () => {
     expect(JSON.parse(await db("used", "s")).intros).toEqual({});
   });
 
+  it("counts no arrangement in plain colors among the last songs' looks", async () => {
+    await db("write", file);
+    const plain = { ...effect, fx: 0, fxName: "Solid" };
+    const regions = [{ ...show.regions[0], id: "p", songId: "t", effect: plain }];
+    fs.writeFileSync(file, JSON.stringify({ ...show, songId: "t", regions }));
+    await db("write", file);
+    const { recent, recentSongs } = JSON.parse(await db("used", "other"));
+    expect(recentSongs).toEqual([["Fest Laser"]]);
+    expect(recent).toEqual({ "Fest Laser": 1 });
+  });
+
   it("leaves no half backup under a backup's name when the disk is full", async () => {
     const backup = path.join(path.dirname(file), "backup.db");
     vi.doMock("better-sqlite3", () => ({

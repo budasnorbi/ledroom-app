@@ -6,7 +6,8 @@
 //   node tools/show-gen/run.mjs <songId> --analyse   only the analysis, for the app's curves from the music
 //   node tools/show-gen/run.mjs <songId> --marks   prints the moments the DJ marked as off (M key)
 //   node tools/show-gen/run.mjs --remake [songId ...]   makes every generated show the DJ has not
-//                                                       edited again (or only these), after a backup
+//                                                       edited again (or only these), after a backup;
+//                                                       with --arrangement as plain colors
 //   node tools/show-gen/run.mjs --report   checks every show in LEDroom and lists the weakest first
 // Without --write it only prints the plan. Needs ffmpeg, and the Python venv from
 // tools/show-gen/README.md (.venv-showgen, or SHOW_GEN_PYTHON for another one).
@@ -24,6 +25,7 @@ const args = process.argv.slice(2);
 const remake = args.includes("--remake");
 const ids = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--strip");
 const report = args.includes("--report");
+const arrangement = args.includes("--arrangement");
 const songId = remake ? "remake" : report ? "report" : ids[0]; // their own work folders
 const write = args.includes("--write");
 const only = args.filter((a) => a === "--if-empty" || a === "--if-untouched");
@@ -119,7 +121,8 @@ if (remake) {
   let made = 0;
   const failed = [];
   const left = ids.filter((id) => !songs.includes(id));
-  const strip = stripName ? ["--strip", stripName] : [];
+  const passed = stripName ? ["--strip", stripName] : [];
+  if (arrangement) passed.push("--arrangement");
   songs.forEach((id, i) => {
     if (!untouched().includes(id)) return void left.push(id); // edited while the songs before it were made
     console.log(`${i + 1}/${songs.length} ${id}`);
@@ -132,7 +135,7 @@ if (remake) {
         "--reuse",
         "--write",
         "--if-untouched",
-        ...strip
+        ...passed
       ]);
       if (said.includes("not written")) left.push(id);
       else made++;
@@ -287,10 +290,11 @@ for (let attempt = 1; ; attempt++) {
     {
       SHOW_GEN_AVOID: [...avoid].join("|"),
       SHOW_GEN_BUILD: `${build}`,
-      SHOW_GEN_ARRANGEMENT: args.includes("--arrangement") ? "1" : ""
+      SHOW_GEN_ARRANGEMENT: arrangement ? "1" : ""
     }
   );
   check = JSON.parse(asNode(light, ["check", catalog, song, show, deep]));
+  if (arrangement) break; // no looks yet to pick others for
   const late = check.findings
     .map((f) => f.match(/"[^"]*?: ([^"]+)" peaks off the kick/)?.[1])
     .filter(Boolean)

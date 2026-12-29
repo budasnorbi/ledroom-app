@@ -202,10 +202,12 @@ if (command === "devices") {
   const recent: Record<string, number> = {};
   const last = Object.entries(generated)
     .filter(([other]) => other !== songId)
-    .sort(([, x], [, y]) => (y.at > x.at ? 1 : -1))
-    .slice(0, RECENT_SONGS);
+    .sort(([, x], [, y]) => (y.at > x.at ? 1 : -1));
   // the song just before weighs 1, the one before it 1/2, then 1/3, ...: the nearest avoided most
-  const recentSongs = last.map(([other]) => [...effectsOf(repo.listRegions(other))]);
+  const recentSongs = last
+    .map(([other]) => [...effectsOf(repo.listRegions(other))])
+    .filter((names) => names.length) // an arrangement in plain colors has none
+    .slice(0, RECENT_SONGS);
   recentSongs.forEach((names, i) => {
     for (const name of names) recent[name] = (recent[name] ?? 0) + 1 / (i + 1);
   });
