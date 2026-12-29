@@ -64,6 +64,7 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
   const looks = useQuery(trpc.looks.queryOptions());
   const save = useMutation(trpc.saveLooks.mutationOptions());
   const songColors = useSongColors(songId);
+  const kept = useQuery(trpc.songSettings.queryOptions({ songId })).data?.palette;
   const selected = useWavesurferStore((s) =>
     s.selectedRegion ? s.ledRegions[s.selectedRegion.id] : undefined
   );
@@ -135,7 +136,7 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
       .filter((r): r is LedRegion => !!r && !r.parentId);
     const { changed, missing } = applyLookTo(look, current, {
       effects,
-      palette: bankPalette(Object.values(now.ledRegions), songColors),
+      palette: bankPalette(Object.values(now.ledRegions), songColors, kept),
       grid: songGrid()
     });
     if (!changed.length) {

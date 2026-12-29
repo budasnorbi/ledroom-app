@@ -28,7 +28,8 @@ import { useDjStore } from "../store/dj.store";
 import { changeNote, useRegionNotes } from "../store/region-notes.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { cn } from "../utils/cn";
-import { showColors, usesColors } from "../utils/recolor";
+import { useArrangementReview } from "../utils/arrangement-review";
+import { showColors } from "../utils/recolor";
 import { replaceRegions } from "../utils/region-history";
 import { regionSpanText } from "../utils/region-span";
 import {
@@ -78,12 +79,13 @@ function paint(canvas: HTMLCanvasElement | null, lines: Uint8Array[]) {
 export const VersionsButton: FC<{ songId: string; title: string }> = ({ songId, title }) => {
   const settings = useQuery(trpc.songSettings.queryOptions({ songId }));
   const empty = useWavesurferStore((s) => !Object.keys(s.ledRegions).length);
+  const arrangement = useArrangementReview(songId);
   const [open, setOpen] = useState(false);
   const approved = settings.data?.review === "approved";
   // approving closes the dialog: what it shows must not change on its way out
   const [inside, setInside] = useState(approved);
   if (open && inside !== approved) setInside(approved);
-  if (empty) return null;
+  if (empty || arrangement) return null;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -97,7 +99,7 @@ export const VersionsButton: FC<{ songId: string; title: string }> = ({ songId, 
           }
         >
           {approved ? <LucideCheck aria-hidden /> : <LucideLayoutGrid aria-hidden />}
-          {approved ? "Approved" : "Versions"}
+          {approved ? "Approved" : "Pick looks"}
         </Button>
       </DialogTrigger>
       <DialogContent
@@ -108,7 +110,7 @@ export const VersionsButton: FC<{ songId: string; title: string }> = ({ songId, 
         }
       >
         <DialogHeader className="pr-8">
-          <DialogTitle>Versions of {title}</DialogTitle>
+          <DialogTitle>Pick looks for {title}</DialogTitle>
           <DialogDescription>
             {inside
               ? "This show is approved. Take that back to try other versions."
@@ -161,8 +163,8 @@ const Versions: FC<{
   const playing = useWavesurferStore((s) => s.loopRegionId);
 
   const show = useMemo(() => {
-    const all = Object.values(regions);
-    return palette && usesColors(all, palette) ? palette : showColors(all);
+    // also when no region has them yet: an arrangement's colors only tell its parts apart
+    return palette ?? showColors(Object.values(regions));
   }, [regions, palette]);
   // from the picks as they were when this opened: a pick must not change what is on offer
   const [before, setBefore] = useState<VersionPick[] | null>(null);

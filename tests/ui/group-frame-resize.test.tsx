@@ -20,6 +20,7 @@ const h = vi.hoisted(() => {
   };
 });
 
+vi.mock("@render/utils/use-song-main-color", () => ({ useSongColors: () => null }));
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
     getSong: { useQuery: () => ({ data: h.song }) },

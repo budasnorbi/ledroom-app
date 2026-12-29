@@ -6,6 +6,8 @@
 //                                                          ones, the parts the DJ changed or picked stay
 //   node tools/show-gen/run.mjs <songId> --write --marked   other looks only where the DJ marked it as off
 //   node tools/show-gen/run.mjs <songId> --arrangement   only where the look would change: a plain color a part
+//   node tools/show-gen/run.mjs <songId> --write --arranged   the full show on the arrangement in LEDroom, with
+//                                                             its edges as the DJ left them
 //   node tools/show-gen/run.mjs <songId> --analyse   only the analysis, for the app's curves from the music
 //   node tools/show-gen/run.mjs <songId> --marks   prints the moments the DJ marked as off (M key)
 //   node tools/show-gen/run.mjs --remake [songId ...]   makes every generated show the DJ has not
@@ -33,7 +35,7 @@ const arrangement = args.includes("--arrangement");
 const songId = remake ? "remake" : report ? "report" : ids[0]; // their own work folders
 const write = args.includes("--write");
 const only = args.filter((a) =>
-  ["--if-empty", "--if-untouched", "--again", "--marked"].includes(a)
+  ["--if-empty", "--if-untouched", "--again", "--marked", "--arranged"].includes(a)
 );
 const stripName = args.includes("--strip") ? args[args.indexOf("--strip") + 1] : undefined;
 if (!songId)

@@ -21,6 +21,9 @@ import {
   LucideUngroup,
   LucideUnlink
 } from "lucide-react";
+import { isPlain } from "../utils/arrangement-review";
+import { bankPalette } from "../utils/effect-bank";
+import { isNeutral } from "../utils/recolor";
 import { effectIssue, effectIssueText } from "../utils/effect-status";
 import { Popover } from "radix-ui";
 import { FC, ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -55,7 +58,11 @@ const FLOW_BEATS = 4;
 /** The fields of a region's look: on a linked copy they are its original's (region-links.ts). */
 const LOOK_KEYS: (keyof LedRegion)[] = ["label", "effect", "automation", "spread"];
 
-export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
+export const RegionEditor: FC<{
+  region: LedRegion;
+  /** Only its place is checked now (arrangement-review.ts): no effect settings. */
+  arrangement?: boolean;
+}> = ({ region, arrangement = false }) => {
   const setLedRegion = useWavesurferStore((s) => s.setLedRegion);
   const ledRegions = useWavesurferStore((s) => s.ledRegions);
   const devices = useQuery(trpc.wledListDevices.queryOptions());
@@ -68,10 +75,11 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
   const group = groups.find((g) => g.id === region.stripGroup);
   // the picker's previews in the song's main color (its second color as the second one)
   const songColors = useSongColors(region.songId);
-  const previewColors = useMemo<[Rgb, Rgb, Rgb] | undefined>(
-    () => (songColors ? [songColors[0], [0, 0, 0], songColors[1]] : undefined),
-    [songColors]
-  );
+  const kept = useQuery(trpc.songSettings.queryOptions({ songId: region.songId })).data?.palette;
+  const previewColors = useMemo<[Rgb, Rgb, Rgb] | undefined>(() => {
+    const pair = bankPalette(Object.values(ledRegions), songColors, kept);
+    return pair ? [pair[0], [0, 0, 0], pair[1]] : undefined;
+  }, [ledRegions, songColors, kept]);
   const upsert = useMutation(trpc.ledUpsertRegion.mutationOptions());
 
   /** The edit waiting to be saved. */
@@ -247,12 +255,12 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
         />
       )}
 
-      {catalog.isLoading && <Spinner className="size-5" />}
-      {catalog.isError && (
+      {!arrangement && catalog.isLoading && <Spinner className="size-5" />}
+      {!arrangement && catalog.isError && (
         <div className="text-destructive">Strip unreachable: {catalog.error.message}</div>
       )}
 
-      {catalog.data && (
+      {!arrangement && catalog.data && (
         <>
           <Field
             label="Effect"
@@ -272,8 +280,11 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
               previewColors={previewColors}
               value={fx}
               onChange={(id) => {
+                // a plain region's color only tells it apart: its first effect gets the song's
+                const plain = isPlain(region) && !isNeutral(region.effect.col[0]);
                 const effect = {
                   ...withPeriod(effectWithDefaults(catalog.data.fxdata[id], id, region.effect), id),
+                  ...(plain && id !== region.effect.fx && previewColors && { col: previewColors }),
                   // the one picked, also with the strip off or a name it doesn't have before
                   fxName: catalog.data.effects[id]
                 };
@@ -394,40 +405,42 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
           {region.stripGroup && !group && <option value={region.stripGroup}>Deleted group</option>}
         </NativeSelect>
       </Field>
-      <Field
-        label="Spread"
-        note={
-          // regular WLED effects keep their own state on each strip: they can't be spread
-          region.spread && !(region.effect.clock && region.effect.period) ? (
-            <FieldWarning
-              text="this effect can't"
-              title="Only Fest and Beat effects can spread over the strips: this one plays whole on each"
-            />
-          ) : (
-            region.spread &&
-            oldStrips.length > 0 && (
+      {!arrangement && (
+        <Field
+          label="Spread"
+          note={
+            // regular WLED effects keep their own state on each strip: they can't be spread
+            region.spread && !(region.effect.clock && region.effect.period) ? (
               <FieldWarning
-                text="old firmware"
-                title={`Plays whole on ${oldStrips.join(", ")} until its firmware is updated`}
+                text="this effect can't"
+                title="Only Fest and Beat effects can spread over the strips: this one plays whole on each"
               />
+            ) : (
+              region.spread &&
+              oldStrips.length > 0 && (
+                <FieldWarning
+                  text="old firmware"
+                  title={`Plays whole on ${oldStrips.join(", ")} until its firmware is updated`}
+                />
+              )
             )
-          )
-        }
-      >
-        <NativeSelect
-          aria-label="Spread"
-          title="Each: every strip plays the whole effect. Flow: one effect runs through all strips. Step: every strip is one big pixel, light jumps from strip to strip."
-          value={region.spread ?? "each"}
-          onChange={(e) => {
-            setSpread(e.target.value);
-            leaveDropdown();
-          }}
+          }
         >
-          <option value="each">Each strip</option>
-          <option value="flow">Flow through strips</option>
-          <option value="step">Step by strip</option>
-        </NativeSelect>
-      </Field>
+          <NativeSelect
+            aria-label="Spread"
+            title="Each: every strip plays the whole effect. Flow: one effect runs through all strips. Step: every strip is one big pixel, light jumps from strip to strip."
+            value={region.spread ?? "each"}
+            onChange={(e) => {
+              setSpread(e.target.value);
+              leaveDropdown();
+            }}
+          >
+            <option value="each">Each strip</option>
+            <option value="flow">Flow through strips</option>
+            <option value="step">Step by strip</option>
+          </NativeSelect>
+        </Field>
+      )}
       <Field label="Layer">
         <NativeSelect
           aria-label="Layer"
@@ -453,7 +466,7 @@ export const RegionEditor: FC<{ region: LedRegion }> = ({ region }) => {
 };
 
 /** The selected region's settings, or a hint when no region is selected. */
-export const SelectedRegionEditor: FC = () => {
+export const SelectedRegionEditor: FC<{ arrangement?: boolean }> = ({ arrangement }) => {
   const region = useWavesurferStore((s) =>
     s.selectedRegion ? s.ledRegions[s.selectedRegion.id] : undefined
   );
@@ -478,11 +491,11 @@ export const SelectedRegionEditor: FC = () => {
 
   return region ? (
     <div ref={editor}>
-      <RegionEditor region={region} />
+      <RegionEditor region={region} arrangement={arrangement} />
     </div>
   ) : (
     <div
-      className="flex items-center text-sm truncate text-muted-foreground"
+      className="flex items-end pb-1 text-sm truncate text-muted-foreground"
       style={{ minHeight: lastEditorHeight }}
       title="Select a region to edit it."
     >

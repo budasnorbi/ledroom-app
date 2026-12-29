@@ -20,6 +20,7 @@ import { PreviewModeSwitch } from "./components/PreviewModeSwitch";
 import { SongPalette } from "./components/SongPalette";
 import { ShowFileButtons } from "./components/ShowFileButtons";
 import { ApproveButton } from "./components/ApproveButton";
+import { ArrangementOkButton } from "./components/ArrangementOkButton";
 import { NoShowNote } from "./components/NoShowNote";
 import { RekordboxVersion } from "./components/RekordboxVersion";
 import { PluginSlot } from "./plugins";
@@ -42,6 +43,7 @@ import { Toaster } from "./components/ui/sonner";
 import { EqualizerLoader, LoadError } from "./components/ui/loading";
 import { WavesurferPlayer } from "./components/WavesurferPlayer";
 import { useWavesurferStore } from "./store/wavesurfer.store";
+import { useArrangementReview } from "./utils/arrangement-review";
 import { cn } from "./utils/cn";
 import { focusPlayer, PLAYER_FOCUS_ID } from "./utils/player-focus";
 import { useShowLog } from "./utils/show-log";
@@ -186,6 +188,8 @@ function App() {
   const [stageHeight, setStageHeight, saveStageHeight] = useStageHeight();
 
   const [selectedSong, setSelectedSong] = useState<SongsList[number] | null>(readLastSong);
+  /** The open song's arrangement is being checked: nothing about effects is shown. */
+  const arrangement = useArrangementReview(selectedSong?.ID ?? null);
   // the open song's regions are logged as training data (show-log.ts)
   const logsShows = usePlugin("show-log");
   useShowLog(logsShows ? (selectedSong?.ID ?? null) : null);
@@ -390,10 +394,14 @@ function App() {
                 <div className="flex items-end gap-2 px-3 py-1.5 shrink-0">
                   <SongStructure songId={selectedSong.ID} />
                   <SongPalette songId={selectedSong.ID} />
-                  <EffectBank songId={selectedSong.ID} />
-                  <CurveHelp />
+                  {!arrangement && (
+                    <>
+                      <EffectBank songId={selectedSong.ID} />
+                      <CurveHelp />
+                    </>
+                  )}
                   <section aria-label="Region settings" className="flex-1 min-w-0 px-2">
-                    <SelectedRegionEditor />
+                    <SelectedRegionEditor arrangement={arrangement} />
                   </section>
                   <PluginSlot
                     slot="song"
@@ -405,8 +413,12 @@ function App() {
                     title={selectedSong.Title ?? ""}
                     artist={selectedSong.Artist ?? ""}
                   />
-                  {/* with the plugin on it is at the end of Versions */}
-                  {!feedback && <ApproveButton songId={selectedSong.ID} />}
+                  {/* with the plugin on it is at the end of "Pick looks" */}
+                  {arrangement ? (
+                    <ArrangementOkButton songId={selectedSong.ID} />
+                  ) : (
+                    !feedback && <ApproveButton songId={selectedSong.ID} />
+                  )}
                 </div>
                 {/* focusable, so the player's keyboard shortcuts work after picking a song or effect */}
                 <div
@@ -425,7 +437,14 @@ function App() {
                   {/* only the lanes scroll; the thin scrollbar sits in the right padding so the lanes keep the waveform's width.
                     At least 160 px: in a short window the whole timeline scrolls instead of the lanes vanishing */}
                   <div className="flex-1 min-h-40 pl-(--gutter) -mr-3 overflow-x-hidden overflow-y-auto [scrollbar-width:thin]">
-                    <AutomationLanes />
+                    {arrangement ? (
+                      <p className="pt-3 text-xs text-muted-foreground">
+                        Check where the regions start and end, then press Arrangement OK to get the
+                        show made on them.
+                      </p>
+                    ) : (
+                      <AutomationLanes />
+                    )}
                   </div>
                 </div>
               </section>

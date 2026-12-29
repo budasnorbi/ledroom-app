@@ -18,6 +18,7 @@ const backend = vi.hoisted(() => ({
   upsert: vi.fn(),
   preview: vi.fn(async () => undefined),
   structure: null as unknown,
+  songColors: null as number[][] | null,
   health: [] as unknown[],
   groups: [{ id: "left", name: "Left wall", onStage: true }],
   toast: vi.fn(),
@@ -48,6 +49,9 @@ vi.mock("@render/utils/trpc", async () =>
         isError: false
       })
     },
+    songSettings: {
+      useQuery: () => ({ data: { songId: "s", palette: backend.songColors } })
+    },
     ledUpsertRegion: { useMutation: () => ({ mutate: backend.upsert }) },
     useUtils: () => ({ client: { ledPreviewAt: { mutate: backend.preview } } })
   })
@@ -57,7 +61,7 @@ vi.mock("@tanstack/react-query", async (actual) =>
 );
 
 vi.mock("@render/utils/use-song-main-color", () => ({
-  useSongColors: () => null
+  useSongColors: () => backend.songColors
 }));
 
 vi.mock("@render/utils/use-song-structure", () => ({
@@ -120,6 +124,38 @@ describe("RegionEditor", () => {
     backend.upsert.mockReset();
     backend.preview.mockClear();
     backend.toast.mockReset();
+  });
+
+  it("gives a plain region the song's colors with its first effect, not a later one", async () => {
+    backend.songColors = [[255, 60, 170], [110, 0, 255]]; // prettier-ignore
+    const plain = region();
+    show({ ...plain, effect: { ...plain.effect, fx: 0 } });
+    const pick = async (name: string) => {
+      await userEvent.click(screen.getByLabelText("Effect"));
+      await userEvent.click(await screen.findByRole("option", { name: new RegExp(name) }));
+    };
+    await pick("Laser");
+    const song = [[255, 60, 170], [0, 0, 0], [110, 0, 255]]; // prettier-ignore
+    expect(current().effect).toMatchObject({ fx: 2, col: song });
+    const green = [[0, 255, 0], [0, 0, 0], [0, 0, 0]] as Region["effect"]["col"]; // prettier-ignore
+    act(() =>
+      useWavesurferStore
+        .getState()
+        .setLedRegion({ ...current(), effect: { ...current().effect, col: green } })
+    );
+    await pick("Strobe");
+    expect(current().effect).toMatchObject({ fx: 1, col: green });
+    backend.songColors = null;
+  });
+
+  it("shows only name, strips and layer while an arrangement is checked", () => {
+    render(<RegionEditor region={region({ layer: 1 })} arrangement />);
+    const labels = [...document.querySelectorAll("label")].map((l) => l.textContent ?? "");
+    expect(labels.map((t) => /^(Name|Strips|Layer)/.exec(t)?.[0])).toEqual([
+      "Name",
+      "Strips",
+      "Layer"
+    ]);
   });
 
   it("shows the fields in order: name, effect, strips, spread, layer", () => {

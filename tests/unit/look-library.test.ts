@@ -373,6 +373,8 @@ describe("effect bank in the editor", () => {
     expect(bankPalette(oneColor, [BLUE, PINK])).toEqual([BLUE, PINK]);
     expect(bankPalette([], [BLUE, PINK])).toEqual([BLUE, PINK]);
     expect(bankPalette([], null)).toBeNull();
+    // colors kept for the song win: an arrangement's only tell its parts apart
+    expect(bankPalette(twoColors, null, [BLUE, PINK])).toEqual([BLUE, PINK]);
   });
 
   it("names a new look so that no two looks share a name", () => {

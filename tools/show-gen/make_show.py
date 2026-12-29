@@ -463,6 +463,7 @@ LIKED = {k: liked_in(p) for k, p in BY_KIND.items()}
 PICKED = {k: picked_in(p) for k, p in BY_KIND.items()}
 USED_SETTINGS = USED.get("settings", {})  # "effect|ix c1 c2 c3" -> how many other songs play it so
 JOBS = USED.get("jobs", {})  # "Build|effect" -> how many other songs play it in that kind of part
+DJ_PARTS = USED.get("parts")  # the arrangement as the DJ approved it: [{startMs, endMs, label}]
 USED = USED.get("effects", {})
 LIBRARY = json.load(open(sys.argv[8])) if len(sys.argv) > 8 else {}
 PROFILES = json.load(open(sys.argv[7])) if len(sys.argv) > 7 else {}
@@ -1083,6 +1084,8 @@ def tail(s):
 def predrop_start(s):
     """Where the pre-drop at the end of build s starts: the bar before a drop that comes a bar late, else
     the last 1 or 2 bars whose drums are gone after they ran. None without one."""
+    if "pre" in s:  # the DJ approved where it starts, or that there is none
+        return s["pre"]
     if s["b"] - 4 in LEAD_IN:
         return s["b"] - 4
     x = s["b"]
@@ -1107,11 +1110,56 @@ for s in sections[:-1]:
     if x is not None and not any(fa < x < fb for fa, fb in s["fills"]):
         s["fills"] = [f for f in s["fills"] if f[1] <= x] + [(x, s["b"])]
 
+NAMES = {"intro": "Intro", "groove": "Groove", "up": "Build", "chorus": "Drop", "dip": "Stop",
+         "down": "Break", "outro": "Outro"}
+
+
+def approved(parts):
+    """The sections as the DJ left the arrangement: its regions' edges, and their kinds by name. One of
+    another name is what the generator had there."""
+    kinds = {name.lower(): kind for kind, name in NAMES.items()}
+    near = lambda ms: min(range(N + 1), key=lambda i: abs(beat_ms(i) - ms))
+    out, after_fill = [], None  # after_fill: the generator's section a fill just interrupted
+    for p in sorted(parts, key=lambda p: p["startMs"]):
+        a, b = near(p["startMs"]), near(p["endMs"])
+        if a >= b:
+            continue
+        own = max(sections, key=lambda s: min(b, s["b"]) - max(a, s["a"]))
+        named = re.search(rf"\b(pre-drop|fill|{'|'.join(kinds)})\b", p["label"].lower())
+        name = named and named[1]
+        last = out[-1] if out and out[-1]["b"] == a else None
+        # a fill may also open its part: a drop that starts with a silent bar (199481233 bar 89)
+        opens = name == "fill" and own["a"] == a and own["kind"] != "up"
+        if name in ("fill", "pre-drop") and last and not opens:
+            last["b"] = b
+            last["fills"].append((a, b))
+            if last["kind"] == "up":
+                last["pre"] = a
+            after_fill = own
+            continue
+        kind = kinds.get(name, own["kind"])
+        if last and after_fill is own and last["kind"] == kind:  # the part goes on after its fill
+            last["b"] = b
+            last.pop("pre", None)
+        else:
+            # a build's fills are not in the arrangement: its own stay
+            fills = [f for f in own["fills"] if kind == own["kind"] == "up" and a <= f[0] and f[1] < b]
+            out.append(dict(own, a=a, b=b, kind=kind, fills=fills + [(a, b)] * opens,
+                            notes=own["notes"] + ["edges approved by the DJ"]))
+        after_fill = own if opens else None
+    for s in out:
+        if s["kind"] == "up":
+            s.setdefault("pre", None)
+    return out
+
+
+if DJ_PARTS:
+    sections = approved(DJ_PARTS)
+    unsure = []
+
 if os.environ.get("SHOW_GEN_ARRANGEMENT"):
     # step 1 alone, for the DJ to judge by ear (2026-12-28): one line, a region per part, each a plain
     # color of its own, the stops too
-    NAMES = {"intro": "Intro", "groove": "Groove", "up": "Build", "chorus": "Drop", "dip": "Stop",
-             "down": "Break", "outro": "Outro"}
     PLAIN = [[255, 0, 0], [0, 80, 255], [255, 170, 0], [170, 0, 255], [0, 255, 60], [255, 0, 130], [0, 220, 255],
              [255, 80, 0]]
     parts = []

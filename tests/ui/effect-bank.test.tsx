@@ -23,6 +23,7 @@ vi.mock("@render/utils/use-song-main-color", () => ({
 }));
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
+    songSettings: { useQuery: () => ({ data: { songId: "s" } }) },
     looks: { useQuery: () => ({ data: backend.looks, isLoading: false }) },
     saveLooks: { useMutation: () => ({ mutate: backend.saveLooks }) },
     wledListDevices: { useQuery: () => ({ data: [{ id: "d" }] }) },

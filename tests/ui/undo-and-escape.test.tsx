@@ -99,7 +99,7 @@ import { LayoutSplitter } from "@render/components/LayoutSplitter";
 import { WavesurferPlayer } from "@render/components/WavesurferPlayer";
 import { useWavesurferStore } from "@render/store/wavesurfer.store";
 import { replaceRegions } from "@render/utils/region-history";
-import { queryClient } from "@render/utils/trpc";
+import { queryClient, trpc } from "@render/utils/trpc";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -286,6 +286,33 @@ it("Escape closes the song's colors and leaves the selected region selected", as
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByText("Automatic colors")).toBeNull();
   expect(store().selectedRegion?.id).toBe("a");
+});
+
+it("a new region has the song's colors, one of its own while an arrangement is checked", async () => {
+  await openSong(() => [region("a")]);
+  const palette = [[255, 60, 170], [110, 0, 255]]; // prettier-ignore
+  const song = [palette[0], [0, 0, 0], palette[1]];
+  const drawnAt = async (x: number) => {
+    const before = new Set(Object.keys(store().ledRegions));
+    act(() => h.ws.emit("dblclick", x, 0));
+    return Object.values(store().ledRegions).find((r) => !before.has(r.id))!.effect.col;
+  };
+  const settings = (more: object) =>
+    act(() =>
+      queryClient.setQueryData(trpc.songSettings.queryKey({ songId: "s" }), {
+        ...{ songId: "s", palette },
+        ...more
+      } as never)
+    );
+  act(() =>
+    queryClient.setQueryData(trpc.generatedShow.queryKey({ songId: "s" }), {
+      why: { a: "arrangement only: drop" }
+    } as never)
+  );
+  settings({});
+  expect(await drawnAt(0.3)).not.toEqual(song);
+  settings({ arrangementOk: true });
+  expect(await drawnAt(0.6)).toEqual(song);
 });
 
 it("a background show saved just before the effect list loads is drawn on the waveform", async () => {

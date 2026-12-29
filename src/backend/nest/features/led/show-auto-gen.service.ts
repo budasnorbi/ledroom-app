@@ -199,10 +199,10 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Makes the song another show, with other effects than its last ones; the parts the DJ changed or
-   * picked stay. `marked`: only the parts they marked as off change. Done when it is written; the app
-   * takes it as an undo step.
+   * picked stay. `marked`: only the parts they marked as off change. `arranged`: the first full show, on
+   * the arrangement they approved. Done when it is written; the app takes it as an undo step.
    */
-  async again(songId: string, marked = false): Promise<void> {
+  async again(songId: string, how: "again" | "marked" | "arranged" = "again"): Promise<void> {
     if (!showGenScript()) throw new Error("LEDroom makes no shows on this computer");
     if (!pluginEnabled(this.timeline, "show-generator"))
       throw new Error("The show generator is switched off in Settings");
@@ -210,7 +210,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       throw new Error("A song is being analysed or gets its show: try again when it is done");
     let output = "";
     const child = this.start(
-      [songId, "--reuse", "--write", marked ? "--marked" : "--again"],
+      [songId, "--reuse", "--write", `--${how}`],
       (text) => (output = (output + text).slice(-8000))
     );
     this.making = songId;
@@ -220,9 +220,11 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
         this.running = undefined;
         this.making = null;
         if (error === undefined && output.includes(": not written,"))
-          error = marked
-            ? "What was marked as off is not in the show any more"
-            : "This show was made by hand: it is left as it is";
+          error = {
+            marked: "What was marked as off is not in the show any more",
+            arranged: "The song has no plain-color arrangement any more",
+            again: "This show was made by hand: it is left as it is"
+          }[how];
         if (error !== undefined) return reject(new Error(error));
         for (const listener of this.listeners) listener(songId);
         resolve();

@@ -318,6 +318,8 @@ export const SongSettingsSchema = z.object({
   colors: z.array(RgbSchema).optional(),
   /** Review of the song's show: approved (kept by batch runs), redo (with a note), edited by hand. */
   review: z.enum(["approved", "redo", "edited"]).nullable().optional(),
+  /** The DJ checked where the plain-color arrangement's regions start: effects may go on them. */
+  arrangementOk: z.boolean().optional(),
   note: z.string().optional()
 });
 

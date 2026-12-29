@@ -13,7 +13,9 @@
  *                                           settings: {"effect|ix c1 c2 c3": songs},
  *                                           picks: {song: the DJ's picks in Versions}};
  *                                          with --again the song's own last shows count as the
- *                                          song before: none of their effects comes again
+ *                                          song before: none of their effects comes again;
+ *                                          with --arranged also `parts`: the arrangement's regions
+ *                                          as the DJ left them
  *   db.cjs <timeline.db> write <show.json> replaces the song's regions, sets its colors,
  *                                          keeps the show as generated (song data generatedShows)
  *                                          and the DJ's edited one it replaces (showCorrections);
@@ -21,7 +23,8 @@
  *                                          with --if-empty a song that has regions is left alone,
  *                                          with --if-untouched one that `untouched` does not name,
  *                                          with --again the parts the DJ changed or picked stay,
- *                                          with --marked all but the parts they marked as off
+ *                                          with --marked all but the parts they marked as off,
+ *                                          with --arranged only a plain-color arrangement is replaced
  *   db.cjs <timeline.db> shows <out.json>  writes every song's regions as they are now, with the
  *                                          generator's reasons and whether the DJ edited them
  *   db.cjs <timeline.db> untouched        prints the songs whose generated show the DJ has neither
@@ -81,6 +84,8 @@ function tempoBeside(show: string): Tempo | null {
 const marked = process.argv.includes("--marked");
 /** Another show of a song: none of its last ones over again, but what the DJ made of them stays. */
 const again = marked || process.argv.includes("--again");
+/** The full show on the arrangement the DJ approved. */
+const arranged = process.argv.includes("--arranged");
 /** How many of a song's last shows its next one avoids. */
 const TAKES = 3;
 
@@ -280,8 +285,14 @@ if (command === "devices") {
       all.filter((p) => !p.auto)
     ])
   );
+  const parts = arranged
+    ? played(repo.listRegions(songId))
+        .filter((r) => !r.layer && !r.hidden)
+        .map(({ startMs, endMs, label }) => ({ startMs, endMs, label: label ?? "" }))
+    : undefined;
   console.log(
     JSON.stringify({
+      parts,
       effects: used,
       intros,
       palettes,
@@ -334,7 +345,10 @@ if (command === "devices") {
     if (ifEmpty && before.length) return null;
     const stored = (repo.getSongData("generatedShows", show.songId) ?? undefined) as
       GeneratedShow | undefined;
-    const last = stored && showBehind(stored, before);
+    // the DJ may have cut an arrangement up until it looks like none of the generator's
+    const last = stored && (arranged ? stored : showBehind(stored, before));
+    if (arranged && !(last && before.length && played(before).every((r) => r.effect.fx === 0)))
+      return null;
     if (ifUntouched && !untouched(show.songId, last, before)) return null;
     if (again && before.length && !last) return null; // made by hand: all of it is the DJ's
     if (before.length && !ifEmpty && (!last || edited(last, before))) {
@@ -352,7 +366,7 @@ if (command === "devices") {
     const settings = repo.getSongSettings(show.songId);
     // colors the DJ picked before the show came: it is made in them
     const picked = ifEmpty || !last || !!(last.design as { djColors?: true } | undefined)?.djColors;
-    if ((picked || again) && settings?.palette) {
+    if ((picked || again || arranged) && settings?.palette) {
       const looks = (show.regions as Region[]).filter((r) => r.effect);
       const colored = recolorRegions(
         Object.fromEntries(looks.map((r) => [r.id, r])),
@@ -421,7 +435,8 @@ if (command === "devices") {
       ...settings,
       songId: show.songId,
       palette: show.palette,
-      review: null
+      review: null,
+      arrangementOk: false
     });
     return { before, after: repo.replaceRegions(show.songId, written) };
   });

@@ -15,7 +15,8 @@ node tools/show-gen/run.mjs --report           # checks every show in LEDroom, w
 LEDroom also runs it by itself while developing (`show-auto-gen.service.ts`): every
 track rekordbox analyses after the app first started with it (song requests, new set
 tracks) gets an arrangement (`--arrangement`: a plain color a part, no effects yet), one at a
-time, two minutes after its analysis appears; the DJ checks the edges first.
+time, two minutes after its analysis appears; the DJ checks the edges first. "Arrangement OK" in LEDroom
+then makes the full show (`--write --arranged`) on the edges as the DJ left them.
 A song a guest asked for gets its full show at once. Tracks
 with regions are never touched. Outcomes are in appData `autoShowRuns`; a failed
 track is tried three times (then remove it from `autoShowKnown` to try again).
@@ -198,7 +199,7 @@ A score says where to look first, not whether the DJ will like the show.
 
 ## Another show of a song
 
-`node tools/show-gen/run.mjs <songId> --write --again`, or "Another show" in LEDroom's Versions: a new
+`node tools/show-gen/run.mjs <songId> --write --again`, or "Another show" in LEDroom's "Pick looks": a new
 show on the same parts of the song, without the effects of its last three. It takes seconds when the
 analysis is still there. The stretches the DJ worked on stay as they are (`keep.ts`): where a region or
 what lies over it is no longer as generated, and the looks they picked again in Versions ("now"). A

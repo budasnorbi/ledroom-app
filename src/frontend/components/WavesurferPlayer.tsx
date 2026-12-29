@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
+import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { alignToBars, fitAutomation, fitPeriod } from "@backend/nest/features/led/automation";
 import { bpmOver, steadyTempo, tempoOf } from "@backend/nest/features/led/tempo";
 import { withEffectName } from "@backend/nest/features/led/effect-names";
+import { isArrangementReview, isPlain } from "../utils/arrangement-review";
 import { MAX_REGION_LAYER } from "@backend/nest/features/led/led.constants";
 import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
 import { FC, useEffect, useRef, useState } from "react";
@@ -33,6 +34,8 @@ import {
   isEditing,
   isHeld
 } from "../utils/region-history";
+import { bankPalette } from "../utils/effect-bank";
+import { useSongColors } from "../utils/use-song-main-color";
 import { hsvToRgb } from "@backend/nest/features/led/song-palette";
 import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
 import { fetchShowCatalog, showCatalog } from "../utils/show-device";
@@ -126,6 +129,23 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
   const [loading, setLoading] = useState<{ label: string; percent?: number } | null>(null);
   /** The audio could not be loaded or decoded (file moved, format not supported). */
   const [audioError, setAudioError] = useState<string | null>(null);
+
+  // read when a region is drawn (the waveform's handlers are set up once per song)
+  const songColors = useRef<[Rgb, Rgb] | null>(null);
+  songColors.current = useSongColors(songId);
+  /**
+   * A new region's colors: the song's, as its next effect has them; while an arrangement is
+   * checked one of its own, told apart from the regions next to it.
+   */
+  const newColors = (): [Rgb, Rgb, Rgb] => {
+    const kept = queryClient.getQueryData(trpc.songSettings.queryKey({ songId }))?.palette;
+    const regions = Object.values(useWavesurferStore.getState().ledRegions);
+    const pair = isArrangementReview(songId)
+      ? null
+      : bankPalette(regions, songColors.current, kept);
+    if (!pair) return [hsvToRgb(Math.random() * 360, 1, 1), [0, 0, 0], [0, 0, 0]];
+    return [pair[0], [0, 0, 0], pair[1]];
+  };
 
   useEffect(() => {
     if (!containerRef.current || !song.data) return;
@@ -337,11 +357,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         ...(existing ?? {
           label: `Region ${Object.keys(store.ledRegions).length + 1}`,
           layer: newLayer || undefined,
-          // a color of its own: told apart from the regions next to it
-          effect: {
-            ...DEFAULT_WLED_EFFECT,
-            col: [hsvToRgb(Math.random() * 360, 1, 1), [0, 0, 0], [0, 0, 0]]
-          }
+          effect: { ...DEFAULT_WLED_EFFECT, col: newColors() }
         }),
         id: region.id,
         songId,
@@ -688,6 +704,10 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
      * original (a copy of a linked copy too); unlink it with its link button.
      */
     const placeCopies = (sources: LedRegion[], desiredMs: number) => {
+      if (isArrangementReview(songId) && !sources.every(isPlain)) {
+        toast("Check the arrangement first: regions with effects can be pasted after that");
+        return;
+      }
       const store = useWavesurferStore.getState();
       const durationMs = ws.getDuration() * 1000;
       const first = Math.min(...sources.map((r) => r.startMs));

@@ -6,6 +6,7 @@ import { LucideFlag, LucideShuffle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "../components/ui/button";
 import { useWavesurferStore } from "../store/wavesurfer.store";
+import { useArrangementReview } from "../utils/arrangement-review";
 import { useAnotherShow } from "./another-show";
 
 /**
@@ -16,6 +17,7 @@ export const OffMarks: FC<{ songId: string; title: string }> = ({ songId, title 
   const marks = useQuery(trpc.ledOffMarks.queryOptions({ songId }));
   const count = marks.data?.length ?? 0;
   const anotherShow = useAnotherShow(songId);
+  const arrangement = useArrangementReview(songId);
   // a part changed since has another region: its mark is dealt with
   const inShow = useWavesurferStore((s) =>
     marks.data?.some((m) => m.regions.some((r) => r.layer === 1 && s.ledRegions[r.id]))
@@ -44,7 +46,7 @@ export const OffMarks: FC<{ songId: string; title: string }> = ({ songId, title 
         <LucideFlag aria-hidden />
         {count} off
       </Button>
-      {anotherShow && inShow && (
+      {anotherShow && inShow && !arrangement && (
         <Button
           variant="outline"
           size="sm"

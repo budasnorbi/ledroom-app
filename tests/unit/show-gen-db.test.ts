@@ -284,6 +284,29 @@ describe("tools/show-gen/db.ts", () => {
     expect(plays()).toEqual(["Fest Ends 0: 0-8", "Fest Ends 0: 8-16", "Fest Ends 1: 0-16"]);
   });
 
+  it("makes the show on the arrangement as the DJ left it, and never over effects", async () => {
+    const plain = { ...DEFAULT_WLED_EFFECT, fx: 0, fxName: "Solid" };
+    const [part] = show.regions;
+    const regions = [{ ...part, label: "1 Break", effect: plain }];
+    fs.writeFileSync(file, JSON.stringify({ ...show, regions, reasons: [] }));
+    await db("write", file);
+    repo.replaceRegions("s", [
+      { ...regions[0], id: "x", endMs: 3000 },
+      { ...regions[0], id: "y", label: "Drop", startMs: 3000 }
+    ] as never);
+    expect(JSON.parse(await db("used", "s", "--arranged")).parts).toEqual([
+      { startMs: 0, endMs: 3000, label: "1 Break" },
+      { startMs: 3000, endMs: 8000, label: "Drop" }
+    ]);
+    expect(JSON.parse(await db("used", "s")).parts).toBeUndefined();
+    three("Fest Laser");
+    await db("write", file, "--arranged");
+    expect(plays()).toHaveLength(4);
+    three("Fest Ends");
+    expect(await db("write", file, "--arranged")).toContain("not written");
+    expect(plays().join()).not.toContain("Ends");
+  });
+
   it("another show never replaces one made by hand", async () => {
     repo.upsertRegion(show.regions[0] as never);
     expect(await db("write", file, "--again")).toContain("not written");

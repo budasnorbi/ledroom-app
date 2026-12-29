@@ -16,12 +16,23 @@ const another = vi.hoisted(() => vi.fn(async () => undefined));
 const state = vi.hoisted(() => ({
   generated: undefined as object | undefined,
   review: null as string | null,
+  arrangementOk: false,
+  palette: null as number[][] | null,
   picks: {} as Record<string, unknown[]>
 }));
 const effects = ["Solid", "Fest Meteor", "Fest Laser", "Fest Collide", "Fest Shutter"];
 vi.mock("@render/utils/trpc", async () =>
   (await import("./trpc-mock")).trpcModule({
-    songSettings: { useQuery: () => ({ data: { songId: "s", review: state.review } }) },
+    songSettings: {
+      useQuery: () => ({
+        data: {
+          songId: "s",
+          review: state.review,
+          arrangementOk: state.arrangementOk,
+          palette: state.palette
+        }
+      })
+    },
     updateSongSettings: { useMutation: () => ({ mutate: approve }) },
     generatedShow: { useQuery: () => ({ data: state.generated }) },
     anotherShow: { useMutation: () => ({ mutateAsync: another }) },
@@ -45,6 +56,8 @@ vi.mock("@tanstack/react-query", async (actual) =>
 beforeEach(() => {
   localStorage.clear();
   state.review = null;
+  state.arrangementOk = false;
+  state.palette = null;
   state.picks = {};
   state.generated = undefined;
   another.mockClear();
@@ -82,7 +95,7 @@ afterEach(() => {
 const open = async (songId = "s") => {
   const user = userEvent.setup();
   const view = render(<VersionsButton songId={songId} title="Song" />);
-  await user.click(screen.getByRole("button", { name: "Versions" }));
+  await user.click(screen.getByRole("button", { name: "Pick looks" }));
   return { user, view, part: within(screen.getByRole("region", { name: "Drop: Meteor" })) };
 };
 /** The effects on air during the drop, as an offer names them. */
@@ -111,6 +124,26 @@ it("names the versions only after a pick, keeps the pick and puts it in the show
   expect(inShow()).toBe(picked.effect);
   expect(lastSaved()).toMatchObject([{ kind: "Drop", picked: picked.key, applied: true }]);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("gives an arrangement's part effects in the song's colors, not in the part's own", async () => {
+  const pink = [255, 60, 170];
+  state.palette = [pink, [110, 0, 255]];
+  state.arrangementOk = true;
+  const { a } = useWavesurferStore.getState().ledRegions;
+  const col = [[255, 0, 0], [0, 0, 0], [0, 0, 0]] as typeof a.effect.col; // prettier-ignore
+  const effect = { ...a.effect, fx: 0, fxName: "Solid", col };
+  useWavesurferStore.getState().setLedRegions({ a: { ...a, effect } });
+  const { user, view, part } = await open();
+  const buttons = part.getAllByRole("button", { name: /^Pick/ });
+  await user.click(buttons[0]);
+  const { offers } = lastSaved()[0];
+  await user.click(buttons[offers.findIndex((o) => o.key.endsWith("|Song"))]);
+  view.rerender(<VersionsButton songId="s" title="Song" />);
+  await user.click(screen.getByRole("button", { name: "Put my picks in the show" }));
+  expect(inShow()).not.toBe("Solid");
+  for (const r of Object.values(useWavesurferStore.getState().ledRegions))
+    expect([pink, [110, 0, 255]]).toContainEqual(r.effect.col[0]);
 });
 
 it("picks the rest after earlier picks, marked as not the DJ's own until they pick it", async () => {
@@ -253,7 +286,7 @@ it("can approve a show with nothing to pick from", async () => {
   useWavesurferStore.setState({ tempo: null });
   const user = userEvent.setup();
   render(<VersionsButton songId="s" title="Song" />);
-  await user.click(screen.getByRole("button", { name: "Versions" }));
+  await user.click(screen.getByRole("button", { name: "Pick looks" }));
   await user.click(screen.getByRole("button", { name: "Approve" }));
   expect(approve).toHaveBeenCalledOnce();
 });
@@ -271,4 +304,25 @@ it("shows the notes written before Review went, and keeps changed ones", async (
     notes: { a: "too dark!" },
     overall: "good colors"
   });
+});
+
+it("is not there while a plain-color arrangement is checked, and is once that is OK", () => {
+  const { a } = useWavesurferStore.getState().ledRegions;
+  const button = () => screen.queryByRole("button", { name: "Pick looks" });
+  const show = (fx: number, arrangementOk: boolean) => {
+    cleanup();
+    state.arrangementOk = arrangementOk;
+    useWavesurferStore.getState().setLedRegions({ a: { ...a, effect: { ...a.effect, fx } } });
+    render(<VersionsButton songId="s" title="Song" />);
+  };
+  state.generated = { why: { a: "arrangement only: drop, rekordbox phrase Chorus" } };
+  show(0, false);
+  expect(button()).toBeNull();
+  show(0, true);
+  expect(button()).toBeInTheDocument();
+  show(1, false); // the DJ's effects are on it already
+  expect(button()).toBeInTheDocument();
+  state.generated = { why: { a: "drop" } };
+  show(0, false);
+  expect(button()).toBeInTheDocument();
 });

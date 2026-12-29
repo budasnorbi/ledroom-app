@@ -63,7 +63,10 @@ function makeShow(
   /** How loud the voice sings (0..1) at a time in ms; it leads the drops then. */
   voice?: (ms: number) => number,
   /** What the other songs use (db.ts `used`). */
-  used: { intros?: Record<string, number> } = {}
+  used: {
+    intros?: Record<string, number>;
+    parts?: { startMs: number; endMs: number; label: string }[];
+  } = {}
 ): Made[] {
   let beat = 1;
   const cut = phrases.map(([kind, bars, fill]) => {
@@ -181,6 +184,53 @@ describe("sections start where the kick and the bass do", () => {
     ["down", 8],
     ["outro", 8]
   ];
+
+  it("keeps to the arrangement the DJ approved: their edges, names and fills", () => {
+    const song: [string, number, number?][] = [
+      ["intro", 8],
+      ["up", 8],
+      ["chorus", 16],
+      ["down", 8],
+      ["outro", 8]
+    ];
+    const make = (parts?: { startMs: number; endMs: number; label: string }[]) =>
+      makeShow(song, 0, 0, undefined, undefined, undefined, undefined, undefined, undefined, {
+        parts
+      });
+    const looks = (shows: Made[]) =>
+      base(shows).map((r) => [r.startMs, r.endMs, at(shows, r.startMs)]);
+    const part = (from: number, to: number, label: string) => ({
+      startMs: bar(from),
+      endMs: bar(to),
+      label
+    });
+    vi.stubEnv("SHOW_GEN_ARRANGEMENT", "1");
+    const plain = base(make()).map(({ startMs, endMs, label }) => ({
+      startMs,
+      endMs,
+      label: label!
+    }));
+    const again = base(make(plain)).map(({ startMs, endMs, label }) => ({ startMs, endMs, label }));
+    vi.unstubAllEnvs();
+    expect(again).toEqual(plain); // approved as it was: nothing moves
+    expect(looks(make(plain))).toEqual(looks(make()));
+    // the drop two bars later, its last bar a fill, a break renamed to a groove
+    const mine = make([
+      part(1, 9, "1 Intro"),
+      part(9, 18, "2 Build"),
+      part(18, 19, "3 Pre-drop"),
+      part(19, 32, "4 Drop"),
+      part(32, 33, "5 Fill"),
+      part(33, 41, "Groove"),
+      part(41, 49, "7 Outro")
+    ]);
+    expect(at(mine, bar(17))).toMatch(/^Build/);
+    expect(at(mine, bar(19))).toMatch(/^Drop/);
+    const edges = base(mine).map((r) => r.startMs);
+    for (const b of [9, 18, 19, 32, 33, 41]) expect(edges).toContain(bar(b));
+    expect(edges).not.toContain(bar(17));
+    expect(at(mine, bar(33))).toMatch(/^Kick pulse/); // a groove's look
+  });
 
   it("make_show.py passes its own checks", () => {
     execFileSync("python", ["tools/show-gen/make_show.py", "--selfcheck"], { stdio: "pipe" });

@@ -224,11 +224,15 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       children()[1].stdout.emit("data", Buffer.from("a: not written, the song has a show"));
       children()[1].emit("exit", 0);
       await expect(byHand).rejects.toThrow("made by hand");
-      const failed = service.again("a", true);
+      const failed = service.again("a", "marked");
       expect(spawn.mock.lastCall![1].at(-1)).toBe("--marked");
       children()[2].emit("exit", 1);
       await expect(failed).rejects.toThrow("stopped");
       expect(told).toHaveBeenCalledTimes(1);
+      const arranged = service.again("a", "arranged");
+      expect(spawn.mock.lastCall![1].at(-1)).toBe("--arranged");
+      children()[3].emit("exit", 0);
+      await arranged;
       setPlugin(timeline, "show-generator", false);
       await expect(service.again("a")).rejects.toThrow("switched off");
     });

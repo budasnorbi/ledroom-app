@@ -16,14 +16,17 @@ import { showColors } from "./recolor";
 export const shortEffect = (name: string) => name.replace(/^Fest /, "");
 
 /**
- * The colors a look takes in a song: the show's own two colors when it has two
- * (a show colored by the AI or recolored by hand), else the song's colors
- * (`songColors`: picked by the user, the cover's, or the rules').
+ * The colors a look takes in a song: the ones kept for the song (`kept`: by the
+ * generator or picked by the user; an arrangement's regions have others, only to tell
+ * them apart), else the show's own two colors when it has two, else the song's colors
+ * (`songColors`: the cover's, or the rules').
  */
 export function bankPalette(
   regions: LedRegion[],
-  songColors: [Rgb, Rgb] | null
+  songColors: [Rgb, Rgb] | null,
+  kept?: [Rgb, Rgb] | null
 ): [Rgb, Rgb] | null {
+  if (kept) return kept;
   const show = showColors(regions);
   const distinct = show && show[0].join() !== show[1].join();
   return distinct ? show : (songColors ?? show);

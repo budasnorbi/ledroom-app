@@ -12,6 +12,7 @@ vi.mock("@render/utils/trpc", async () =>
     ledOffMarks: {
       useQuery: () => ({ data: [{ at: "1", ms: 5, regions: [{ id: "a", label: "", layer: 1 }] }] })
     },
+    songSettings: { useQuery: () => ({ data: { songId: "s" } }) },
     generatedShow: { useQuery: () => ({ data: state.generated }) },
     anotherShow: { useMutation: () => ({ mutateAsync: another }) }
   })
@@ -23,7 +24,7 @@ afterEach(cleanup);
 
 it("changes the marked parts, as long as they are in a generated show", async () => {
   const button = () => screen.queryByRole("button", { name: "Change them" });
-  useWavesurferStore.setState({ ledRegions: { a: {} as never } });
+  useWavesurferStore.setState({ ledRegions: { a: { effect: { fx: 1 } } as never } });
   render(<OffMarks songId="s" title="Song" />);
   await userEvent.click(button()!);
   expect(another).toHaveBeenCalledWith({ songId: "s", marked: true });
@@ -32,6 +33,12 @@ it("changes the marked parts, as long as they are in a generated show", async ()
   render(<OffMarks songId="s" title="Song" />);
   expect(button()).toBeNull();
   expect(screen.getByRole("button", { name: "1 off" })).toBeInTheDocument();
+  cleanup();
+  // a plain-color arrangement gets no other looks
+  state.generated = { why: { a: "arrangement only: drop" } };
+  useWavesurferStore.setState({ ledRegions: { a: { effect: { fx: 0 } } as never } });
+  render(<OffMarks songId="s" title="Song" />);
+  expect(button()).toBeNull();
   cleanup();
   state.generated = null;
   useWavesurferStore.setState({ ledRegions: { a: {} as never } });
