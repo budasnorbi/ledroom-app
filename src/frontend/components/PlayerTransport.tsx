@@ -6,10 +6,10 @@ import { cn } from "../utils/cn";
 import { formatSongTime } from "../utils/region-span";
 import { Button } from "./ui/button";
 
-/** Play / pause, and where the song is: time, length and bar (Space did this unseen before). */
+/** Play / pause, and where the song is: time, length and beat (Space did this unseen before). */
 export const PlayerTransport: FC = () => {
   const ws = useWavesurferStore((s) => s.ws);
-  const bars = useWavesurferStore((s) => s.barTimesMs);
+  const beats = useWavesurferStore((s) => s.beatTimesMs);
   const djMode = useDjStore((s) => s.enabled);
   const [playing, setPlaying] = useState(false);
   const [timeS, setTimeS] = useState(0);
@@ -30,9 +30,9 @@ export const PlayerTransport: FC = () => {
     return () => subs.forEach((off) => off());
   }, [ws]);
 
-  // bars before the playhead = the bar it is in (1-based)
-  let bar = 0;
-  while (bar < bars.length && bars[bar] <= timeS * 1000) bar++;
+  // beats before the playhead = the beat it is on (1-based)
+  let beat = 0;
+  while (beat < beats.length && beats[beat] <= timeS * 1000) beat++;
 
   return (
     // hidden until the song is loaded; keeps its space, so the waveform doesn't jump
@@ -52,9 +52,14 @@ export const PlayerTransport: FC = () => {
       >
         {playing ? <LucidePause /> : <LucidePlay />}
       </Button>
-      <span className="text-xl font-medium leading-none">{formatSongTime(timeS * 1000)}</span>
-      <span className="leading-none text-muted-foreground">/ {formatSongTime(lengthS * 1000)}</span>
-      {bar > 0 && <span className="leading-none text-muted-foreground">Bar {bar}</span>}
+      {/* one baseline for the big time and the small texts */}
+      <div className="flex items-baseline gap-2">
+        <span className="text-xl font-medium leading-none">{formatSongTime(timeS * 1000)}</span>
+        <span className="leading-none text-muted-foreground">
+          / {formatSongTime(lengthS * 1000)}
+        </span>
+        {beat > 0 && <span className="leading-none text-muted-foreground">Beat {beat}</span>}
+      </div>
     </div>
   );
 };
