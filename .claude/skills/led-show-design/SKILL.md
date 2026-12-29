@@ -118,7 +118,8 @@ stems (drums, bass, vocals, other).
   songs can end up next to each other. The DJ chose this over fit.
 - **Effects from the whole catalog** (about 250), picked by what the role needs, then by
   how few songs (the last generated ones first) use them. Variants of one effect (In, Out,
-  Fade, Mix, Duo, Spread, Hue...) count as the same effect.
+  Fade, Mix, Duo, Spread, Hue...) count as the same effect. The DJ wants more complex ones (2026-12-29):
+  story effects that tell something over several beats, and combinations of them (`fest-stories.ts`).
 - **An effect may come back, its look may not**: every song plays it with slider settings of its own, and
   what the DJ picked in Versions comes more often (2026-12-29). *Awaiting the DJ's verdict.*
 - **Structure from the song's own patterns, no template** (the DJ, 2026-12-23: "don't keep
@@ -150,7 +151,9 @@ stems (drums, bass, vocals, other).
 - **Quiet parts show what plays** ("when nothing is happening, pulsating is bad"). Breaks
   and synth-led or kickless grooves take still looks or slow glides with soft edges, never a pulse of their own,
   their brightness following how loud the music bed plays (a dim steady light, not black, where only
-  drums, bass or a voice play). *Awaiting the DJ's verdict.*
+  drums, bass or a voice play). *Awaiting the DJ's verdict.* Tide, Flood, Curtains and Kaleido were made
+  for breaks (one slow wave or drift over 8 beats); the stories that hit or burst (Crash, Echo, Firework,
+  Supernova, Storm, Shockwave, Big Bang) stay out of them.
 - Rules must not depend on the DJ's room (green walls, 4 wall segments): it is a test rig.
 
 ## Brightness

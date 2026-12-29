@@ -12,14 +12,10 @@ import { describe, expect, it } from "vitest";
 
 describe("effect catalog", () => {
   it("knows the hand-written effects and the looks, each once", () => {
-    expect(EFFECTS.filter((e) => e.kind === "fest").length).toBe(60);
+    expect(EFFECTS.filter((e) => e.kind === "fest").length).toBe(75);
     expect(EFFECTS.filter((e) => e.kind === "beat").length).toBe(16);
     expect(EFFECTS.filter((e) => e.kind === "look").length).toBe(168);
     expect(new Set(EFFECTS.map((e) => e.name)).size).toBe(EFFECTS.length);
-  });
-
-  it("fits WLED's 255 effect slots with Solid and the 10 kept stock effects", () => {
-    expect(1 + 10 + EFFECTS.length).toBeLessThanOrEqual(255);
   });
 
   it("leaves duplicates out of the picker, plain looks too", () => {

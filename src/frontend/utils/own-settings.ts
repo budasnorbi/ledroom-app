@@ -359,5 +359,30 @@ export const OWN_SETTINGS: Record<string, Sliders[]> = {
     { ix: 207, c2: 75, c3: 3 },
     { ix: 125, c2: 170, c3: 1 },
     { ix: 223, c2: 216, c3: 5 }
+  ],
+  "Fest Rope": [
+    { ix: 235, c1: 207, c2: 61 },
+    { ix: 195, c1: 84, c2: 18 },
+    { ix: 105, c1: 220, c2: 23 },
+    { ix: 185, c1: 18, c2: 109 },
+    { ix: 162, c1: 143, c2: 121 },
+    { ix: 36, c1: 189, c2: 37 }
+  ],
+  "Fest Curtains": [{ ix: 129, c1: 203, c2: 223 }],
+  "Fest Supernova": [{ ix: 109, c1: 29, c2: 202 }],
+  "Fest Storm": [
+    { ix: 215, c1: 33, c2: 40 },
+    { ix: 109, c1: 29, c2: 202 }
+  ],
+  "Fest Shockwave": [{ ix: 19, c1: 165, c2: 207 }],
+  "Fest Kaleido": [
+    { ix: 72, c1: 55, c2: 126 },
+    { ix: 223, c1: 216, c2: 185 }
+  ],
+  "Fest Vortex": [
+    { ix: 195, c1: 84, c2: 18 },
+    { ix: 207, c1: 75, c2: 118 },
+    { ix: 34, c1: 82, c2: 50 },
+    { ix: 100, c1: 187, c2: 69 }
   ]
 };

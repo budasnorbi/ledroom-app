@@ -1629,8 +1629,18 @@ def start_at(role, name, setting_name, period):
     return round(peak, 3) if pulses and off_beat(peak, period) else None
 
 
+# stories that hit or burst: only where the music does. The water and the drifting cloths were drawn for
+# the breaks and shown to the DJ as such (2026-12-29): one slow wave over 8 beats is no pulse
+BURSTS = ("Fest Crash", "Fest Echo", "Fest Firework", "Fest Supernova", "Fest Storm", "Fest Shockwave", "Fest Big Bang")
+FOR_BREAKS = ("Fest Tide", "Fest Flood", "Fest Curtains", "Fest Kaleido")
+
+
 def suits(role, name, found):
     """The effect does `role`'s job with this setting."""
+    if role in ("flow", "break", "vocal") and name in BURSTS or role in BEAT_ROLES and name in FOR_BREAKS:
+        return False
+    if role in ("flow", "break") and name in FOR_BREAKS:
+        return True
     if role in BEAT_ROLES and "Swell" in name:
         return False
     # Swing with a Fade envelope peaks between the beats in the song's colors though its white

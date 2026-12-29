@@ -21,6 +21,11 @@ const LOOK_TABLE = path.resolve(
   __dirname,
   "../../firmware/WLED/usermods/festival_fx/fest_looks_table.h"
 );
+/** The looks' engine, with the looks that made room for other effects. */
+const LOOKS_ENGINE = path.resolve(
+  __dirname,
+  "../../firmware/WLED/usermods/festival_fx/fest_looks.h"
+);
 const hasFirmware = fs.existsSync(FIRMWARE);
 
 /** Effect names and slider defaults from the firmware's PROGMEM metadata strings. */
@@ -64,6 +69,14 @@ describe.skipIf(!hasFirmware)("app ↔ festival_fx firmware", () => {
     const looks: Record<string, unknown> = LOOKS;
     for (const [, shape, motion, frame, env, color, name] of rows)
       expect(looks[name.trim()]).toEqual({ shape, motion, frame, env, color });
+  });
+
+  it("fits WLED's 255 effect slots with Solid, the 10 kept stock effects and the retired looks gone", () => {
+    const source = fs.readFileSync(LOOKS_ENGINE, "utf8");
+    const list = /RETIRED_LOOKS\[\] = \{([^}]*)\}/.exec(source)![1];
+    const retired = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    expect(retired.filter((name) => !(name in LOOKS))).toEqual([]);
+    expect(1 + 10 + firmware.size - retired.length).toBeLessThanOrEqual(255);
   });
 
   it("previews every firmware effect", () => {

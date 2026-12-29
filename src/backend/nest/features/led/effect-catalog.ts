@@ -513,6 +513,100 @@ const FEST_EFFECTS = [
     direction: "reverse",
     startPeriod: 16,
     previewPeriod: 4
+  },
+  {
+    name: "Fest Crash",
+    data: "Rate (no clock),Width,Burst,Wander;A,Bg,B;;1;sx=200,ix=60,c1=110,c2=160",
+    direction: "mirror",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Cradle",
+    data: "Rate (no clock),Size,Swing,Row;A,Bg,B;;1;sx=200,ix=110,c1=160,c2=110",
+    direction: "mirror",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Echo",
+    data: "Rate (no clock),Size,Spread,Length;A,Bg,B;;1;sx=200,ix=120,c1=100,c2=150",
+    direction: "mirror",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Firework",
+    data: "Rate (no clock),Size,Spread,Linger;A,Bg,B;;1;sx=200,ix=70,c1=150,c2=140",
+    direction: "mirror",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Rope",
+    data: "Rate (no clock),Twists,Threads,Kick;A,Bg,B;;1;sx=200,ix=90,c1=120,c2=90",
+    direction: "reverse",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Tide",
+    data: "Rate (no clock),Height,Foam,Variety;A,Bg,B;;1;sx=200,ix=170,c1=140,c2=200",
+    direction: "mirror",
+    startPeriod: 8,
+    previewPeriod: 4
+  },
+  {
+    name: "Fest Curtains",
+    data: "Rate (no clock),Folds,Depth,Fine folds;A,Bg,B;;1;sx=200,ix=90,c1=200,c2=140",
+    direction: "reverse",
+    startPeriod: 8,
+    previewPeriod: 4
+  },
+  {
+    name: "Fest Magnet",
+    data: "Rate (no clock),Pull,Dots,Tremble;A,Bg,B;;1;sx=200,ix=100,c1=130,c2=140",
+    direction: "reverse",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Supernova",
+    data: "Rate (no clock),Size,Spread,Wander;A,Bg,B;;1;sx=200,ix=60,c1=130,c2=160",
+    direction: "mirror",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Flood",
+    data: "Rate (no clock),Height,Twists,Variety;A,Bg,B;;1;sx=200,ix=190,c1=110,c2=140",
+    direction: "mirror",
+    startPeriod: 8,
+    previewPeriod: 4
+  },
+  {
+    name: "Fest Storm",
+    data: "Rate (no clock),Size,Folds,Background;A,Bg,B;;1;sx=200,ix=120,c1=110,c2=90",
+    direction: "reverse",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Shockwave",
+    data: "Rate (no clock),Twists,Push,Width;A,Bg,B;;1;sx=200,ix=90,c1=140,c2=110",
+    direction: "reverse",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Kaleido",
+    data: "Rate (no clock),Folds,Mirrors,Fine folds;A,Bg,B;;1;sx=200,ix=110,c1=120,c2=130",
+    direction: "reverse",
+    startPeriod: 8,
+    previewPeriod: 4
+  },
+  {
+    name: "Fest Big Bang",
+    data: "Rate (no clock),Size,Dots,Second color;A,Bg,B;;1;sx=200,ix=50,c1=130,c2=160",
+    direction: "mirror",
+    startPeriod: 1
+  },
+  {
+    name: "Fest Vortex",
+    data: "Rate (no clock),Twists,Pull,Kick;A,Bg,B;;1;sx=200,ix=90,c1=130,c2=90",
+    direction: "reverse",
+    startPeriod: 1
   }
 ] as const satisfies readonly EffectEntry[];
 // AI: end
@@ -630,7 +724,14 @@ const GROUP_OF: Partial<Record<EffectName, EffectGroup>> = {
   "Fest Meter": "Melody and levels",
   "Fest Note Dots": "Melody and levels",
   "Fest Note Build": "Melody and levels",
-  "Fest Note Ripples": "Melody and levels"
+  "Fest Note Ripples": "Melody and levels",
+  "Fest Echo": "Zone hits",
+  "Fest Tide": "Calm",
+  "Fest Curtains": "Calm",
+  "Fest Magnet": "Still shapes",
+  "Fest Flood": "Calm",
+  "Fest Storm": "Zone hits",
+  "Fest Kaleido": "Calm"
 };
 
 /**

@@ -140,10 +140,10 @@ const OPENS = openings as Record<string, { slider: "ix" | "c1" | "c2"; period: n
 
 /** The families `more` draws from: clear moving shapes; none that flash or chop. */
 const FAMILIES =
-  /^Fest (?!.*\b(Flash|Gate)\b)(Beams|Bars|Dots|Fills|Waves|Clouds|Meteor|Comet|Scanner|Bounce|Phaser|Aurora|Drift)\b/;
+  /^Fest (?!.*\b(Flash|Gate)\b)(Beams|Bars|Dots|Fills|Waves|Clouds|Meteor|Comet|Scanner|Bounce|Phaser|Aurora|Drift|Tide|Curtains|Flood|Kaleido)\b/;
 /** Stronger shapes for the parts with a beat. */
 const BOLD =
-  /^Fest (Beam Burst|Center Burst|Collide|Color Blocks|Color Step|Counter Waves|Fire|Gradient Flip|Laser|Noise|Odd Even|Plasma|Pulse Wave|Shake Fill|Shutter|Sinelon|Step Chase|Stripes)$/;
+  /^Fest (Beam Burst|Big Bang|Center Burst|Collide|Color Blocks|Color Step|Counter Waves|Cradle|Crash|Echo|Fire|Firework|Gradient Flip|Laser|Noise|Odd Even|Plasma|Pulse Wave|Rope|Shake Fill|Shockwave|Shutter|Sinelon|Step Chase|Storm|Stripes|Supernova|Vortex)$/;
 /** There and back in one cycle, so two moves: at one beat a cycle they would flicker. */
 const TWO_MOVES = /^Fest (Waves|Clouds|Sinelon)\b|\b(Sway|Swing|Bounce|Orbit)\b/;
 const familyOf = (effect: string) => effect.split(" ")[1] ?? effect;
