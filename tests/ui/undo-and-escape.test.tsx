@@ -40,7 +40,6 @@ vi.mock("react-konva", () => {
     )
   };
 });
-vi.mock("@render/utils/use-song-main-color", () => ({ useSongMainColor: () => null }));
 vi.mock("@render/components/waveform/minimap", () => ({
   setupMinimap: () => ({ applyTheme: () => undefined, dispose: () => undefined })
 }));

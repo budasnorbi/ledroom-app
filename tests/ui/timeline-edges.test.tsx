@@ -52,7 +52,6 @@ vi.mock("@render/utils/trpc", async () =>
 vi.mock("@tanstack/react-query", async (actual) =>
   (await import("./trpc-mock")).reactQueryModule(await actual())
 );
-vi.mock("@render/utils/use-song-main-color", () => ({ useSongMainColor: () => null }));
 vi.mock("@render/utils/show-device", () => ({
   showCatalog: () => null,
   fetchShowCatalog: () => new Promise(() => undefined)
@@ -599,4 +598,19 @@ it("a song going back to where it was left sends no still frame to the strips", 
   expect(h.frames).toBe(0);
   act(() => h.ws.setTime(6));
   expect(h.frames).toBe(1);
+});
+
+it("a region made by double-click gets a random color of its own", async () => {
+  await open([]);
+  const random = vi.spyOn(Math, "random");
+  random.mockReturnValue(0);
+  act(() => h.ws.emit("dblclick", 0.1, 0));
+  random.mockReturnValue(0.5);
+  act(() => h.ws.emit("dblclick", 0.5, 0));
+  random.mockRestore();
+  await act(async () => undefined);
+  expect(h.upserts.map((r) => r.effect.col[0])).toEqual([
+    [255, 0, 0],
+    [0, 255, 255]
+  ]);
 });

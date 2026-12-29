@@ -35,14 +35,6 @@ function songColors(random: () => number): [Rgb, Rgb] {
   return [hsv(hue, 1, 1), hsv((hue + 150) % 360, 0.85, 1)];
 }
 
-/**
- * The colors of a new effect: the song's main color, the others (the
- * effect's second and third color) black.
- */
-export function generatedColors(main: Rgb): [Rgb, Rgb, Rgb] {
-  return [main, [0, 0, 0], [0, 0, 0]];
-}
-
 /** The song's two colors: the user's own, else the cover's or picked ones, cleaned up for LEDs. */
 export function songPair(
   songId: string,
