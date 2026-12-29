@@ -192,6 +192,14 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    if (this.shows)
+      this.shows.requested = async (songId) => {
+        // read again: a download is in it only since rekordbox took it
+        this.library = (await this.setBuilder?.refresh()) ?? this.library;
+        const songIdOf = this.songIds();
+        // also those taken off the list since
+        return this.savedRequests().some((r) => songIdOf(r) === songId);
+      };
     const decks = this.decks;
     if (decks) {
       this.unsubscribeDecks = decks.onChange(() => {
@@ -646,10 +654,10 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
     return this.songIds()(r);
   }
 
-  private rawList(): RequestList {
-    if (this.server) return this.server.listRequests();
+  /** All requests as the server keeps them, the hidden ones too. */
+  private savedRequests() {
     try {
-      const all = JSON.parse(
+      return JSON.parse(
         fs.readFileSync(this.dataFile, "utf8")
       ) as (RequestList["requests"][number] & {
         hidden?: boolean;
@@ -658,16 +666,20 @@ export class SongRequestService implements OnModuleInit, OnModuleDestroy {
         voters?: string[];
         voterIps?: string[];
       })[];
-      return {
-        outDir: this.stored.settings.outDir,
-        requests: all
-          .filter((r) => !r.hidden)
-          .reverse()
-          .map(({ ip: _ip, guest: _g, hidden: _hidden, voters: _voters, voterIps: _vi, ...r }) => r)
-      };
     } catch {
-      return { outDir: this.stored.settings.outDir, requests: [] };
+      return [];
     }
+  }
+
+  private rawList(): RequestList {
+    if (this.server) return this.server.listRequests();
+    return {
+      outDir: this.stored.settings.outDir,
+      requests: this.savedRequests()
+        .filter((r) => !r.hidden)
+        .reverse()
+        .map(({ ip: _ip, guest: _g, hidden: _hidden, voters: _voters, voterIps: _vi, ...r }) => r)
+    };
   }
 
   qr(ip: string | null): Promise<QrInfo | null> {

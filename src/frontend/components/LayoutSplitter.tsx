@@ -1,6 +1,6 @@
 import { FC, useState } from "react";
 
-/** The height of the upper part (songs, stage, region settings), per user in this browser profile. */
+/** The height of the upper part (songs, stage), per user in this browser profile. */
 const KEY = "ledroom.upperHeight";
 const MIN = 200;
 /** The timeline below keeps at least this much (px). */

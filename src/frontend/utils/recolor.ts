@@ -27,7 +27,7 @@ export function showColors(regions: LedRegion[]): [Rgb, Rgb] | null {
   return [top[0].color, (top[1] ?? top[0]).color];
 }
 
-const isNeutral = (c: Rgb) => hueOf(c).s < MIN_SAT || !Math.max(...c);
+export const isNeutral = (c: Rgb) => hueOf(c).s < MIN_SAT || !Math.max(...c);
 
 /** Color curves with the colors swapped (same object when nothing changed). */
 function recolorCurves(

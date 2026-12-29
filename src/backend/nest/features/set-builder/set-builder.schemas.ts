@@ -53,9 +53,6 @@ export interface HotCue {
   comment: string | null;
 }
 
-/** A target energy per set slot (null: no target there). */
-export const TargetCurveSchema = z.array(z.number().min(1).max(10).nullable()).max(500);
-
 export interface DjSetSummary {
   id: string;
   name: string;

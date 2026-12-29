@@ -33,6 +33,9 @@ vi.mock("@render/utils/trpc", async () =>
         data: { text: `Making the show of ${songId} failed: no phrases`, failed: true }
       })
     },
+    showDoubts: {
+      useQuery: () => ({ data: { "8": ["arrangement at bar 5: the voice comes in"] } })
+    },
     wledListDevices: { useQuery: () => ({ data: [{ id: "dev" }] }) },
     wledGetCatalog: { useQuery: () => ({ data: trpcMock.catalog }) }
   })
@@ -156,6 +159,8 @@ describe("deckTimeMs (renderer)", () => {
     act(() => useWavesurferStore.setState({ ledRegions: { r: region } })); // the DJ makes one
     rerender(<NoShowNote songId="7" />);
     expect(screen.queryByText(/failed/)).not.toBeInTheDocument();
+    rerender(<NoShowNote songId="8" />); // or where the generator doubts the show it made
+    expect(screen.getByText(/^Check the arrangement at bar 5/)).toBeInTheDocument();
     act(() => useWavesurferStore.setState({ ledRegions: {} }));
   });
 });

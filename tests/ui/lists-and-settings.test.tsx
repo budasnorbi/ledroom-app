@@ -218,6 +218,25 @@ it("a playlist holding a track twice still lists only what matches the search", 
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Charlie"]);
 }, 15_000); // the whole app: over 5 s on a busy computer
 
+it("songs with a doubtful arrangement are a list of their own", async () => {
+  const { default: App } = await import("@render/App");
+  const song = (ID: string, Title: string) => ({ ID, Title, Artist: "", ImagePath: null });
+  api.appConfigStatus = () => ({
+    ...{ rekordbox: true, requests: true, firstLaunch: false, preview: false },
+    folders: { rekordboxDir: "C:\\rb" }
+  });
+  api.getSongsList = () => [song("1", "Alpha"), song("2", "Bravo")];
+  api.getPlaylists = () => [];
+  api.showDoubts = () => ({ "2": ["arrangement at bar 5: the voice comes in"] });
+  localStorage.setItem("ledroom.page", "show");
+  localStorage.setItem("ledroom.lastSong", JSON.stringify(song("2", "Bravo")));
+  await show(<App />);
+  await userEvent.click(screen.getByRole("combobox", { name: "Playlist" }));
+  await userEvent.click(await screen.findByRole("option", { name: "Check the arrangement (1)" }));
+  await settle(300);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Bravo"]);
+}, 15_000);
+
 it("the song list opens at the open song, also far down a big library", async () => {
   const { default: App } = await import("@render/App");
   const songs = Array.from({ length: 400 }, (_, i) => ({
@@ -398,6 +417,9 @@ it("a click in the song box starts a new search, one without a match says so", a
   await show(<App />);
   // the buttons beside the title wrap before they squeeze it away
   expect(screen.getByTestId("song-title").closest(".flex-wrap")).not.toBeNull();
+  const user = userEvent.setup(); // brings a clipboard
+  await user.click(screen.getByRole("button", { name: "Copy song ID 1" }));
+  expect(await navigator.clipboard.readText()).toBe("1");
   const search = screen.getByRole("combobox", { name: "Search songs or artists" });
   await userEvent.click(search);
   await userEvent.keyboard("bravo");

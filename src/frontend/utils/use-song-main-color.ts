@@ -33,8 +33,3 @@ export function useSongColors(songId: string): [Rgb, Rgb] | null {
 
   return colors;
 }
-
-/** The song's main color (see useSongColors()). Null until it is known. */
-export function useSongMainColor(songId: string): Rgb | null {
-  return useSongColors(songId)?.[0] ?? null;
-}

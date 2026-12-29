@@ -54,6 +54,8 @@ export interface DiscoveredWled {
   mac: string;
   /** WLED's server description (Config > User Interface). */
   name: string;
+  /** Its unique network name when LEDroom's firmware made it ("ledroom-2042f0"), else null. */
+  ledroomId: string | null;
   host: string;
   ver: string;
   ledCount: number;

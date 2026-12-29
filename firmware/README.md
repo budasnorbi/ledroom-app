@@ -24,6 +24,10 @@ not start.
   erases what was on it.
   Then join the WiFi network `WLED-AP` (password `wled1234`), open `4.3.2.1` and enter your WiFi.
 
+A strip without a name of its own calls itself `LEDroom-` plus an ID from its hardware address, for
+example `LEDroom-2042F0`. LEDroom finds it by itself, and a browser opens it at
+`http://ledroom-2042f0.local`.
+
 **Before you connect a strip:** set its LED type, pins, LED count and your power supply's current
 limit in Config, LED Preferences. The defaults are HD108 with 144 LEDs.
 

@@ -2,7 +2,7 @@
  * The show generator's access to LEDroom's show database (run under Electron as
  * Node for better-sqlite3). Safe while the app runs: it sees the write within a second and
  * takes the open song's new show (LedService.takeOutsideShow).
- *   db.cjs <timeline.db> devices          prints the strips as JSON
+ *   db.cjs <timeline.db> devices          prints the strips as JSON, the active stage's first
  *   db.cjs <timeline.db> used <songId>    prints what the other songs' shows use, and the DJ's taste:
  *                                          {effects: {name: songs}, intros: {name: songs that
  *                                           open with it}, palettes: {colors: songs},
@@ -27,7 +27,7 @@
 import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
 import { roundAutomation } from "../../src/backend/nest/features/led/automation";
 import type { GeneratedShow } from "../../src/backend/nest/features/led/show-example";
-import { StoredRegionSchema } from "../../src/backend/nest/features/led/led.schemas";
+import { StagesSchema, StoredRegionSchema } from "../../src/backend/nest/features/led/led.schemas";
 import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.constants";
 import type { Region } from "../../src/backend/nest/features/led/led.types";
 import { clashes, packLayers } from "../../src/frontend/utils/region-clash";
@@ -164,7 +164,12 @@ if (!repo) throw new Error(`Cannot open ${dbPath}`);
 const allGenerated = () => Object.fromEntries(repo.listSongData("generatedShows")) as Generated;
 
 if (command === "devices") {
-  console.log(JSON.stringify(repo.listDevices()));
+  // the stage's first strip is the one the app reads effect numbers by (LedService.showDevice)
+  const stages = StagesSchema.safeParse(repo.getAppData("stages")).data;
+  const stage = stages?.stages.find((s) => s.id === stages.activeId) ?? stages?.stages[0];
+  const devices = repo.listDevices();
+  const onStage = (stage?.deviceIds ?? []).flatMap((id) => devices.filter((d) => d.id === id));
+  console.log(JSON.stringify([...new Set([...onStage, ...devices])]));
 } else if (command === "used") {
   // effect name -> how many other songs' shows use it (linked copies carry no effect of their own)
   const songId = file;
@@ -197,10 +202,12 @@ if (command === "devices") {
   const recent: Record<string, number> = {};
   const last = Object.entries(generated)
     .filter(([other]) => other !== songId)
-    .sort(([, x], [, y]) => (y.at > x.at ? 1 : -1))
-    .slice(0, RECENT_SONGS);
+    .sort(([, x], [, y]) => (y.at > x.at ? 1 : -1));
   // the song just before weighs 1, the one before it 1/2, then 1/3, ...: the nearest avoided most
-  const recentSongs = last.map(([other]) => [...effectsOf(repo.listRegions(other))]);
+  const recentSongs = last
+    .map(([other]) => [...effectsOf(repo.listRegions(other))])
+    .filter((names) => names.length) // an arrangement in plain colors has none
+    .slice(0, RECENT_SONGS);
   recentSongs.forEach((names, i) => {
     for (const name of names) recent[name] = (recent[name] ?? 0) + 1 / (i + 1);
   });
@@ -281,6 +288,8 @@ if (command === "devices") {
       design: show.design
     };
     repo.saveSongData("generatedShows", show.songId, made);
+    const doubts = ((show.doubts ?? []) as string[]).filter((d) => d.startsWith("arrangement "));
+    repo.saveSongData("showDoubts", show.songId, doubts.length ? doubts : null);
     // a review was of the show this one replaces
     repo.saveSongSettings({
       ...settings,

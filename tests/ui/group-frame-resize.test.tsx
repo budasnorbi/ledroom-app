@@ -39,7 +39,6 @@ vi.mock("@render/utils/trpc", async () =>
 vi.mock("@tanstack/react-query", async (actual) =>
   (await import("./trpc-mock")).reactQueryModule(await actual())
 );
-vi.mock("@render/utils/use-song-main-color", () => ({ useSongMainColor: () => null }));
 vi.mock("@render/utils/show-device", () => ({
   showCatalog: () => null,
   fetchShowCatalog: () => new Promise(() => undefined)

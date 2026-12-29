@@ -4,7 +4,6 @@ import type WaveSurfer from "wavesurfer.js";
 import type { Region } from "wavesurfer.js/dist/plugins/regions.js";
 import { useDjStore } from "../../store/dj.store";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
-import { loopSpan } from "../../utils/show-review";
 import { FOCUS_MAX_PX_PER_SEC } from "../../utils/timeline-view";
 
 /** Space left and right of a focused region (L), as a share of its length. */
@@ -18,7 +17,7 @@ const logError = (err: unknown) => console.error(err);
 /**
  * Focus loop (L): the region fills the view and playback repeats it. The looped
  * region's times are read live, so edits apply; seeking outside it, Escape, its
- * deletion or the loop band's badge (clears the store) end the loop. The show review
+ * deletion or the loop band's badge (clears the store) end the loop. Versions
  * loops a region by putting its id in the store.
  */
 export function focusLoop(ws: WaveSurfer) {
@@ -77,26 +76,25 @@ export function focusLoop(ws: WaveSurfer) {
     toast(`Looping "${label}" (L to stop)`);
   };
 
-  // from outside the player: stopped (the loop band's badge clears the store), or another region (review)
+  // from outside the player: stopped (the loop band's badge clears the store), or another region (Versions)
   const unsubscribe = useWavesurferStore.subscribe((state) => {
     if (state.loopRegionId === loopId) return;
-    if (state.loopRegionId === null) stopLoop(!state.reviewing);
+    if (state.loopRegionId === null) stopLoop();
     else startLoop(state.loopRegionId);
   });
 
   /** The looped region's times in seconds, or null when it is gone (the loop ends). */
   const loopRange = () => {
     if (!loopId) return null;
-    const { ledRegions, reviewing, barTimesMs } = useWavesurferStore.getState();
-    const data = ledRegions[loopId];
+    const data = useWavesurferStore.getState().ledRegions[loopId];
     if (!data) {
       stopLoop(false);
       return null;
     }
     // the region may have been moved or resized since
-    const span = loopSpan(data, reviewing ? barTimesMs : []);
-    sendLoop(span);
-    return { start: span.startMs / 1000, end: span.endMs / 1000 };
+    const { startMs, endMs } = data;
+    sendLoop({ startMs, endMs });
+    return { start: startMs / 1000, end: endMs / 1000 };
   };
 
   const repeat = (timeS: number) => {

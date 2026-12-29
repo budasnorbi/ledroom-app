@@ -52,14 +52,9 @@ export const PlayerTransport: FC = () => {
       >
         {playing ? <LucidePause /> : <LucidePlay />}
       </Button>
-      <span className="text-xl font-medium">
-        {formatSongTime(timeS * 1000)}
-        <span className="text-sm font-normal text-muted-foreground">
-          {" "}
-          / {formatSongTime(lengthS * 1000)}
-        </span>
-      </span>
-      {bar > 0 && <span className="text-muted-foreground">Bar {bar}</span>}
+      <span className="text-xl font-medium leading-none">{formatSongTime(timeS * 1000)}</span>
+      <span className="leading-none text-muted-foreground">/ {formatSongTime(lengthS * 1000)}</span>
+      {bar > 0 && <span className="leading-none text-muted-foreground">Bar {bar}</span>}
     </div>
   );
 };

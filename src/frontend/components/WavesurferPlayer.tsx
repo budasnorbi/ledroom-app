@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Region as LedRegion, Rgb } from "@backend/nest/features/led/led.types";
+import type { Region as LedRegion } from "@backend/nest/features/led/led.types";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { alignToBars, fitAutomation, fitPeriod } from "@backend/nest/features/led/automation";
 import { bpmOver, steadyTempo, tempoOf } from "@backend/nest/features/led/tempo";
@@ -33,8 +33,7 @@ import {
   isEditing,
   isHeld
 } from "../utils/region-history";
-import { generatedColors } from "@backend/nest/features/led/song-colors";
-import { useSongMainColor } from "../utils/use-song-main-color";
+import { hsvToRgb } from "@backend/nest/features/led/song-palette";
 import { alphaOf, readThemeColors, withAlpha } from "../utils/theme";
 import { fetchShowCatalog, showCatalog } from "../utils/show-device";
 import { clashes, freeLayer, packLayers } from "../utils/region-clash";
@@ -120,9 +119,6 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
   const song = useQuery(
     trpc.getSong.queryOptions({ ID: songId }, { staleTime: Infinity, refetchOnMount: "always" })
   );
-  // read when a region is drawn (the waveform's handlers are set up once per song)
-  const mainColor = useRef<Rgb | null>(null);
-  mainColor.current = useSongMainColor(songId);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const { setWs, setRegionsPlugin, setSelectedRegion, destroy } = useWavesurferStore();
@@ -341,10 +337,11 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         ...(existing ?? {
           label: `Region ${Object.keys(store.ledRegions).length + 1}`,
           layer: newLayer || undefined,
-          // the song's main color with black accents, like generated regions
-          effect: mainColor.current
-            ? { ...DEFAULT_WLED_EFFECT, col: generatedColors(mainColor.current) }
-            : DEFAULT_WLED_EFFECT
+          // a color of its own: told apart from the regions next to it
+          effect: {
+            ...DEFAULT_WLED_EFFECT,
+            col: [hsvToRgb(Math.random() * 360, 1, 1), [0, 0, 0], [0, 0, 0]]
+          }
         }),
         id: region.id,
         songId,

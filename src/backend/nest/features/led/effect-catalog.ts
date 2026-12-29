@@ -721,7 +721,3 @@ export function normalizeEffect(effect: WledEffect): WledEffect {
   const changed = (Object.keys(next) as (keyof WledEffect)[]).some((k) => next[k] !== effect[k]);
   return changed ? next : effect;
 }
-
-/** Effects that take the song's colors through their palette ("* Colors Only") instead of their color slots. */
-export const takesColorsByPalette = (name: string): boolean =>
-  effectDef(name)?.songColors === "palette";

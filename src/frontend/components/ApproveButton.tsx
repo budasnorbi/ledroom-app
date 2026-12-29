@@ -4,13 +4,20 @@ import { FC } from "react";
 import { LucideCheck } from "lucide-react";
 import { Button } from "./ui/button";
 
-/** Marks the open song's show as approved (song settings `review`); a second click takes it back. */
-export const ApproveButton: FC<{ songId: string }> = ({ songId }) => {
+/**
+ * Marks the open song's show as approved (song settings `review`); a second click takes it back.
+ * `onApprove` runs before it is.
+ */
+export const ApproveButton: FC<{ songId: string; onApprove?: () => void }> = ({
+  songId,
+  onApprove
+}) => {
   const settings = useQuery(trpc.songSettings.queryOptions({ songId }));
   const update = useMutation(trpc.updateSongSettings.mutationOptions());
   const approved = settings.data?.review === "approved";
 
   const toggle = () => {
+    if (!approved) onApprove?.();
     const change = { songId, review: approved ? null : ("approved" as const) };
     queryClient.setQueryData(trpc.songSettings.queryKey({ songId }), (old) => ({
       ...old,

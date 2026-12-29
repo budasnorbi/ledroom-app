@@ -7,9 +7,6 @@ export const MAX_OBJECT_LINES = 32;
 /** Longest name of a stage or strip group. */
 export const MAX_STAGE_NAME = 60;
 
-/** Beats per bar assumed for bar-phase math (4/4). */
-export const BEATS_PER_BAR = 4;
-
 /** How often the region scheduler checks for region boundaries while playing. */
 export const SCHEDULER_INTERVAL_MS = 10;
 

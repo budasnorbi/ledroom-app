@@ -1,7 +1,8 @@
 # StemMixer for rekordbox 7.2.19 / 7.2.20
 
 Per-stem volume faders (VOCAL / INST / BASS / DRUMS) for each of the four decks
-in rekordbox 7.2.19 and 7.2.20 on Windows (one DLL for both).
+in rekordbox 7.2.19 and 7.2.20 on Windows (one DLL for both). LEDroom itself supports
+7.2.20 only; the 7.2.19 table stays as the reference for porting.
 
 rekordbox.exe is not modified (it is code-signed). StemMixer is a proxy
 `version.dll` placed next to the exe; rekordbox loads it at startup and every

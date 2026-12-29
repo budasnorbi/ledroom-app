@@ -148,6 +148,13 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       service.onModuleInit();
       await vi.advanceTimersByTimeAsync(4 * 60_000);
       expect(spawn).toHaveBeenCalledTimes(1);
+      // the plain arrangement first, never over a show
+      expect(spawn.mock.calls[0][1].slice(1)).toEqual([
+        "new",
+        "--arrangement",
+        "--write",
+        "--if-empty"
+      ]);
       const save = vi.spyOn(timeline, "saveAppData").mockImplementation(() => {
         throw new Error("database or disk is full");
       });
@@ -159,6 +166,19 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       await vi.advanceTimersByTimeAsync(25 * 60_000);
       expect(spawn).toHaveBeenCalledTimes(2);
       service.onModuleDestroy();
+    });
+
+    it("makes a guest's song its full show at once, a library song or a download", async () => {
+      for (const how of ["library", "download"]) {
+        spawn.mockClear();
+        const { service } = start(async () => ["new"]);
+        if (how === "library") service.ask("new");
+        else service.requested = async (id) => id === "new";
+        service.onModuleInit();
+        await vi.advanceTimersByTimeAsync(4 * 60_000);
+        expect(spawn.mock.calls[0][1].slice(1)).toEqual(["new", "--write", "--if-empty"]);
+        service.onModuleDestroy();
+      }
     });
 
     it("analyses a song when asked, one at a time, and keeps why it failed", async () => {

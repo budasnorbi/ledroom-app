@@ -95,7 +95,8 @@ export function showGenScript(): string | null {
 }
 
 /**
- * Generates a show in the background for every track rekordbox analyses after this
+ * Generates a show's first step, the arrangement (a plain color a part, for the DJ to check
+ * before any effects; a guest's request gets the full show at once), in the background for every track rekordbox analyses after this
  * started (song requests, new set tracks), one at a time, with tools/show-gen. Only
  * while developing: the generator, its Python venv and GPU models live in the repo.
  * The library already there on the first run is left alone, and so are the songs that come
@@ -116,6 +117,8 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private readonly firstSeen = new Map<string, number>();
   private stopping = false;
   private readonly listeners = new Set<(songId: string) => void>();
+  /** Whether a guest asked for this song, also as a download (set by the song requests). */
+  requested: (songId: string) => Promise<boolean> = async () => false;
 
   constructor(
     private readonly rekordbox: RekordboxDBService,
@@ -280,8 +283,11 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     );
     if (!next) return;
     // a run takes the graphics card and much of the processor, which the music and its lights need
-    if (this.quietTicks >= QUIET_TICKS) await this.generate(next);
-    else if (!this.quietTicks) this.logger.debug(`The show for ${next} waits: music plays`);
+    if (this.quietTicks >= QUIET_TICKS) {
+      const full = this.asked().includes(next) || (await this.requested(next));
+      if (this.running || this.stopping) return; // an analysis was asked for meanwhile
+      await this.generate(next, full);
+    } else if (!this.quietTicks) this.logger.debug(`The show for ${next} waits: music plays`);
   }
 
   /** Electron as Node: run.mjs runs the analysis and writes the show into LEDroom's DB. */
@@ -305,7 +311,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     return child;
   }
 
-  private generate(songId: string): Promise<void> {
+  private generate(songId: string, full: boolean): Promise<void> {
     this.logger.log(`Generating a show for new track ${songId}`);
     const started = Date.now();
     let output = "";
@@ -348,7 +354,7 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
       };
       try {
         child = this.start(
-          [songId, "--write", "--if-empty"],
+          [songId, ...(full ? [] : ["--arrangement"]), "--write", "--if-empty"],
           (text) => (output = (output + text).slice(-8000))
         );
       } catch (e) {

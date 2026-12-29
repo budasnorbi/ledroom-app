@@ -43,6 +43,16 @@ const show = {
 };
 
 describe("tools/show-gen/db.ts", () => {
+  it("keeps the arrangement's doubts with the show, and drops them with the next one", async () => {
+    const doubt = "arrangement at bar 5: the voice comes in, no region starts there";
+    fs.writeFileSync(file, JSON.stringify({ ...show, doubts: [doubt, "drop at bar 9: weak"] }));
+    await db("write", file);
+    expect(repo.getSongData("showDoubts", "s")).toEqual([doubt]);
+    fs.writeFileSync(file, JSON.stringify({ ...show, doubts: [] }));
+    await db("write", file);
+    expect(repo.getSongData("showDoubts", "s")).toBeNull();
+  });
+
   const argv = process.argv;
   let repo: InMemoryTimelineRepository;
   let file: string;
@@ -72,6 +82,22 @@ describe("tools/show-gen/db.ts", () => {
     expect(JSON.parse(await db("untouched"))).toEqual(["s"]);
   });
 
+  it("prints the active stage's strips first: the app reads effect numbers by its first one", async () => {
+    const strip = { host: "h", latencyMs: 0, idle: "off", x: null, y: null, rotation: 0 };
+    for (const id of ["a", "b", "c"]) repo.upsertDevice({ ...strip, id, name: id } as never);
+    const ids = async () => JSON.parse(await db("devices")).map((d: { id: string }) => d.id);
+    expect(await ids()).toEqual(["a", "b", "c"]);
+    const stage = { placements: {}, objects: [] };
+    repo.saveAppData("stages", {
+      activeId: "club",
+      stages: [
+        { ...stage, id: "home", name: "Home", deviceIds: ["a"] },
+        { ...stage, id: "club", name: "Club", deviceIds: ["c", "b"] }
+      ]
+    });
+    expect(await ids()).toEqual(["c", "b", "a"]);
+  });
+
   it("a generated show that was only opened in the editor still counts as not edited", async () => {
     await db("write", file);
     // WavesurferPlayer "ready": repack() saves what packLayers() moves, no edit by the DJ
@@ -98,6 +124,17 @@ describe("tools/show-gen/db.ts", () => {
     await db("write", file);
     expect(JSON.parse(await db("used", "other")).intros).toEqual({ "Fest Laser": 1 });
     expect(JSON.parse(await db("used", "s")).intros).toEqual({});
+  });
+
+  it("counts no arrangement in plain colors among the last songs' looks", async () => {
+    await db("write", file);
+    const plain = { ...effect, fx: 0, fxName: "Solid" };
+    const regions = [{ ...show.regions[0], id: "p", songId: "t", effect: plain }];
+    fs.writeFileSync(file, JSON.stringify({ ...show, songId: "t", regions }));
+    await db("write", file);
+    const { recent, recentSongs } = JSON.parse(await db("used", "other"));
+    expect(recentSongs).toEqual([["Fest Laser"]]);
+    expect(recent).toEqual({ "Fest Laser": 1 });
   });
 
   it("leaves no half backup under a backup's name when the disk is full", async () => {

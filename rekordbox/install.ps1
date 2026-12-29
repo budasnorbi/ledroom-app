@@ -1,4 +1,4 @@
-# Installs StemMixer (proxy version.dll) into a rekordbox 7.2.19 or 7.2.20 folder (one DLL for both).
+# Installs StemMixer (proxy version.dll) into a rekordbox 7.2.19 or 7.2.20 folder (one DLL for both; LEDroom needs 7.2.20).
 # Settings come from the ledroom-app root .env (see its .env.sample); -RekordboxDir overrides REKORDBOX_DIR.
 param([string]$RekordboxDir)
 $ErrorActionPreference = "Stop"

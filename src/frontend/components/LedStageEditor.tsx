@@ -805,7 +805,10 @@ export function LedStageEditor() {
               </option>
               {discovered.data?.map((d) => (
                 <option key={d.mac} value={d.mac} disabled={!!d.deviceId}>
-                  {d.name} · {d.host}
+                  {d.name}
+                  {d.ledroomId &&
+                    d.ledroomId !== d.name.toLowerCase() &&
+                    ` · ${d.ledroomId}`} · {d.host}
                   {d.deviceId ? " (added)" : ""}
                 </option>
               ))}
