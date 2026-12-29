@@ -26,8 +26,6 @@ let settleTimer: ReturnType<typeof setTimeout> | undefined;
 let recording = false;
 /** A step that adds or removes regions is open until the current task ends. */
 let idsStep = false;
-/** Called after each step of the user's own edits (not undo / redo or replaced regions). */
-const editListeners = new Set<() => void>();
 /** Applies a step outside the store: saves it and updates the waveform (set by the player). */
 let applier: ((from: Snapshot, to: Snapshot, stored: boolean) => void) | null = null;
 
@@ -117,13 +115,6 @@ function commit(): void {
   past.push(before);
   if (past.length > LIMIT) past.shift();
   future = [];
-  for (const listener of editListeners) listener();
-}
-
-/** Listen for the user's own edits of the regions; returns the unsubscribe. */
-export function onUserEdit(listener: () => void): () => void {
-  editListeners.add(listener);
-  return () => editListeners.delete(listener);
 }
 
 function apply(to: Snapshot, stored = false): void {

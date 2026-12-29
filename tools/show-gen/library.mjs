@@ -144,12 +144,14 @@ async function unpack(stems) {
   if (need > bavail * bsize - 5e9)
     throw new Error(`The stems need ${gb(need)}, ${stems} has ${gb(bavail * bsize)} free`);
   console.log(`Taking over ${ids.length} songs, ${gb(need)} of stems`);
+  const energy = {};
   await each(ids, async (id) => {
     fs.mkdirSync(path.join(stems, id), { recursive: true });
     for (const stem of STEMS) await copy(path.join(results, id, stem), path.join(stems, id, stem));
     const work = path.join(os.tmpdir(), "ledroom-show-gen", id);
     const deep = path.join(work, "deep.json");
     const made = read(path.join(results, id, "deep.json"));
+    energy[id] = made.facts.energy;
     if (read(deep)?.version === made.version) return; // analysed here meanwhile
     if (fs.existsSync(path.join(work, "run.lock")))
       throw new Error("Error: a show is being made for it, unpack again later");
@@ -165,6 +167,11 @@ async function unpack(stems) {
       throw e;
     }
   });
+  // a show's colors come from its song's energy against these (run.mjs). Once, at the end: the
+  // songs above are taken over at the same time and would overwrite each other's
+  const file = path.join(process.env.APPDATA, "LEDroom", "show-gen-library.json");
+  fs.writeFileSync(`${file}.part`, JSON.stringify({ ...energy, ...read(file) }));
+  fs.renameSync(`${file}.part`, file);
 }
 
 await (command === "pack" ? pack(rest) : unpack(rest[0]));

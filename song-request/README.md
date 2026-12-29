@@ -5,7 +5,7 @@ Guests point their phone camera at a QR code, paste a YouTube, Spotify, Apple Mu
 ## Supported links
 - **YouTube**: `youtube.com/watch?v=…`, `youtu.be/…`, `music.youtube.com`, Shorts. Downloaded directly.
 - **SoundCloud**: track links (`soundcloud.com/artist/track`, private `…/s-xxxx` links, `on.soundcloud.com/…` short links). Downloaded directly. Playlists (`/sets/`) and profiles are rejected.
-- **Spotify**: song links (`open.spotify.com/track/…`, `spotify.link/…` short links). Spotify audio is DRM-protected and can't be downloaded, so the server reads the title, artist and length from Spotify's public embed page and downloads the first YouTube search result for "Artist - Title" whose length is within about 15% of the Spotify track. The file gets Spotify's title and artist as tags. Albums, playlists and artists are rejected.
+- **Spotify**: song links (`open.spotify.com/track/…`, `spotify.link/…` short links). Spotify audio is DRM-protected and can't be downloaded, so the server reads the title, artist and length from Spotify's public embed page and downloads the best match on YouTube (see Downloads). The file gets Spotify's title and artist as tags. Albums, playlists and artists are rejected.
 - **Apple Music**: song links (`music.apple.com/<country>/album/…?i=<trackId>` as shared from the app, or `…/song/…`). Same as Spotify: title, artist and length come from Apple's public iTunes Lookup API (no key needed) and the best-matching YouTube video is downloaded. Album links without a song (`?i=`) are rejected.
 
 ## The DJ's library
@@ -25,7 +25,7 @@ A library request needs no download: it shows up in the request list as done, wi
 - Requests whose song played tonight show "Played tonight" in the DJ list and sink to the bottom (library picks by track, downloads once imported into rekordbox).
 
 ## Into rekordbox: a StemMixer watch folder
-Neither LEDroom nor the server touches rekordbox. Make the download folder a StemMixer watch folder: in the root `.env` set `WATCH_FOLDER_1=<download folder>` and `IMPORT_PLAYLIST=Party Requests` (a normal playlist you create in rekordbox once), then run `powershell rekordbox\install.ps1` with rekordbox closed. StemMixer then imports each finished download within a few seconds (rekordbox analyses it) and adds it to that playlist; downloads made while rekordbox was closed come in at its next start. Library picks are already in the collection: LEDroom adds them to the rekordbox playlist **Party Requests** (a normal playlist you create once) through StemMixer's request pipe (`\\.\pipe\StemMixerRequests`, macOS `requests.sock`), which runs rekordbox's own import inside rekordbox, so the track keeps its cues and is not copied. While rekordbox is closed the picks wait and go in once StemMixer answers (LEDroom asks every 10 s). Outcomes are in LEDroom's log (`[rekordbox]` lines).
+Downloads reach rekordbox through a folder, library picks through StemMixer; LEDroom never writes rekordbox's database itself. Make the download folder a StemMixer watch folder: in the root `.env` set `WATCH_FOLDER_1=<download folder>` and `IMPORT_PLAYLIST=Party Requests` (a normal playlist you create in rekordbox once), then run `powershell rekordbox\install.ps1` with rekordbox closed. StemMixer then imports each finished download within a few seconds (rekordbox analyses it) and adds it to that playlist; downloads made while rekordbox was closed come in at its next start. Library picks are already in the collection: LEDroom adds them to the rekordbox playlist **Party Requests** (a normal playlist you create once) through StemMixer's request pipe (`\\.\pipe\StemMixerRequests`, macOS `requests.sock`), which runs rekordbox's own import inside rekordbox, so the track keeps its cues and is not copied. While rekordbox is closed the picks wait and go in once StemMixer answers (LEDroom asks every 10 s). Outcomes are in LEDroom's log (`[rekordbox]` lines).
 
 ## Downloads
 One at a time: the rest wait in the queue (up to **Songs waiting to download**). YouTube and SoundCloud links download that exact upload. Spotify and Apple Music audio is DRM-protected, so the server searches YouTube for "Artist - Title": the song's extended mix first, else the upload about as long as the store's version (the radio edit); the video title must have the song's title words, and live, sped-up, slowed, nightcore, karaoke, cover and similar versions are skipped unless the requested title names them (`searchArgs` in `src/backend/nest/features/song-request/sources.ts`).
@@ -48,9 +48,10 @@ Tools: yt-dlp (`python -m pip install --user -U yt-dlp`, no admin needed; the ta
 - The server lives in LEDroom: `src/backend/nest/features/song-request/server.ts` (`createSongRequestServer` and its types: guest page + API, rate limits, download queue) and `sources.ts` (link handling, metadata, the YouTube search), run by `song-request.service.ts`; the tab is `src/frontend/components/song-requests/`.
 - `web/`: the guest page (Vite + React + TypeScript, Tailwind, shadcn/ui, TanStack Query). `pnpm --filter song-request-web build` builds it into `web/dist`, which LEDroom serves (packaged: `resources/song-request-web`); LEDroom's `pnpm build` does this. `pnpm --filter song-request-web dev` runs Vite with `/api` proxied to the guest port of a running server.
 
-## rekordbox
+## Without StemMixer
+Downloads can be played from rekordbox's Explorer; library picks are not added to a playlist.
 1. Preferences → View → Layout → tick **Explorer**.
-2. In the left tree, open **Explorer** and browse to `D:\Music\PartyRequests`.
+2. In the left tree, open **Explorer** and browse to the download folder.
 3. New requests show up there (click the folder again to refresh). Drag a track onto a deck; it gets analyzed when it loads.
 4. After the party you can drag the folder into Collection to keep the tracks.
 

@@ -22,7 +22,8 @@ the new one next to the old.
   sync with the music.
 - **Timing first:** sections that start a bar early or late, pulses that peak between the
   beats, moments that "just feel off".
-- **Wow factor: movement**, especially light that follows the melody and grows with builds.
+- **Wow factor: movement**, especially light that follows the melody and grows with builds. Never by its
+  direction: no direction curve from the melody or a stem (the DJ, 2026-12-29); a fixed reverse is fine.
 - **Proof:** automatic checks on every generator change (light on the real hits, sections
   start where the music changes, drops brighter than builds, no look unchanged too long),
   then the DJ watches 2-3 songs.
@@ -43,6 +44,31 @@ the new one next to the old.
 - There is no trained model yet. The show log (`showExamples`) is training data for a
   future own model; never suggest bringing back LLM generation.
 
+## Two steps: the arrangement, then the effects
+**First where regions start and end, checked; only then what they look like** (the DJ, 2026-12-28, on
+142671348 bar 47: the glow ended with the voice, the look under it ran on two bars). In breaks and
+grooves every layer keeps to the same edges, on phrase ends and where a voice or an instrument comes in or goes out,
+2 to 16 bars each, and effects add no edges. An automatic check decides; the DJ sees only the
+doubtful songs (LEDroom's playlist picker, "Check the arrangement"). Builds and drops still cut their
+own looks: to follow once the DJ has judged this.
+
+**Few effects at once: "less can be more to the eye"** (the DJ, 2026-12-28). One base look a part and at most one
+look on top: the voice in breaks and builds, nothing in grooves and intros, in a drop only what it adds to an
+earlier one like it. No glitter, no hats. This goes before every rule below that adds a layer.
+
+**Parts that sound alike look alike, anywhere in the song** (the DJ, 2026-12-29): the outro takes the intro's
+look when they sound the same. Almost the same: the same look, and what the later part adds on top (the voice's
+glow; for the drums, bass or synth a soft second look, never white hits). Found behind the scenes (`twins()`), never shown as letters or names.
+The limits (`AKIN`: drops 0.82, builds 0.77, breaks 0.85, the rest 0.8) are what parts of different songs hardly
+reach by chance; *they await the DJ's verdict.*
+
+**How the DJ cuts** (their own edit of the plain-color arrangement of 39226353, 2026-12-28; `run.mjs <songId>
+--arrangement --write` puts such a view into LEDroom, one line, a color a part):
+- A **fill**, the last 2 to 4 beats of a phrase where the kick stops, is a part of its own (the last 2 only where the bass plays on).
+- Drop phrases that sound alike with no fill between them are one part, 16 bars at most.
+- A 12 bar or longer build is cut where rekordbox's last phrase in it starts. *From one song: awaiting more.*
+- A **pre-drop** is a part of its own: the bar before a drop that comes a bar late, or a build's last 1-2 bars without drums.
+
 ## Reading the song
 rekordbox's phrases and labels are a starting point, not the truth: correct them with the
 stems (drums, bass, vocals, other).
@@ -51,10 +77,15 @@ stems (drums, bass, vocals, other).
   A "Chorus" without them is still the build; one that gets them later starts its drop there.
   Where a drop starts, its first 4 bars together may meet the limits instead of its first bar
   alone (*awaiting the DJ's verdict*).
+- **Only a song left with no drop at all** is measured against its own fullest Chorus instead: limits a
+  little under that Chorus, with drums at 0.7, bass at 0.5 and a kick as the floor (2026-12-28, 56 of the
+  89 songs without a drop got one). *Awaiting the DJ's verdict.*
+- **A drop starts at the bar the kick comes in** when the music changes there and the bass is only a
+  little under the limit: one bar earlier at most, never more (236069467). *Awaiting the DJ's verdict.*
 - **A half-time drop is a drop** (dubstep, trap): kick about once a bar for 4 bars, drums and bass at
   the same limits, no voice leading (the DJ, 2026-12-27). In rekordbox's Chorus also under a voice and
   with a bass that rests between its notes (over 0.6): 39226353 bars 73-89. **The light moves with the
-  slow beat** (the DJ, 2026-12-28): looks and heartbeat at half speed, one white hit a bar, on its kick.
+  slow beat** (the DJ, 2026-12-28): looks and heartbeat at half speed.
 - **A "drop" under 8 bars right after a build, with no drop after it, is the build's peak**
   (236069467 bars 14-16).
 - **A single bar without kick and bass between two drops is a down bar**, not a new section.
@@ -87,7 +118,7 @@ stems (drums, bass, vocals, other).
 - **Structure from the song's own patterns, no template** (the DJ, 2026-12-23: "don't keep
   the structure, re-invent based on the patterns in the music"). Looks change where the
   music's pattern changes (its motif, 2-4 bar units, a call and its answer); accents land
-  on the riff of what leads (lead, bass or voice); movement turns with the melody; a build
+  on the riff of what leads (lead, bass or voice); a build
   grows with what really rises in it. *Awaiting the DJ's verdict.*
 - **Parts that sound alike share looks.** Compare stem and band levels, not labels.
 - **The song's patterns on more than brightness** (the DJ, 2026-12-27): a look's size follows
@@ -101,11 +132,8 @@ stems (drums, bass, vocals, other).
 - **No strobe looks.** The DJ finds them disturbing: no Strobe, Flash, Gate, Stutter,
   Blink or Theater looks, no rainbow looks.
   Measured too, not only by name: a beat look may go on and off 1.5 times a beat at most.
-- **One short flash into each drop, and no other strobe-like moment** (after 39226353:
-  "it can be annoying if strobe like effects or curves are made a lot"). A 2-beat white
-  Fest Strobe at a quarter-beat period, faded in over its first quarter beat, ends the
-  pre-drop fill, also before a drop straight out of the intro (the DJ, 2026-12-28).
-  None in other fills, at drop ends or at the song's end.
+- **No strobe into a drop either** (the DJ, 2026-12-28: always Comet and a strobe before the drop, "find
+  new alternatives"). Every drop, also one straight out of the intro, gets a lead-in instead (see Builds).
 - **Calm, not hectic**, except where the music asks for punch (drops, the heartbeat).
 - **Light on the beat, not between** (39226353: "I need to show red light on the beat").
   A look that pulses must peak on the beat; a Swell peaks halfway and is out. The DJ
@@ -138,7 +166,7 @@ the same brightness value. *Awaiting the DJ's verdict.*
 **One look alone over the whole intro, in one region, rising from half its light** (the DJ on
 249627288, 2026-12-28: out of the dark was "too pale", and cut into 2-bar regions they looked
 for what had changed). No accents, hats or vocal glow on top;
-up to the flash where a drop follows. A long intro that stays the same
+up to the lead-in where a drop follows. A long intro that stays the same
 is fine, do not cut it up.
 **An opening of the song's own:** the look the fewest other songs open with; one that comes
 round again runs the other way or in swapped colors.
@@ -147,34 +175,37 @@ round again runs the other way or in swapped colors.
 Follow what plays, each sound its own base look: kick alone a restrained beat pulse, bass
 in a beat-locked pattern with motion, synth-led something slow and flowing. The DJ's own
 kick pulse tuning on a Bars/Dots Pulse look (236069467): period 2 beats, Tail 255, Amount
-255, Copies 31, on bars Size 120 narrowing to 105, brightness 150 rising to 210. Real
-off-beat hats get a light shimmer.
+255, Copies 31, on bars Size 120 narrowing to 105, brightness 150 rising to 210.
+No shimmer on the hats (see "Few effects at once").
 
 ### Builds
 - **Must clearly feel like a buildup**: something growing from empty to full by the drop (Stripes
   get thicker, from nearly dark to full, whatever the riser does: the DJ, 2026-12-28), getting
-  brighter, its color moving to the drop's, glitter getting denser when the hats do.
+  brighter, its color moving to the drop's. No glitter on top (see "Few effects at once").
 - **One region for the whole build**; only silent fills and the last fill cut it. A build is
   the climb, 16 bars at most: a longer "Up" is a verse first, shown by what plays (102289054
   had 29 bars of one build look over voice, groove and roll). *Awaiting the DJ's verdict.*
 - **A steady period, no artificial speed-ups** (the DJ flattened them all on 236069467).
   The light only speeds up where the music does.
-- **The pre-drop fill**: held in the accent color, then up to full white, ending in the
-  one flash into the drop.
+- **The pre-drop fill**: one look growing from dark to full, held in the accent color, then up to
+  white; another effect for each drop.
 
 ### Drops
-- **A white hit on every drop's first beat** (the DJ, 2026-12-28), the later ones on the riff. Only where
-  the drop starts, not at each phrase inside it, and the next hit a beat later at the earliest.
+- **A look moves at the beat's speed, and two effects may play at once** (the DJ, 2026-12-28, on
+  153295592's versions): one move per beat (two in a half-time drop), the second effect on a layer of
+  its own. Use the whole catalog bravely, not the same few looks.
+- **No white hits ("Hit: Solid") on top of a drop, nor on a build's drum roll** (the DJ, 2026-12-28, on
+  153295592: "strobe like thing not needed"). The looks themselves carry the beat.
 - **Kick and bass leave for a drop's last bar: the rise is that whole bar** (the DJ, 2026-12-28;
   158998567 bar 49). Where the bass plays on it stays the last 2 beats.
-- Hits on the music's accents, never a look carrying the whole drop alone, looks changing
-  with the drop's own patterns.
+- Never one look carrying the whole drop alone: looks change with the drop's own patterns.
 - No vocal glow over a drop unless the voice leads it.
 - Drop runs that sound alike get the same looks; a different-sounding run gets others.
 - A drop repeats its unit; the last 32 beats of a long one bring in something gently rising.
-- After 8 bars on one look a long drop takes its second look, then comes back, as in the DJ's own
-  236069467. *Awaiting the DJ's verdict* (on 2026-12-21 they called a switch to a completely different
-  look halfway bad). Sung drops keep theirs longer, 24-31 bars are fine (the DJ, 2026-12-28).
+- **After 32 beats a drop changes, but not to another effect** (the DJ, 2026-12-29): the same look with
+  other curve values, the other way or in other colors. (On 2026-12-21 they called a switch to a completely
+  different look halfway bad.) A second effect only after 16 bars, *awaiting the DJ's verdict*; sung drops
+  may keep theirs longer, 24-31 bars are fine (the DJ, 2026-12-28).
 
 ### Breakdowns
 **Where drums and bass both play, flash on the beat like a heartbeat** (Fest Heartbeat,
@@ -203,15 +234,14 @@ bar looks randomly placed.
 Fades down over the whole outro to the song's end: no dead last bar, no closing strobe.
 
 ## Open questions for the DJ
-- Fest Heartbeat, the flash into each drop and the white hits
-  are the same in every song: a signature to keep, or should they vary too?
-- Verdicts on the four sections marked *awaiting*.
+- Fest Heartbeat is the same in every song: a signature to keep, or should it vary too?
+- Verdicts on every rule marked *awaiting*.
 
 ## Technical gotchas
 - A region with `periodFit` must also have `period` (`period = beats / periodFit`), or it
   renders black.
 - Linked copies (`parentId`) of another length get the parent's curves cut or held at the end,
   not stretched: a curve that must reach its end, or follow its own music, cannot be linked.
-- Write with `db.cjs write <show.json>`: it replaces the song's regions and palette, is safe
+- Write with `node tools/show-gen/run.mjs <songId> --write` (`db.ts` does the writing): it replaces the song's regions and palette, is safe
   while LEDroom runs, and refuses a show that breaks the editor's region rules (no overlap
   on a layer, layers 0-2): fix the generator, not the check.

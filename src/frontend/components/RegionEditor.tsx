@@ -41,7 +41,6 @@ import { paramHelp, paramLabel } from "../utils/param-help";
 import { useSongColors } from "../utils/use-song-main-color";
 import { effectParams } from "./curve-lanes/lane-params";
 import { WledEffectSelect } from "./WledEffectSelect";
-import { PluginSlot } from "../plugins";
 
 /** Delay before an edit is saved (and previewed), so slider drags don't flood the device. */
 const SEND_DEBOUNCE_MS = 100;
@@ -478,13 +477,12 @@ export const SelectedRegionEditor: FC = () => {
   });
 
   return region ? (
-    <div ref={editor} className="flex flex-col gap-2">
+    <div ref={editor}>
       <RegionEditor region={region} />
-      <PluginSlot key={region.id} slot="region" props={{ region }} />
     </div>
   ) : (
     <div
-      className="text-sm truncate text-muted-foreground"
+      className="flex items-center text-sm truncate text-muted-foreground"
       style={{ minHeight: lastEditorHeight }}
       title="Select a region to edit it."
     >
@@ -493,12 +491,12 @@ export const SelectedRegionEditor: FC = () => {
   );
 };
 
-const EDITOR_HEIGHT_KEY = "ledroom.regionEditorHeight";
+const EDITOR_HEIGHT_KEY = "ledroom.regionBarHeight";
 /**
  * Height (px) of the region editor when last shown, kept across songs and restarts: the first
  * click on a region must not push the waveform away from under the pointer.
  */
-let lastEditorHeight = Number(localStorage.getItem(EDITOR_HEIGHT_KEY)) || 0;
+let lastEditorHeight = Number(localStorage.getItem(EDITOR_HEIGHT_KEY)) || 52; // one line
 
 /** A labelled field; it takes a share of the row's width and wraps when narrow. */
 const Field: FC<{ label: string; wide?: boolean; note?: ReactNode; children: ReactNode }> = ({
@@ -510,7 +508,7 @@ const Field: FC<{ label: string; wide?: boolean; note?: ReactNode; children: Rea
   <label
     className={cn(
       "flex flex-col gap-1 min-w-0 text-xs text-muted-foreground",
-      wide ? "flex-[2_1_12rem]" : "flex-[1_1_8rem]"
+      wide ? "flex-[2_1_10rem]" : "flex-[1_1_7rem]"
     )}
   >
     <span className="flex items-center gap-1.5 min-w-0">
@@ -568,7 +566,7 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
   const button =
     "inline-flex items-center gap-1 px-2 border rounded-md cursor-pointer h-8 shrink-0 text-sm hover:bg-muted disabled:opacity-50 disabled:cursor-default";
   return (
-    <div className="flex flex-wrap items-end gap-2 basis-full empty:hidden">
+    <div className="flex flex-wrap items-end gap-2 empty:hidden">
       {wholeGroup ? (
         <button
           type="button"

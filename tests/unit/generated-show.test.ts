@@ -28,6 +28,14 @@ function service() {
 
 const base = { songId: "s" };
 
+it("LedService.getShowDoubts leaves out songs the DJ has approved or edited", () => {
+  const { led, timeline } = service();
+  for (const id of ["a", "b", "c"]) timeline.saveSongData("showDoubts", id, ["arrangement"]);
+  timeline.saveSongSettings({ songId: "b", palette: null, review: "approved" } as never);
+  timeline.saveSongSettings({ songId: "c", palette: null, review: "edited" } as never);
+  expect(led.getShowDoubts()).toEqual({ a: ["arrangement"] });
+});
+
 describe("LedService.getGeneratedShow (the generator's half of a correction pair)", () => {
   it("is null for a song the generator never wrote", () => {
     expect(service().led.getGeneratedShow("s")).toBeNull();

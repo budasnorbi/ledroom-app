@@ -14,6 +14,8 @@ type Song = SongsList[number];
 
 /** The playlist picker's value for the whole library (Select items can't be empty). */
 const ALL_SONGS = "all";
+/** The picker's list of songs whose generated arrangement is doubtful. */
+const DOUBTFUL = "doubtful";
 const ROW_HEIGHT = 44;
 const LIST_ID = "song-list";
 const rowId = (song: Song) => `song-${song.ID}`;
@@ -31,7 +33,15 @@ export const SongList: FC<{
   const [search] = useDebounce(text.trim().toLowerCase(), 150);
   const playlists = useQuery(trpc.getPlaylists.queryOptions());
   const [playlistId, setPlaylistId] = useState(ALL_SONGS);
-  const playlist = playlists.data?.find((p) => p.id === playlistId);
+  const doubts = useQuery(trpc.showDoubts.queryOptions(undefined, { refetchInterval: 10_000 }));
+  const playlist = useMemo(
+    () =>
+      playlistId === DOUBTFUL
+        ? { name: "Check the arrangement", songIds: Object.keys(doubts.data ?? {}) }
+        : playlists.data?.find((p) => p.id === playlistId),
+    [playlists.data, playlistId, doubts.data]
+  );
+  const doubtful = Object.keys(doubts.data ?? {}).length;
 
   const rows = useMemo(() => {
     let list = songs;
@@ -85,6 +95,9 @@ export const SongList: FC<{
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={ALL_SONGS}>All songs</SelectItem>
+            {(doubtful > 0 || playlistId === DOUBTFUL) && (
+              <SelectItem value={DOUBTFUL}>Check the arrangement ({doubtful})</SelectItem>
+            )}
             {playlists.data?.map((p) => (
               <SelectItem key={p.id} value={p.id}>
                 {p.name}

@@ -22,6 +22,7 @@ import {
   StageSchema,
   StripGroupSchema
 } from "../led/led.schemas";
+import { VersionPickSchema } from "../led/version-picks";
 import { SavedLooksSchema } from "../led/look-library";
 import { isComplete, patternsIn, readPatterns } from "../song-analysis/song-patterns";
 import { RekordboxDBService } from "../rekordbox-db/rekordbox-db.service";
@@ -166,6 +167,7 @@ export class TrpcControllerService {
     generatedShow: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .query(({ input }) => this.ledService.getGeneratedShow(input.songId)),
+    showDoubts: this.trpc.procedure.query(() => this.ledService.getShowDoubts()),
     noShowReason: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .query(({ input }) => this.showAutoGen.noShowReason(input.songId)),
@@ -193,6 +195,11 @@ export class TrpcControllerService {
     ledClearOffMarks: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .mutation(({ input }) => this.ledService.clearOffMarks(input.songId)),
+    /** What the DJ picked among versions of a show's parts, of every song: their taste. */
+    ledVersionPicks: this.trpc.procedure.query(() => this.ledService.getVersionPicks()),
+    ledSaveVersionPicks: this.trpc.procedure
+      .input(z.object({ songId: z.string(), picks: z.array(VersionPickSchema) }))
+      .mutation(({ input }) => this.ledService.saveVersionPicks(input.songId, input.picks)),
 
     // --- LED transport control (renderer audio is the source of truth) ---
     ledLoadSong: this.trpc.procedure

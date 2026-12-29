@@ -6,7 +6,7 @@ Tick each step. If a step fails, write down what you saw, the request number and
 
 ## 0. Before you start
 
-- [ ] rekordbox 7.2.19 or 7.2.20 is running with StemMixer, and the download folder is a StemMixer
+- [ ] rekordbox 7.2.20 is running with StemMixer, and the download folder is a StemMixer
       watch folder: `WATCH_FOLDER_1=<download folder>` and `IMPORT_PLAYLIST=Party Requests` in `.env`,
       then `powershell rekordbox\install.ps1` with rekordbox closed.
 - [ ] The StemMixer log (`%LOCALAPPDATA%\StemMixer.log`) shows `requests: pipe \\.\pipe\StemMixerRequests ready`.
@@ -65,9 +65,9 @@ Use songs you do **not** own, so they download.
 
 ## 6. Limits and pause
 
-1. [ ] Send library picks from one phone until it is refused (5 by default).
-       Expected: "You already picked 5 songs, give the others a chance!…", and the other phone can still send.
-       Links have their own limit (5 by default): "You already requested 5 songs, give the others a chance!…"
+1. [ ] Send library picks from one phone until it is refused ("Library picks per guest / 15 min" in Settings, 1 by default).
+       Expected: a message that says how many are allowed per guest every 15 minutes, and the other phone can still send.
+       Links and library picks together count toward "Songs per guest / 15 min" (also 1 by default).
 2. [ ] Turn on **Pause requests**. Expected: the guest page shows "Requests are paused",
        and searching or sending is refused. Turn it off again: everything works.
 

@@ -336,6 +336,9 @@ test.describe.serial("LEDroom editing", () => {
     const copy = (await stored(win, songId)).find((r) => r.parentId === a.id)!;
     await el(win, copy.id).click({ modifiers: ["Alt"] });
     await expect(win.getByText("Linked copy · an edit unlinks it")).toBeVisible();
+    // zoomed in: at the whole song's width its end points take the click
+    const small = (await el(win, copy.id).boundingBox())!;
+    await zoom(win, -4, small.x + small.width / 2);
     // a double-click in the first lane adds a point: an edit
     const lane = win.locator("#waveform-player > div.overflow-y-auto svg").first();
     await lane.scrollIntoViewIfNeeded();
@@ -343,6 +346,7 @@ test.describe.serial("LEDroom editing", () => {
     const copyBox = (await el(win, copy.id).boundingBox())!;
     await win.mouse.dblclick(copyBox.x + copyBox.width / 2, laneBox.y + laneBox.height / 2);
     await expect(win.getByText(/Unlinked from "A"/)).toBeVisible();
+    await zoom(win, 4, small.x + small.width / 2);
     await expect
       .poll(async () => (await stored(win, songId)).find((r) => r.id === copy.id)?.parentId ?? null)
       .toBeNull();

@@ -2,6 +2,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import type { Rgb } from "@backend/nest/features/led/led.types";
 import { queryClient, trpc } from "@render/utils/trpc";
 import { hexToRgb, rgbToHex } from "@render/utils/wled-fxdata";
+import { Popover } from "radix-ui";
 import { FC, useEffect, useRef, useState } from "react";
 import { HexColorInput } from "react-colorful";
 import { useWavesurferStore } from "../store/wavesurfer.store";
@@ -33,26 +34,6 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
   const regions = useWavesurferStore((s) => s.ledRegions);
   const [open, setOpen] = useState(false);
   const [recolor, setRecolor] = useState(true);
-  const panel = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent) => {
-      if (!panel.current?.contains(e.target as Node)) setOpen(false);
-    };
-    // capture: closes before the player's own Escape (clear selection) sees the key
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      setOpen(false);
-    };
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", escape, true);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", escape, true);
-    };
-  }, [open]);
 
   /** The show before the colors picked last, its colors then, and the show they made. */
   const last = useRef<{ base: Regions; from: [Rgb, Rgb]; after: Regions } | null>(null);
@@ -115,25 +96,34 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
   const shown = draft ?? current;
 
   return (
-    <div className="relative" ref={panel}>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => setOpen(!open)}
-        title={picked ? "The song's own colors" : "The song's colors (automatic)"}
-        aria-label="Song colors"
-      >
-        {shown ? (
-          <>
-            <Swatch color={shown[0]} />
-            <Swatch color={shown[1]} />
-          </>
-        ) : (
-          "Colors"
-        )}
-      </Button>
-      {open && (
-        <div className="absolute right-0 z-50 flex flex-col gap-2 p-3 mt-1 text-xs border rounded-lg shadow-lg w-60 bg-popover text-popover-foreground">
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          title={picked ? "The song's own colors" : "The song's colors (automatic)"}
+          aria-label="Song colors"
+        >
+          {shown ? (
+            <>
+              <Swatch color={shown[0]} />
+              <Swatch color={shown[1]} />
+            </>
+          ) : (
+            "Colors"
+          )}
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          aria-label="Song colors"
+          align="start"
+          sideOffset={4}
+          collisionPadding={8}
+          // the key is not the player's too (clear selection)
+          onEscapeKeyDown={(e) => e.stopPropagation()}
+          className="z-50 flex flex-col gap-2 p-3 text-xs border rounded-lg shadow-lg w-60 bg-popover text-popover-foreground"
+        >
           <div className="flex flex-col gap-1.5">
             {(["Main", "Accent"] as const).map((label, i) => (
               <label key={label} className="flex items-center gap-1.5">
@@ -170,8 +160,8 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
           >
             Automatic colors
           </Button>
-        </div>
-      )}
-    </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 };

@@ -15,7 +15,7 @@ export const PLUGINS = [
   {
     id: "show-feedback",
     name: "Show feedback",
-    description: "Mark moments that feel off with M, and copy notes about a region."
+    description: "Mark moments that feel off with M, pick between versions of a part."
   },
   {
     id: "show-log",

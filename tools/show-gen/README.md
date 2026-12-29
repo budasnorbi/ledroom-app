@@ -6,6 +6,7 @@ and correct. A development tool, not part of the app.
 ```sh
 node tools/show-gen/run.mjs <songId>           # plan only: prints each region and why
 node tools/show-gen/run.mjs <songId> --write   # replaces the song's regions in LEDroom
+node tools/show-gen/run.mjs <songId> --arrangement # only where the look would change: a plain color a part (add --write to see it in LEDroom)
 node tools/show-gen/run.mjs <songId> --analyse # only the analysis, for the editor's "From the music" curves
 node tools/show-gen/run.mjs <songId> --marks   # the moments the DJ marked as off (M key)
 node tools/show-gen/run.mjs --report           # checks every show in LEDroom, weakest first
@@ -44,44 +45,55 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    A Chorus bar is a drop only with kick (drums stem) and bass together: a Chorus
    without them is still the build, one that gets them later starts its drop there
    (at its first bar with both, or with the kick and both over the next 4 bars together),
+   (or a bar earlier, where the kick came in and the music changed under a slightly softer bass; a
+   song left with no drop at all is cut again with limits from its own fullest Chorus),
    and a single bar without them between two drops is a dip (stop fill). An Up right after
    a drop with kick and bass still in is the drop going on (mash-ups), after a break or a build
    it is a drop; an Outro or Intro in the middle of a mash-up is a groove or a break, never a drop.
    A half-time beat (kick about once a bar) under full drums and bass is a drop too, in a Chorus also under
-   a voice and with a softer bass (over 0.6): its looks and a break's heartbeat run at half speed, with one
-   white hit a bar. An Up with a
+   a voice and with a softer bass (over 0.6): its looks and a break's heartbeat run at half speed. An Up with a
    steady kick but no bass is a groove, not a build, and so is a kick running on after a drop
    towards a break or the outro. A drop bar where the kick or
    the bass pauses is a down bar. Builds
    rekordbox cut into several phrases become one; a Down where the kick comes back is
    a build too. **The show's shape comes from each song's own patterns, no fixed template**:
-   the motif (how many bars the kick/hat/bass/lead hits take to repeat) cuts every section
-   into units of half a motif, labelled A/B/C by their pattern; B answers A with A's look,
+   breaks and grooves are first cut anew as one row (arrange(), step 1), on phrase ends and where the
+   voice or an instrument comes in or goes out; all layers keep to those edges, the effects (step 2) add none.
+   Where that does not fit what plays, a doubt is kept with the show, and LEDroom lists the song
+   under "Check the arrangement" in the playlist picker until it is edited or approved.
+   Parts that sound alike anywhere in the song (`likeness()`: levels, rhythm, melody, voice and synth curves; from `AKIN`, a limit per kind) get the look of
+   the first of them, an outro like the intro the intro's. Under 0.9, what the later one adds shows on top:
+   the voice's glow, or for the drums, bass or synth a soft second look (no white hits). Builds, drops and breaks are only like their own kind.
+   In builds and drops the motif (how many bars the kick/hat/bass/lead hits take to repeat) cuts
+   units of half a motif, labelled A/B/C by their pattern; B answers A with A's look,
    colors swapped, the other way. Intro and a loud "Up" after it: groove, by what plays
    (kick alone: a restrained pulse; bass in: beat-locked motion; synth-led: slow flow), an
    accent look flashing softly on the lead's riff on top. Up: a build growing with what
-   rises (a drum roll, whose own hits flash; a riser, which the opening follows where it really swells, but not
+   rises (a drum roll; a riser, which the opening follows where it really swells, but not
    with Stripes; the voice)
    from where it starts climbing (at most 16 bars: of a longer Up, a verse rekordbox calls Up
    too, only the climb from the biggest change of the music in its last 16 bars is the build,
    and what plays before it is a groove or a break of its own); a voice in it glows at half its light, so the drop stays
-   brighter; glitter only when the hats get denser and a layer is free. Only silent fills
+   brighter. Only silent fills
    and the last one cut a build; the pre-drop fill is rekordbox's own fill-in, and every drop, straight out of
-   the intro too, gets one 2-beat white flash before it. Chorus: led
-   by the voice, the lead or the bass; white flashes on the drop's first beat and the leader's riff accents, and a
-   lead-led drop's movement turns with the melody (`melody` in music_facts). In drops, bass
+   the intro too, gets a lead-in: one look growing from dark to white, another effect for each drop. Chorus: led
+   by the voice, the lead or the bass, without white hits on top (the DJ, 2026-12-28).
+   The direction never follows the music (the DJ, 2026-12-29). In drops, bass
    grooves and still looks the look's Size follows what leads (the voice's loudness, the notes
    of the lead or the bass; `size_curve`, off with `SHOW_GEN_SIZE=0`), only on looks that move
    without pulsing; the first bar of a drop is never smaller than the look itself. A phrase where
    kick and bass ease off rises gently instead. Runs that sound alike (stem and band levels)
-   share looks. After 8 bars on one look (16 where the voice leads) a drop takes its sound's
-   other look for the next 8, then comes back; a down bar in between does not start the count
-   again.
+   share looks. Each part of a drop keeps one base look: neighbouring phrases that sound alike, with no
+   fill between them, are one part of 16 bars at most. Every 8 bars that look runs the other way, or in
+   swapped colors where it pulses (the DJ, 2026-12-29: a change, but not another effect); after 16 bars
+   the next part takes its sound's other look, then it comes back. A down bar in between does not start
+   the count again.
    Down: a calm break; bars where drums and bass both play beat like a heart
    (Fest Heartbeat, nothing on top). Breaks, heartbeats and outros are cut where what plays
    changes, and never run over 16 bars on one look: every other part answers (colors swapped,
-   or the other way), and a break part that sounds clearly different takes the break's other look. A drop run of 16 bars or more brings in gently rising glitter over its
-   last 8 bars, where a layer is free. Fill-ins with silent beats: in a drop quick
+   or the other way), and a break part that sounds clearly different takes the break's other look. Glitter and hat looks
+   are still planned (dense hats in a build or groove, a long drop's last 8 bars), but `thin_out()` takes them all
+   out at the end: at most one look on top of a part's own (the DJ, 2026-12-28). Fill-ins with silent beats: in a drop quick
    sparkles in the drop's colors fading out over those beats (never a hard black), a stop fill elsewhere,
    the beats where only the drums stop dimly following the synth; without silence, one fill-up, but none in a drop
    while the drums keep going, over the whole last bar when kick and bass leave a drop there;
@@ -95,7 +107,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
 
    **Every song its own effects.** The main looks (groove, accents, drop, breaks, vocal)
    draw from every effect the app can draw (Fest and Beat, about 250), the one-job roles
-   (build, glitter, fills, hits) from short lists; no Strobe, Flash, Gate, Blink or rainbow
+   (build, glitter, fills) from short lists; no Strobe, Flash, Gate, Blink or rainbow
    looks. Variants of one effect count as one. Looks the timing check finds between the beats
    are left out and the show made again (up to 8 times).
    Only effects that suit the role count: `light.ts` draws every effect with the app's own
@@ -126,7 +138,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    playlist this put looks within a song 28% further apart and to the song before 67%.
    Of those it takes the one the fewest of the last 12 generated songs use (the song just
    before weighing most, so a playlist batch does not repeat itself), then the one the fewest
-   other songs in LEDroom use (`db.cjs used`, written to `used.json`), and the drop picks first.
+   other songs in LEDroom use (`db.ts used`, written to `used.json`), and the drop picks first.
    Generate a playlist in its order, one song after the other. The recent songs weigh 1,
    1/2, 1/3, ... from the latest; once a show takes a look from one of them, that song's
    other looks weigh four times, so a show never brings back an earlier song's whole look. A song seed breaks ties, so a re-run on an

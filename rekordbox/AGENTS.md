@@ -10,6 +10,7 @@ and 7.2.20 on Windows x64. A proxy `version.dll` placed next to the (unmodified,
 code-signed) `rekordbox.exe`; it inline-hooks, vtable-hooks, IAT-hooks and
 byte-patches the running process. All addresses are RVAs for an exact exe
 build: one offset table per build, picked at load (unknown build = inactive).
+LEDroom supports 7.2.20 only; the 7.2.19 table stays as the reference for porting.
 
 User-facing behavior and the reverse-engineered address table are documented in
 `README.md`; every RVA and expected-byte pattern lives in

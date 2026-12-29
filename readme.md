@@ -51,7 +51,8 @@ copy .env.sample .env   # then fill in at least the rekordbox DB decrypt key
 pnpm dev                # electron-vite dev with reload
 ```
 
-One `.env` serves the whole repo (LEDroom, StemMixer's tools, the song request server);
+One `.env` serves the whole repo (LEDroom and StemMixer's tools; song request settings live in
+the app's Song Requests tab);
 `.env.sample` documents every key. Never commit it. The rekordbox decrypt key
 (`MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY`) is the one required setting for the library.
 
@@ -73,6 +74,7 @@ On Windows, native modules (sqlcipher, the deck reader addon) build with MSVC; i
 | `pnpm firmware`                                | builds the strip firmware into `firmware/dist/` (needs git and PlatformIO)                                                                            |
 | `pnpm test`                                    | vitest: `tests/unit`, `tests/ui` (jsdom), `tests/integration`                                                                                         |
 | `pnpm test:watch`                              | vitest watch mode                                                                                                                                     |
+| `pnpm test:live`                               | vitest against real strips: `tests/live`                                                                                                              |
 | `pnpm typecheck`                               | node + web tsconfigs                                                                                                                                  |
 | `pnpm lint` / `pnpm format`                    | eslint / prettier                                                                                                                                     |
 | `pnpm exec playwright test`                    | e2e: the built app (`pnpm exec electron-vite build` first) driven through Electron against a fake WLED device; needs this machine's rekordbox library |
@@ -108,7 +110,7 @@ plugins from elsewhere.
 | Plugin         | What it does                                                                                                                  |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | Show generator | a show for every newly analysed song and every library song a guest asks for; only from the project folder (`tools/show-gen`) |
-| Show feedback  | `M` marks moments that feel off, notes about a region to copy                                                                 |
+| Show feedback  | `M` marks moments that feel off, versions of each part to pick from, with a note on each                                      |
 | Show log       | keeps finished shows as training data                                                                                         |
 | WAV to FLAC    | converts WAV songs, keeping their rekordbox entry                                                                             |
 | Navidrome sync | mirrors the DJ sets as playlists on a Navidrome server                                                                        |
@@ -125,8 +127,8 @@ itself asks `pluginEnabled()` first.
   in-process.
 - **NestJS backend** (`src/backend/nest/`): feature services wired through
   `app.module.ts`, reached from the UI over **tRPC** bridged onto Electron IPC
-  (`trpc-bridge.ts`, `features/trpc/`). No network port; only the song request server
-  listens, and only for guests.
+  (`trpc-bridge.ts`, `features/trpc/`). The song request server is the only
+  one guests can reach; in development `dev-control.ts` also listens, on 127.0.0.1 only.
   - `features/led/`: the show engine. A main-process transport clock ticks a 10 ms
     region scheduler; commands go to devices over a persistent WLED WebSocket, or over
     UDP binary frames (25 ms cadence) to devices with the custom firmware. Discovery via
@@ -153,5 +155,5 @@ itself asks `pluginEnabled()` first.
 - `firmware/`: the strip firmware as it ships: `ledroom.patch` on top of official WLED, built by `build.mjs` (`pnpm firmware`, needs PlatformIO; the installer builds run it).
 - `firmware/WLED/`: where the firmware is developed: a local clone of a WLED fork with the `festival_fx` usermod (custom "Fest" effects and the UDP stream). Gitignored, its own repo; `tests/unit/firmware-parity.test.ts` keeps the app's effect tables in sync with it.
 - `hardware/tube-and-box/`: the LED tube and box: hardware plan and 3D model source files (copies, see its README).
-- `tools/`: helper scripts (icon build).
+- `tools/`: the show generator (`tools/show-gen`, see its README) and helper scripts (icon build).
 - `tests/`: `unit/`, `ui/`, `integration/` (vitest) and `e2e/` (Playwright, with a fake WLED device that records what the app would send to the strips).

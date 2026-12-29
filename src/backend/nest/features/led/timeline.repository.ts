@@ -3,7 +3,13 @@ import { StoredRegionSchema } from "./led.schemas";
 import { RegionInput, SongSettings, StoredRegion, WledDevice, WledDeviceInput } from "./led.types";
 
 /** The show log, the DJ's off marks and the shows as tools/show-gen made them. */
-export const SONG_DATA = ["showExamples", "offMarks", "generatedShows"] as const;
+export const SONG_DATA = [
+  "showExamples",
+  "offMarks",
+  "generatedShows",
+  "versionPicks",
+  "showDoubts"
+] as const;
 export type SongDataName = (typeof SONG_DATA)[number];
 
 /**

@@ -93,12 +93,6 @@ export const PERIOD_SHAPES: PeriodShape[] = [
   }
 ];
 
-/** Divisions of the region for "fit to region" periods: one cycle per 1/n of the region. */
-export const REGION_FITS = [1, 2, 3, 4, 8, 16];
-
-/** A region fit as text: "Whole region", "Region ÷ 2" … */
-export const fitLabel = (n: number) => (n === 1 ? "Whole region" : `Region ÷ ${n}`);
-
 /** Beats as short text: 12, 1.5, 0.33 … */
 export const beatsText = (beats: number) =>
   `${Number(beats.toFixed(beats >= 10 ? 1 : 2))} beat${beats === 1 ? "" : "s"}`;

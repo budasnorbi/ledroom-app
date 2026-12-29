@@ -34,7 +34,7 @@ it("repeats the region without the page's frames too (window minimised)", () => 
   vi.useRealTimers();
 });
 
-it("loops the region the review puts in the store, a short one with the bars before it", () => {
+it("loops the region Versions puts in the store, from its own start", () => {
   let time = 0;
   let playing = false;
   const ws = {
@@ -53,13 +53,11 @@ it("loops the region the review puts in the store, a short one with the bars bef
     long: { id: "long", startMs: 4000, endMs: 12_000 } as LedRegion
   });
   const loop = focusLoop(ws as never);
-  store.setReviewing(true);
   store.setLoopRegionId("flash");
-  expect([time, playing]).toEqual([4, true]); // two bars, ending with the flash
+  expect([time, playing]).toEqual([7, true]);
   time = 20;
   store.setLoopRegionId("long");
-  expect(time).toBe(4); // its own start
-  store.setReviewing(false);
+  expect(time).toBe(4);
   store.setLoopRegionId(null);
   loop.dispose();
 });

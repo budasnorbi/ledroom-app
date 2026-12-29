@@ -1,7 +1,6 @@
 import { LucideRepeat, LucideX } from "lucide-react";
 import { type FC, useLayoutEffect, useRef, useState } from "react";
 import { useWavesurferStore } from "../store/wavesurfer.store";
-import { loopSpan } from "../utils/show-review";
 import { useTimelineView } from "../utils/timeline-view";
 
 interface Box {
@@ -18,7 +17,6 @@ interface Box {
 export const LoopBand: FC = () => {
   const loopRegionId = useWavesurferStore((s) => s.loopRegionId);
   const region = useWavesurferStore((s) => (s.loopRegionId ? s.ledRegions[s.loopRegionId] : null));
-  const bars = useWavesurferStore((s) => (s.reviewing ? s.barTimesMs : null));
   const view = useTimelineView();
   const ref = useRef<HTMLDivElement>(null);
   /** The waveform's visible area, relative to the box this band is positioned in. */
@@ -43,9 +41,8 @@ export const LoopBand: FC = () => {
   });
 
   if (!loopRegionId || !region || !view) return <div ref={ref} className="hidden" />;
-  const span = loopSpan(region, bars ?? []);
-  const x0 = view.toX(span.startMs);
-  const x1 = view.toX(span.endMs);
+  const x0 = view.toX(region.startMs);
+  const x1 = view.toX(region.endMs);
   // clipped to the visible waveform
   const left = Math.max(0, x0);
   const right = Math.min(view.width, x1);

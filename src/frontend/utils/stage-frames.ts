@@ -100,7 +100,7 @@ export function fullStrip(frame: Frame | null, ledCount: number): Uint8Array {
 }
 
 /** Reverses the order of RGB pixels in place (a mirrored strip). */
-function reversePixels(rgb: Uint8Array): void {
+export function reversePixels(rgb: Uint8Array): void {
   for (let a = 0, b = rgb.length - 3; a < b; a += 3, b -= 3) {
     for (let c = 0; c < 3; c++) {
       const t = rgb[a + c];

@@ -19,8 +19,6 @@ export const RbSyncBaseSchema = z.object({
   updated_at: z.string()
 });
 
-export type RbSyncBase = z.infer<typeof RbSyncBaseSchema>;
-
 // ----------------------------------------------------------
 // djmdContent  (main track/content table)
 // ----------------------------------------------------------

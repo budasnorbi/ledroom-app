@@ -43,6 +43,9 @@ const COLOR_TRUE_OUTPUT = {
       #include <colorspace_fragment>
     }`
 };
+/** The bloom's threshold shader, measuring the brightest channel instead of the luminance. */
+export const glowByBrightest = (shader: string): string =>
+  shader.replace("luminance( texel.xyz )", "max( texel.r, max( texel.g, texel.b ) )");
 /** An unlit LED: barely there, so the strips' shapes still show. */
 const LED_OFF = new THREE.Color(0.012, 0.012, 0.012);
 
@@ -108,6 +111,10 @@ export function Stage3D({
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.9, 0.3, 0.15);
+    // glow by the brightest channel: by luminance, blue stayed dull where pink as bright glowed
+    bloom.materialHighPassFilter.fragmentShader = glowByBrightest(
+      bloom.materialHighPassFilter.fragmentShader
+    );
     composer.addPass(bloom);
     composer.addPass(new ShaderPass(COLOR_TRUE_OUTPUT));
 

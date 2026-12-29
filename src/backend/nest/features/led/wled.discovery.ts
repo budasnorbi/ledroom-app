@@ -68,7 +68,10 @@ export class WledDiscovery implements OnModuleInit, OnModuleDestroy {
     return [...this.found.values()]
       .filter((d) => d.seenAt >= since)
       .map(({ seenAt: _seenAt, ...d }) => d)
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort(
+        // LEDroom's own strips before other WLED lights in the house
+        (a, b) => Number(!a.ledroomId) - Number(!b.ledroomId) || a.name.localeCompare(b.name)
+      );
   }
 
   /** One scan at a time; callers during a scan share its result. */
@@ -97,6 +100,7 @@ export class WledDiscovery implements OnModuleInit, OnModuleDestroy {
     let info: {
       brand?: string;
       name?: string;
+      mdns?: string;
       mac?: string;
       ver?: string;
       leds?: { count?: number };
@@ -113,6 +117,7 @@ export class WledDiscovery implements OnModuleInit, OnModuleDestroy {
     const device: DiscoveredWled = {
       mac: info.mac,
       name: info.name ?? info.mac,
+      ledroomId: /^ledroom-[0-9a-f]{6}$/.test(info.mdns ?? "") ? info.mdns! : null,
       host: ip,
       ver: info.ver ?? "",
       ledCount: info.leds?.count ?? 0

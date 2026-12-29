@@ -36,6 +36,7 @@ import {
 } from "./led.types";
 import type { GeneratedShow, ShowExample } from "./show-example";
 import { offMarkOf, type OffMark } from "./off-marks";
+import type { VersionPick } from "./version-picks";
 import { LayerSegments } from "./layer-segments";
 import { SavedLooksSchema, type SavedLook } from "./look-library";
 import { StageObjectSchema, StagesSchema, StoredRegionSchema } from "./led.schemas";
@@ -477,6 +478,19 @@ export class LedService implements OnModuleDestroy {
     this.timeline.saveSongData("showExamples", example.songId, kept);
   }
 
+  /**
+   * Songs whose generated arrangement (where regions start) the generator's own check doubts, with
+   * what it says. Not those the DJ has approved or edited since: they have looked.
+   */
+  getShowDoubts(): Record<string, string[]> {
+    return Object.fromEntries(
+      (this.timeline.listSongData("showDoubts") as [string, string[]][]).filter(
+        ([songId]) =>
+          !["approved", "edited"].includes(this.timeline.getSongSettings(songId)?.review ?? "")
+      )
+    );
+  }
+
   /** The show generator's version of a song (resolved like the song's regions), or null. */
   getGeneratedShow(
     songId: string
@@ -517,6 +531,17 @@ export class LedService implements OnModuleDestroy {
   /** Forgets a song's marks (once they are dealt with). */
   clearOffMarks(songId: string): void {
     this.timeline.saveSongData("offMarks", songId, null);
+  }
+
+  /** What the DJ picked among versions of parts, by song. */
+  getVersionPicks(): Record<string, VersionPick[]> {
+    return Object.fromEntries(
+      this.timeline.listSongData("versionPicks") as [string, VersionPick[]][]
+    );
+  }
+
+  saveVersionPicks(songId: string, picks: VersionPick[]): void {
+    this.timeline.saveSongData("versionPicks", songId, picks.length ? picks : null);
   }
 
   listRegions(songId: string): Region[] {
@@ -741,7 +766,7 @@ export class LedService implements OnModuleDestroy {
    * Keep saved devices reachable: a device found under a new IP gets its host
    * updated; one saved by IP only learns its MAC.
    */
-  private followDevice(found: DiscoveredWled): void {
+  private followDevice(found: Pick<DiscoveredWled, "mac" | "host">): void {
     const device = [...this.devices.values()].find(
       (d) => d.mac === found.mac || (!d.mac && d.host === found.host)
     );
