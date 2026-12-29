@@ -1,7 +1,6 @@
 import type { Rgb, WledEffect } from "@backend/nest/features/led/led.types";
 import { FC, useEffect, useRef } from "react";
-import { useWavesurferStore } from "../store/wavesurfer.store";
-import { PREVIEW_COLORS, previewFrame } from "../utils/effect-preview";
+import { PREVIEW_COLORS, previewFrame, previewPosition } from "../utils/effect-preview";
 import { DEFAULT_WLED_EFFECT, effectWithDefaults } from "../utils/wled-fxdata";
 import { previewPeriod } from "@backend/nest/features/led/effect-catalog";
 
@@ -9,10 +8,6 @@ import { previewPeriod } from "@backend/nest/features/led/effect-catalog";
 const PIXELS = 72;
 const PIXEL_PX = 3;
 const HEIGHT_PX = 10;
-/** Tempo of the previews when no song is loaded. */
-const DEFAULT_BPM = 128;
-/** Previews run this much slower than the effect plays, so they can be followed in a list. */
-const PREVIEW_SLOWDOWN = 1.5;
 
 /** Every mounted preview draws from one animation loop. */
 const drawers = new Set<(now: number) => void>();
@@ -23,8 +18,8 @@ function loop(now: number) {
 }
 
 /**
- * Animated mini strip of an effect with its default settings at the song's
- * tempo, in `colors` (the song's; fixed preview colors without), so effects can
+ * Animated mini strip of an effect with its default settings on the song's
+ * beat, in `colors` (the song's; fixed preview colors without), so effects can
  * be compared in the picker. Renders nothing for effects without a preview.
  */
 export const EffectPreview: FC<{
@@ -43,8 +38,7 @@ export const EffectPreview: FC<{
     const image = ctx.createImageData(PIXELS, 1);
     let lastCycle = -1;
     const draw = (now: number) => {
-      const bpm = useWavesurferStore.getState().bpm ?? DEFAULT_BPM;
-      const pos = now / ((60000 / bpm) * (effect.period ?? 1) * PREVIEW_SLOWDOWN);
+      const pos = previewPosition(now, effect.period ?? 1);
       const rgb = previewFrame(name, effect, PIXELS, pos, Math.floor(pos) !== lastCycle);
       lastCycle = Math.floor(pos);
       if (!rgb) return;

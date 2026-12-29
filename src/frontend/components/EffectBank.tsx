@@ -25,7 +25,7 @@ import {
   lookTargets,
   shortEffect
 } from "../utils/effect-bank";
-import { previewFrame } from "../utils/effect-preview";
+import { previewFrame, previewPosition } from "../utils/effect-preview";
 import { regionKind } from "../utils/song-structure";
 import { fetchShowCatalog, useShowCatalog } from "../utils/show-device";
 import { focusPlayer } from "../utils/player-focus";
@@ -340,9 +340,8 @@ export const EffectBank: FC<{ songId: string }> = ({ songId }) => {
 /** Pixels drawn per strip, and their size (css px). */
 const PIXELS = 48;
 const PIXEL_PX = 2;
-/** Tempo of the strips when no song is loaded, and how much slower than real they run. */
+/** Tempo a look's settings are fitted to for its strip. */
 const DEFAULT_BPM = 128;
-const SLOWDOWN = 1.5;
 
 /** The preview's stand-in region: 16 beats long, so curves have room. */
 const PREVIEW_BEATS = 16;
@@ -382,8 +381,7 @@ const LookStrip: FC<{ look: SavedLook; palette: [Rgb, Rgb] | null }> = ({ look, 
     let frame = 0;
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
-      const bpm = useWavesurferStore.getState().bpm ?? DEFAULT_BPM;
-      const pos = now / ((60000 / bpm) * (effect.period ?? 1) * SLOWDOWN);
+      const pos = previewPosition(now, effect.period ?? 1);
       const rgb = previewFrame(look.effectName, effect, PIXELS, pos, Math.floor(pos) !== lastCycle);
       lastCycle = Math.floor(pos);
       if (!rgb) return;

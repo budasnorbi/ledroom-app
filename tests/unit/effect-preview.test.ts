@@ -1,5 +1,6 @@
 import { DEFAULT_WLED_EFFECT } from "@render/utils/wled-fxdata";
-import { PREVIEW_COLORS, previewFrame } from "@render/utils/effect-preview";
+import { PREVIEW_COLORS, previewFrame, previewPosition } from "@render/utils/effect-preview";
+import { useWavesurferStore } from "@render/store/wavesurfer.store";
 import { describe, expect, it } from "vitest";
 
 /** Every effect of the festival_fx usermod (WLED repo: usermods/festival_fx). */
@@ -55,6 +56,28 @@ const CLOCK_EFFECTS = [
   "Beat Dynamic"
 ];
 const effect = { ...DEFAULT_WLED_EFFECT, col: PREVIEW_COLORS, clock: true, period: 1 };
+
+describe("previewPosition", () => {
+  const song = (heardMs: number, playing = true) =>
+    useWavesurferStore.setState({
+      ...{ bpm: 120, tempo: null, barTimesMs: [1000, 3000] },
+      ...{ ws: { isPlaying: () => playing } as never, heardTimeMs: () => heardMs }
+    });
+
+  it("follows the bars of the playing song", () => {
+    song(1000);
+    expect(previewPosition(777, 4)).toBe(0);
+    song(4000); // 6 beats after the first bar
+    expect(previewPosition(777, 4)).toBe(1.5);
+    song(500); // a beat before it
+    expect(previewPosition(777, 4)).toBe(0.75);
+  });
+
+  it("runs by the clock at the song's tempo while it is paused", () => {
+    song(4000, false);
+    expect(previewPosition(3000, 4)).toBe(1.5);
+  });
+});
 
 describe("previewFrame", () => {
   it("draws every clock effect", () => {
