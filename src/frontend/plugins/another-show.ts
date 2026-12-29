@@ -12,7 +12,7 @@ export function useAnotherShow(songId: string): ((marked?: boolean) => void) | n
   if (!generated.data) return null;
   return (marked) =>
     void toast.promise(mutateAsync({ songId, marked }), {
-      loading: marked ? "Making other looks for the marked parts…" : "Making another show…",
+      loading: marked ? "Making other looks for the marked partsâ€¦" : "Making another showâ€¦",
       success: marked
         ? "The marked parts have other looks, the others stayed"
         : "Another show is there. What you changed or picked stayed",
