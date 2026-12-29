@@ -1451,6 +1451,8 @@ OPENINGS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)
                                        "../../src/frontend/utils/openings.json"), encoding="utf8"))
 USUAL_OPENINGS = ("Fest Meter", "Fest Spotlight", "Fest Ends", "Fest Center Burst", "Fest Stripes")
 NEW_OPENINGS = os.environ.get("SHOW_GEN_OPENINGS", "1") == "1"
+# into a drop, over a few beats: those that stay calm at a beat a cycle
+LEAD_OPENS = [n for n, o in OPENINGS.items() if o["period"] == 1] if NEW_OPENINGS else USUAL_OPENINGS
 # role: (pool, period, colors, label)
 ROLES = {
     # grooves, by what plays: kick alone (a look pulsing on the beat), bass in (moving),
@@ -1479,10 +1481,10 @@ ROLES = {
     "fillup": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Shake Fill", "Fest Comet"), None, "A",
                "Fill"),
     # into a drop: they climb from dark to full over the fill, by themselves or with their slider
-    # (LEAD_OPENS); measured over two beats, Comet only gets to a third
+    # (LEAD_OPENS); measured over two beats, Comet only gets to a third. No Fills Rush Mix or Sweep In Duo:
+    # each time they fell back before the drop
     "lead_in": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Shake Fill", "Fest Fills Sweep Out Spread",
-                     "Fest Fills Sweep In Duo", "Fest Fills Rush Mix", "Fest Meter", "Fest Ends",
-                     "Fest Stripes", "Fest Center Burst", "Fest Spotlight"), None, "A", "Fill"),
+                     *LEAD_OPENS), None, "A", "Fill"),
     # no Comet or Meteor: at half the light a drop still full of drums went nearly dark (27108009, bar 97)
     "rise": (pool("", "Fest Fill Up", "Fest Ramp"), 8, "W", "Rise"),
     "break": (OPEN, 8, "MA", "Break"),
@@ -1492,8 +1494,6 @@ ROLES = {
 # role-specific settings that make an effect fit its job
 TUNE = {"Fest Meter": dict(c1=40, c2=120), "Fest Spotlight": dict(c3=16), "Fest Sparkle Base": dict(c2=0)}
 
-# More stripes are not more light: half lit from the first beat (142671348 bars 60-66), so they open by c1
-LEAD_OPENS = ("Fest Meter", "Fest Ends", "Fest Stripes", "Fest Center Burst", "Fest Spotlight")
 
 
 def tune(role, name):

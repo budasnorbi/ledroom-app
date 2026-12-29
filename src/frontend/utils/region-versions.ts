@@ -112,12 +112,13 @@ const TASTE: {
       ["Fest Shake Fill", 2]
     ],
     more: [
-      ["Fest Stripes", 1],
-      ["Fest Spotlight", 1],
+      // the ones that open calmly within a few beats
+      ...Object.entries(openings).flatMap(([name, o]): Look[] =>
+        o.period === 1 ? [[name, 1]] : []
+      ),
       ["Fest Fills Rush Mix", 2],
       ["Fest Fills Sweep In Duo", 2],
       ["Fest Ramp", 2],
-      ["Fest Meter", 1],
       ["Fest Fill Up", 2]
     ]
   },
