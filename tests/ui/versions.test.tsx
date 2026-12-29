@@ -108,6 +108,23 @@ it("names the versions only after a pick, keeps the pick and puts it in the show
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("picks the rest after earlier picks, marked as not the DJ's own until they pick it", async () => {
+  const offers = [{ key: "x", effect: "Fest Shutter" }];
+  state.picks = { other: [{ at: "", regionId: "r", kind: "Drop", picked: "x", offers }] };
+  const { user, view, part } = await open();
+  await user.click(screen.getByRole("button", { name: "Pick the rest for me" }));
+  view.rerender(<VersionsButton songId="s" title="Song" />);
+  expect(lastSaved()).toMatchObject([{ regionId: "a", auto: true }]);
+  expect(part.getByText(/picked for you/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Pick the rest for me" })).toBeDisabled();
+  await user.click(part.getByRole("button", { pressed: true }));
+  expect(lastSaved()).toHaveLength(1);
+  expect(lastSaved()[0].auto).toBeUndefined();
+  view.rerender(<VersionsButton songId="s" title="Song" />);
+  await user.click(screen.getByRole("button", { name: "Put my picks in the show" }));
+  expect(inShow()).toBe("Fest Shutter");
+});
+
 it("shows four more on request, unnamed, and can go back and pick from them", async () => {
   const { user, view, part } = await open();
   const again = () => view.rerender(<VersionsButton songId="s" title="Song" />);

@@ -6,6 +6,7 @@ import {
   effectsOf,
   moreVersions,
   partsOf,
+  restPicks,
   versionOf,
   withOffers,
   withPicks,
@@ -326,4 +327,33 @@ it("plays an effect with other sliders in other songs, the same ones each time i
   const build = partsOf(byId(region("b", "Build: Meteor", 0)), all, [BLUE, CYAN])[0];
   const spot = build.versions.find((v) => v.look?.[0] === "Fest Spotlight");
   if (spot) expect(spot.look![2]).toEqual({ c3: 16 });
+});
+
+it("picks the rest after the DJ's picks: another liked family, else the part stays", () => {
+  const song = byId(
+    region("a", "Drop: Meteor", 0),
+    region("b", "Drop: Laser", 8000, { effect: { fx: effects.indexOf("Fest Laser") } as never }),
+    region("c", "Break: Meteor", 16_000)
+  );
+  const liked = (effect: string, more = {}): VersionPick => {
+    const offers = [{ key: "x", effect }];
+    return { at: "", regionId: "r", kind: "Drop", picked: "x", offers, ...more };
+  };
+  const all = parts(song);
+  const rest = (picks: VersionPick[], picked = {}) =>
+    restPicks(all, picked, catalog, [BLUE, CYAN], picks).map((r) => {
+      const v = r.part.versions.find((v) => v.key === r.picked)!;
+      return [r.part.base.id, v.look?.[0] ?? v.key];
+    });
+  const kept = [["a", "now"], ["b", "now"], ["c", "now"]]; // prettier-ignore
+  expect(rest([])).toEqual(kept);
+  // one liked effect goes in once, not into every drop
+  expect(rest([liked("Fest Shutter")])).toEqual([["a", "Fest Shutter"], ...kept.slice(1)]);
+  // the DJ's own picks stay, and what they show isn't taken again
+  const mine = all[0].versions.concat(moreVersions(all[0], catalog, [BLUE, CYAN]));
+  const shutter = mine.find((v) => v.look?.[0] === "Fest Shutter" && !v.second)!;
+  all[0] = { ...all[0], versions: mine };
+  expect(rest([liked("Fest Shutter")], { a: shutter.key })).toEqual(kept.slice(1));
+  // what was picked for them teaches nothing
+  expect(rest([liked("Fest Shutter", { auto: true })])).toEqual(kept);
 });

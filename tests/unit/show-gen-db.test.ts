@@ -123,7 +123,7 @@ describe("tools/show-gen/db.ts", () => {
   it("tells the sliders other songs play an effect with, and the DJ's picks in Versions", async () => {
     await db("write", file);
     const pick = { at: "1", regionId: "r", kind: "Drop", picked: "now", offers: [] };
-    repo.saveSongData("versionPicks", "s", [pick]);
+    repo.saveSongData("versionPicks", "s", [pick, { ...pick, auto: true }]); // the second not by the DJ
     const used = JSON.parse(await db("used", "other"));
     const { fxName, ix, c1, c2, c3 } = show.regions.find((r) => r.effect?.fxName === "Fest Laser")!
       .effect!;

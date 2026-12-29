@@ -195,7 +195,7 @@ const tasteFor = (kind: string) => TASTE.find((t) => t.kind.test(kind))!;
  */
 function likedIn(kind: RegExp, picks: readonly VersionPick[]) {
   const score = new Map<string, number>();
-  for (const p of picks.filter((p) => tasteFor(p.kind).kind === kind))
+  for (const p of picks.filter((p) => !p.auto && tasteFor(p.kind).kind === kind))
     for (const o of p.offers)
       for (const name of o.effect.split(MIX).flatMap((e) => [e, `~${familyOf(e)}`])) {
         const n = p.picked === o.key ? 1 : p.picked === "none" || p.picked === MORE ? -1 : -1 / 3;
@@ -386,6 +386,43 @@ export function moreVersions(
       out.push(v);
     }
   return out;
+}
+
+/**
+ * Picks for the parts the DJ left open: an effect like the ones they picked in that kind of part
+ * (`learned`), of a family the song doesn't show yet. Where none is, the part stays as it is.
+ */
+export function restPicks(
+  parts: Part[],
+  picks: Record<string, string | undefined>,
+  catalog: Pick<WledCatalog, "effects">,
+  show: [Rgb, Rgb],
+  learned: readonly VersionPick[]
+): { part: Part; picked: string }[] {
+  const names = (part: Part, v?: Version) =>
+    ((v && effectsOf(v)) ?? catalog.effects[part.base.effect.fx] ?? "").split(MIX);
+  const chosen = (part: Part) => part.versions.find((v) => v.key === picks[part.base.id]);
+  const used = new Set(parts.flatMap((p) => names(p, chosen(p)).map(familyOf)));
+  return parts
+    .filter((part) => !picks[part.base.id])
+    .map((part) => {
+      const { base, versions } = part;
+      const liked = likedIn(tasteFor(kindOf(base)).kind, learned);
+      if (liked(names(part)[0]) > 0) return { part, picked: "now" };
+      const order = ([name]: Look) => hash(`${base.songId}${base.id}${name}`);
+      const look = looksFor(base, catalog)
+        .filter(([name]) => liked(name) > 0 && !used.has(familyOf(name)))
+        .sort((a, b) => order(a) - order(b))[0];
+      if (!look) return { part, picked: "now" };
+      used.add(familyOf(look[0]));
+      const colors = colorsFor(base, show)[0];
+      const picked = keyOf(look, colors);
+      if (versions.some((v) => v.key === picked)) return { part, picked };
+      // not on offer yet: it opens a round of others
+      const wider = { ...part, versions: [...versions, { key: picked, look, colors }] };
+      const others = moreVersions(wider, catalog, show, learned).slice(0, ROUND - 1);
+      return { part: { ...part, versions: [...wider.versions, ...others] }, picked };
+    });
 }
 
 /** The part with the versions shown for it earlier, beyond its first ones. */

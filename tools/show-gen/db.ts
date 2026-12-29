@@ -221,7 +221,13 @@ if (command === "devices") {
   recentSongs.forEach((names, i) => {
     for (const name of names) recent[name] = (recent[name] ?? 0) + 1 / (i + 1);
   });
-  const picks = Object.fromEntries(repo.listSongData("versionPicks"));
+  // without the parts LEDroom picked for the DJ: those say nothing about their taste
+  const picks = Object.fromEntries(
+    (repo.listSongData("versionPicks") as [string, { auto?: boolean }[]][]).map(([id, all]) => [
+      id,
+      all.filter((p) => !p.auto)
+    ])
+  );
   console.log(
     JSON.stringify({ effects: used, intros, palettes, taste, recent, recentSongs, settings, picks })
   );

@@ -38,6 +38,7 @@ import {
   kindOf,
   partsOf,
   PREVIEW_LEDS,
+  restPicks,
   ROUND,
   versionOf,
   versionText,
@@ -201,17 +202,22 @@ const Versions: FC<{
     queryClient.setQueryData(trpc.ledVersionPicks.queryKey(), { ...bySong, [songId]: next });
     savePicks.mutate({ songId, picks: next });
   };
-  const pick = ({ base, versions }: Part, picked: string) => {
+  const pickOf = ({ base, versions }: Part, picked: string): VersionPick => {
     const now = catalog.data?.effects[base.effect.fx] ?? "";
     const offers = versions.map((v) => ({
       key: v.key,
       effect: effectsOf(v) ?? now,
       colors: v.colors
     }));
-    const others = songPicks.filter((p) => p.applied || p.regionId !== base.id);
     const at = new Date().toISOString();
-    store([...others, { at, regionId: base.id, kind: kindOf(base), picked, offers }]);
+    return { at, regionId: base.id, kind: kindOf(base), picked, offers };
   };
+  /** Keeps picks, each in the place of its part's earlier one. */
+  const keep = (next: VersionPick[]) => {
+    const ids = new Set(next.map((p) => p.regionId));
+    store([...songPicks.filter((p) => p.applied || !ids.has(p.regionId)), ...next]);
+  };
+  const pick = (part: Part, picked: string) => keep([pickOf(part, picked)]);
 
   /** Others for a part whose versions so far are no good: they count as refused. */
   const more = (part: Part): boolean => {
@@ -239,6 +245,14 @@ const Versions: FC<{
     return only("This show has no part long enough to choose for.");
 
   const picked = parts.filter((p) => picks[p.base.id]);
+  const auto = new Set(songPicks.flatMap((p) => (p.auto && !p.applied ? p.regionId : [])));
+  const pickRest = () => {
+    // this song's picks count too: pick a part or two, the others follow
+    const rest = restPicks(parts, picks, catalog.data, show, [...(before ?? []), ...songPicks]);
+    keep(rest.map(({ part, picked }) => ({ ...pickOf(part, picked), auto: true })));
+    const n = rest.filter((r) => r.picked !== "now").length;
+    toast(`${n} of ${rest.length} parts changed after your picks, the others stay as they are`);
+  };
   const changes = picked.filter(
     (p) => picks[p.base.id] !== "now" && p.versions.some((v) => v.key === picks[p.base.id])
   );
@@ -288,6 +302,7 @@ const Versions: FC<{
             canPlay={!djMode}
             onPlay={() => toggle(part.base.id)}
             picked={picks[part.base.id]}
+            auto={auto.has(part.base.id)}
             onPick={(key) => pick(part, key)}
             onMore={() => more(part)}
             note={notes[part.base.id] ?? ""}
@@ -298,7 +313,17 @@ const Versions: FC<{
       <div className="flex flex-wrap items-center gap-2">
         <span className="flex-1 text-sm text-muted-foreground tabular-nums">
           {picked.length} of {parts.length} parts picked
+          {auto.size > 0 && `, ${auto.size} of them for you`}
         </span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={pickRest}
+          disabled={picked.length === parts.length}
+          title="Picks for the open parts what is like your picks, here and in other songs. You can change every one."
+        >
+          Pick the rest for me
+        </Button>
         <Button size="sm" variant="outline" onClick={copy} disabled={!picked.length}>
           Copy for Claude
         </Button>
@@ -327,13 +352,15 @@ const PartVersions: FC<{
   canPlay: boolean;
   onPlay: () => void;
   picked: string | undefined;
+  /** Picked for the DJ, not by them. */
+  auto: boolean;
   onPick: (key: string) => void;
   /** Adds a round of other versions; false when there are none left. */
   onMore: () => boolean;
   note: string;
   onNote: (note: string) => void;
 }> = ({ part, regions, catalog, tempo, show, playing, canPlay, onPlay, ...rest }) => {
-  const { picked, onPick, onMore, note, onNote } = rest;
+  const { picked, auto, onPick, onMore, note, onNote } = rest;
   const { base, ids } = part;
   const rounds = Math.ceil(part.versions.length / ROUND);
   /** The round shown: the picked version's at first, else the last. */
@@ -405,6 +432,7 @@ const PartVersions: FC<{
         <span className="text-xs text-muted-foreground tabular-nums">
           {regionSpanText(base, bars)}
           {ids.length > 1 && `, and ${ids.length - 1} more like it`}
+          {auto && ", picked for you"}
         </span>
         {rounds > 1 && (
           <span className="flex items-center gap-2 ml-auto text-xs text-muted-foreground tabular-nums">
