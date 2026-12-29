@@ -146,7 +146,8 @@ stems (drums, bass, vocals, other).
   prefers a new effect over an app-side switch when no existing look does the job.
 - **Quiet parts show what plays** ("when nothing is happening, pulsating is bad"). Breaks
   and synth-led or kickless grooves take still looks or slow glides with soft edges, never a pulse of their own,
-  their brightness following how loud the music bed plays. *Awaiting the DJ's verdict.*
+  their brightness following how loud the music bed plays (a dim steady light, not black, where only
+  drums, bass or a voice play). *Awaiting the DJ's verdict.*
 - Rules must not depend on the DJ's room (green walls, 4 wall segments): it is a test rig.
 
 ## Brightness

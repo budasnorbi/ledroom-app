@@ -1946,6 +1946,7 @@ def lead_in(a, b, why):
     place(label, a, b, eff, auto, why=why + ": into the drop, growing to full, then white")
 
 
+DIM_DRUMS = 0.4  # part of its light a still look keeps while drums, bass or a voice play alone
 GLIMMER = 50  # brightness of a stop fill's beats while a synth plays on at its loudest
 
 
@@ -2221,7 +2222,7 @@ def follow_sound(key, role, a, b, top, why, col=None):
     music plays (dark when it stops) instead of pulsing on its own. Own region, not a linked
     copy: a copy would stretch the first region's curve over this one's music."""
     label, mk = make(key, role, col=col)
-    auto = {"bri": vocal_bri(a, b, top, "sound")[0]}
+    auto = {"bri": vocal_bri(a, b, top, "still")[0]}
     size = LEAD_PLAYS and size_curve(key, role, a, b, "lead")
     if size:
         auto["ix"] = size
@@ -2230,9 +2231,26 @@ def follow_sound(key, role, a, b, top, why, col=None):
               + (", its size following the lead melody" if size else ""))
 
 
+def still_curve():
+    """The music bed's loudness, but a steady dim light in the bars where only drums, bass or a voice
+    play: black only in real silence."""
+    step, level = FACTS["sound"]["stepMs"], list(FACTS["sound"]["level"])
+    for x in range(0, N - 1, 4):
+        y = min(N - 1, x + 4)
+        plays = max(mean(stem, x, y) for stem in (DRUMS, BASS, VOX))
+        span = range(math.ceil(BEAT[x] / step), min(len(level), math.ceil(BEAT[y] / step)))
+        if plays >= 0.4 and span and sum(level[i] for i in span) / len(span) < 0.1:
+            for i in span:
+                level[i] = max(level[i], DIM_DRUMS * plays)
+    return {"stepMs": step, "level": level}
+
+
+FACTS["still"] = still_curve()
+
+
 def vocal_bri(a, b, on, curve="voice"):
     """Brightness keyframes over beats [a, b), following how loud the voice sings (music_facts
-    voice_curve; `curve` "sound": the music bed): up exactly when it comes in, dark in the
+    voice_curve; `curve` "sound": the music bed, "still": see still_curve): up exactly when it comes in, dark in the
     breaths. Also the seconds sung."""
     s0, s1 = beat_ms(a), beat_ms(b)
     step, level = FACTS[curve]["stepMs"], FACTS[curve]["level"]
