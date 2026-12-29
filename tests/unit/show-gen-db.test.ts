@@ -164,6 +164,46 @@ describe("tools/show-gen/db.ts", () => {
       )
       .sort();
 
+  it("another show taken back with Ctrl+Z: the show before counts as the generator's again", async () => {
+    three("Fest Laser");
+    await db("write", file);
+    const first = repo.listRegions("s");
+    three("Fest Ends");
+    await db("write", file, "--again");
+    repo.replaceRegions("s", first); // Ctrl+Z
+    expect(JSON.parse(await db("untouched"))).toEqual(["s"]);
+    three("Fest Meter");
+    await db("write", file, "--again");
+    expect(plays()).toEqual(["Fest Meter 0: 0-8", "Fest Meter 0: 16-24", "Fest Meter 0: 8-16", "Fest Meter 1: 0-16"]); // prettier-ignore
+    expect(repo.getAppData("showCorrections")).toBeFalsy(); // nothing the DJ corrected
+    // neither show comes back next time, also not the one taken back
+    expect(JSON.parse(await db("used", "s", "--again")).recentSongs[0].sort()).toEqual([
+      "Fest Ends",
+      "Fest Laser",
+      "Fest Meter"
+    ]);
+  });
+
+  it("another show after most parts were changed: the few new ones are not taken for the DJ's", async () => {
+    const five = (fx: string) => {
+      const regions = [0, 1, 2, 3, 4].map((i) => ({
+        ...{ id: `${fx}${i}`, songId: "s", label: `Break: ${fx}` },
+        ...{ effect: { ...effect, fxName: fx }, startMs: i * 8000, endMs: (i + 1) * 8000 }
+      }));
+      fs.writeFileSync(file, JSON.stringify({ ...show, regions, reasons: [] }));
+    };
+    five("Fest Laser");
+    await db("write", file);
+    for (const r of resolveRegions(repo.listRegions("s"), NO_GRID).regions)
+      if (!r.id.endsWith("0"))
+        repo.upsertRegion({ ...r, effect: { ...r.effect, fxName: "Fest Drift" } });
+    for (const next of ["Fest Ends", "Fest Meter"]) {
+      five(next);
+      await db("write", file, "--again");
+      expect(plays()[4]).toBe(`${next} 0: 0-8`);
+    }
+  });
+
   it("another show: not the last ones' effects, the parts the DJ changed stay, also the time after", async () => {
     three("Fest Laser");
     await db("write", file);

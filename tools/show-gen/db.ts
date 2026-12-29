@@ -32,7 +32,7 @@
  */
 import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
 import { roundAutomation } from "../../src/backend/nest/features/led/automation";
-import type { GeneratedShow } from "../../src/backend/nest/features/led/show-example";
+import { showBehind, type GeneratedShow } from "../../src/backend/nest/features/led/show-example";
 import { StagesSchema, StoredRegionSchema } from "../../src/backend/nest/features/led/led.schemas";
 import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.constants";
 import type { Region } from "../../src/backend/nest/features/led/led.types";
@@ -190,7 +190,13 @@ interface Correction {
 const [dbPath, command, file] = process.argv.slice(2);
 const repo = SqliteTimelineRepository.tryOpen(dbPath);
 if (!repo) throw new Error(`Cannot open ${dbPath}`);
-const allGenerated = () => Object.fromEntries(repo.listSongData("generatedShows")) as Generated;
+const allGenerated = (): Generated =>
+  Object.fromEntries(
+    (repo.listSongData("generatedShows") as [string, GeneratedShow][]).map(([id, show]) => [
+      id,
+      showBehind(show, repo.listRegions(id))
+    ])
+  );
 
 if (command === "devices") {
   // the stage's first strip is the one the app reads effect numbers by (LedService.showDevice)
@@ -256,7 +262,10 @@ if (command === "devices") {
   const recentSongs = last.map(([other]) => [...effectsOf(repo.listRegions(other))]);
   if (again) {
     const mine = new Set(effectsOf(repo.listRegions(songId)));
-    for (const name of (generated[songId]?.takes ?? []).flat()) mine.add(name);
+    // also those of a show taken back with Ctrl+Z
+    const stored = repo.getSongData("generatedShows", songId) as GeneratedShow | null;
+    for (const name of [...effectsOf(stored?.regions ?? []), ...(stored?.takes ?? []).flat()])
+      mine.add(name);
     recentSongs.unshift([...mine]);
   }
   recentSongs.forEach((names, i) => {
@@ -321,8 +330,9 @@ if (command === "devices") {
   const saved = repo.inTransaction(() => {
     const before = repo.listRegions(show.songId);
     if (ifEmpty && before.length) return null;
-    const last = (repo.getSongData("generatedShows", show.songId) ?? undefined) as
+    const stored = (repo.getSongData("generatedShows", show.songId) ?? undefined) as
       GeneratedShow | undefined;
+    const last = stored && showBehind(stored, before);
     if (ifUntouched && !untouched(show.songId, last, before)) return null;
     if (again && before.length && !last) return null; // made by hand: all of it is the DJ's
     if (before.length && !ifEmpty && (!last || edited(last, before))) {
@@ -389,9 +399,17 @@ if (command === "devices") {
       regions: show.regions,
       reasons: show.reasons,
       design: show.design,
-      ...(again && {
-        takes: [[...effectsOf(before)], ...(last?.takes ?? [])].slice(0, TAKES)
-      })
+      ...(again &&
+        stored && {
+          // also of the one taken back, if the last was: the DJ didn't want it
+          takes: [effectsOf(before), ...(stored === last ? [] : [effectsOf(stored.regions)])]
+            .map((names) => [...names])
+            .concat(stored.takes ?? [])
+            .slice(0, TAKES),
+          earlier: [stored, ...(stored.earlier ?? [])]
+            .slice(0, TAKES)
+            .map(({ at, regions, reasons, design }) => ({ at, regions, reasons, design }))
+        })
     };
     repo.saveSongData("generatedShows", show.songId, made);
     const doubts = ((show.doubts ?? []) as string[]).filter((d) => d.startsWith("arrangement "));
