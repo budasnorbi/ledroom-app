@@ -240,6 +240,8 @@ bar looks randomly placed.
 
 ### Outro
 Fades down over the whole outro to the song's end: no dead last bar, no closing strobe.
+A song that is over before its beat grid is: the light goes out with the last sound, over a bar at most, and stays
+dark in the silence. *Awaiting the DJ's verdict.*
 
 ## Open questions for the DJ
 - Fest Heartbeat is the same in every song: a signature to keep, or should it vary too?

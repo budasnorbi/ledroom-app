@@ -161,6 +161,13 @@ def cut(keys, dt):
     return [dict(p, t=0, v=v)] + [dict(k, t=round(k["t"] - dt, 3)) for k in after]
 
 
+def until(keys, dt, steps=False):
+    """Keyframes up to `dt` ms: a curve whose region ends there. `steps`: it holds each value to the next."""
+    before = [k for k in keys if k["t"] < dt]
+    end = before[-1] if steps and before else cut(keys, dt)[0]
+    return before + [dict(end, t=round(dt, 3), bend=0)]
+
+
 def on_bars(phrases, bar):
     """`phrases` moved onto the bars where rekordbox cut the whole song a beat early (17 of
     the DJ's 81: every phrase on beat 4, the music changing on the 1 after it). An upbeat
@@ -338,6 +345,10 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert choose(p, {}, {"Fest A"}, 0) == "Fest C"
     assert choose(["Fest A"], {}, {"Fest A"}, 0) == "Fest A"  # pool used up: reuse
     assert choose(["Fest A", "Fest C"], {}, set(), 1) == "Fest C"  # the seed rotates equals
+    rise = [dict(t=0, v=0, bend=0), dict(t=100, v=200, bend=0)]
+    assert [(k["t"], k["v"]) for k in until(rise, 50)] == [(0, 0), (50, 100)]
+    assert [(k["t"], k["v"]) for k in until(rise, 50, True)] == [(0, 0), (50, 0)]
+    assert [(k["t"], k["v"]) for k in until(rise, 150)] == [(0, 0), (100, 200), (150, 200)]
     assert all(not any(w in choose(p, {}, set(), s) for w in NO_GO) for s in range(9))
     assert choose(["Fest A", "Fest C"], {}, set(), 0, {"Fest A": -1}) == "Fest C"  # the DJ removed A
     assert choose(["Fest Strobe"], {}, set(), 0) is None
@@ -2536,6 +2547,40 @@ def join_alike():
 
 
 join_alike()
+
+
+def end_with_sound():
+    """The song is over before its beat grid is (27 of 199 songs, up to 17 s): the light fades with the last
+    sound and stays dark then. Drop looks ran on over the silence. Awaiting the DJ's verdict."""
+    loud = [max(x[i] for x in (DRUMS, BASS, VOX, OTHER)) for i in range(N)]
+    over = max((i + 1 for i in range(N) if loud[i] >= 0.05), default=N)
+    if over >= N - 1:
+        return
+    # from where it dies away, over its last bar at most: a quiet ending is not cut short
+    fades = next((i + 1 for i in range(over - 3, max(-1, over - 6), -1) if loud[i] >= 0.3), max(0, over - 4))
+    begin, end = beat_ms(fades), beat_ms(over)
+    by_id = {r["id"]: r for r in regions}
+    for i in reversed(range(len(regions))):
+        r = regions[i]
+        if r["startMs"] >= begin - 1:
+            del regions[i], reasons[i]
+            continue
+        if r["endMs"] <= begin + 1:
+            continue
+        own = by_id.get(r.pop("parentId", None), r)
+        r.update(label=own["label"], effect=own["effect"])
+        length, at = end - r["startMs"], begin - r["startMs"]
+        curves = {k: until(keys, length, k in ("c3", "period")) for k, keys in own.get("automation", {}).items()}
+        bri = curves.get("bri") or [kf(0, r["effect"].get("bri", 255))]
+        curves["bri"] = until(bri, at) + [kf(length, 0)]
+        r.update(automation=curves, endMs=round(end, 3))
+        if "periodFit" in r["effect"]:
+            r["effect"] = dict(r["effect"], period=(over - reasons[i]["beats"][0]) / r["effect"]["periodFit"])
+        reasons[i]["beats"][1], reasons[i]["bars"][1] = over, (over - 1) // 4 + 1
+        reasons[i]["why"] += "; the song is over: out with its last sound"
+
+
+end_with_sound()
 design = {"mood": MOOD, "energy": round(ENERGY, 3), "effects": picked,
           "settings": {f"{r} {n}": f for (r, n), f in settings_of.items() if n in taken and f}}
 json.dump({"songId": SONG["id"], "palette": [M, A], "regions": regions, "reasons": reasons, "design": design,
