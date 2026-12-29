@@ -2428,6 +2428,16 @@ for k, s in enumerate(sections):
         lead_at = s["b"] - 2
         s["fills"] = [(fa, min(fb, lead_at)) for fa, fb in s["fills"] if fa < lead_at] + [(lead_at, s["b"])]
         s["lead_in"] = True
+# a rise of a single beat only blinks: the DJ made 104536927's two beats long. One right before another fill goes
+for s in sections:
+    fills = sorted(s["fills"])
+    for k, (fa, fb) in enumerate(fills):
+        if fb - fa == 1 and not silent(fa, fb):
+            before = fills[k - 1][1] if k else s["a"] + 2
+            s["fills"].remove((fa, fb))
+            if fa - 1 >= before and not any(x == fb for x, _ in fills):
+                s["fills"].append((fa - 1, fb))
+    s["fills"].sort()
 for s in sections:
     a, b, kind = s["a"], s["b"], s["kind"]
     like = twin_look(s)

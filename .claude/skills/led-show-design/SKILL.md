@@ -227,7 +227,7 @@ bar looks randomly placed.
   colors of the drop look before it, never a solid flash.
 - Outside a drop, where the beat stops: flash on the playing beats; on the others a dim light that
   follows the synth, black only in real silence (the DJ, 2026-12-28; 208483693 bar 8).
-- No silence: a calm rise over the fill's last 2 beats, no strobe.
+- No silence: a calm rise over the fill's last 2 beats, no strobe; never of one beat (the DJ's edit of 104536927).
 
 ### Vocals
 - A soft glow on its own layer, **only where the voice really sings** (a glow over the
