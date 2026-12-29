@@ -1,7 +1,7 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, trpc, trpcClient } from "@render/utils/trpc";
 import { LucideDisc3, LucidePause, LucidePlay } from "lucide-react";
-import { FC, useEffect, useMemo, useRef, useState } from "react";
+import { FC, useEffect, useMemo, useRef } from "react";
 import { deckTimeMs, useDjStore } from "../store/dj.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { cn } from "../utils/cn";
@@ -172,7 +172,6 @@ export const DjDecks: FC = () => {
                   style={{ height: `${(d?.fader ?? 0) * 100}%` }}
                 />
               </span>
-              <CfxTest deck={i} />
             </div>
           ))}
         </div>
@@ -191,41 +190,5 @@ const GenericLook: FC<{ songId: string }> = ({ songId }) => {
     >
       generic
     </span>
-  );
-};
-
-/**
- * A stand-in for a deck's CFX knob until rekordbox reports it: left darkens the
- * deck's lights, right washes them to white; double-click goes back to the center.
- */
-const CfxTest: FC<{ deck: number }> = ({ deck }) => {
-  const set = useMutation(trpc.djSetCfxTest.mutationOptions());
-  const [value, setValue] = useState(0);
-  const now = useRef(0);
-  // the slider goes away (rekordbox closed): the knob counts again
-  useEffect(
-    () => () => {
-      if (now.current !== 0) trpcClient.djSetCfxTest.mutate({ deck, value: null });
-    },
-    [deck]
-  );
-  const change = (v: number) => {
-    now.current = v;
-    setValue(v);
-    set.mutate({ deck, value: v === 0 ? null : v });
-  };
-  return (
-    <input
-      type="range"
-      min={-1}
-      max={1}
-      step={0.05}
-      value={value}
-      aria-label={`Deck ${deck + 1} CFX (test)`}
-      title="CFX (test): left darkens this deck's lights, right washes them to white. Double-click: center."
-      className="w-14 h-3 accent-primary"
-      onChange={(e) => change(Number(e.target.value))}
-      onDoubleClick={() => change(0)}
-    />
   );
 };

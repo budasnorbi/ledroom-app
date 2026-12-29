@@ -138,7 +138,10 @@ describe("DeckMixService", () => {
     wled.streamSegments.mockClear();
     wled.segmentOff.mockClear();
     wled.setLayerSegments.mockClear();
-    const reader = { getDecks: () => decks, deckTimeMs: (i: number) => decks[i]?.timeMs ?? null };
+    const reader = {
+      getDecks: () => decks,
+      deckTimeMs: (i: number, _now = 0, aheadMs = 0) => decks[i] && decks[i].timeMs + aheadMs
+    };
     const timeline = {
       listRegions: (songId: string) => regions[songId] ?? [],
       getSongSettings: () => ({ palette })
@@ -199,30 +202,64 @@ describe("DeckMixService", () => {
     expect(tick()[0].effect!.bri).toBe(100); // boosts never pass full; times the fader
   });
 
-  it("darkens a deck's lights with its CFX knob turned left, washes them white to the right", () => {
-    decks[0] = deck("songA", 1000, { cfx: -0.5 });
-    expect(tick()[0].effect!.bri).toBe(100);
+  it("dims a deck's lights with its CFX knob turned either way", () => {
+    for (const cfx of [-0.5, 0.5]) {
+      decks[0] = deck("songA", 1000, { cfx });
+      expect(tick()[0].effect).toMatchObject({ bri: 100, col: regions.songA[0].effect.col });
+    }
     decks[0] = deck("songA", 1000, { cfx: 1 });
-    expect(tick()[0].effect!.col.every((c) => c.every((v) => v === 255))).toBe(true);
-  });
-
-  it("takes a test CFX value from the app over the knob, per deck", () => {
-    mix.setCfxTest(0, -1);
     expect(tick()[0].effect!.bri).toBe(0);
-    expect(mix.cfxOf(1, null)).toBe(0);
-    mix.setCfxTest(0, null);
-    expect(tick()[0].effect!.bri).toBe(200);
   });
 
-  it("switches a layer off when its deck stops, a few times as packets may be lost", () => {
+  it("freezes the last look when the music stops, and keeps sending it", () => {
+    const lit = tick();
+    decks[0] = deck("songA", 1000, { playing: false });
+    expect(tick()).toEqual(lit);
+    // Home Assistant would take a strip back after 30 s of silence
+    vi.mocked(performance.now).mockReturnValue(60_000);
+    const before = sent.length;
+    expect(tick()).toEqual(lit);
+    expect(sent.length).toBe(before + 1);
+    // the next song is loaded, then listened to with its fader down
+    decks[0] = deck("songB", 20_000, { playing: false });
+    expect(tick()).toEqual(lit);
+    decks[0] = deck("songB", 20_000, { fader: 0 });
+    expect(tick()).toEqual(lit);
+    decks[0] = deck("songB", 20_000); // heard: past its only region
+    expect(tick()).toEqual([{ segId: 0 }, { segId: 1 }]);
+  });
+
+  it("holds a frozen clock effect at the position it stopped at", async () => {
+    grids.clock = { bpm: 120, startOffsetMs: 0 };
+    const base = region("clock", 0, 10_000);
+    regions.clock = [{ ...base, effect: { ...base.effect, clock: true, period: 4 } }];
+    decks[0] = deck("clock", 1000);
     tick();
+    await vi.advanceTimersByTimeAsync(0); // the beat grid is read
+    const { clock, hold } = tick()[0];
+    expect(hold).toBeUndefined();
+    decks[0] = deck("clock", 0, { playing: false }); // back at the cue point
+    expect(tick()[0]).toMatchObject({ clock, hold: true });
+  });
+
+  it("stays dark when the deck was faded out before it stopped", () => {
+    tick();
+    decks[0] = deck("songA", 1000, { fader: 0 });
+    expect(tick()).toEqual([{ segId: 0 }, { segId: 1 }]);
     decks[0] = deck("songA", 1000, { playing: false });
     expect(tick()).toEqual([{ segId: 0 }, { segId: 1 }]);
-    for (let i = 0; i < 10; i++) tick();
-    const before = sent.length;
-    expect(before).toBe(6); // once lit, five times off
+  });
+
+  it("freezes nothing from before DJ mode was switched on again", () => {
     tick();
-    expect(sent.length).toBe(before); // nothing left to send
+    mix.setEnabled(true);
+    mix.setEnabled(false);
+    mix.setEnabled(true);
+    decks[0] = deck("songA", 1000, { playing: false });
+    sent = [];
+    tick();
+    expect(sent).toEqual([]);
+    mix.setEnabled(false);
   });
 
   it("creates deck 2 layer segments after the existing ones", async () => {
@@ -243,33 +280,12 @@ describe("DeckMixService", () => {
     expect(segs.filter((s) => !s.effect).map((s) => s.segId)).toEqual([0, 1]);
   });
 
-  it("confirms the off of a stopped deck, and repeats it once a deck plays on", async () => {
+  it("switches a stopped deck off while the other one plays, told again and again", async () => {
     await priv().ensureLayers(device);
     tick();
-    decks = [deck("songA", 1000, { playing: false }), null];
-    for (let i = 0; i < 10; i++) tick();
-    // the strip may have missed every off packet (WiFi)
-    expect(wled.segmentOff.mock.calls.map((c) => c[1])).toEqual([0, 1]);
-    decks = [null, deck("songC", 1000)];
-    expect(tick()).toEqual([{ segId: 0 }, { segId: 1 }]);
-    // done with long ago: maybe Home Assistant's by now
-    decks = [null, null];
-    for (let i = 0; i < 10; i++) tick();
-    wled.segmentOff.mockClear();
-    mix.setEnabled(true);
-    mix.setEnabled(false);
-    expect(wled.segmentOff).not.toHaveBeenCalled();
-  });
-
-  it("leaves the light Home Assistant took back alone when a deck is cued with its fader down", () => {
-    tick();
-    decks = [deck("songA", 1000, { playing: false }), null];
-    for (let i = 0; i < 10; i++) tick();
-    sent = [];
-    vi.mocked(performance.now).mockReturnValue(31_000); // silent for longer than its handback
-    decks = [deck("songA", 1000, { fader: 0 }), null];
-    for (let i = 0; i < 3; i++) tick();
-    expect(sent).toEqual([]);
+    decks = [deck("songA", 1000, { playing: false }), deck("songC", 1000)];
+    // the strip may miss any of the packets (WiFi)
+    for (let i = 0; i < 10; i++) expect(tick()).toEqual([{ segId: 0 }, { segId: 1 }]);
   });
 
   it("reuses layer segments named by an earlier session", async () => {
@@ -349,6 +365,7 @@ describe("DeckMixService", () => {
       expect(tick()[0].clock!.periodMs).toBeCloseTo(120000 / 126); // as heard
       for (let ms = 400; ms <= 2400; ms += 400) {
         vi.mocked(performance.now).mockImplementation(() => ms);
+        decks = [deck("songX", 1000, { bpm: 126, rate: 1.05 }), null]; // read again: it moves
         tick();
       }
       decks = [deck("songX", 1000, { bpm: 132, rate: 1.06 }), null];
@@ -568,7 +585,9 @@ describe("DeckMixService", () => {
       expect(times.at(-1)).toEqual([
         expect.objectContaining({ deck: 0, playing: true, level: 0.5, songMs: 950, rate: 1.05 })
       ]);
+      decks = [deck("5", 1000, { bpm: 126, fader: 0.5, cfx: 0.5 }), null];
       tick();
+      expect(times.at(-1)).toEqual([expect.objectContaining({ level: 0.25 })]);
       expect(uploads).toHaveLength(1); // unchanged show: not sent again
 
       // its socket is down: sent once it is back, not over and over meanwhile
@@ -585,15 +604,14 @@ describe("DeckMixService", () => {
       expect(uploads).toHaveLength(2);
       uploads.pop();
 
-      // paused: nothing more is sent after the off, the strip goes back to Home Assistant
+      // paused: the strip's own show ends, its look is streamed on, frozen
       decks = [deck("5", 1000, { bpm: 126, playing: false }), null];
       const playing = times.length;
       for (let i = 0; i < 8; i++) tick();
       expect(times.length).toBe(playing + 5); // told five times, as packets may be lost
-      const [packets, timed] = [sent.length, times.length];
       expect(times.at(-1)).toEqual([]);
-      tick();
-      expect([sent.length, times.length]).toEqual([packets, timed]);
+      expect(tick().filter((s) => s.effect)).toHaveLength(2);
+      expect(times.length).toBe(playing + 5);
       decks = [deck("5", 1000, { bpm: 126, fader: 0.5 }), null];
       tick();
       expect(times.at(-1)).toHaveLength(1);

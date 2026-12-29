@@ -1,7 +1,7 @@
-import { DeckReaderService } from "@backend/nest/features/led/deck-reader.service";
+import { deckHeld, DeckReaderService } from "@backend/nest/features/led/deck-reader.service";
 import { performance } from "perf_hooks";
 import type { DeckStateInfo, TrackState } from "rekordbox-reader";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Every DeckStateValid bit set (position .. stems). */
 const ALL_VALID = 0xfff;
@@ -74,6 +74,11 @@ describe("DeckReaderService", () => {
     expect(reader.getDecks().map((d) => d?.cfx)).toEqual([0, 0]);
   });
 
+  it("passes the stem levels on, where StemMixer publishes them", () => {
+    update(reading(deck(1), deck(1, 1, { valid: ALL_VALID & ~(1 << 11) })));
+    expect(reader.getDecks().map((d) => d?.stems)).toEqual([[0.5, 0.5, 0.5, 0.5], undefined]);
+  });
+
   it("falls back for missing values", () => {
     update(reading(deck(1, 0, { fader: NaN, bpm: 0, songId: 0 }), deck(0)));
     expect(reader.getDecks()[0]).toMatchObject({
@@ -115,6 +120,126 @@ describe("DeckReaderService", () => {
     now += 100;
     update(reading(deck(60), deck(0))); // seek
     expect(reader.getDecks()[0]!.rate).toBe(1);
+  });
+
+  describe("in a loop, where rekordbox says the deck doesn't play", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+    const STEP = 0.04;
+    /** Steps of a 0.4 s loop from 10 s, from `from` on. */
+    const goRound = (steps: number, from = 10): void => {
+      for (let i = 0; i < steps; i++) {
+        now += STEP * 1000;
+        update(reading(deck(10 + ((from - 10 + (i + 1) * STEP) % 0.4), 0)));
+      }
+    };
+
+    it("keeps playing, and is back at the loop's start in time", () => {
+      update(reading(deck(10)));
+      goRound(25);
+      const d = reader.getDecks()[0]!;
+      expect(d.playing).toBe(true);
+      expect(d.loop!.endMs).toBeCloseTo(10_400);
+      expect(d.loop!.startMs).toBeCloseTo(10_000);
+      // a strip is sent its state ahead: never what comes after the loop
+      expect(reader.deckTimeMs(0, now, 230)).toBeCloseTo(10_030);
+      now += 40;
+      update(reading(deck(10.24)));
+      expect(reader.getDecks()[0]!.loop).toBeUndefined(); // left the loop
+      expect(reader.deckTimeMs(0, now, 230)).toBeCloseTo(10_470);
+    });
+
+    it("knows a loop where rekordbox does say it plays by its second round, a cue jump never", () => {
+      const goOn = (steps: number) => {
+        for (let i = 0; i < steps; i++) {
+          now += 40;
+          update(reading(deck((reader.getDecks()[0]!.timeMs + 40) / 1000)));
+        }
+      };
+      const back = (to: number) => {
+        now += 40;
+        update(reading(deck(to)));
+      };
+      update(reading(deck(10)));
+      goOn(9);
+      back(10);
+      expect(reader.deckTimeMs(0, now, 500)).toBeCloseTo(10_500); // a hot cue?
+      goOn(9);
+      back(10);
+      expect(reader.deckTimeMs(0, now, 500)).toBeCloseTo(10_100); // no, round again
+      goOn(12); // left it
+      expect(reader.deckTimeMs(0, now, 500)).toBeCloseTo(10_980);
+      back(10.2); // a cue jump of another length
+      expect(reader.deckTimeMs(0, now, 500)).toBeCloseTo(10_700);
+    });
+
+    it("stops once its position stands still, though the reader is silent then", () => {
+      const listener = vi.fn();
+      update(reading(deck(10)));
+      now += 20;
+      update(reading(deck(10.02, 0)));
+      expect(reader.getDecks()[0]!.playing).toBe(true);
+      reader.onChange(listener);
+      now += 200;
+      expect(reader.deckTimeMs(0, now)).toBe(10_020); // held meanwhile, not run on
+      now += 301;
+      vi.advanceTimersByTime(501);
+      expect(reader.getDecks()[0]!.playing).toBe(false);
+      expect(reader.deckTimeMs(0, now)).toBe(10_020);
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it("holds a roll shorter than the position's steps at its start", () => {
+      update(reading(deck(10)));
+      // 1/8 beat at 120 BPM as rekordbox reported it: 62.5 ms, in steps of 42.7 ms
+      let at = 10_000;
+      for (const step of [42.7, -19.8, 42.7, -19.8, -19.8, 42.7, -19.8, -19.8, 42.7]) {
+        now += 42.7;
+        at += step;
+        update(reading(deck(at / 1000, 0)));
+      }
+      const d = reader.getDecks()[0]!;
+      expect(d.playing && deckHeld(d, now)).toBe(true);
+      expect(reader.deckTimeMs(0, now, 200)).toBe(d.loop!.startMs);
+      expect(Math.abs(d.loop!.startMs - 10_000)).toBeLessThan(43);
+      for (let i = 0; i < 3; i++) {
+        now += 42.7;
+        at += 42.7;
+        update(reading(deck(at / 1000)));
+      }
+      expect(deckHeld(reader.getDecks()[0]!, now)).toBe(false); // left it
+    });
+
+    it("keeps a scratched deck playing", () => {
+      update(reading(deck(10)));
+      let at = 10_000;
+      for (const step of [6, 0, -5, -16, -23, -23, -11, -1, 9, 20, 24, 24, 0, -20]) {
+        now += 43;
+        at += step;
+        update(reading(deck(at / 1000, 0)));
+        expect(reader.getDecks()[0]!.playing).toBe(true);
+      }
+    });
+
+    it("plays again when started inside the loop, not when a paused deck is sought", () => {
+      update(reading(deck(10, 0)));
+      for (const to of [30, 60, 12, 11]) {
+        now += 40;
+        update(reading(deck(to, 0)));
+        expect(reader.getDecks()[0]!.playing).toBe(false);
+      }
+      now += 40;
+      update(reading(deck(10, 0)));
+      goRound(5);
+      expect(reader.getDecks()[0]!.playing).toBe(true);
+    });
+
+    it("takes a song loaded onto the deck for a stopped one", () => {
+      update(reading(deck(10)));
+      now += 40;
+      update(reading(deck(0, 0, { songId: 43 })));
+      expect(reader.getDecks()[0]!.playing).toBe(false);
+    });
   });
 
   it("disconnects and notifies when rekordbox closes", () => {

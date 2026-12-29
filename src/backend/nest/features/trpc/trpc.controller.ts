@@ -366,20 +366,11 @@ export class TrpcControllerService {
               bpm: d.bpm,
               playing: d.playing,
               fader: d.fader,
-              cfx: this.deckMix.cfxOf(i, d)
+              cfx: d.cfx
             }
           : null
       )
     })),
-    /** A test CFX value for a deck (null: back to its knob), until the knob is read from rekordbox. */
-    djSetCfxTest: this.trpc.procedure
-      .input(
-        z.object({
-          deck: z.number().int().min(0).max(1),
-          value: z.number().min(-1).max(1).nullable()
-        })
-      )
-      .mutation(({ input }) => this.deckMix.setCfxTest(input.deck, input.value)),
     djSetEnabled: this.trpc.procedure
       .input(z.object({ enabled: z.boolean() }))
       .mutation(({ input }) => {

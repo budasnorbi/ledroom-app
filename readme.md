@@ -19,9 +19,10 @@ Three tabs (bottom of the window):
   imports into rekordbox.
 
 **DJ mode** (top bar) drives the lights from the rekordbox decks themselves instead of the
-in-app player: it follows both decks (fader, EQ, Color FX, position) through the
+in-app player: it follows both decks (fader, EQ, stems, Color FX, position) through the
 StemMixer reader, so deck 2's show mixes over deck 1's on the same LEDs. Songs without a
-show get a generic look in their own colors that follows rekordbox's phrases.
+show get a generic look in their own colors that follows rekordbox's phrases. When the music
+stops the last look stays, frozen; Home Assistant gets its strips back once DJ mode is off.
 
 ## Requirements
 

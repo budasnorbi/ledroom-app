@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const trpcMock = vi.hoisted(() => ({
   djState: { data: undefined as unknown },
   mutate: vi.fn(),
-  setCfx: vi.fn(),
   invalidate: vi.fn(),
   readSongs: vi.fn(),
   readCounts: vi.fn(),
@@ -20,11 +19,10 @@ vi.mock("@render/utils/trpc", async () =>
       ledRegionCounts: { invalidate: trpcMock.readCounts },
       getSongsList: { invalidate: trpcMock.readSongs },
       listSongSettings: { invalidate: vi.fn() },
-      client: { ledPlay: { mutate: vi.fn() }, djSetCfxTest: { mutate: trpcMock.setCfx } }
+      client: { ledPlay: { mutate: vi.fn() } }
     }),
     djState: { useQuery: () => ({ data: trpcMock.djState.data }) },
     djSetEnabled: { useMutation: () => ({ mutate: trpcMock.mutate }) },
-    djSetCfxTest: { useMutation: () => ({ mutate: trpcMock.setCfx }) },
     getSongsList: { useQuery: () => ({ data: [{ ID: "42", Title: "Opening Track" }] }) },
     // song 42 has a show, song 7 hasn't
     ledRegionCounts: { useQuery: () => ({ data: { "42": 12 } }) },
@@ -103,21 +101,6 @@ describe("DjDecks", () => {
     expect(screen.getByText("124.5")).toBeInTheDocument();
     const faders = screen.getAllByTitle("channel fader");
     expect((faders[0].firstChild as HTMLElement).style.height).toBe("75%");
-  });
-
-  it("sets a test CFX value per deck, and back to the knob at the center", () => {
-    trpcMock.djState.data = { enabled: true, connected: false, decks: [null, null] };
-    render(<DjDecks />);
-    act(() => onDjDecks!(push()));
-    const knob = screen.getByLabelText("Deck 2 CFX (test)");
-    fireEvent.change(knob, { target: { value: "-0.5" } });
-    expect(trpcMock.setCfx).toHaveBeenLastCalledWith({ deck: 1, value: -0.5 });
-    fireEvent.doubleClick(knob);
-    expect(trpcMock.setCfx).toHaveBeenLastCalledWith({ deck: 1, value: null });
-    // rekordbox closes: the slider goes, and its value with it
-    fireEvent.change(knob, { target: { value: "-1" } });
-    act(() => onDjDecks!(push({ connected: false })));
-    expect(trpcMock.setCfx).toHaveBeenLastCalledWith({ deck: 1, value: null });
   });
 
   it("reads the song list again for a new track on a deck, once", () => {

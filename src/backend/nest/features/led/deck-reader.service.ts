@@ -12,6 +12,10 @@ export interface DeckState {
   bpm: number;
   /** Audio is running (false when paused or the track has played to its end). */
   playing: boolean;
+  /** Steps at playing speed while rekordbox says the deck stands (see LOOP_STEPS). */
+  loopSteps?: number;
+  /** The loop the deck goes round in; not `sure` yet, it may be a jump back to a cue. */
+  loop?: { startMs: number; endMs: number; sure: boolean };
   /** djmdContent.ID of the loaded track, as a string like the rest of the app (null = none). */
   songId: string | null;
   low: number;
@@ -22,6 +26,8 @@ export interface DeckState {
    * doesn't report it (its valid bit is clear, e.g. no COLOR FX panel).
    */
   cfx: number;
+  /** StemMixer's levels of vocals, instruments, bass and drums, 0..1 (STEM_UNITY = as recorded). */
+  stems?: number[];
   /** performance.now() of the reading. */
   readAt: number;
   /** Playback speed measured between readings (1 = normal; follows pitch). */
@@ -46,7 +52,8 @@ const VALID = {
   eqHi: 1 << 7,
   eqMid: 1 << 8,
   eqLow: 1 << 9,
-  cfx: 1 << 10
+  cfx: 1 << 10,
+  stems: 1 << 11
 } as const;
 /** Readings closer than this don't update the measured rate (ms of wall time). */
 const RATE_MIN_SPAN_MS = 40;
@@ -59,9 +66,31 @@ const RATE_SMOOTHING = 0.2;
  */
 const MAX_RUN_ON_MS = 250;
 
-/** Whether a playing deck's position stands still. */
+/**
+ * In some loops, and with a hand on the platter, rekordbox says the deck doesn't play. So a deck has
+ * only stopped once its position also stands still for this long: a scratch keeps its lights.
+ */
+const STOPPED_MS = 500;
+/** Such a deck standing still for longer than this is held: a step takes ~43 ms. */
+const STANDS_MS = 100;
+/**
+ * A loop shorter than this (a roll of 1/8 beat or less) is over in a step or two of the position:
+ * the lights hold at its start.
+ */
+const ROLL_MS = 90;
+/** How far (ms) a position may be past its loop's measured end and still be in the loop. */
+const LOOP_SLACK_MS = 20;
+/** Two rounds this much alike (ms, the measuring is that rough) are a loop. */
+const SAME_LOOP_MS = 40;
+/** A paused deck started again inside its loop: known by this many steps at playing speed. */
+const LOOP_STEPS = 4;
+
+const inRoll = (d: DeckState): boolean => !!d.loop?.sure && d.loop.endMs - d.loop.startMs < ROLL_MS;
+
+/** Whether a playing deck's lights hold: its position stands still, or a roll goes round. */
 export const deckHeld = (d: DeckState, now = performance.now()): boolean =>
-  d.playing && now - d.readAt > MAX_RUN_ON_MS;
+  d.playing &&
+  (inRoll(d) || now - d.readAt > (d.loopSteps === undefined ? MAX_RUN_ON_MS : STANDS_MS));
 
 type Reader = { trackState: (cb: (state: TrackState | null) => void) => () => void };
 
@@ -78,6 +107,7 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
   private connected = false;
   private readonly listeners = new Set<() => void>();
   private unsubscribe: (() => void) | null = null;
+  private stopCheck: NodeJS.Timeout | undefined;
 
   onModuleInit(): void {
     let reader: Reader;
@@ -94,6 +124,7 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy(): void {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    clearTimeout(this.stopCheck);
   }
 
   /** rekordbox is running and readable. */
@@ -105,11 +136,19 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
     return this.decks;
   }
 
-  /** Current position of a deck in ms, extrapolated between readings while playing. */
-  deckTimeMs(index: number, now = performance.now()): number | null {
+  /**
+   * Position of a deck in ms, extrapolated between readings while playing, and `aheadMs` on
+   * from there. Past the end of its loop it is back at the start, as the audio will be.
+   */
+  deckTimeMs(index: number, now = performance.now(), aheadMs = 0): number | null {
     const d = this.decks[index];
     if (!d) return null;
-    return d.playing && !deckHeld(d, now) ? d.timeMs + (now - d.readAt) * d.rate : d.timeMs;
+    if (d.loop && inRoll(d)) return d.loop.startMs;
+    const t =
+      (d.playing && !deckHeld(d, now) ? d.timeMs + (now - d.readAt) * d.rate : d.timeMs) + aheadMs;
+    if (!d.loop?.sure || t < d.loop.endMs) return t;
+    const { startMs, endMs } = d.loop;
+    return startMs + ((t - endMs) % (endMs - startMs));
   }
 
   /** Deck state for the renderer, with positions as of now (it moves them on by `rate`). */
@@ -139,6 +178,7 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
   }
 
   private update(state: TrackState | null): void {
+    clearTimeout(this.stopCheck);
     if (!state) {
       if (this.connected) this.logger.log("rekordbox closed");
       this.connected = false;
@@ -152,6 +192,9 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
     this.decks = this.decks.map((prev, i) =>
       i < DECKS ? this.deckFrom(state.decks[i], prev, now) : null
     );
+    // the reader only calls on changes: a deck that stopped may not change any more
+    if (this.decks.some((d) => d?.playing && d.loopSteps !== undefined))
+      this.stopCheck = setTimeout(() => this.update(state), STOPPED_MS + 1);
     this.emit();
   }
 
@@ -160,7 +203,21 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
     const has = (bit: number) => (d.valid & bit) !== 0;
     if (!has(VALID.position) || !Number.isFinite(d.positionSec)) return null;
     const timeMs = d.positionSec * 1000;
-    const playing = has(VALID.playing) && d.playing;
+    const songId = has(VALID.contentId) && d.contentId > 0 ? String(d.contentId) : null;
+    const reported = has(VALID.playing) && d.playing;
+    let loopSteps: number | undefined;
+    if (
+      !reported &&
+      prev?.songId === songId &&
+      (prev.timeMs !== timeMs || now - prev.readAt <= STOPPED_MS)
+    ) {
+      const speed = (timeMs - prev.timeMs) / (now - prev.readAt);
+      loopSteps = prev.loopSteps ?? 0;
+      if (speed > 0.5 && speed < 2) loopSteps++;
+      else if (speed > 0) loopSteps = 0; // sought by hand
+    }
+    const looping = loopSteps !== undefined && (prev?.playing || loopSteps >= LOOP_STEPS);
+    const playing = reported || looping;
     // playback rate from position progress (pitch), smoothed; reset on jumps and pauses
     let rate = prev?.rate ?? 1;
     if (prev && playing && prev.playing && prev.timeMs !== timeMs) {
@@ -170,13 +227,28 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
         rate += (measured - rate) * RATE_SMOOTHING;
       }
     }
+    const playsOn = playing && prev?.playing && prev.songId === songId;
+    // reported again: it left a loop it was reported as standing in
+    const left = reported && prev?.loopSteps !== undefined;
+    let loop = playsOn && !left ? prev.loop : undefined;
+    if (playsOn && timeMs < prev.timeMs) {
+      // went round: where it would be without the loop is past the loop's end, by less than a step
+      const straightOn = prev.timeMs + (now - prev.readAt) * rate;
+      const endMs = Math.max(prev.timeMs, Math.min(straightOn, loop?.endMs ?? Infinity));
+      const startMs = endMs - (straightOn - timeMs);
+      const again =
+        !!loop &&
+        Math.abs(loop.endMs - endMs) < SAME_LOOP_MS &&
+        Math.abs(loop.startMs - startMs) < SAME_LOOP_MS;
+      loop = { startMs, endMs, sure: looping || again };
+    } else if (loop && timeMs > loop.endMs + LOOP_SLACK_MS) loop = undefined; // another loop
     const knob = (bit: number, v: number) => (has(bit) && Number.isFinite(v) ? v : 0.5);
     return {
       fader: has(VALID.fader) && Number.isFinite(d.fader) ? d.fader : 1,
       timeMs,
       bpm: has(VALID.bpm) && d.bpm > 0 ? d.bpm : 120,
       playing,
-      songId: has(VALID.contentId) && d.contentId > 0 ? String(d.contentId) : null,
+      songId,
       low: knob(VALID.eqLow, d.eqLow),
       mid: knob(VALID.eqMid, d.eqMid),
       high: knob(VALID.eqHi, d.eqHi),
@@ -185,6 +257,9 @@ export class DeckReaderService implements OnModuleInit, OnModuleDestroy {
       // keep extrapolating from the last change while the reported time stands still
       readAt: prev && prev.timeMs === timeMs && prev.playing === playing ? prev.readAt : now,
       rate,
+      ...(has(VALID.stems) && { stems: d.stems }),
+      ...(loopSteps !== undefined && { loopSteps }),
+      ...(loop && { loop }),
       ...(has(VALID.pitch) && d.pitchPercent > -100 && { pitch: 1 + d.pitchPercent / 100 })
     };
   }

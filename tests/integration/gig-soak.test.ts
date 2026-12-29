@@ -108,7 +108,10 @@ describe("gig rehearsal (DJ mode soak)", () => {
     };
     const overlays = new LayerSegments(wled as never);
     const mix = new DeckMixService(
-      { getDecks: () => decks, deckTimeMs: (i: number) => decks[i]?.timeMs ?? null } as never,
+      {
+        getDecks: () => decks,
+        deckTimeMs: (i: number, _now = 0, aheadMs = 0) => decks[i] && decks[i].timeMs + aheadMs
+      } as never,
       {
         listRegions: (songId: string) => {
           listReads++;
