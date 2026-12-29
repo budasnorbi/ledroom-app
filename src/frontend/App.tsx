@@ -244,13 +244,24 @@ function App() {
       <Toaster position="bottom-right" />
       <AskAboutLibrary />
 
-      {/* top bar: the open song, its transport, where the show goes.
+      {/* top bar: the pages, the open song, its transport, where the show goes.
           In DJ mode the decks take a row of their own below (DjDecks) */}
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 border-b min-h-12 shrink-0 bg-toolbar text-toolbar-foreground">
         <div className="flex items-center gap-2 text-sm font-bold shrink-0">
           <LucideAudioWaveform className="size-4.5" />
           LEDroom
         </div>
+        <Segmented
+          // nothing chosen yet on the welcome screen
+          value={welcome ? ("" as Page) : page}
+          onChange={setPage}
+          aria-label="Page"
+          options={[
+            { value: "show", label: "LED Show" },
+            { value: "sets", label: "Set Builder" },
+            { value: "requests", label: "Song Requests" }
+          ]}
+        />
         {showOpen && selectedSong ? (
           <>
             <div className="flex items-center flex-1 min-w-0 gap-2.5 pl-3 border-l basis-48">
@@ -283,7 +294,7 @@ function App() {
         )}
         {showOpen && <div className="flex-1" />}
         <DjDecks />
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
           {showOpen && (
             <>
               <VolumeControl />
@@ -427,20 +438,6 @@ function App() {
           )}
         </main>
       )}
-
-      <footer className="flex items-center justify-center border-t h-10 shrink-0 bg-toolbar text-toolbar-foreground">
-        <Segmented
-          // nothing chosen yet on the welcome screen
-          value={welcome ? ("" as Page) : page}
-          onChange={setPage}
-          aria-label="Page"
-          options={[
-            { value: "show", label: "LED Show" },
-            { value: "sets", label: "Set Builder" },
-            { value: "requests", label: "Song Requests" }
-          ]}
-        />
-      </footer>
     </div>
   );
 }
