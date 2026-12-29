@@ -19,6 +19,7 @@ export default tseslint.config(
       "resources/**",
       "test-results/**",
       "packages/**",
+      ".claude/**",
       // merged projects with their own tooling: rekordbox/ (C++/Python, node/ addon), song-request/web/
       // (own eslint + prettier config: pnpm --filter song-request-web lint)
       "rekordbox/**",

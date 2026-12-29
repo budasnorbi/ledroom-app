@@ -5,6 +5,10 @@ import path from "path";
 import { laneValue } from "@backend/nest/features/led/automation";
 import { tempoOf } from "@backend/nest/features/led/tempo";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { PYTHON } from "../python";
+
+// deep_analyse.py needs it even with the other packages stubbed
+const hasNumpy = spawnSync(PYTHON, ["-c", "import numpy"]).status === 0;
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "show-gen-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -87,7 +91,7 @@ function makeShow(
     return f;
   };
   const out = file("show.json");
-  execFileSync("python", [
+  execFileSync(PYTHON, [
     "tools/show-gen/make_show.py",
     file("song.json", {
       id: "1",
@@ -233,7 +237,7 @@ describe("sections start where the kick and the bass do", () => {
   });
 
   it("make_show.py passes its own checks", () => {
-    execFileSync("python", ["tools/show-gen/make_show.py", "--selfcheck"], { stdio: "pipe" });
+    execFileSync(PYTHON, ["tools/show-gen/make_show.py", "--selfcheck"], { stdio: "pipe" });
   });
 
   it("parts that sound alike look alike, what one adds shows on top", () => {
@@ -423,7 +427,7 @@ describe("sections start where the kick and the bass do", () => {
         (n) => (n <= 32 ? 0.2 : bass),
         { bass: (n) => (n > 8 && n <= 24 ? 1 : 0.2), kick: (n) => n <= 24 }
       ); // prettier-ignore
-    const other = song(0.9);
+    const other = song(0.95);
     expect(at(other, bar(25))).toMatch(/^Break/);
     expect(at(other, bar(33))).toMatch(/^Break/);
     expect(effectAt(other, 33)).not.toBe(effectAt(other, 25));
@@ -594,7 +598,7 @@ describe("sections start where the kick and the bass do", () => {
       fs.writeFileSync(path.join(dir, "song.json"), JSON.stringify(s));
       const files = ["song", "deep", "catalog", "strip", "none", "used", "profiles"];
       const argv = files.map((f) => path.join(dir, `${f}.json`));
-      const run = spawnSync("python", ["tools/show-gen/make_show.py", ...argv]);
+      const run = spawnSync(PYTHON, ["tools/show-gen/make_show.py", ...argv]);
       expect(fs.existsSync(path.join(dir, "none.json"))).toBe(false);
       return `${run.stderr}`.trim();
     };
@@ -890,7 +894,10 @@ describe("sections start where the kick and the bass do", () => {
 });
 
 describe("deep_analyse.py", () => {
-  it("takes no half-written stems of a run LEDroom stopped, and leaves none when it fails", () => {
+  it("takes no half-written stems of a run LEDroom stopped, and leaves none when it fails", ({
+    skip
+  }) => {
+    skip(!hasNumpy, "needs numpy");
     const work = path.join(dir, "stopped");
     const stubs = path.join(dir, "stubs");
     const left = ["demix/htdemucs/a/vocals.wav", "spec/a.npy"].map((f) => path.join(work, f));
@@ -921,7 +928,7 @@ def analyze(path, demix_dir, spec_dir, **_):
       JSON.stringify({ path: silence("Title .wav"), beats: [{ ms: 0 }, { ms: 500 }] })
     );
     const { stdout, stderr } = spawnSync(
-      "python",
+      PYTHON,
       ["tools/show-gen/deep_analyse.py", song, path.join(work, "deep.json"), work],
       {
         env: { ...process.env, PYTHONPATH: stubs, PYTHONDONTWRITEBYTECODE: "1" },
@@ -935,7 +942,10 @@ def analyze(path, demix_dir, spec_dir, **_):
   });
 });
 
-it("deep_analyse.py hears an MP3 where the app plays it, not late by its encoder's silence", () => {
+it("deep_analyse.py hears an MP3 where the app plays it, not late by its encoder's silence", ({
+  skip
+}) => {
+  skip(!hasNumpy, "needs numpy");
   const work = path.join(dir, "delay");
   const stubs = path.join(work, "stubs");
   fs.mkdirSync(path.join(stubs, "scipy"), { recursive: true });
@@ -962,7 +972,7 @@ def analyze(path, **_):
   const song = path.join(work, "song.json");
   fs.writeFileSync(song, JSON.stringify({ path: mp3, beats: [{ ms: 0 }, { ms: 500 }] }));
   const { stdout } = spawnSync(
-    "python",
+    PYTHON,
     ["tools/show-gen/deep_analyse.py", song, path.join(work, "deep.json"), work],
     {
       env: { ...process.env, PYTHONPATH: stubs, PYTHONDONTWRITEBYTECODE: "1" },
@@ -972,12 +982,15 @@ def analyze(path, **_):
   expect(Math.abs(Number(stdout) - 0.5)).toBeLessThan(0.005);
 });
 
-const hasLibrosa = spawnSync("python", ["-c", "import librosa, scipy.signal"]).status === 0;
+const hasLibrosa = spawnSync(PYTHON, ["-c", "import librosa, scipy.signal"]).status === 0;
 it.skipIf(!hasLibrosa)("music_facts.py passes its own checks", { timeout: 60_000 }, () => {
-  execFileSync("python", ["tools/show-gen/music_facts.py"], { stdio: "pipe" });
+  execFileSync(PYTHON, ["tools/show-gen/music_facts.py"], { stdio: "pipe" });
 });
 
-it("deep_analyse.py splits a song the same way each time: demucs draws the same random shift", () => {
+it("deep_analyse.py splits a song the same way each time: demucs draws the same random shift", ({
+  skip
+}) => {
+  skip(!hasNumpy, "needs numpy");
   const work = path.join(dir, "seeded");
   const stubs = path.join(work, "stubs");
   for (const folder of ["scipy", "demucs"])
@@ -1007,7 +1020,7 @@ def analyze(*_, **__):
   );
   const split = () =>
     spawnSync(
-      "python",
+      PYTHON,
       ["tools/show-gen/deep_analyse.py", song, path.join(work, "deep.json"), work],
       {
         env: { ...process.env, PYTHONPATH: stubs, PYTHONDONTWRITEBYTECODE: "1" },

@@ -45,6 +45,9 @@ describe("rekordbox folders", () => {
 it("ffmpeg counts as found only with ffprobe beside it", async () => {
   vi.stubEnv("PATH", tmp);
   vi.stubEnv("APPDATA", "");
+  // the Homebrew folders are always searched on macOS: hide this machine's own tools
+  const exists = fs.existsSync;
+  vi.spyOn(fs, "existsSync").mockImplementation((p) => String(p).startsWith(tmp) && exists(p));
   const exe = (name: string) => (process.platform === "win32" ? `${name}.exe` : name);
   const found = async () => (await dependenciesStatus()).tools.find((t) => t.id === "ffmpeg")?.path;
   fs.writeFileSync(path.join(tmp, exe("ffmpeg")), "");
