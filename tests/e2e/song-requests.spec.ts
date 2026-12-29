@@ -17,6 +17,7 @@ import {
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { copyLibrary } from "./rekordbox-copy";
 
 const PORT = 3987;
 
@@ -60,9 +61,9 @@ test.describe.serial("Song Requests", () => {
   test.beforeAll(async () => {
     userData = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-requests-"));
     app = await electron.launch({
-      args: [".", `--user-data-dir=${userData}`],
+      args: [".", "--mute-audio", `--user-data-dir=${userData}`],
       cwd: path.resolve(__dirname, "../.."),
-      env: appEnv()
+      env: { ...appEnv(), ...(await copyLibrary(userData)) }
     });
     win = await app.firstWindow();
   });

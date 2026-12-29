@@ -35,7 +35,7 @@ test("a show deleted by mistake comes back with a backup restored in Settings", 
   delete env.ELECTRON_RUN_AS_NODE;
   const start = () =>
     electron.launch({
-      args: [".", `--user-data-dir=${userData}`],
+      args: [".", "--mute-audio", `--user-data-dir=${userData}`],
       cwd: path.resolve(__dirname, "../.."),
       env
     });
