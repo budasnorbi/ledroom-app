@@ -120,6 +120,17 @@ describe("tools/show-gen/db.ts", () => {
     expect(JSON.parse(await db("marks", "t"))).toEqual({ t: [] });
   });
 
+  it("tells the kind of part other songs play an effect in", async () => {
+    const [first, ...rest] = show.regions;
+    const regions = [{ ...first, label: "Build: Laser" }, ...rest];
+    fs.writeFileSync(file, JSON.stringify({ ...show, regions }));
+    await db("write", file);
+    expect(JSON.parse(await db("used", "other")).jobs).toEqual({
+      [`Build|${first.effect!.fxName}`]: 1
+    });
+    expect(JSON.parse(await db("used", "s")).jobs).toEqual({});
+  });
+
   it("tells the sliders other songs play an effect with, and the DJ's picks in Versions", async () => {
     await db("write", file);
     const pick = { at: "1", regionId: "r", kind: "Drop", picked: "now", offers: [] };

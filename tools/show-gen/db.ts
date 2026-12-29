@@ -207,6 +207,8 @@ if (command === "devices") {
   const intros: Record<string, number> = {};
   /** How many other songs play an effect with these very sliders. */
   const settings: Record<string, number> = {};
+  /** "Build|effect" -> how many other songs play it in that kind of part. */
+  const jobs: Record<string, number> = {};
   for (const other of Object.keys(repo.countRegionsBySong())) {
     if (other === songId) continue;
     const names = new Set(
@@ -221,6 +223,13 @@ if (command === "devices") {
       })
     );
     for (const look of looks) if (look) settings[look] = (settings[look] ?? 0) + 1;
+    const kinds = new Set(
+      repo.listRegions(other).map((r) => {
+        if (!("effect" in r) || !r.effect.fxName || !r.label?.includes(":")) return "";
+        return `${r.label.split(":")[0]}|${r.effect.fxName}`;
+      })
+    );
+    for (const kind of kinds) if (kind) jobs[kind] = (jobs[kind] ?? 0) + 1;
     const opening = repo
       .listRegions(other)
       .filter((r) => !r.layer && !r.hidden)
@@ -261,7 +270,17 @@ if (command === "devices") {
     ])
   );
   console.log(
-    JSON.stringify({ effects: used, intros, palettes, taste, recent, recentSongs, settings, picks })
+    JSON.stringify({
+      effects: used,
+      intros,
+      palettes,
+      taste,
+      recent,
+      recentSongs,
+      settings,
+      jobs,
+      picks
+    })
   );
 } else if (command === "untouched") {
   const generated = allGenerated();

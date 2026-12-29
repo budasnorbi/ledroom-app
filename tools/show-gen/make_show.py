@@ -47,6 +47,9 @@ def choose(pool, used, taken, seed, taste={}, recent={}, beside=()):
 # a look the DJ likes ranks as if this many fewer songs used it. With 6 the same few came back in every
 # third song (Spotlight, Drift, Counter Waves); every song its own goes first
 PICK = float(os.environ.get("SHOW_GEN_PICK", 2))
+# how much more a song counts that plays the look in the same kind of part: by songs alone the looks only
+# builds use were always the rarest, and every third build had one of the same three
+JOB = float(os.environ.get("SHOW_GEN_JOB", 5))
 
 
 def liked_in(picks):
@@ -447,6 +450,7 @@ for _picks in USED.get("picks", {}).values():
 LIKED = {k: liked_in(p) for k, p in BY_KIND.items()}
 PICKED = {k: picked_in(p) for k, p in BY_KIND.items()}
 USED_SETTINGS = USED.get("settings", {})  # "effect|ix c1 c2 c3" -> how many other songs play it so
+JOBS = USED.get("jobs", {})  # "Build|effect" -> how many other songs play it in that kind of part
 USED = USED.get("effects", {})
 LIBRARY = json.load(open(sys.argv[8])) if len(sys.argv) > 8 else {}
 PROFILES = json.load(open(sys.argv[7])) if len(sys.argv) > 7 else {}
@@ -1480,7 +1484,7 @@ ROLES = {
     "drop_fill": (pool(r"Fest Sparks(?!.*Swell)( .*)?", "Fest Glitter", "Fest Chase Sparkle", "Fest Twinkle",
                        "Fest Sparkle Base", "Fest Ripple"), 0.25, "MA", "Drop fill"),
     # rising into what follows: Comet lands on the far end at the cycle end
-    "fillup": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Shake Fill", "Fest Comet"), None, "A",
+    "fillup": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Shake Fill", "Fest Comet", *LEAD_OPENS), None, "A",
                "Fill"),
     # into a drop: they climb from dark to full over the fill, by themselves or with their slider
     # (LEAD_OPENS); measured over two beats, Comet only gets to a third. No Fills Rush Mix or Sweep In Duo:
@@ -1802,8 +1806,10 @@ def pick(key, role):
         picks = LIKED.get(ROLES[role][3], {})  # what the DJ picked for this kind of part counts like many songs
         likes = {n: TASTE.get(n, 0) + PICK * liking(picks, n) for n in suited}
         beside = {n for names in RECENT_SONGS[:1] for n in names}
-        used = {n: USED.get(n, 0) / ways.get((role, n), 1) for n in suited}
-        played = {n: USED_SETTINGS.get(slider_key(n, role_setting(role, n)), 0) for n in suited}
+        used = {n: (USED.get(n, 0) + JOB * JOBS.get(f"{ROLES[role][3]}|{n}", 0)) / ways.get((role, n), 1)
+                for n in suited}
+        # builds and fills move the slider themselves: their stored values say nothing
+        played = {n: USED_SETTINGS.get(slider_key(n, role_setting(role, n)), 0) for n in suited if role in LIGHT}
         rank = lambda names: ranked(names, used, taken, SEED + zlib.crc32(key.encode()), likes, recent, played, beside)
         order = rank(suited)
         # left out only now, not from the pool: a smaller pool turns the seed's order, and with it
@@ -1976,8 +1982,11 @@ def fill(a, b, why, in_drop=False):
                   f"{[g - a + 1 for g in gaps]}")
         return
     if not gaps:
-        use("fill", "fillup", a, b, lambda L: {"bri": [kf(0, 120), kf(L, 255)]},
-            why=why + "; music keeps going: a fill-up rise", periodFit=1)
+        name = pick("fill", "fillup")
+        opens = {OPENINGS[name]["slider"]: (10, 255)} if name in LEAD_OPENS else {}
+        use("fill", "fillup", a, b, lambda L: {k: [kf(0, x), kf(L, y)] for k, (x, y) in
+                                               ({"bri": (120, 255)} | opens).items()},
+            why=why + "; music keeps going: a fill-up rise", **({"period": 1} if opens else {"periodFit": 1}))
         return
     s = beat_ms(a)
     bri = []
