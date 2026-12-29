@@ -20,7 +20,8 @@
  *                                          refuses a show that breaks the editor's region rules;
  *                                          with --if-empty a song that has regions is left alone,
  *                                          with --if-untouched one that `untouched` does not name,
- *                                          with --again the parts the DJ changed or picked stay
+ *                                          with --again the parts the DJ changed or picked stay,
+ *                                          with --marked all but the parts they marked as off
  *   db.cjs <timeline.db> shows <out.json>  writes every song's regions as they are now, with the
  *                                          generator's reasons and whether the DJ edited them
  *   db.cjs <timeline.db> untouched        prints the songs whose generated show the DJ has neither
@@ -38,8 +39,9 @@ import type { Region } from "../../src/backend/nest/features/led/led.types";
 import { clashes, packLayers } from "../../src/frontend/utils/region-clash";
 import { recolorRegions } from "../../src/frontend/utils/recolor";
 import { NO_GRID, resolveRegions } from "../../src/backend/nest/features/led/region-links";
+import type { OffMark } from "../../src/backend/nest/features/led/off-marks";
 import type { VersionPick } from "../../src/backend/nest/features/led/version-picks";
-import { djSpans, keepSpans, played } from "./keep";
+import { djSpans, keepSpans, played, unmarkedSpans } from "./keep";
 import { tempoOf, type Tempo } from "../../src/backend/nest/features/led/tempo";
 import path from "path";
 import Database from "better-sqlite3";
@@ -75,8 +77,10 @@ function tempoBeside(show: string): Tempo | null {
   return tempoOf({ bpm, beats: beats.map((b) => ({ offsetMs: b.ms })), encoderDelayMs: 0 });
 }
 
+/** Only the parts the DJ marked as off (M key) get other looks. */
+const marked = process.argv.includes("--marked");
 /** Another show of a song: none of its last ones over again, but what the DJ made of them stays. */
-const again = process.argv.includes("--again");
+const again = marked || process.argv.includes("--again");
 /** How many of a song's last shows its next one avoids. */
 const TAKES = 3;
 
@@ -334,19 +338,30 @@ if (command === "devices") {
       const picks = (repo.getSongData("versionPicks", show.songId) ?? []) as VersionPick[];
       const liked = picks.filter((p) => p.picked === "now" && !p.auto).map((p) => p.regionId);
       const asMade = played(packed(last.regions.map(asStored)));
-      const spans = djSpans(asMade, played(packed(before)), new Set(liked), canonical);
+      const mine = djSpans(asMade, played(packed(before)), new Set(liked), canonical);
+      const marks = (repo.getSongData("offMarks", show.songId) ?? []) as OffMark[];
+      const off = marks.flatMap((m) => m.regions.filter((r) => r.layer === 1).map((r) => r.id));
+      const spans = marked ? unmarkedSpans(now, new Set(off)) : mine;
+      if (marked && !now.some((r) => off.includes(r.id))) return null; // dealt with already
       if (spans.length) {
         const { kept, fresh } = keepSpans(now, played(written), spans, tempoBeside(file));
-        written = [...fresh.map((f) => f.region), ...kept];
+        written = [...fresh, ...kept].map((f) => f.region);
         const broken = ruleBreaks(written);
         if (broken.length)
           throw new Error(
             `Not written, the DJ's parts don't fit the new show:\n${broken.join("\n")}`
           );
         // without the DJ's parts: they still count as theirs next time
-        show.regions = fresh.map((f) => f.region);
-        show.reasons = fresh.map((f) => show.reasons?.[f.from]);
-        console.log(`${show.songId}: ${spans.length} stretches of the DJ's kept`);
+        const own = ({ region: r }: { region: Region }) =>
+          !mine.some(([from, to]) => r.startMs < to && r.endMs > from);
+        const reasonOf = new Map(last.regions.map((r, i) => [(r as Region).id, last.reasons?.[i]]));
+        const old = kept.filter(own);
+        show.regions = [...fresh, ...old].map((f) => f.region);
+        show.reasons = [
+          ...fresh.map((f) => show.reasons?.[f.from] ?? null),
+          ...old.map((f) => reasonOf.get(now[f.from].id) ?? null)
+        ];
+        console.log(`${show.songId}: ${spans.length} stretches kept`);
       }
     }
     // kept for the show log: the generator's version next to what the DJ makes of it
@@ -374,7 +389,7 @@ if (command === "devices") {
   console.log(
     saved
       ? `${show.songId}: ${saved.before.length} regions replaced by ${saved.after.length}`
-      : `${show.songId}: not written, the song has a show of the DJ's`
+      : `${show.songId}: not written, ${marked ? "no part of the show is marked as off" : "the song has a show of the DJ's"}`
   );
 } else {
   throw new Error(`Unknown command ${command}`);

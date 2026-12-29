@@ -196,6 +196,34 @@ describe("tools/show-gen/db.ts", () => {
     expect(plays().join()).not.toContain("Drift");
   });
 
+  it("changes only the marked parts and those that look like them; the marks are dealt with then", async () => {
+    three("Fest Laser");
+    await db("write", file);
+    const at = { at: "1", ms: 9000 };
+    const mark = (id: string, layer = 1) => ({ ...at, regions: [{ id, label: "", layer }] });
+    // another look on the first part: not like the marked one
+    const first = resolveRegions(repo.listRegions("s"), NO_GRID).regions.find((r) =>
+      r.id.endsWith("a")
+    )!;
+    repo.upsertRegion({ ...first, effect: { ...first.effect, fxName: "Fest Drift" } });
+    repo.saveSongData("offMarks", "s", [mark("Fest Laserb"), mark("gone"), mark("Fest Laserv", 2)]);
+    three("Fest Ends");
+    expect(await db("write", file, "--marked")).toContain("1 stretches kept");
+    expect(plays()).toEqual([
+      "Fest Drift 0: 0-8",
+      "Fest Ends 0: 16-24",
+      "Fest Ends 0: 8-16",
+      "Fest Ends 1: 8-16",
+      "Fest Laser 1: 0-8"
+    ]);
+    expect(await db("write", file, "--marked")).toContain("no part of the show is marked");
+    // the first part is still the DJ's
+    three("Fest Meter");
+    await db("write", file, "--again");
+    expect(plays()).toContain("Fest Drift 0: 0-8");
+    expect(plays().join()).not.toContain("Ends");
+  });
+
   it("another show: what the DJ took out stays dark", async () => {
     three("Fest Laser");
     await db("write", file);

@@ -202,6 +202,9 @@ analysis is still there. The stretches the DJ worked on stay as they are (`keep.
 what lies over it is no longer as generated, and the looks they picked again in Versions ("now"). A
 show made by hand is never replaced. In LEDroom it comes as one undo step.
 
+`--marked` instead of `--again`, or "Change them" beside the off marks: the other way round. Only the
+parts the DJ marked as off (M key), and those with the same look, get other effects.
+
 ## Making all shows again
 
 `node tools/show-gen/run.mjs --remake` makes every generated show again that the DJ has not

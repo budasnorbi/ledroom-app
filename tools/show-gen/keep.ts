@@ -9,6 +9,20 @@ const EDGE_MS = 100;
 
 type Span = [startMs: number, endMs: number];
 
+/** Regions with the same one look alike: parts that sound alike get it, and are changed together. */
+const lookOf = (r: Region) => `${r.label}|${r.effect.fxName}|${r.effect.col.join()}`;
+
+/** Spans in order, those next to each other as one. */
+function joined(spans: Span[]): Span[] {
+  const out: Span[] = [];
+  for (const span of spans.sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last && span[0] - last[1] < EDGE_MS) last[1] = Math.max(last[1], span[1]);
+    else out.push([...span]);
+  }
+  return out;
+}
+
 const over = (regions: Region[], [from, to]: Span) =>
   regions.filter((r) => r.startMs < to - EDGE_MS && r.endMs > from + EDGE_MS);
 
@@ -26,19 +40,27 @@ export function djSpans(
   // by what plays, not by which region: cutting a line gives its halves new ids
   const during = (all: Region[], span: Span) =>
     form(over(all, span).map((r) => ({ ...r, id: 0, parentId: 0, groupId: 0 })));
-  const lookOf = (r: Region) => `${r.label}|${r.effect.fxName}|${r.effect.col.join()}`;
   const likedLooks = new Set(now.filter((r) => liked.has(r.id)).map(lookOf));
-  const spans: Span[] = [];
   // the generated ones too: where the DJ took one out, it stays dark
   const bases = [...now, ...generated].filter((r) => !r.layer);
-  for (const r of bases.sort((a, b) => a.startMs - b.startMs)) {
+  const touched = bases.filter((r) => {
     const span: Span = [r.startMs, r.endMs];
-    if (!likedLooks.has(lookOf(r)) && during(generated, span) === during(now, span)) continue;
-    const last = spans.at(-1);
-    if (last && span[0] - last[1] < EDGE_MS) last[1] = Math.max(last[1], span[1]);
-    else spans.push(span);
-  }
-  return spans;
+    return likedLooks.has(lookOf(r)) || during(generated, span) !== during(now, span);
+  });
+  return joined(touched.map((r): Span => [r.startMs, r.endMs]));
+}
+
+/** All of the song but the base regions the DJ marked as off (`marked`) and those that look like them. */
+export function unmarkedSpans(now: Region[], marked: ReadonlySet<string>): Span[] {
+  const bases = now.filter((r) => !r.layer);
+  const off = new Set(bases.filter((r) => marked.has(r.id)).map(lookOf));
+  const spans = joined(
+    bases.filter((r) => off.has(lookOf(r))).map((r): Span => [r.startMs, r.endMs])
+  );
+  const starts = [-Infinity, ...spans.map((s) => s[1])];
+  return starts
+    .map((from, i): Span => [from, spans[i]?.[0] ?? Infinity])
+    .filter(([from, to]) => over(now, [from, to]).length);
 }
 
 /** `r` between two song times, playing there as it did; itself when it lies within them. */
@@ -59,7 +81,7 @@ export function keepSpans(
   next: Region[],
   spans: Span[],
   tempo: Tempo | null
-): { kept: Region[]; fresh: { region: Region; from: number }[] } {
+): { kept: { region: Region; from: number }[]; fresh: { region: Region; from: number }[] } {
   const starts = [-Infinity, ...spans.map((s) => s[1])];
   const gaps = starts.map((from, i): Span => [from, spans[i]?.[0] ?? Infinity]);
   const cutTo = (all: Region[], within: Span[]) => {
@@ -79,7 +101,7 @@ export function keepSpans(
         : { region, from }
     );
   };
-  return { kept: cutTo(before, spans).map((p) => p.region), fresh: cutTo(next, gaps) };
+  return { kept: cutTo(before, spans), fresh: cutTo(next, gaps) };
 }
 
 /** Regions as they play: the copies with their original's look. */

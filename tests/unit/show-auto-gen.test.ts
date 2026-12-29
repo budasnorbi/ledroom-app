@@ -200,7 +200,8 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       children()[1].stdout.emit("data", Buffer.from("a: not written, the song has a show"));
       children()[1].emit("exit", 0);
       await expect(byHand).rejects.toThrow("made by hand");
-      const failed = service.again("a");
+      const failed = service.again("a", true);
+      expect(spawn.mock.lastCall![1].at(-1)).toBe("--marked");
       children()[2].emit("exit", 1);
       await expect(failed).rejects.toThrow("stopped");
       expect(told).toHaveBeenCalledTimes(1);

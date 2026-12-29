@@ -40,7 +40,8 @@ the new one next to the old.
   time with the regions on air and their reasons (appData `offMarks`); the toolbar's
   "N off" button copies them as a pasted "LEDroom off marks" note (Shift+click clears).
   Read them directly with `node tools/show-gen/run.mjs <songId> --marks`. Treat each mark like a
-  region note.
+  region note. The DJ can also have just those parts changed ("Change them", `--marked`), or ask for
+  another show that keeps what they changed or picked ("Another show" in Versions, `--again`).
 - There is no trained model yet. The show log (`showExamples`) is training data for a
   future own model; never suggest bringing back LLM generation.
 

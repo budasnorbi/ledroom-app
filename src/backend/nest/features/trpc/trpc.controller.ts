@@ -185,10 +185,10 @@ export class TrpcControllerService {
     analyseSong: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
       .mutation(({ input }) => this.showAutoGen.analyse(input.songId)),
-    /** Another show for the song, keeping what the DJ made of this one; done when it is there. */
+    /** Another show for the song, keeping what the DJ made of this one (`marked`: all but the parts marked as off). */
     anotherShow: this.trpc.procedure
-      .input(z.object({ songId: z.string() }))
-      .mutation(({ input }) => this.showAutoGen.again(input.songId)),
+      .input(z.object({ songId: z.string(), marked: z.boolean().optional() }))
+      .mutation(({ input }) => this.showAutoGen.again(input.songId, input.marked)),
     /** Moments the DJ marked as feeling off (M while a show plays), for fixing the generator. */
     ledOffMarks: this.trpc.procedure
       .input(z.object({ songId: z.string() }))
