@@ -197,6 +197,41 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
     child.on("exit", (code) => done(code === 0 ? undefined : this.failure(output)));
   }
 
+  /**
+   * Makes the song another show, with other effects than its last ones; the parts the DJ changed or
+   * picked stay. `marked`: only the parts they marked as off change. Done when it is written; the app
+   * takes it as an undo step.
+   */
+  async again(songId: string, marked = false): Promise<void> {
+    if (!showGenScript()) throw new Error("LEDroom makes no shows on this computer");
+    if (!pluginEnabled(this.timeline, "show-generator"))
+      throw new Error("The show generator is switched off in Settings");
+    if (this.running)
+      throw new Error("A song is being analysed or gets its show: try again when it is done");
+    let output = "";
+    const child = this.start(
+      [songId, "--reuse", "--write", marked ? "--marked" : "--again"],
+      (text) => (output = (output + text).slice(-8000))
+    );
+    this.making = songId;
+    await new Promise<void>((resolve, reject) => {
+      const done = (error?: string) => {
+        if (this.running !== child) return; // "error" and "exit" can both come
+        this.running = undefined;
+        this.making = null;
+        if (error === undefined && output.includes(": not written,"))
+          error = marked
+            ? "What was marked as off is not in the show any more"
+            : "This show was made by hand: it is left as it is";
+        if (error !== undefined) return reject(new Error(error));
+        for (const listener of this.listeners) listener(songId);
+        resolve();
+      };
+      child.on("error", (e) => done(e.message));
+      child.on("exit", (code) => done(code === 0 ? undefined : this.failure(output)));
+    });
+  }
+
   private failure(output: string): string {
     this.logger.debug(output.trim()); // the DJ is only told the reason
     if (this.runTicks < MAX_RUN_TICKS) return reasonOf(output);
@@ -294,7 +329,11 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private start(args: string[], onOutput: (text: string) => void): ChildProcess {
     const child = spawn(process.execPath, [showGenScript()!, ...args], {
       cwd: app.getAppPath(),
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        LEDROOM_USER_DATA: app.getPath("userData")
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true
     });

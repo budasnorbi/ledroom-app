@@ -1,5 +1,6 @@
 import type { WledEffect } from "@backend/nest/features/led/led.types";
 import { cosApprox, lookEnvelope, lookMotion, MAX_LOOK_COPIES, sinApprox } from "./fest-looks";
+import { storyAt } from "./fest-stories";
 import { lookRecipe } from "@backend/nest/features/led/effect-catalog";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 
@@ -1193,6 +1194,15 @@ export function renderFest(input: FestFrameInput): Uint8Array | null {
       break;
     }
     default: {
+      const story = storyAt(name, e, len, cycle, f);
+      if (story) {
+        if (len <= 1) return staticFrame(out, len, col0);
+        each((i) => {
+          const [a, b] = story((i + 0.5) / len);
+          return addLight(addLight(bg, col0, clamp01(a)), second, clamp01(b));
+        });
+        break;
+      }
       // a look effect: the recipe engine (C++ composeLook() in fest_looks.h)
       const look = lookRecipe(name);
       if (!look) return null;

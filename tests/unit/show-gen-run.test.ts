@@ -54,7 +54,7 @@ describe.runIf(process.platform === "win32")("tools/show-gen/run.mjs", () => {
       `const out = process.argv.find((a) => a.startsWith("--outfile=")).slice(10);
        require("fs").writeFileSync(out, /analyse.cjs$/.test(out)
          ? 'require("fs").writeFileSync(process.argv[3], JSON.stringify({ beats: [{ ms: +process.env.GRID }], ...JSON.parse(process.env.AUDIO) })); if (process.env.STOP) process.kill(process.ppid)'
-         : 'const [, , a, b] = process.argv; console.log(JSON.stringify(b === "devices" ? [{ id: "d", name: "S", mac: "m" }] : a === "check" ? { findings: [], summary: {} } : []))');`
+         : 'const [, , a, b] = process.argv; if (a === "profiles") { require("fs").writeFileSync(process.argv[4], "{}"); } console.log(JSON.stringify(b === "devices" ? [{ id: "d", name: "S", mac: "m" }] : a === "check" ? { findings: [], summary: {} } : []))');`
     );
     write(path.join(dir, "LEDroom/wled-catalogs/m.json"), '{"effects":[]}');
     write(path.join(repo, "tools/show-gen/make_show.py"), "");
@@ -100,6 +100,12 @@ describe.runIf(process.platform === "win32")("tools/show-gen/run.mjs", () => {
     expect(made.stderr).toBe("");
     expect(made.stdout).toContain("4/4 not written");
     expect(Object.keys(JSON.parse(fs.readFileSync(library, "utf8")))).toEqual(["7"]);
+    // the measured looks are kept for the next song
+    const kept = fs.readdirSync(path.dirname(work)).filter((f) => f.startsWith("profiles-"));
+    expect(kept).toHaveLength(1);
+    const { mtimeMs } = fs.statSync(path.join(path.dirname(work), kept[0]));
+    run([], 1);
+    expect(fs.statSync(path.join(path.dirname(work), kept[0])).mtimeMs).toBe(mtimeMs);
   });
 
   it("analyses a song again whose analysis is of an older kind", () => {

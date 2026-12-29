@@ -7,6 +7,8 @@ import type { VersionPick } from "@backend/nest/features/led/version-picks";
 import { canRenderInApp, paletteLut, renderFest } from "./fest-render";
 import { isNeutral, recolorRegions } from "./recolor";
 import { splitRegion } from "./region-split";
+import openings from "./openings.json";
+import { OWN_SETTINGS } from "./own-settings";
 import { freeLayer } from "./region-clash";
 import { reversePixels, screenOver } from "./stage-frames";
 
@@ -18,7 +20,7 @@ const SONG = "Song";
 const SWAPPED = "Swapped";
 type Colors = typeof SONG | typeof SWAPPED | undefined;
 
-type Look = [effect: string, period: number, set?: Partial<LedRegion["effect"]>];
+export type Look = [effect: string, period: number, set?: Partial<LedRegion["effect"]>];
 
 /**
  * What Robin (24, an invented rave fan) likes in each kind of part: slow wide light in breaks, one
@@ -42,8 +44,8 @@ const TASTE: {
     ],
     // only effects that open (OPENS) or rise over their cycle
     more: [
+      ...Object.entries(openings).map(([name, o]): Look => [name, o.period]),
       ["Fest Meter", 1, { c1: 40, c2: 120 }],
-      ["Fest Stripes", 1],
       ["Fest Fill Up", 8],
       ["Fest Ramp", 8]
     ]
@@ -110,12 +112,13 @@ const TASTE: {
       ["Fest Shake Fill", 2]
     ],
     more: [
-      ["Fest Stripes", 1],
-      ["Fest Spotlight", 1],
+      // the ones that open calmly within a few beats
+      ...Object.entries(openings).flatMap(([name, o]): Look[] =>
+        o.period === 1 ? [[name, 1]] : []
+      ),
       ["Fest Fills Rush Mix", 2],
       ["Fest Fills Sweep In Duo", 2],
       ["Fest Ramp", 2],
-      ["Fest Meter", 1],
       ["Fest Fill Up", 2]
     ]
   },
@@ -132,21 +135,15 @@ const TASTE: {
     bold: true
   }
 ];
-/** The slider that opens an effect over a build or into a drop. */
-const OPENS: Record<string, "ix" | "c1"> = {
-  "Fest Ends": "ix",
-  "Fest Spotlight": "ix",
-  "Fest Center Burst": "ix",
-  "Fest Meter": "ix",
-  "Fest Stripes": "c1"
-};
+/** The slider that opens an effect over a build or into a drop, and the beats a cycle takes then. */
+const OPENS = openings as Record<string, { slider: "ix" | "c1" | "c2"; period: number }>;
 
 /** The families `more` draws from: clear moving shapes; none that flash or chop. */
 const FAMILIES =
-  /^Fest (?!.*\b(Flash|Gate)\b)(Beams|Bars|Dots|Fills|Waves|Clouds|Meteor|Comet|Scanner|Bounce|Phaser|Aurora|Drift)\b/;
+  /^Fest (?!.*\b(Flash|Gate)\b)(Beams|Bars|Dots|Fills|Waves|Clouds|Meteor|Comet|Scanner|Bounce|Phaser|Aurora|Drift|Tide|Curtains|Flood|Kaleido)\b/;
 /** Stronger shapes for the parts with a beat. */
 const BOLD =
-  /^Fest (Beam Burst|Center Burst|Collide|Color Blocks|Color Step|Counter Waves|Fire|Gradient Flip|Laser|Noise|Odd Even|Plasma|Pulse Wave|Shake Fill|Shutter|Sinelon|Step Chase|Stripes)$/;
+  /^Fest (Beam Burst|Big Bang|Center Burst|Collide|Color Blocks|Color Step|Counter Waves|Cradle|Crash|Echo|Fire|Firework|Gradient Flip|Laser|Noise|Odd Even|Plasma|Pulse Wave|Rope|Shake Fill|Shockwave|Shutter|Sinelon|Step Chase|Storm|Stripes|Supernova|Vortex)$/;
 /** There and back in one cycle, so two moves: at one beat a cycle they would flicker. */
 const TWO_MOVES = /^Fest (Waves|Clouds|Sinelon)\b|\b(Sway|Swing|Bounce|Orbit)\b/;
 const familyOf = (effect: string) => effect.split(" ")[1] ?? effect;
@@ -194,7 +191,7 @@ const tasteFor = (kind: string) => TASTE.find((t) => t.kind.test(kind))!;
  */
 function likedIn(kind: RegExp, picks: readonly VersionPick[]) {
   const score = new Map<string, number>();
-  for (const p of picks.filter((p) => tasteFor(p.kind).kind === kind))
+  for (const p of picks.filter((p) => !p.auto && tasteFor(p.kind).kind === kind))
     for (const o of p.offers)
       for (const name of o.effect.split(MIX).flatMap((e) => [e, `~${familyOf(e)}`])) {
         const n = p.picked === o.key ? 1 : p.picked === "none" || p.picked === MORE ? -1 : -1 / 3;
@@ -306,6 +303,17 @@ export function partsOf(
   });
 }
 
+/**
+ * An effect with sliders of the song's own: picked in many songs with its stock ones, the DJ's
+ * favourites looked the same in all of them. Builds and short fills keep theirs: those open or fade.
+ */
+function ownLook(look: Look, songId: string): Look {
+  const [name, period, set] = look;
+  const own = OWN_SETTINGS[name] ?? [];
+  const mine = own[hash(`${songId}${name}`) % (own.length + 1)]; // one in so many keeps the stock ones
+  return set || !mine ? look : [name, period, mine];
+}
+
 /** Every look the strip has for this kind of part besides the one it plays now. */
 function looksFor(base: LedRegion, catalog: Pick<WledCatalog, "effects">): Look[] {
   const { looks, more, bold } = tasteFor(kindOf(base));
@@ -317,9 +325,10 @@ function looksFor(base: LedRegion, catalog: Pick<WledCatalog, "effects">): Look[
       : more;
   const all = new Map([...others, ...looks].map((look) => [look[0], look]));
   all.delete(catalog.effects[base.effect.fx]);
-  return [...all.values()].filter(
+  const drawn = [...all.values()].filter(
     ([name]) => catalog.effects.includes(name) && canRenderInApp(name)
   );
+  return typeof more === "number" ? drawn.map((look) => ownLook(look, base.songId)) : drawn;
 }
 
 /**
@@ -373,6 +382,43 @@ export function moreVersions(
       out.push(v);
     }
   return out;
+}
+
+/**
+ * Picks for the parts the DJ left open: an effect like the ones they picked in that kind of part
+ * (`learned`), of a family the song doesn't show yet. Where none is, the part stays as it is.
+ */
+export function restPicks(
+  parts: Part[],
+  picks: Record<string, string | undefined>,
+  catalog: Pick<WledCatalog, "effects">,
+  show: [Rgb, Rgb],
+  learned: readonly VersionPick[]
+): { part: Part; picked: string }[] {
+  const names = (part: Part, v?: Version) =>
+    ((v && effectsOf(v)) ?? catalog.effects[part.base.effect.fx] ?? "").split(MIX);
+  const chosen = (part: Part) => part.versions.find((v) => v.key === picks[part.base.id]);
+  const used = new Set(parts.flatMap((p) => names(p, chosen(p)).map(familyOf)));
+  return parts
+    .filter((part) => !picks[part.base.id])
+    .map((part) => {
+      const { base, versions } = part;
+      const liked = likedIn(tasteFor(kindOf(base)).kind, learned);
+      if (liked(names(part)[0]) > 0) return { part, picked: "now" };
+      const order = ([name]: Look) => hash(`${base.songId}${base.id}${name}`);
+      const look = looksFor(base, catalog)
+        .filter(([name]) => liked(name) > 0 && !used.has(familyOf(name)))
+        .sort((a, b) => order(a) - order(b))[0];
+      if (!look) return { part, picked: "now" };
+      used.add(familyOf(look[0]));
+      const colors = colorsFor(base, show)[0];
+      const picked = keyOf(look, colors);
+      if (versions.some((v) => v.key === picked)) return { part, picked };
+      // not on offer yet: it opens a round of others
+      const wider = { ...part, versions: [...versions, { key: picked, look, colors }] };
+      const others = moreVersions(wider, catalog, show, learned).slice(0, ROUND - 1);
+      return { part: { ...part, versions: [...wider.versions, ...others] }, picked };
+    });
 }
 
 /** The part with the versions shown for it earlier, beyond its first ones. */
@@ -436,6 +482,9 @@ export function lightAt(regions: LedRegion[], catalog: WledCatalog, tempo: Tempo
   return strip;
 }
 
+/** Regions of the show whose light was asked for: every version of a part asks again. */
+const lightOfRegion = new WeakMap<LedRegion, number>();
+
 /** Mean light of one region alone (0-1). */
 function meanLight(r: LedRegion, catalog: WledCatalog, tempo: Tempo): number {
   const steps = 200;
@@ -445,6 +494,33 @@ function meanLight(r: LedRegion, catalog: WledCatalog, tempo: Tempo): number {
     for (let k = 0; k < rgb.length; k += 3) sum += Math.max(rgb[k], rgb[k + 1], rgb[k + 2]);
   }
   return sum / steps / PREVIEW_LEDS / 255;
+}
+
+/**
+ * Where in its cycle (0-1) a look has to start for its light to peak on the beat, not between two
+ * (the DJ: "I need to show red light on the beat"); undefined where it does or hardly pulses.
+ */
+function startOnBeat({ effect, automation, label }: LedRegion, catalog: WledCatalog) {
+  if (CLIMBS.test(label) || /^build/i.test(label)) return undefined; // one climb over the whole part
+  const STEPS = 48;
+  const CYCLES = 4;
+  const now = effectAt(effect, automation, 0);
+  const palette = paletteLut(now.pal, catalog.paletteDefs[String(now.pal)], now.col);
+  const light = Array.from({ length: STEPS }, (_, step) => {
+    let sum = 0;
+    for (let cycle = 0; cycle < CYCLES; cycle++) {
+      const at = { cycle, frac: step / STEPS, palette, newCycle: step === 0 };
+      const rgb = renderFest({ name: effect.fxName!, effect: now, len: PREVIEW_LEDS, ...at });
+      for (let i = 0; rgb && i < rgb.length; i += 3)
+        sum += Math.max(rgb[i], rgb[i + 1], rgb[i + 2]);
+    }
+    return sum;
+  });
+  const top = Math.max(...light);
+  const peak = light.indexOf(top) / STEPS;
+  const pulses = Math.min(...light) < 0.7 * top;
+  const late = Math.min(peak, 1 - peak) * (effect.period ?? 1) > 1 / 12;
+  return pulses && late ? peak : undefined;
 }
 
 /** Curves that mean the same on every effect. */
@@ -465,10 +541,11 @@ function withLook(
   }
   const climbs = CLIMBS.test(region.label);
   // a build has to open, and so does a fill
-  const opens = (climbs || /^build/i.test(region.label)) && OPENS[name];
+  const opens = (climbs || /^build/i.test(region.label)) && OPENS[name]?.slider;
   if (opens)
     automation[opens] = region.automation?.ix ??
-      region.automation?.c1 ?? [
+      region.automation?.c1 ??
+      region.automation?.c2 ?? [
         { t: 0, v: 10, bend: 0 },
         { t: region.endMs - region.startMs, v: 255, bend: 0 }
       ];
@@ -507,7 +584,8 @@ function withLook(
     return next;
   }
   // an effect the app can't draw has no light to match
-  const before = meanLight(region, catalog, tempo);
+  const before = lightOfRegion.get(region) ?? meanLight(region, catalog, tempo);
+  lightOfRegion.set(region, before);
   const factor = before > 0.005 ? before / Math.max(0.01, meanLight(next, catalog, tempo)) : 1;
   const scaled = (bri: number) => Math.round(Math.max(0, Math.min(255, bri * factor)));
   next.effect.bri = scaled(next.effect.bri ?? 255);
@@ -564,8 +642,12 @@ export function versionOf(
 ): Record<string, LedRegion> {
   if (!v.look && !v.colors) return regions;
   const colored = (r: LedRegion) => inColors(r, v.colors, show);
+  const onBeat = (r: LedRegion): LedRegion => ({
+    ...r,
+    effect: { ...r.effect, startCycle: startOnBeat(r, catalog) }
+  });
   const out = { ...regions };
-  out[base.id] = colored(v.look ? withLook(base, v.look, catalog, tempo) : base);
+  out[base.id] = v.look ? onBeat(colored(withLook(base, v.look, catalog, tempo))) : colored(base);
   for (const line of linesOn(regions, base)) {
     const before = line.startMs < base.startMs - EDGE_MS;
     const after = line.endMs > base.endMs + EDGE_MS;
@@ -593,7 +675,7 @@ export function versionOf(
     const top = withLook(base, v.second, catalog, tempo);
     const id = crypto.randomUUID();
     const turned = inColors(top, v.colors === SWAPPED ? SONG : SWAPPED, show);
-    out[id] = dimmed({ ...turned, id, parentId: undefined, layer });
+    out[id] = dimmed({ ...onBeat(turned), id, parentId: undefined, layer });
   }
   return out;
 }

@@ -18,6 +18,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { startFakeWled, type FakeWled } from "./fake-wled";
+import { copyLibrary } from "./rekordbox-copy";
 
 const SONG = "Virus (How About Now)";
 
@@ -106,9 +107,9 @@ test.describe.serial("LEDroom editing", () => {
     strip = await startFakeWled();
     userData = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-"));
     app = await electron.launch({
-      args: [".", `--user-data-dir=${userData}`],
+      args: [".", "--mute-audio", `--user-data-dir=${userData}`],
       cwd: path.resolve(__dirname, "../.."),
-      env: appEnv()
+      env: { ...appEnv(), ...(await copyLibrary(userData)) }
     });
     win = await app.firstWindow();
     // a fresh user data dir is a first launch: the welcome screen, then the LED Show tab

@@ -18,6 +18,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { startFakeWled, type FakeWled } from "./fake-wled";
+import { copyLibrary } from "./rekordbox-copy";
 
 const SONG = "Virus (How About Now)";
 
@@ -74,15 +75,17 @@ test.describe.serial("LEDroom", () => {
   let win: Page;
   let strip: FakeWled;
   let userData: string;
+  let rekordbox: Record<string, string>;
   let songId: string;
 
   test.beforeAll(async () => {
     strip = await startFakeWled();
     userData = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-"));
+    rekordbox = await copyLibrary(userData);
     app = await electron.launch({
-      args: [".", `--user-data-dir=${userData}`],
+      args: [".", "--mute-audio", `--user-data-dir=${userData}`],
       cwd: path.resolve(__dirname, "../.."),
-      env: appEnv()
+      env: { ...appEnv(), ...rekordbox }
     });
     win = await app.firstWindow();
     // a fresh user data dir is a first launch: the welcome screen, then the LED Show tab
@@ -141,10 +144,14 @@ test.describe.serial("LEDroom", () => {
     );
     expect(ticks).toBeGreaterThan(20);
     // a second LEDroom on the same data quits and brings this one forward
-    const second = spawn(electronPath as unknown as string, [".", `--user-data-dir=${userData}`], {
-      cwd: path.resolve(__dirname, "../.."),
-      env: appEnv()
-    });
+    const second = spawn(
+      electronPath as unknown as string,
+      [".", "--mute-audio", `--user-data-dir=${userData}`],
+      {
+        cwd: path.resolve(__dirname, "../.."),
+        env: { ...appEnv(), ...rekordbox }
+      }
+    );
     await new Promise((resolve) => second.on("exit", resolve));
     await expect.poll(minimised).toBe(false);
   });

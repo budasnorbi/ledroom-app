@@ -16,6 +16,7 @@ import re
 import sys
 import uuid
 import zlib
+from bisect import bisect_left, bisect_right
 
 # never: the DJ finds strobes disturbing (Flash, Gate, Blink and Theater looks strobe too);
 # rainbows ignore the song's colors (the DJ is happy with the colors)
@@ -37,18 +38,52 @@ def pearson(x, y):
     return sxy / math.sqrt(sxx * syy) if sxx > 1e-9 and syy > 1e-9 else None
 
 
-def choose(pool, used, taken, seed, taste={}, recent={}):
+def choose(pool, used, taken, seed, taste={}, recent={}, beside=()):
     """The best of ranked(...)."""
-    order = ranked(pool, used, taken, seed, taste, recent)
+    order = ranked(pool, used, taken, seed, taste, recent, beside=beside)
     return order[0] if order else None
 
 
-def ranked(pool, used, taken, seed, taste={}, recent={}):
+# a look the DJ likes ranks as if this many fewer songs used it. With 6 the same few came back in every
+# third song (Spotlight, Drift, Counter Waves); every song its own goes first
+PICK = float(os.environ.get("SHOW_GEN_PICK", 2))
+# how much more a song counts that plays the look in the same kind of part: by songs alone the looks only
+# builds use were always the rarest, and every third build had one of the same three
+JOB = float(os.environ.get("SHOW_GEN_JOB", 5))
+
+
+def liked_in(picks):
+    """What the DJ picked in Versions for one kind of part: effect or "~family" -> picked +1, passed over for
+    another -1/3, never under 0. What they refused does not count: Waves, refused for one song's kick pulse,
+    was the pick in the next (2026-12-29: with refusals the picks of other songs told nothing)."""
+    score = {}
+    for p in picks:
+        if p["picked"] in ("none", "more"):
+            continue
+        for o in p["offers"]:
+            for name in o["effect"].split(" + "):
+                for k in (name, "~" + fx_family(name)):
+                    score[k] = score.get(k, 0) + (1 if o["key"] == p["picked"] else -1 / 3)
+    return {k: v for k, v in score.items() if v > 0}
+
+
+def picked_in(picks):
+    """The effects the DJ picked, one at a time or two at once."""
+    return {n for p in picks for o in p["offers"] if o["key"] == p["picked"] for n in o["effect"].split(" + ")}
+
+
+def liking(score, name):
+    """Whether the DJ likes `name`, or another variant of it, in this kind of part."""
+    return name in score or "~" + fx_family(name) in score
+
+
+def ranked(pool, used, taken, seed, taste={}, recent={}, played={}, beside=()):
     """The pool's effects, best first: the one whose family (its variants look alike) the fewest of the last
     generated songs use (`recent`: a playlist's batch), then the fewest other songs (the DJ's
     taste counts for or against it like as many songs), not yet taken in this show if one is
     left, a family not yet in it first; the song's seed rotates the pool, so equals differ
-    from song to song."""
+    from song to song. `played`: how many songs have it with the very sliders it would get here;
+    `beside`: the effects of the song before, which come last."""
     pool = [n for n in pool if not any(w in n for w in NO_GO)]
     if not pool:
         return []
@@ -60,8 +95,14 @@ def ranked(pool, used, taken, seed, taste={}, recent={}):
     near = {}
     for n, w in recent.items():
         near[fx_family(n)] = near.get(fx_family(n), 0) + w
-    # sorted keeps the first of equals
-    return sorted(free, key=lambda n: (near.get(fx_family(n), 0), recent.get(n, 0), used.get(n, 0) - taste.get(n, 0)))
+    # Songs further back only weigh in: with sliders of its own an effect is another look in another song, and
+    # sorted by them first, what the DJ likes never counted. sorted keeps the first of equals
+    next_to = {fx_family(n) for n in beside}
+
+    def cost(n):
+        w = near.get(fx_family(n), 0)
+        return fx_family(n) in next_to, played.get(n, 0), used.get(n, 0) - taste.get(n, 0) + 3 * w
+    return sorted(free, key=cost)
 
 
 # On and off this often a beat at most, or a look reads as a strobe (3 a second, at 120 BPM): 31
@@ -123,6 +164,13 @@ def cut(keys, dt):
     elif u:
         v = [round(x + (y - x) * u) for x, y in zip(v, q["v"])]
     return [dict(p, t=0, v=v)] + [dict(k, t=round(k["t"] - dt, 3)) for k in after]
+
+
+def until(keys, dt, steps=False):
+    """Keyframes up to `dt` ms: a curve whose region ends there. `steps`: it holds each value to the next."""
+    before = [k for k in keys if k["t"] < dt]
+    end = before[-1] if steps and before else cut(keys, dt)[0]
+    return before + [dict(end, t=round(dt, 3), bend=0)]
 
 
 def on_bars(phrases, bar):
@@ -207,6 +255,15 @@ def drop_starts(kick, drums, bass, x):
     of the drops instead of 74 %, and takes 3.4 % of the breaks and builds for one, not 3.2 %."""
     return drop_like(kick, drums, bass, x, x + 4) or (
         sum(kick[x:x + 4]) >= 2 and drop_like(kick, drums, bass, x, x + 16))
+
+
+def jumps_in(kick, drums, bass, x):
+    """Kick, drums and bass all come in at beat x at once, the bass a little too quiet for a drop's limit
+    (83039025 bars 33 and 97: the drop's look came two bars late). 45 of 1,050 songs get
+    more drop by it; 19 of the 36 drops it starts carry a cue of the DJ's, like 47 % of the other drops."""
+    up = lambda xs: mean(xs, x, x + 4) - mean(xs, x - 4, x) >= 0.4
+    return (x >= 4 and sum(kick[x:x + 4]) >= 3 and sum(kick[x - 4:x]) <= 1 and mean(drums, x, x + 4) > DROP_DRUMS
+            and mean(bass, x, x + 4) >= 0.6 and up(drums) and up(bass))
 
 
 def keep(on, n):
@@ -302,6 +359,10 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert choose(p, {}, {"Fest A"}, 0) == "Fest C"
     assert choose(["Fest A"], {}, {"Fest A"}, 0) == "Fest A"  # pool used up: reuse
     assert choose(["Fest A", "Fest C"], {}, set(), 1) == "Fest C"  # the seed rotates equals
+    rise = [dict(t=0, v=0, bend=0), dict(t=100, v=200, bend=0)]
+    assert [(k["t"], k["v"]) for k in until(rise, 50)] == [(0, 0), (50, 100)]
+    assert [(k["t"], k["v"]) for k in until(rise, 50, True)] == [(0, 0), (50, 0)]
+    assert [(k["t"], k["v"]) for k in until(rise, 150)] == [(0, 0), (100, 200), (150, 200)]
     assert all(not any(w in choose(p, {}, set(), s) for w in NO_GO) for s in range(9))
     assert choose(["Fest A", "Fest C"], {}, set(), 0, {"Fest A": -1}) == "Fest C"  # the DJ removed A
     assert choose(["Fest Strobe"], {}, set(), 0) is None
@@ -311,12 +372,18 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert pearson([0.1, 0.1, 1, 0.1] * 4, kick) < 0
     assert pearson([0.5] * 16, kick) is None
     # a batch: the song before used the library's rarest effect, so the next one takes another
-    assert choose(["Fest A", "Fest C"], {"Fest A": 1, "Fest C": 9}, set(), 0, {}, {"Fest A": 1}) == "Fest C"
+    assert choose(["Fest A", "Fest C"], {"Fest A": 1, "Fest C": 9}, set(), 0, beside=["Fest A"]) == "Fest C"
     # a variant of an effect the song before used counts as that effect
     assert choose(["Fest Bars Sway In", "Fest Dots Orbit"], {"Fest Dots Orbit": 5}, set(), 0, {},
-                  {"Fest Bars Sway Out Hue": 1}) == "Fest Dots Orbit"
+                  beside=["Fest Bars Sway Out Hue"]) == "Fest Dots Orbit"
     assert choose(["Fest Bars Sway In", "Fest Dots Orbit"], {}, {"Fest Bars Sway Out"}, 0) == "Fest Dots Orbit"
     assert choose(["Beat Theater", "Beat Rainbow"], {}, set(), 0) is None
+    picks = [dict(kind="Drop", picked="a", offers=[dict(key="a", effect="Fest Waves Fade"), dict(key="b", effect="Fest Fire")]),
+             dict(kind="Drop", picked="more", offers=[dict(key="c", effect="Fest Laser + Fest Noise")])]
+    liked = liked_in(picks)
+    assert [liking(liked, n) for n in ("Fest Waves Fade", "Fest Waves Swell", "Fest Fire", "Fest Laser")] \
+        == [True, True, False, False]
+    assert picked_in(picks) == {"Fest Waves Fade"}
     ramp = [(0, 0), (1, 0), (2, 0), (3, 1), (4, 1), (5, 1.05), (6, 1)]
     assert simplify(ramp, 0.1) == [(0, 0), (2, 0), (3, 1), (6, 1)]
     kicks, loud = [1.0] * 32, [0.98] * 32
@@ -325,6 +392,9 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert not drop_starts(kicks, loud, [0.81] * 32, 0)  # the DJ's build in 236069467
     assert not drop_starts([0.0] * 4 + kicks[4:], loud, loud, 0)  # no kick yet: a bar later
     assert drop_starts([0.0] * 4 + kicks[4:], loud, loud, 4)
+    comes = lambda level, before=0.1: [before] * 4 + [level] * 28
+    assert jumps_in(comes(1, 0), comes(0.94), comes(0.74), 4)
+    assert not jumps_in(comes(1, 0), comes(0.94), comes(0.82, 0.8), 4)  # the bass played before: 236069467
     assert song_limits(kicks, loud, [0.8] * 32, [(0, 32)])[1] < 0.8
     assert song_limits(kicks, loud, [0.1] * 32, [(0, 32)]) == (0.88, 0.85)  # no bass, no drop
     assert song_limits([0.0] * 32, loud, [0.8] * 32, [(0, 32)]) == (0.88, 0.85)  # no kick either
@@ -385,6 +455,14 @@ OPENED = USED.get("intros", {})  # effect -> how many other songs open with it
 INTROS = {}  # the same by effect family
 for _name, _songs in OPENED.items():
     INTROS[fx_family(_name)] = INTROS.get(fx_family(_name), 0) + _songs
+BY_KIND = {}  # kind of part ("Drop") -> the DJ's picks in Versions, of every song
+for _picks in USED.get("picks", {}).values():
+    for _pick in _picks:
+        BY_KIND.setdefault(_pick["kind"], []).append(_pick)
+LIKED = {k: liked_in(p) for k, p in BY_KIND.items()}
+PICKED = {k: picked_in(p) for k, p in BY_KIND.items()}
+USED_SETTINGS = USED.get("settings", {})  # "effect|ix c1 c2 c3" -> how many other songs play it so
+JOBS = USED.get("jobs", {})  # "Build|effect" -> how many other songs play it in that kind of part
 USED = USED.get("effects", {})
 LIBRARY = json.load(open(sys.argv[8])) if len(sys.argv) > 8 else {}
 PROFILES = json.load(open(sys.argv[7])) if len(sys.argv) > 7 else {}
@@ -455,18 +533,20 @@ MOOD = SONG["phrases"].get("mood") or "mid"
 
 
 def energy_rank(own, library):
-    """Where the song stands among the library's, 0 (calmest) to 1, over all measures."""
+    """Where the song stands among the library's (measure -> its songs' values, sorted), 0 (calmest) to 1,
+    over all measures; equals count half."""
     ranks = []
     for k, v in own.items():
-        others = [song[k] for song in library if k in song]
-        ranks.append(sum((o < v) + (o == v) / 2 for o in others) / len(others) if others else 0.5)
+        others = library.get(k)
+        ranks.append((bisect_left(others, v) + bisect_right(others, v)) / 2 / len(others) if others else 0.5)
     return sum(ranks) / len(ranks)
 
 
 # the ranks' means crowd around the middle: ranked once more, a third of the songs per family
 SONGS = list(LIBRARY.values())
-MEANS = [energy_rank(song, SONGS) for song in SONGS]
-OWN = energy_rank(FACTS["energy"], SONGS)
+MEASURES = {k: sorted(song[k] for song in SONGS if k in song) for k in {k for song in SONGS for k in song}}
+MEANS = [energy_rank(song, MEASURES) for song in SONGS]
+OWN = energy_rank(FACTS["energy"], MEASURES)
 ENERGY = sum(m < OWN for m in MEANS) / len(MEANS) if len(MEANS) >= 10 else 0.5
 level = min(2, int(ENERGY * 3))
 if MOOD == "low":
@@ -637,6 +717,7 @@ def drop_bar(x):
 sections = []
 LEAD_IN = set()  # a Chorus whose kick and bass come a bar late: the bar before, a part of its own
 LOWERED = False
+JUMPS = False  # whether jumps_in() may start a drop: only once the song's limits are chosen
 heard_end = max((i + 1 for i in range(N) if max(LOW[i], MID[i], HIGH[i]) > 0.1), default=0)
 
 
@@ -667,6 +748,7 @@ for p in reversed(phrases):
 def cut_sections():
     """Fills `sections` from the phrases."""
     sections.clear()
+    LEAD_IN.clear()
     for p in phrases:
         a, b = p["a"], p["b"]
         body_end = p["fill"] if p["fill"] is not None else b
@@ -701,7 +783,8 @@ def cut_sections():
             s["kind"] = "groove"  # a steady kick without the build's rise (a verse without bass too)
             s["notes"].append(f"rekordbox calls it Up but the kick runs steady (low {low:.2f})")
         elif kind == "chorus":
-            first = next((x for x in range(a, body_end - 3, 4) if drop_bar(x) or drop_starts(KICK, DRUMS, BASS, x)), None)
+            first = next((x for x in range(a, body_end - 3, 4) if drop_bar(x) or drop_starts(KICK, DRUMS, BASS, x)
+                          or JUMPS and x <= a + 4 and jumps_in(KICK, DRUMS, BASS, x)), None)
             if first is not None:
                 first = drop_start(KICK, DRUMS, BASS, change, a, first)
                 if LOWERED:
@@ -763,6 +846,10 @@ if not any(s["kind"] == "chorus" for s in sections):
         for a, b in choruses:
             half_time(a, b, DROP_BASS, 2)
         cut_sections()
+if not LOWERED or not any(s["kind"] == "chorus" for s in sections):
+    # last, or the one drop it finds would keep a song's others from its own lower limits (251345440)
+    JUMPS = True
+    cut_sections()
 
 # After a drop the kick runs on without the bass and no other drop comes: the song's way out, no
 # climb (20419457 bars 109-115 fell from the drop to 5 % light and rose again to nothing). Nor
@@ -1316,6 +1403,41 @@ def size_curve(key, role, a, b, src, lands=False):
 FOLLOWS = {"vocal": "the voice", "lead": "the lead melody", "bass": "the bass line"}
 
 
+MUSIC_COUNT = os.environ.get("SHOW_GEN_COUNT", "1") == "1"
+MAX_COPIES = 6  # MAX_LOOK_COPIES in fest-looks.ts
+
+
+def note_counts(a, b, src):
+    """How many notes `src` plays in each bar of its motif over beats [a, b), the repeats averaged: the
+    riff's own shape, one number a bar."""
+    L = motif(a, b)
+    bars = [sum(hit(src, s) > 0.45 and hit(src, s - 1) <= 0.45 for s in range(4 * x, 4 * x + 16))
+            for x in range(a, b - 3, 4)]
+    return [sum(bars[i::L]) / len(bars[i::L]) for i in range(min(L, len(bars)))]
+
+
+def count_curve(key, role, a, b, src):
+    """Keyframes for `key`'s Copies: as many shapes in a bar as the riff has notes there, up to 2 more or fewer
+    than the look has. They change on the bar lines only. None without the slider or a riff whose bars
+    differ (2026-12-29, awaiting the DJ's verdict)."""
+    name = pick(key, role)
+    params = CATALOG["fxdata"][FX.index(name)].split(";")[0].split(",")
+    if not MUSIC_COUNT or len(params) < 5 or params[4] != "Copies" or b - a < 16:
+        return None
+    notes = note_counts(a, b, "lead" if src == "vocal" else src)
+    low, high = min(notes), max(notes)
+    if high - low < 1.5:
+        return None
+    own = min(MAX_COPIES, max(1, make(key, role)[1]()["c3"]))
+    least, most = max(1, own - 2), min(MAX_COPIES, own + 2)
+    keys = []
+    for i, x in enumerate(range(a, b, 4)):
+        n = round(least + (notes[i % len(notes)] - low) / (high - low) * (most - least))
+        if not keys or keys[-1]["v"] != n:
+            keys.append(kf(beat_ms(x) - beat_ms(a), n))
+    return keys if len(keys) > 1 else None
+
+
 def rising(a, b):
     """What grows over [a, b): ("drums" | "lead" | "vocal", the bar it starts climbing), the
     one growing most from the first quarter to the last; (None, None) when nothing grows."""
@@ -1347,6 +1469,15 @@ SPECIAL = ("Fest Heartbeat", "Fest White Hit", "Fest Hit Hold", "Fest Fill Up", 
 # 250): the DJ, 2026-12-23, "you have 250 effects, why can't you find different ones for the
 # songs". What suits a role is measured (role_setting), not listed by name.
 OPEN = [n for n in FX if n in PROFILES and n not in SPECIAL]
+# What opens evenly from nearly dark to at least half the strip with one slider, measured over the whole
+# catalog, without strobes, glitter and rainbows: with only the first five every song's build looked the
+# same. Shared with Versions: the slider, and the beats a cycle takes to stay calm. Awaiting the DJ's verdict
+OPENINGS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                       "../../src/frontend/utils/openings.json"), encoding="utf8"))
+USUAL_OPENINGS = ("Fest Meter", "Fest Spotlight", "Fest Ends", "Fest Center Burst", "Fest Stripes")
+NEW_OPENINGS = os.environ.get("SHOW_GEN_OPENINGS", "1") == "1"
+# into a drop, over a few beats: those that stay calm at a beat a cycle
+LEAD_OPENS = [n for n, o in OPENINGS.items() if o["period"] == 1] if NEW_OPENINGS else USUAL_OPENINGS
 # role: (pool, period, colors, label)
 ROLES = {
     # grooves, by what plays: kick alone (a look pulsing on the beat), bass in (moving),
@@ -1358,11 +1489,10 @@ ROLES = {
     "accent": (OPEN, 2, "A", "Accent"),
     "hats": (pool("", "Fest Twinkle", "Fest Shimmer", "Fest Sparkle Base", "Fest Sparks", "Fest Glitter",
                   "Fest Sparks Mix"), 0.5, "W", "Hats"),
-    # something growing from empty to full over the build, its opening slider (OPENS) automated:
+    # something growing from empty to full over the build, its opening slider (OPENINGS) automated:
     # Level, Width (Ends close in, Center Burst rings up to a solid fill) or Stripes' Duty. No Pulse
     # Wave: fully open it gives 20 % light, the others 50-80 % (111332310 bars 49-55 never rose)
-    "build": (pool("", "Fest Meter", "Fest Spotlight", "Fest Ends", "Fest Center Burst", "Fest Stripes"),
-              1, "A", "Build"),
+    "build": (pool("", *(OPENINGS if NEW_OPENINGS else USUAL_OPENINGS)), 1, "A", "Build"),
     # ix = Density (Sparks: Count): denser towards the drop
     "build_top": (pool(r"Fest Sparks(?!.*Swell)( .*)?", "Fest Glitter", "Fest Twinkle", "Fest Chase Sparkle",
                        "Fest Sparkle Base"), 1, "W", "Glitter"),
@@ -1373,13 +1503,13 @@ ROLES = {
     "drop_fill": (pool(r"Fest Sparks(?!.*Swell)( .*)?", "Fest Glitter", "Fest Chase Sparkle", "Fest Twinkle",
                        "Fest Sparkle Base", "Fest Ripple"), 0.25, "MA", "Drop fill"),
     # rising into what follows: Comet lands on the far end at the cycle end
-    "fillup": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Shake Fill", "Fest Comet"), None, "A",
+    "fillup": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Shake Fill", "Fest Comet", *LEAD_OPENS), None, "A",
                "Fill"),
     # into a drop: they climb from dark to full over the fill, by themselves or with their slider
-    # (LEAD_OPENS); measured over two beats, Comet only gets to a third
+    # (LEAD_OPENS); measured over two beats, Comet only gets to a third. No Fills Rush Mix or Sweep In Duo:
+    # each time they fell back before the drop
     "lead_in": (pool("", "Fest Fill Up", "Fest Ramp", "Fest Shake Fill", "Fest Fills Sweep Out Spread",
-                     "Fest Fills Sweep In Duo", "Fest Fills Rush Mix", "Fest Meter", "Fest Ends",
-                     "Fest Stripes", "Fest Center Burst", "Fest Spotlight"), None, "A", "Fill"),
+                     *LEAD_OPENS), None, "A", "Fill"),
     # no Comet or Meteor: at half the light a drop still full of drums went nearly dark (27108009, bar 97)
     "rise": (pool("", "Fest Fill Up", "Fest Ramp"), 8, "W", "Rise"),
     "break": (OPEN, 8, "MA", "Break"),
@@ -1389,10 +1519,6 @@ ROLES = {
 # role-specific settings that make an effect fit its job
 TUNE = {"Fest Meter": dict(c1=40, c2=120), "Fest Spotlight": dict(c3=16), "Fest Sparkle Base": dict(c2=0)}
 
-# the slider that opens a build's look, else ix. More stripes are not more light: half lit from the first
-# beat (142671348 bars 60-66), so they get thicker
-OPENS = {"Fest Stripes": "c1"}
-LEAD_OPENS = ("Fest Meter", "Fest Ends", "Fest Stripes", "Fest Center Burst", "Fest Spotlight")
 
 
 def tune(role, name):
@@ -1422,66 +1548,142 @@ BEAT_ROLES = ("pulse", "motion", "accent", "drop_base", "drop_half", "drop_overl
 # looks made to move on the beat, and the Fade/Swell envelopes: never in quiet parts
 BEAT_MOTION = re.compile(r"\b(Sweep|Swing|Bounce|Sway|Jump|Glide|Orbit|Rush|Pulse|Chase|Scan|Wipe|Running|Odd Even"
                          r"|Step|Bump|Accent|Collide|Laser|Fade|Swell)\b|^Beat (?!Dynamic)")
+# one even movement a cycle, no steps and no envelope
+SLOW_GLIDE = re.compile(r"^Fest \w+ (Sweep|Sway|Orbit)( (In|Out|Mix|Duo|Spread|Hue))*$")
 picked, taken = {}, set()
 
 
 def fill_setting(name):
     """The mildest setting that gives a drop's down bar light to fade from: Ripple's 1 % read as
     the hard black the DJ never wants there. None when the effect has none."""
-    return next((n for n, p in PROFILES.get(name, {}).items() if n not in ONE_JOB and p["light"] >= FILL_LIGHT), None)
+    return next((n for n, p in PROFILES.get(name, {}).items()
+                 if n in SETTINGS and n not in ONE_JOB and p["light"] >= FILL_LIGHT), None)
+
+
+def sliders(name, setting_name):
+    """What a slider setting (SETTINGS, or one of light.ts ownSettings) sets."""
+    return SETTINGS[setting_name] if setting_name in SETTINGS else PROFILES[name][setting_name]["set"]
+
+
+OWN = os.environ.get("SHOW_GEN_OWN", "1") == "1"  # a slider setting of the song's own
+settings_of = {}  # (role, effect) -> its setting in this show
+ways = {}  # (role, effect) -> how many settings suit: how many songs it can be another look in
 
 
 def role_setting(role, name):
-    """The slider setting that gives `role` its light with this effect, None if it can't."""
+    """The slider setting `role` plays this effect with, None if none suits: of those that do the one the
+    fewest other songs play, so the same effect is another look in another song."""
+    if (role, name) not in settings_of:
+        found = role_first(role, name)
+        own = [n for n in PROFILES.get(name, {}) if n.startswith("own")] if OWN else []
+        if found != "tuned" and role in LIGHT and role != "vocal" and not tune(role, name):
+            light = LIGHT[role] * (LAST_DROP if role.startswith("drop") else 1)
+            least = light * (DROP_REACH if role.startswith("drop") else 1)
+            own = [n for n in own if PROFILES[name][n]["light"] >= least and suits(role, name, n)
+                   and not strobes(role, name, n) and not stands(role, name, n)]
+            ways[role, name] = len(own) + 1
+            order = [found] * (found is not None) + own
+            k = (SEED + zlib.crc32(name.encode())) % len(order) if order else 0
+            songs = lambda n: USED_SETTINGS.get(slider_key(name, n), 0)
+            found = min(order[k:] + order[:k], key=songs, default=None)
+            if not found and name in PICKED.get(ROLES[role][3], ()):
+                found = "stock"  # the DJ's own pick for this kind of part: no rule here knows better
+        settings_of[role, name] = found
+    return settings_of[role, name]
+
+
+def slider_key(name, setting_name):
+    e = effect(name, [M], **sliders(name, setting_name))
+    return f"{name}|{e['ix']} {e['c1']} {e['c2']} {e['c3']}"
+
+
+def role_first(role, name):
+    """The mildest usual setting that gives `role` its light with this effect, None if it can't."""
     if role == "drop_fill" and name in PROFILES:
         return "stock" if fill_setting(name) else None
     if role not in LIGHT or name not in PROFILES or tune(role, name):
         return "stock"
-    if role in BEAT_ROLES and "Swell" in name:
+    if role == "pulse" and re.match(r"Fest (Bars|Dots) Pulse", name) and "Swell" not in name:
+        p = PROFILES[name]["tuned"]
+        return "tuned" if max(p["motion"], p["depth"]) >= ALIVE else None
+    found = setting({n: p for n, p in PROFILES[name].items() if n in SETTINGS},
+                    LIGHT[role] * (LAST_DROP if role.startswith("drop") else 1))
+    return found if found and suits(role, name, found) else None
+
+
+# looks peaking between the beats start at their peak (startCycle), so it lands on the beat; left out as
+# before with 0. Over 42 songs 61 effects instead of 46 on the parts with a beat, none off it, a third
+# fewer retries
+SHIFT = os.environ.get("SHOW_GEN_SHIFT", "1") == "1"
+
+
+def off_beat(peak, period):
+    return min(peak, 1 - peak) * period > 1 / 12
+
+
+def start_at(role, name, setting_name, period):
+    """Where in its cycle a look starts, so that its peak lands on the beat; None: at its start."""
+    if not SHIFT or role not in BEAT_ROLES or not period or name not in PROFILES:
         return None
+    pulses, peak = pulsing(role, name, setting_name)
+    return round(peak, 3) if pulses and off_beat(peak, period) else None
+
+
+# stories that hit or burst: only where the music does. The water and the drifting cloths were drawn for
+# the breaks and shown to the DJ as such (2026-12-29): one slow wave over 8 beats is no pulse
+BURSTS = ("Fest Crash", "Fest Echo", "Fest Firework", "Fest Supernova", "Fest Storm", "Fest Shockwave", "Fest Big Bang")
+FOR_BREAKS = ("Fest Tide", "Fest Flood", "Fest Curtains", "Fest Kaleido")
+
+
+def suits(role, name, found):
+    """The effect does `role`'s job with this setting."""
+    if role in ("flow", "break", "vocal") and name in BURSTS or role in BEAT_ROLES and name in FOR_BREAKS:
+        return False
+    if role in ("flow", "break") and name in FOR_BREAKS:
+        return True
+    if role in BEAT_ROLES and "Swell" in name:
+        return False
     # Swing with a Fade envelope peaks between the beats in the song's colors though its white
     # profile peaks on them (the timing check: 57081165, 39226353, 49043902, 265787543)
     if role in BEAT_ROLES and re.search(r"\bSwing\b.*\bFade\b", name):
-        return None
-    if role == "pulse" and re.match(r"Fest (Bars|Dots) Pulse", name):
-        p = PROFILES[name]["tuned"]
-        return "tuned" if max(p["motion"], p["depth"]) >= ALIVE else None
-    found = setting(PROFILES[name], LIGHT[role] * (LAST_DROP if role.startswith("drop") else 1))
-    if not found:
-        return None
+        return False
     p = PROFILES[name][found]
-    pulses, peak = pulsing(name, found)
+    pulses, peak = pulsing(role, name, found)
     moves = p["motion"] >= ALIVE
     # a look that pulses must peak on the beat, as the Swell rule says, within one frame of the
     # timing check (1/12 beat) at the role's own period (Laser peaks at 0.6 of its cycle: 19
     # looks between the beats on 39226353)
-    if role in BEAT_ROLES and pulses and min(peak, 1 - peak) * ROLES[role][1] > 1 / 12:
-        return None
+    if role in BEAT_ROLES and pulses and off_beat(peak, ROLES[role][1]) and not SHIFT:
+        return False
     # quiet parts show what plays, never a pulse of their own (no Fade or Swell variant even
     # where a milder setting hides it); the vocal glow is soft: slow breathing, little motion
     # Nor beat-locked motion: a jump once a cycle measures as near still (Dots Jump: 0.25)
-    if role in ("flow", "break", "vocal") and BEAT_MOTION.search(name):
-        return None
+    # but gliding slowly with soft edges is calm (sliders of light.ts ownSettings): 17 effects for the
+    # breaks of 1050 songs, nearly every one the same as another song's. Awaiting the DJ's verdict
+    calm = role != "vocal" and SLOW_GLIDE.search(name) and p.get("sharp", 1) <= 0.25
+    if role in ("flow", "break", "vocal") and BEAT_MOTION.search(name) and not calm:
+        return False
     if role in ("flow", "break") and pulses:
-        return None
+        return False
     if role == "vocal" and (p["motion"] > 1 or p["depth"] > 0.4):  # Glow breathes at 0.37
-        return None
+        return False
     if role == "pulse" and not pulses or role in ("motion", "drop_base", "drop_half") and not moves:
-        return None
-    return found
+        return False
+    # in quiet parts the light follows the music: a slow drift is alive enough
+    return max(p["motion"], p["depth"]) >= (ALIVE / 2 if role in ("flow", "break") else ALIVE)
 
 
-def strobes(role, name):
+def strobes(role, name, setting_name=None):
     """The look blinks too fast at this role's period. No wider setting instead: there the copies
     merge into one still wall (Dots Swing, 14780634)."""
-    p = PROFILES.get(name, {}).get(role_setting(role, name), {})
+    p = PROFILES.get(name, {}).get(setting_name or role_setting(role, name), {})
     return role in LIGHT and p.get("blinks", 0) > MAX_BLINKS * ROLES[role][1]
 
 
-def stands(role, name):
+def stands(role, name, setting_name=None):
     """A drop look that reads as a still wall: Glow's faint breath (182477226, 23 bars of plain blue),
     31 beams melted into one (Beams Sweep, 158274133 bar 49). Measured in color: in white they move."""
-    p = PROFILES.get(name, {}).get(role_setting(role, name), {})
+    p = PROFILES.get(name, {}).get(setting_name or role_setting(role, name), {})
     return role in ("drop_base", "drop_half") and p.get("swing", 1) < 0.4
 
 
@@ -1540,7 +1742,7 @@ span = None  # the beats [a, b) the look being picked is first used over (use())
 period_of = {}  # key -> the period fit chose
 
 
-def fit(name, setting_name, period, a, b):
+def fit(role, name, setting_name, period, a, b, start=0):
     """Correlation of the look's light with the kick over beats [a, b), None when unknown."""
     prof = PROFILES.get(name, {}).get(setting_name, {})
     if "env" not in prof or b - a < 4:
@@ -1550,14 +1752,15 @@ def fit(name, setting_name, period, a, b):
     # its light, or for a steady look its movement (on the beat when it steps on the beat); a
     # pulsing one by its light alone: Bars Swing Out Fade Spread steps on the beat but its Fade
     # envelope peaks between them (13 kick pulses off the kick on 57081165)
-    curves = (prof["env"],) if pulsing(name, setting_name)[0] else (prof["env"], prof.get("flux"))
+    env = prof.get("env2", prof["env"]) if two_colors(role) else prof["env"]
+    curves = (env,) if pulsing(role, name, setting_name)[0] else (env, prof.get("flux"))
     for curve in curves:
         if not curve:
             continue
         n = len(curve)
         # a sixteenth's share of the curve: the frames it spans, averaged
         per = max(1, round(n * 0.25 / period))
-        x = [sum(curve[(int(((s - 4 * a) / 4 / period) % 1 * n) + j) % n] for j in range(per)) / per
+        x = [sum(curve[(int(((s - 4 * a) / 4 / period + start) % 1 * n) + j) % n] for j in range(per)) / per
              for s in range(4 * a, 4 * b)]
         c = pearson(x, kick)
         if c is not None and (out is None or c > out):
@@ -1565,10 +1768,10 @@ def fit(name, setting_name, period, a, b):
     return out
 
 
-def on_beat(name, setting_name, period):
+def on_beat(role, name, setting_name, period):
     """A pulsing look's peak lands within 1/12 beat of the beat at this period (role_setting's rule)."""
-    pulses, peak = pulsing(name, setting_name)
-    return not pulses or min(peak, 1 - peak) * period <= 1 / 12
+    pulses, peak = pulsing(role, name, setting_name)
+    return not pulses or not off_beat(peak, period)
 
 
 def best_fit(order, role, key):
@@ -1586,9 +1789,10 @@ def best_fit(order, role, key):
                 and PROFILES[name][found]["light"] < LIGHT[role] * LAST_DROP * DROP_REACH):
             continue
         for period in FIT_PERIODS[role]:
-            if not found or not on_beat(name, found, period):
+            start = start_at(role, name, found, period) if found else None
+            if not found or start is None and not on_beat(role, name, found, period):
                 continue
-            f = fit(name, found, period, a, b)
+            f = fit(role, name, found, period, a, b, start or 0)
             if f is not None:
                 scored.append((f, -rank, name, period))
     if os.environ.get("SHOW_GEN_DEBUG"):
@@ -1602,24 +1806,23 @@ def best_fit(order, role, key):
     return top[2], top[3]
 
 
-SIMILAR = float(os.environ.get("SHOW_GEN_SIMILAR", 0.5))  # profile distance under which two looks look alike
+SIMILAR = float(os.environ.get("SHOW_GEN_SIMILAR", 0.25))  # profile distance under which two looks look alike
 
 
-def look_vec(n):
-    """A look as its stock profile: light and movement over a cycle, how much it moves and dips."""
-    v = PROFILES[n]["stock"]
-    return ([x / 2 for x in v.get("env", [0] * 32)] + [x / 2 for x in v.get("flux", [0] * 32)]
-            + [min(v["motion"], 4) / 2, v["depth"]])
+def look_vec(n, setting_name="stock"):
+    """A look as a point, near ones look alike (seenAs in light.ts): its shapes, movement and light over a cycle."""
+    v = PROFILES[n].get(setting_name) or PROFILES[n]["stock"]
+    return ([math.log2(1 + v.get("shapes", 0)), 2 * v.get("lit", 0), v.get("sharp", 0), min(v["motion"], 4) / 2, v["depth"]]
+            + [x / 3 for x in v.get("env", [0] * 32)[::4]] + [x / 3 for x in v.get("flux", [0] * 32)[::4]])
 
 
-def look_dist(a, b):
-    return math.dist(look_vec(a), look_vec(b))
+# the looks of this show and, at their stock sliders, of the song before
+seen_looks = [look_vec(n) for n in (RECENT_SONGS[0] if RECENT_SONGS else []) if n in PROFILES]
 
 
-def alike_seen(n):
-    """`n` looks like a look of this show or of the song before."""
-    seen = [m for m in taken | set(RECENT_SONGS[0] if RECENT_SONGS else []) if m in PROFILES]
-    return n in PROFILES and any(look_dist(n, m) < SIMILAR for m in seen)
+def alike_seen(n, role):
+    """`n` with the sliders it gets in `role` looks like a look of this show or of the song before."""
+    return n in PROFILES and any(math.dist(look_vec(n, role_setting(role, n)), v) < SIMILAR for v in seen_looks)
 
 
 def pick(key, role):
@@ -1630,7 +1833,14 @@ def pick(key, role):
         avoid = {fx_family(n) for n in AVOID}
         suited = [n for n in ROLES[role][0] if role_setting(role, n) and fx_family(n) not in avoid]
         recent = recent_now()
-        rank = lambda names: ranked(names, USED, taken, SEED + zlib.crc32(key.encode()), TASTE, recent)
+        picks = LIKED.get(ROLES[role][3], {})  # what the DJ picked for this kind of part counts like many songs
+        likes = {n: TASTE.get(n, 0) + PICK * liking(picks, n) for n in suited}
+        beside = {n for names in RECENT_SONGS[:1] for n in names}
+        used = {n: (USED.get(n, 0) + JOB * JOBS.get(f"{ROLES[role][3]}|{n}", 0)) / ways.get((role, n), 1)
+                for n in suited}
+        # builds and fills move the slider themselves: their stored values say nothing
+        played = {n: USED_SETTINGS.get(slider_key(n, role_setting(role, n)), 0) for n in suited if role in LIGHT}
+        rank = lambda names: ranked(names, used, taken, SEED + zlib.crc32(key.encode()), likes, recent, played, beside)
         order = rank(suited)
         # left out only now, not from the pool: a smaller pool turns the seed's order, and with it
         # the looks of songs that had no strobing one (25433969, approved)
@@ -1650,7 +1860,7 @@ def pick(key, role):
         # nor the build: its few looks have one job, and Center Burst, pushed forward, peaked
         # between the beats in 5 of 9 songs
         if role not in FIT_PERIODS and role != "build":
-            order.sort(key=alike_seen)
+            order.sort(key=lambda n: alike_seen(n, role))
         name = None
         if order:
             name, period = best_fit(order, role, key)
@@ -1662,6 +1872,8 @@ def pick(key, role):
             fail(f"no effect for {role} on this strip's catalog")
         picked[key] = name
         taken.add(name)
+        if name in PROFILES:
+            seen_looks.append(look_vec(name, role_setting(role, name)))
         if ROLES[role][0] is OPEN:  # a main look; the few fills and risers every song shares do not count
             borrowed.update(i for i, names in enumerate(RECENT_SONGS)
                             if fx_family(name) in {fx_family(n) for n in names})
@@ -1673,11 +1885,17 @@ def colors(spec):
     return [c[spec[0]], K, c[spec[1]] if len(spec) > 1 else K]
 
 
-def pulsing(name, setting_name):
-    """(the look pulses, where in its cycle it peaks). A Fade or Swell variant pulses whatever
+def two_colors(role):
+    return len(ROLES[role][2]) > 1
+
+
+def pulsing(role, name, setting_name):
+    """(the look pulses, where in its cycle it peaks), measured in as many colors as `role` plays it. A Fade or Swell variant pulses whatever
     its setting: drawn in white its dense settings hardly dip, but in the song's two colors the
     envelope shows (Beams Swing In Fade Mix, reversed, peaked between the beats on 57081165)."""
     p = PROFILES[name][setting_name]
+    if two_colors(role) and "peak2" in p:
+        return p["depth2"] >= ALIVE or bool(re.search(r"\b(Fade|Swell)\b", name)), p["peak2"]
     if re.search(r"\b(Fade|Swell)\b", name):
         return True, PROFILES[name]["stock"]["peak"]
     return p["depth"] >= ALIVE, p["peak"]
@@ -1690,7 +1908,7 @@ def can_turn(key, role):
     if re.match(r"Fest (Aurora|Noise|Clouds)\b", name):
         return False
     found = role_setting(role, name)
-    return name in PROFILES and found in PROFILES[name] and not pulsing(name, found)[0]
+    return name in PROFILES and found in PROFILES[name] and not pulsing(role, name, found)[0]
 
 
 def answer(role):
@@ -1704,7 +1922,11 @@ def make(key, role, col=None, **params):
     name = pick(key, role)
     _, period, spec, label = ROLES[role]
     period = params.pop("period", period_of.get(key, period))
-    kw = SETTINGS[role_setting(role, name) or "stock"] | tune(role, name) | params
+    found = role_setting(role, name) or "stock"
+    kw = sliders(name, found) | tune(role, name) | params
+    start = start_at(role, name, found, period)
+    if start is not None:
+        kw["startCycle"] = start
     return f"{label}: {name.removeprefix('Fest ')}", lambda: effect(name, col or colors(spec), period, **kw)
 
 
@@ -1758,7 +1980,7 @@ def lead_in(a, b, why):
     auto = {"bri": [kf(0, 100), kf(hold, 100), kf(L, 180)], "col0": [kf(0, A), kf(hold, A), kf(L, W)]}
     name = pick(key, "lead_in")
     if name in LEAD_OPENS:
-        auto[OPENS.get(name, "ix")] = [kf(0, 10), kf(L, 255)]
+        auto[OPENINGS[name]["slider"]] = [kf(0, 10), kf(L, 255)]
     label, mk = make(key, "lead_in", **({"period": 1} if name in LEAD_OPENS else {"periodFit": 1}))
     eff = mk()
     if eff.get("periodFit"):
@@ -1766,6 +1988,7 @@ def lead_in(a, b, why):
     place(label, a, b, eff, auto, why=why + ": into the drop, growing to full, then white")
 
 
+DIM_DRUMS = 0.4  # part of its light a still look keeps while drums, bass or a voice play alone
 GLIMMER = 50  # brightness of a stop fill's beats while a synth plays on at its loudest
 
 
@@ -1795,8 +2018,11 @@ def fill(a, b, why, in_drop=False):
                   f"{[g - a + 1 for g in gaps]}")
         return
     if not gaps:
-        use("fill", "fillup", a, b, lambda L: {"bri": [kf(0, 120), kf(L, 255)]},
-            why=why + "; music keeps going: a fill-up rise", periodFit=1)
+        name = pick("fill", "fillup")
+        opens = {OPENINGS[name]["slider"]: (10, 255)} if name in LEAD_OPENS else {}
+        use("fill", "fillup", a, b, lambda L: {k: [kf(0, x), kf(L, y)] for k, (x, y) in
+                                               ({"bri": (120, 255)} | opens).items()},
+            why=why + "; music keeps going: a fill-up rise", **({"period": 1} if opens else {"periodFit": 1}))
         return
     s = beat_ms(a)
     bri = []
@@ -1850,17 +2076,19 @@ def build(s, base):
              None: "nothing rises on its own"}[what]
     for x, y in parts:
         sx = x
-        label, mk = make("build", "build")
-        opening = ramp(sx, y, rise, end, 10, 255)
         grower = pick("build", "build")
+        slider, period = OPENINGS[grower]["slider"], OPENINGS[grower]["period"]
+        label, mk = make("build", "build", period=period)
+        opening = ramp(sx, y, rise, end, 10, 255)
         full = PROFILES.get(grower, {}).get("open", {}).get("light", 0)
         top = 255 * min(1, BUILD_TOP / full if full else 1) * BUILD
-        # opens as far as the riser has swelled; Stripes always from nearly dark to full (the DJ, 2026-12-28):
+        # opens as far as the riser has swelled; Stripes always from nearly dark to full (the DJ, 2026-12-28),
+        # and so do the looks added since:
         # with a loud riser they stood thick from the first beat and flickered between the beats
-        if swells and grower not in OPENS:
+        if swells and grower in USUAL_OPENINGS and grower != "Fest Stripes":
             opening = [kf(p["t"], 10 + round(p["v"] * 245 / 255)) for p in vocal_bri(sx, y, 255, "sound")[0]]
         light = out(ramp(sx, y, rise, end, round(110 * BUILD), round(top)), sx, y)
-        place(label, sx, y, mk(), {OPENS.get(grower, "ix"): opening,
+        place(label, sx, y, mk(), {slider: opening,
                                    "bri": light,
                                    "col0": ramp(sx, y, rise, end, A, M)},
               why=base + f": build from bar {rise // 4 + 1}, where {grows}: opening to full by the drop")
@@ -1974,6 +2202,8 @@ def drop(s, base):
             size = size_curve(key, role, x, y, lead, lands=s["run_i"] == 0 and x == a)
             if size:
                 place(label, x, y, mk(), {"ix": size}, why=f"{unit_why}, its size following {FOLLOWS[lead]}")
+            elif count := count_curve(key, role, x, y, lead):
+                place(label, x, y, mk(), {"c3": count}, why=f"{unit_why}, as many shapes as the riff has notes in a bar")
             else:
                 look(f"{key}{at}{'_turned' if turned else ''}", x, y, label, mk, why=unit_why)
         if s.get("extra") in HITS_OF:  # a soft second look, no hits: they were strobe-like (the DJ, 2026-12-28)
@@ -2037,7 +2267,7 @@ def follow_sound(key, role, a, b, top, why, col=None):
     music plays (dark when it stops) instead of pulsing on its own. Own region, not a linked
     copy: a copy would stretch the first region's curve over this one's music."""
     label, mk = make(key, role, col=col)
-    auto = {"bri": vocal_bri(a, b, top, "sound")[0]}
+    auto = {"bri": vocal_bri(a, b, top, "still")[0]}
     size = LEAD_PLAYS and size_curve(key, role, a, b, "lead")
     if size:
         auto["ix"] = size
@@ -2046,9 +2276,26 @@ def follow_sound(key, role, a, b, top, why, col=None):
               + (", its size following the lead melody" if size else ""))
 
 
+def still_curve():
+    """The music bed's loudness, but a steady dim light in the bars where only drums, bass or a voice
+    play: black only in real silence."""
+    step, level = FACTS["sound"]["stepMs"], list(FACTS["sound"]["level"])
+    for x in range(0, N - 1, 4):
+        y = min(N - 1, x + 4)
+        plays = max(mean(stem, x, y) for stem in (DRUMS, BASS, VOX))
+        span = range(math.ceil(BEAT[x] / step), min(len(level), math.ceil(BEAT[y] / step)))
+        if plays >= 0.4 and span and sum(level[i] for i in span) / len(span) < 0.1:
+            for i in span:
+                level[i] = max(level[i], DIM_DRUMS * plays)
+    return {"stepMs": step, "level": level}
+
+
+FACTS["still"] = still_curve()
+
+
 def vocal_bri(a, b, on, curve="voice"):
     """Brightness keyframes over beats [a, b), following how loud the voice sings (music_facts
-    voice_curve; `curve` "sound": the music bed): up exactly when it comes in, dark in the
+    voice_curve; `curve` "sound": the music bed, "still": see still_curve): up exactly when it comes in, dark in the
     breaths. Also the seconds sung."""
     s0, s1 = beat_ms(a), beat_ms(b)
     step, level = FACTS[curve]["stepMs"], FACTS[curve]["level"]
@@ -2130,6 +2377,11 @@ def groove(s, base):
                 label, mk = make(key, role, col=col)
                 place(label, x, y, mk(), auto(beat_ms(y) - beat_ms(x)) | {"ix": size},
                       why=f"{why}, its size following {FOLLOWS[led]}")
+                continue
+            if count := count_curve(key, role, x, y, led):
+                label, mk = make(key, role, col=col)
+                place(label, x, y, mk(), auto(beat_ms(y) - beat_ms(x)) | {"c3": count},
+                      why=f"{why}, as many shapes as the riff has notes in a bar")
                 continue
         use(key, role, x, y, auto, why=why, at="_b" * turn, col=col)
     # soft, on top of a moving look; under a steady kick too (208483693 sang 15 bars without a light)
@@ -2221,6 +2473,16 @@ for k, s in enumerate(sections):
         lead_at = s["b"] - 2
         s["fills"] = [(fa, min(fb, lead_at)) for fa, fb in s["fills"] if fa < lead_at] + [(lead_at, s["b"])]
         s["lead_in"] = True
+# a rise of a single beat only blinks: the DJ made 104536927's two beats long. One right before another fill goes
+for s in sections:
+    fills = sorted(s["fills"])
+    for k, (fa, fb) in enumerate(fills):
+        if fb - fa == 1 and not silent(fa, fb):
+            before = fills[k - 1][1] if k else s["a"] + 2
+            s["fills"].remove((fa, fb))
+            if fa - 1 >= before and not any(x == fb for x, _ in fills):
+                s["fills"].append((fa - 1, fb))
+    s["fills"].sort()
 for s in sections:
     a, b, kind = s["a"], s["b"], s["kind"]
     like = twin_look(s)
@@ -2347,8 +2609,10 @@ def join_alike():
             shift = r["startMs"] - q["startMs"]
             q.pop("parentId", None)
             q.update(label=a[0], effect=a[1], automation={
-                k: keys + [dict(p, t=round(p["t"] + shift, 3)) for p in b[2][k]
-                           if p["t"] > 0 or p["v"] != keys[-1]["v"]] for k, keys in a[2].items()})
+                # a copy may be up to 1 ms shorter than its original: no point after the next one's first
+                k: [dict(p, t=min(p["t"], round(shift, 3))) for p in keys]
+                   + [dict(p, t=round(p["t"] + shift, 3)) for p in b[2][k]
+                      if p["t"] > 0 or p["v"] != keys[-1]["v"]] for k, keys in a[2].items()})
         q["endMs"] = r["endMs"]
         why = reasons[j]
         why.update(beats=[why["beats"][0], reasons[i]["beats"][1]], bars=[why["bars"][0], reasons[i]["bars"][1]])
@@ -2360,7 +2624,49 @@ def join_alike():
 
 
 join_alike()
-design = {"mood": MOOD, "energy": round(ENERGY, 3), "effects": picked}
+
+
+def end_with_sound():
+    """The music stops before its beat grid does (27 of 199 songs, up to 17 s), or rings out for a bar or two:
+    the light fades from the last beat that plays to the last sound and stays dark then. Drop looks ran on over
+    both. Awaiting the DJ's verdict."""
+    loud = [max(x[i] for x in (DRUMS, BASS, VOX, OTHER)) for i in range(N)]
+    last = lambda least: max((i + 1 for i in range(N) if loud[i] >= least), default=N)
+    # what is left under 0.15 is an echo, unless it goes on for long
+    over = last(0.15) if last(0.05) - last(0.15) <= 8 else last(0.05)
+    fades = last(0.6)
+    if over - fades > 8:  # a quiet ending is not cut short: over its last bar at most
+        fades = next((i + 1 for i in range(over - 3, max(-1, over - 6), -1) if loud[i] >= 0.3), max(0, over - 4))
+    if over >= N - 1 and over - fades < 2:
+        return
+    if sections[-1]["kind"] == "outro":  # the outro is the fade itself: the look before it does not ring out over it
+        fades = max(fades, sections[-1]["a"] + 1)
+    fades = min(fades, over - 1)
+    begin, end = beat_ms(fades), beat_ms(over)
+    by_id = {r["id"]: r for r in regions}
+    for i in reversed(range(len(regions))):
+        r = regions[i]
+        if r["startMs"] >= begin - 1:
+            del regions[i], reasons[i]
+            continue
+        if r["endMs"] <= begin + 1:
+            continue
+        own = by_id.get(r.pop("parentId", None), r)
+        r.update(label=own["label"], effect=own["effect"])
+        length, at = end - r["startMs"], begin - r["startMs"]
+        curves = {k: until(keys, length, k in ("c3", "period")) for k, keys in own.get("automation", {}).items()}
+        bri = curves.get("bri") or [kf(0, r["effect"].get("bri", 255))]
+        curves["bri"] = until(bri, at) + [kf(length, 0)]
+        r.update(automation=curves, endMs=round(end, 3))
+        if "periodFit" in r["effect"]:
+            r["effect"] = dict(r["effect"], period=(over - reasons[i]["beats"][0]) / r["effect"]["periodFit"])
+        reasons[i]["beats"][1], reasons[i]["bars"][1] = over, (over - 1) // 4 + 1
+        reasons[i]["why"] += "; the song is over: out with its last sound"
+
+
+end_with_sound()
+design = {"mood": MOOD, "energy": round(ENERGY, 3), "effects": picked,
+          "settings": {f"{r} {n}": f for (r, n), f in settings_of.items() if n in taken and f}}
 json.dump({"songId": SONG["id"], "palette": [M, A], "regions": regions, "reasons": reasons, "design": design,
            "doubts": doubts},
           open(OUT, "w"))

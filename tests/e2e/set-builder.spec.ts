@@ -25,11 +25,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { rekordboxDbKey } from "../../src/backend/nest/features/rekordbox-db/rekordbox-db.repository";
-import { rekordboxDir } from "../../src/backend/nest/features/rekordbox-db/rekordbox-paths";
-import {
-  readSyncFolder,
-  writeSyncFolder
-} from "../../src/backend/nest/features/set-builder/rekordbox-playlists";
+import { readSyncFolder } from "../../src/backend/nest/features/set-builder/rekordbox-playlists";
+import { copyLibrary } from "./rekordbox-copy";
 
 function appEnv(): Record<string, string> {
   const env = Object.fromEntries(
@@ -73,31 +70,11 @@ test.describe.serial("Set Builder", () => {
   test.beforeAll(async () => {
     userData = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-sets-"));
     // the app writes the sets into master.db: give it a copy
-    for (const suffix of ["", "-wal", "-shm"]) {
-      const from = path.join(rekordboxDir(), "master.db" + suffix);
-      if (fs.existsSync(from)) fs.copyFileSync(from, path.join(userData, "master.db" + suffix));
-    }
-    // empty the copy's LedRoom Sets folder, or the app imports the real sets as its own
-    const db = new sqlite3.Database(path.join(userData, "master.db"));
-    try {
-      await new Promise<void>((res, rej) =>
-        db.exec(`PRAGMA cipher_compatibility = 4; PRAGMA key = '${rekordboxDbKey()}';`, (e) =>
-          e ? rej(e) : res()
-        )
-      );
-      const real = await readSyncFolder(db);
-      await writeSyncFolder(
-        db,
-        [],
-        real.map((p) => p.id)
-      );
-    } finally {
-      await new Promise((res) => db.close(res));
-    }
+    const rekordbox = await copyLibrary(userData);
     app = await electron.launch({
-      args: [".", `--user-data-dir=${userData}`],
+      args: [".", "--mute-audio", `--user-data-dir=${userData}`],
       cwd: path.resolve(__dirname, "../.."),
-      env: { ...appEnv(), LEDROOM_REKORDBOX_DB: path.join(userData, "master.db") }
+      env: { ...appEnv(), ...rekordbox }
     });
     win = await app.firstWindow();
   });

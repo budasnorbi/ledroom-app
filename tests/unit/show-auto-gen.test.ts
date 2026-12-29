@@ -15,7 +15,9 @@ const spawn = vi.hoisted(() => vi.fn());
 vi.mock("child_process", async (original) => ({ ...(await original<object>()), spawn }));
 const killTree = vi.hoisted(() => vi.fn());
 vi.mock("@backend/nest/features/dependencies/kill-tree", () => ({ killTree }));
-vi.mock("electron", () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }));
+vi.mock("electron", () => ({
+  app: { isPackaged: false, getAppPath: () => process.cwd(), getPath: () => "the data folder" }
+}));
 
 /** No music: rekordbox closed, LEDroom's own player still. */
 const quiet = () => [{ getDecks: () => [] }, { isPlaying: () => false }] as never as [never, never];
@@ -187,6 +189,8 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       service.onModuleInit();
       await service.analyse("a");
       expect(spawn.mock.calls[0][1].slice(1)).toEqual(["a", "--analyse"]);
+      // its own guess would be the usual folder: a test's app wrote shows into the DJ's
+      expect(spawn.mock.calls[0][2].env.LEDROOM_USER_DATA).toBe("the data folder");
       await vi.advanceTimersByTimeAsync(3 * 60_000);
       await service.analyse("a"); // pressed twice
       await expect(service.analyse("b")).rejects.toThrow("Another song");
@@ -198,6 +202,35 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       await service.analyse("a");
       expect(service.analysisState("a")).toMatchObject({ running: true, error: null });
       service.onModuleDestroy();
+    });
+
+    it("makes another show when asked, never two runs at once, and tells the app and the DJ", async () => {
+      const { service, timeline } = start(async () => []);
+      const told = vi.fn();
+      service.onGenerated(told);
+      const children = () =>
+        spawn.mock.results.map((r) => r.value as EventEmitter & { stdout: EventEmitter });
+      spawn.mockImplementation(() =>
+        Object.assign(new EventEmitter(), { stdout: new EventEmitter() })
+      );
+      const first = service.again("a");
+      expect(spawn.mock.calls[0][1].slice(1)).toEqual(["a", "--reuse", "--write", "--again"]);
+      await expect(service.again("b")).rejects.toThrow("try again");
+      expect(service.noShowReason("a").text).toBe("Its show is being made");
+      children()[0].emit("exit", 0);
+      await first;
+      expect(told).toHaveBeenCalledWith("a");
+      const byHand = service.again("a");
+      children()[1].stdout.emit("data", Buffer.from("a: not written, the song has a show"));
+      children()[1].emit("exit", 0);
+      await expect(byHand).rejects.toThrow("made by hand");
+      const failed = service.again("a", true);
+      expect(spawn.mock.lastCall![1].at(-1)).toBe("--marked");
+      children()[2].emit("exit", 1);
+      await expect(failed).rejects.toThrow("stopped");
+      expect(told).toHaveBeenCalledTimes(1);
+      setPlugin(timeline, "show-generator", false);
+      await expect(service.again("a")).rejects.toThrow("switched off");
     });
 
     it("says why an analysis failed, not how the programs it runs end their output", async () => {

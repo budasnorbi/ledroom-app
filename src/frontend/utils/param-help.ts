@@ -233,7 +233,82 @@ const EFFECT_HELP: Record<string, Record<string, string>> = {
   },
   "White Hit": { decay: "How fast the hit fades: low is long, high is short." },
   Negative: { crossfade: "How long the turn to the negative takes (part of the cycle, 0 = cut)." },
-  Stutter: { "start rate": "How many chops per cycle at the start (1 to 16)." }
+  Stutter: { "start rate": "How many chops per cycle at the start (1 to 16)." },
+  Crash: {
+    width: "How wide the beams and the burst are.",
+    burst: "How bright the burst is and how long it lasts.",
+    wander: "How far from the middle the beams may meet; the place changes every cycle."
+  },
+  Cradle: {
+    size: "How big the balls are.",
+    swing: "How far the outer balls swing out.",
+    row: "How bright the resting balls between them are."
+  },
+  Echo: {
+    size: "How big the hit and its echoes are.",
+    spread: "How far apart the echoes land.",
+    length: "How long the hit and its echoes glow."
+  },
+  Firework: {
+    size: "How big the rocket and the embers are.",
+    spread: "How far the embers fly.",
+    linger: "How long the embers glow."
+  },
+  Rope: {
+    twists: "How often the two cords cross along the strip.",
+    threads: "How clearly the threads inside the cords show.",
+    kick: "How much the light dims between beats."
+  },
+  Tide: {
+    height: "How far up the strip the highest wave comes.",
+    foam: "How much foam the wave leaves behind.",
+    variety: "How different in height the waves are."
+  },
+  Curtains: {
+    folds: "How many folds the curtains have.",
+    depth: "How dark it gets between them.",
+    "fine folds": "How strongly the small folds show."
+  },
+  Magnet: {
+    pull: "How far the dots are pulled together: at the end the whole strip is lit. Draw a rising curve for a build.",
+    dots: "How many dots there are (6 to 16).",
+    tremble: "How much the dots tremble before they are pulled in."
+  },
+  Supernova: {
+    size: "How big the beams and the embers are.",
+    spread: "How far the embers fly.",
+    wander: "How far from the middle the beams may meet; the place changes every cycle."
+  },
+  Flood: {
+    height: "How far up the strip the highest wave comes.",
+    twists: "How often the cords in the water cross.",
+    variety: "How different in height the waves are."
+  },
+  Storm: {
+    size: "How big the hits and their echoes are.",
+    folds: "How many folds the curtains behind have.",
+    background: "How bright the curtains are between the hits."
+  },
+  Shockwave: {
+    twists: "How often the two cords cross along the strip.",
+    push: "How far the shock bends the cords.",
+    width: "How wide the shock is."
+  },
+  Kaleido: {
+    folds: "How many folds each piece has.",
+    mirrors: "How many mirror images there are to each side (1 to 4).",
+    "fine folds": "How strongly the small folds show."
+  },
+  "Big Bang": {
+    size: "How big the embers of the burst are.",
+    dots: "How many dots gather (6 to 16).",
+    "second color": "How much color B the burst has."
+  },
+  Vortex: {
+    twists: "How many twists there are.",
+    pull: "How much tighter the twists get toward the middle.",
+    kick: "How much the light dims between beats."
+  }
 };
 
 /** Tri Wipe's numbered colors wipe over each other in turn. */

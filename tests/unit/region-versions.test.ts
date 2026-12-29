@@ -4,11 +4,14 @@ import { steadyTempo } from "@backend/nest/features/led/tempo";
 import type { VersionPick } from "@backend/nest/features/led/version-picks";
 import {
   effectsOf,
+  lightAt,
   moreVersions,
   partsOf,
+  restPicks,
   versionOf,
   withOffers,
   withPicks,
+  type Look,
   type Part
 } from "@render/utils/region-versions";
 import { expect, it } from "vitest";
@@ -299,13 +302,97 @@ it("learns what the DJ likes in a kind of part, from other songs too", () => {
     ]
   });
   const first = (picks: VersionPick[]) => parts(show, picks)[0].versions.find((v) => v.favourite)!;
-  expect(first([pick("Drop", "x")])).toMatchObject({
-    favourite: "dj",
-    look: ["Fest Shutter", 1]
-  });
+  const best = first([pick("Drop", "x")]);
+  expect(best.favourite).toBe("dj");
+  expect(best.look?.slice(0, 2)).toEqual(["Fest Shutter", 1]); // with the song's own sliders
   expect(first([pick("Drop", "y")]).look?.[0]).toBe("Fest Laser");
   // liked in a break says nothing about drops; refused ones go last
   expect(first([pick("Break", "x")])).toEqual(first([]));
   const refused = parts(show, [pick("Drop", "none")])[0].versions.map((v) => v.look?.[0]);
   expect(refused).not.toContain("Fest Shutter");
+});
+
+it("plays an effect with other sliders in other songs, the same ones each time in one song", () => {
+  const all = { ...catalog, effects: [...effects, "Fest Clouds Fade Mix"] } as WledCatalog;
+  const setIn = (songId: string) => {
+    const part = partsOf(byId({ ...region("a", "Drop: Meteor", 0), songId }), all, [BLUE, CYAN])[0];
+    const rounds: Part["versions"] = [...part.versions];
+    for (let i = 0; i < 9; i++)
+      rounds.push(...moreVersions({ ...part, versions: rounds }, all, [BLUE, CYAN]));
+    const { look } = rounds.find((v) => v.look?.[0] === "Fest Clouds Fade Mix")!;
+    return JSON.stringify(look![2]);
+  };
+  const songs = Array.from({ length: 12 }, (_, i) => `song ${i}`);
+  expect(new Set(songs.map(setIn)).size).toBeGreaterThan(2);
+  expect(songs.map(setIn)).toEqual(songs.map(setIn));
+  // a build keeps the sliders it opens with
+  const build = partsOf(byId(region("b", "Build: Meteor", 0)), all, [BLUE, CYAN])[0];
+  const spot = build.versions.find((v) => v.look?.[0] === "Fest Spotlight");
+  if (spot) expect(spot.look![2]).toEqual({ c3: 16 });
+});
+
+it("picks the rest after the DJ's picks: another liked family, else the part stays", () => {
+  const song = byId(
+    region("a", "Drop: Meteor", 0),
+    region("b", "Drop: Laser", 8000, { effect: { fx: effects.indexOf("Fest Laser") } as never }),
+    region("c", "Break: Meteor", 16_000)
+  );
+  const liked = (effect: string, more = {}): VersionPick => {
+    const offers = [{ key: "x", effect }];
+    return { at: "", regionId: "r", kind: "Drop", picked: "x", offers, ...more };
+  };
+  const all = parts(song);
+  const rest = (picks: VersionPick[], picked = {}) =>
+    restPicks(all, picked, catalog, [BLUE, CYAN], picks).map((r) => {
+      const v = r.part.versions.find((v) => v.key === r.picked)!;
+      return [r.part.base.id, v.look?.[0] ?? v.key];
+    });
+  const kept = [["a", "now"], ["b", "now"], ["c", "now"]]; // prettier-ignore
+  expect(rest([])).toEqual(kept);
+  // one liked effect goes in once, not into every drop
+  expect(rest([liked("Fest Shutter")])).toEqual([["a", "Fest Shutter"], ...kept.slice(1)]);
+  // the DJ's own picks stay, and what they show isn't taken again
+  const mine = all[0].versions.concat(moreVersions(all[0], catalog, [BLUE, CYAN]));
+  const shutter = mine.find((v) => v.look?.[0] === "Fest Shutter" && !v.second)!;
+  all[0] = { ...all[0], versions: mine };
+  expect(rest([liked("Fest Shutter")], { a: shutter.key })).toEqual(kept.slice(1));
+  // what was picked for them teaches nothing
+  expect(rest([liked("Fest Shutter", { auto: true })])).toEqual(kept);
+});
+
+it("starts a look that peaks between the beats at its peak, so it lands on them", () => {
+  const all = {
+    ...catalog,
+    effects: [...effects, "Fest Fills Swing In Swell"],
+    fxdata: [...catalog.fxdata, ";;!;1;sx=200,c1=32,c3=1"] // the strip's own defaults for it
+  } as WledCatalog;
+  const base = region("a", "Drop: Meteor", 0);
+  const lit = (r: Region, beat: number) =>
+    lightAt([r], all, tempo, beat * 500).reduce((sum, v) => sum + v, 0);
+  const played = (label: string) => {
+    const from = { ...base, label };
+    const look: Look = ["Fest Fills Swing In Swell", 2];
+    const v = { key: "x", look };
+    return versionOf(byId(from), from, v, all, tempo, [BLUE, CYAN]).a;
+  };
+  const drop = played("Drop: Meteor");
+  expect(drop.effect.startCycle).toBeCloseTo(0.5, 1);
+  // half the cycle later, on the beat between two moves, it is dark
+  expect(lit(drop, 2)).toBeGreaterThan(3 * lit(drop, 3));
+  // a rise climbs once over its length: from its start
+  expect(played("Rise: Meteor").effect.startCycle).toBeUndefined();
+});
+
+it("opens a build's look with its own slider, from what opened the look before", () => {
+  const all = { ...catalog, effects: [...effects, "Fest Step Chase"] } as WledCatalog;
+  const build = region("a", "Build: Meteor", 0);
+  const v = { key: "x", look: ["Fest Step Chase", 1] as Look };
+  const { a } = versionOf(byId(build), build, v, all, tempo, [BLUE, CYAN]);
+  expect(a.automation?.c2?.map((k) => k.v)).toEqual([10, 255]);
+  const back = { key: "y", look: ["Fest Ends", 1] as Look };
+  const curve = [0, 4000, 8000].map((t, i) => ({ t, v: [5, 30, 240][i], bend: 0 }));
+  const from = { ...a, automation: { c2: curve } };
+  expect(versionOf(byId(from), from, back, all, tempo, [BLUE, CYAN]).a.automation?.ix).toEqual(
+    curve
+  );
 });

@@ -120,6 +120,176 @@ describe("tools/show-gen/db.ts", () => {
     expect(JSON.parse(await db("marks", "t"))).toEqual({ t: [] });
   });
 
+  it("tells the kind of part other songs play an effect in", async () => {
+    const [first, ...rest] = show.regions;
+    const regions = [{ ...first, label: "Build: Laser" }, ...rest];
+    fs.writeFileSync(file, JSON.stringify({ ...show, regions }));
+    await db("write", file);
+    expect(JSON.parse(await db("used", "other")).jobs).toEqual({
+      [`Build|${first.effect!.fxName}`]: 1
+    });
+    expect(JSON.parse(await db("used", "s")).jobs).toEqual({});
+  });
+
+  it("tells the sliders other songs play an effect with, and the DJ's picks in Versions", async () => {
+    await db("write", file);
+    const pick = { at: "1", regionId: "r", kind: "Drop", picked: "now", offers: [] };
+    repo.saveSongData("versionPicks", "s", [pick, { ...pick, auto: true }]); // the second not by the DJ
+    const used = JSON.parse(await db("used", "other"));
+    const { fxName, ix, c1, c2, c3 } = show.regions.find(
+      (r) => r.effect?.fxName === "Fest Laser"
+    )!.effect!;
+    expect(used.settings[`${fxName}|${ix} ${c1} ${c2} ${c3}`]).toBe(1);
+    expect(used.picks).toEqual({ s: [pick] });
+    expect(JSON.parse(await db("used", "s")).settings).toEqual({});
+  });
+
+  /** Three parts with a voice over the first two, `fx` on every one. */
+  const three = (fx: string) => {
+    const look = { ...effect, fxName: fx };
+    const part = (id: string, i: number) => ({
+      ...{ id: `${fx}${id}`, songId: "s", label: `Break: ${fx}`, effect: look },
+      ...{ startMs: i * 8000, endMs: (i + 1) * 8000 }
+    });
+    const voice = { ...part("v", 0), label: "Vocal", endMs: 16_000, layer: 1 };
+    const regions = [part("a", 0), part("b", 1), part("c", 2), voice];
+    const reasons = regions.map((r) => ({ why: r.id }));
+    fs.writeFileSync(file, JSON.stringify({ ...show, regions, reasons }));
+  };
+  /** What plays: effect, start and end in seconds. */
+  const plays = () =>
+    resolveRegions(repo.listRegions("s"), NO_GRID)
+      .regions.map(
+        (r) => `${r.effect.fxName} ${r.layer ?? 0}: ${r.startMs / 1000}-${r.endMs / 1000}`
+      )
+      .sort();
+
+  it("another show taken back with Ctrl+Z: the show before counts as the generator's again", async () => {
+    three("Fest Laser");
+    await db("write", file);
+    const first = repo.listRegions("s");
+    three("Fest Ends");
+    await db("write", file, "--again");
+    repo.replaceRegions("s", first); // Ctrl+Z
+    expect(JSON.parse(await db("untouched"))).toEqual(["s"]);
+    three("Fest Meter");
+    await db("write", file, "--again");
+    expect(plays()).toEqual(["Fest Meter 0: 0-8", "Fest Meter 0: 16-24", "Fest Meter 0: 8-16", "Fest Meter 1: 0-16"]); // prettier-ignore
+    expect(repo.getAppData("showCorrections")).toBeFalsy(); // nothing the DJ corrected
+    // neither show comes back next time, also not the one taken back
+    expect(JSON.parse(await db("used", "s", "--again")).recentSongs[0].sort()).toEqual([
+      "Fest Ends",
+      "Fest Laser",
+      "Fest Meter"
+    ]);
+  });
+
+  it("another show after most parts were changed: the few new ones are not taken for the DJ's", async () => {
+    const five = (fx: string) => {
+      const regions = [0, 1, 2, 3, 4].map((i) => ({
+        ...{ id: `${fx}${i}`, songId: "s", label: `Break: ${fx}` },
+        ...{ effect: { ...effect, fxName: fx }, startMs: i * 8000, endMs: (i + 1) * 8000 }
+      }));
+      fs.writeFileSync(file, JSON.stringify({ ...show, regions, reasons: [] }));
+    };
+    five("Fest Laser");
+    await db("write", file);
+    for (const r of resolveRegions(repo.listRegions("s"), NO_GRID).regions)
+      if (!r.id.endsWith("0"))
+        repo.upsertRegion({ ...r, effect: { ...r.effect, fxName: "Fest Drift" } });
+    for (const next of ["Fest Ends", "Fest Meter"]) {
+      five(next);
+      await db("write", file, "--again");
+      expect(plays()[4]).toBe(`${next} 0: 0-8`);
+    }
+  });
+
+  it("another show: not the last ones' effects, the parts the DJ changed stay, also the time after", async () => {
+    three("Fest Laser");
+    await db("write", file);
+    const edit = resolveRegions(repo.listRegions("s"), NO_GRID).regions.find((r) =>
+      r.id.endsWith("b")
+    )!;
+    repo.upsertRegion({ ...edit, effect: { ...edit.effect, fxName: "Fest Drift" } });
+    const before = async () => JSON.parse(await db("used", "s", "--again")).recentSongs[0].sort();
+    expect(await before()).toEqual(["Fest Drift", "Fest Laser"]);
+    expect(JSON.parse(await db("used", "s")).recentSongs).toEqual([]);
+    for (const next of ["Fest Ends", "Fest Meter"]) {
+      three(next);
+      await db("write", file, "--again");
+      expect(plays()).toEqual(
+        // the voice over the kept part stays as it was too, and the new one ends where it starts
+        ["Fest Drift 0: 8-16", "Fest Laser 1: 8-16", `${next} 0: 0-8`, `${next} 0: 16-24`, `${next} 1: 0-8`].sort() // prettier-ignore
+      );
+    }
+    expect(await before()).toEqual(["Fest Drift", "Fest Ends", "Fest Laser", "Fest Meter"]);
+    // the reasons still run parallel to the regions
+    const made = repo.getSongData("generatedShows", "s") as typeof show;
+    expect(made.reasons.map((r) => r.why)).toEqual(["Fest Metera", "Fest Meterc", "Fest Meterv"]);
+    expect(made.regions.map((r) => r.id)).toEqual(["Fest Metera", "Fest Meterc", "Fest Meterv"]);
+  });
+
+  it("another show: the parts the DJ picked as they are stay; nothing touched, nothing stays", async () => {
+    three("Fest Laser");
+    await db("write", file);
+    three("Fest Ends");
+    await db("write", file, "--again");
+    expect(plays().join()).not.toContain("Laser");
+    const pick = { at: "1", regionId: "Fest Endsa", kind: "Break", picked: "now", offers: [] };
+    repo.saveSongData("versionPicks", "s", [{ ...pick, auto: true }]);
+    three("Fest Meter");
+    await db("write", file, "--again");
+    expect(plays().join()).not.toContain("Ends");
+    repo.saveSongData("versionPicks", "s", [{ ...pick, regionId: "Fest Metera" }]);
+    three("Fest Drift");
+    await db("write", file, "--again");
+    // all three look alike: picked together in Versions
+    expect(plays().join()).not.toContain("Drift");
+  });
+
+  it("changes only the marked parts and those that look like them; the marks are dealt with then", async () => {
+    three("Fest Laser");
+    await db("write", file);
+    const at = { at: "1", ms: 9000 };
+    const mark = (id: string, layer = 1) => ({ ...at, regions: [{ id, label: "", layer }] });
+    // another look on the first part: not like the marked one
+    const first = resolveRegions(repo.listRegions("s"), NO_GRID).regions.find((r) =>
+      r.id.endsWith("a")
+    )!;
+    repo.upsertRegion({ ...first, effect: { ...first.effect, fxName: "Fest Drift" } });
+    repo.saveSongData("offMarks", "s", [mark("Fest Laserb"), mark("gone"), mark("Fest Laserv", 2)]);
+    three("Fest Ends");
+    expect(await db("write", file, "--marked")).toContain("1 stretches kept");
+    expect(plays()).toEqual([
+      "Fest Drift 0: 0-8",
+      "Fest Ends 0: 16-24",
+      "Fest Ends 0: 8-16",
+      "Fest Ends 1: 8-16",
+      "Fest Laser 1: 0-8"
+    ]);
+    expect(await db("write", file, "--marked")).toContain("no part of the show is marked");
+    // the first part is still the DJ's
+    three("Fest Meter");
+    await db("write", file, "--again");
+    expect(plays()).toContain("Fest Drift 0: 0-8");
+    expect(plays().join()).not.toContain("Ends");
+  });
+
+  it("another show: what the DJ took out stays dark", async () => {
+    three("Fest Laser");
+    await db("write", file);
+    repo.deleteRegion("Fest Laserc");
+    three("Fest Ends");
+    await db("write", file, "--again");
+    expect(plays()).toEqual(["Fest Ends 0: 0-8", "Fest Ends 0: 8-16", "Fest Ends 1: 0-16"]);
+  });
+
+  it("another show never replaces one made by hand", async () => {
+    repo.upsertRegion(show.regions[0] as never);
+    expect(await db("write", file, "--again")).toContain("not written");
+    expect(repo.listRegions("s")).toHaveLength(1);
+  });
+
   it("tells which look the other songs open with", async () => {
     await db("write", file);
     expect(JSON.parse(await db("used", "other")).intros).toEqual({ "Fest Laser": 1 });

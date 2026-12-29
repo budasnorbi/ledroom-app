@@ -22,6 +22,8 @@ export const VersionPickSchema = z.object({
   picked: z.string(),
   offers: z.array(OfferSchema),
   /** Put in the show: the part looks different now and can be picked for again. */
-  applied: z.boolean().optional()
+  applied: z.boolean().optional(),
+  /** Picked for the DJ, after their taste: it says nothing new about it. */
+  auto: z.boolean().optional()
 });
 export type VersionPick = z.infer<typeof VersionPickSchema>;

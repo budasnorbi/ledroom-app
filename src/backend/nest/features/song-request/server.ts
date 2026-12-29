@@ -295,14 +295,24 @@ function titleFromFile(file: string): string {
   return path.basename(file).replace(/ \[[A-Za-z0-9_-]+\]\.[^.]+$/, "");
 }
 
-function lanIps(): string[] {
-  const ips = Object.values(os.networkInterfaces())
-    .flat()
-    .filter((a) => a && a.family === "IPv4" && !a.internal)
-    .map((a) => a!.address);
-  // Normal WiFi/LAN ranges first, VPN ranges (e.g. Tailscale 100.x) last.
-  const lan = (x: string): boolean => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(x);
-  return [...ips.filter(lan), ...ips.filter((x) => !lan(x))];
+/** Network adapters of virtual machines by MAC: Hyper-V and WSL, VirtualBox, VMware, Docker. */
+const VIRTUAL_MAC = /^(00:15:5d|0a:00:27|00:50:56|02:42)/i;
+
+/** This computer's addresses, the one guests most likely reach first: it goes into the QR code. */
+export function lanIps(interfaces = os.networkInterfaces()): string[] {
+  // Normal WiFi/LAN ranges, then VPN ones (e.g. Tailscale 100.x). WSL's adapter has a LAN address
+  // too, which only this computer reaches.
+  const rank = (a: os.NetworkInterfaceInfo): number =>
+    VIRTUAL_MAC.test(a.mac)
+      ? 2
+      : /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)
+        ? 0
+        : 1;
+  return Object.values(interfaces)
+    .flatMap((list) => list ?? [])
+    .filter((a) => a.family === "IPv4" && !a.internal)
+    .sort((a, b) => rank(a) - rank(b))
+    .map((a) => a.address);
 }
 
 export function createSongRequestServer(o: SongRequestServerOptions): SongRequestServer {

@@ -78,6 +78,20 @@ export interface GeneratedShow {
   /** Why each region looks as it does, and the song's design choices, as the generator said. */
   reasons?: unknown[];
   design?: unknown;
+  /** The effects of the song's shows before this one, latest first, when it was asked for as another one. */
+  takes?: string[][];
+  /** The shows before it, latest first: Ctrl+Z after "Another show" brings one back. */
+  earlier?: Omit<GeneratedShow, "earlier" | "takes">[];
+}
+
+/** The generated show the song's regions `now` come from: `stored`, or after Ctrl+Z one before it. */
+export function showBehind(stored: GeneratedShow, now: readonly { id: string }[]): GeneratedShow {
+  if (!stored.earlier?.length) return stored;
+  const ids = new Set(now.map((r) => r.id));
+  // the share of its own regions: parts the DJ changed keep the ids they had in a show before
+  const shared = ({ regions }: Pick<GeneratedShow, "regions">) =>
+    regions.filter((r) => ids.has((r as { id: string }).id)).length / regions.length;
+  return [stored, ...stored.earlier].reduce((a, b) => (shared(b) > shared(a) ? b : a));
 }
 
 /** The device's controls of an effect (labels from its fxdata). */

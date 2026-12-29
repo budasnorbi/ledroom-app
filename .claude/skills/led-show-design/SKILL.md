@@ -40,7 +40,8 @@ the new one next to the old.
   time with the regions on air and their reasons (appData `offMarks`); the toolbar's
   "N off" button copies them as a pasted "LEDroom off marks" note (Shift+click clears).
   Read them directly with `node tools/show-gen/run.mjs <songId> --marks`. Treat each mark like a
-  region note.
+  region note. The DJ can also have just those parts changed ("Change them", `--marked`), or ask for
+  another show that keeps what they changed or picked ("Another show" in Versions, `--again`).
 - There is no trained model yet. The show log (`showExamples`) is training data for a
   future own model; never suggest bringing back LLM generation.
 
@@ -82,6 +83,9 @@ stems (drums, bass, vocals, other).
   89 songs without a drop got one). *Awaiting the DJ's verdict.*
 - **A drop starts at the bar the kick comes in** when the music changes there and the bass is only a
   little under the limit: one bar earlier at most, never more (236069467). *Awaiting the DJ's verdict.*
+- **A Chorus where kick, drums and bass all come in at once is a drop from there**, with a bass a little
+  under the limit too (over 0.6); never where the bass played before (83039025 bars 33 and 97).
+  *Awaiting the DJ's verdict.*
 - **A half-time drop is a drop** (dubstep, trap): kick about once a bar for 4 bars, drums and bass at
   the same limits, no voice leading (the DJ, 2026-12-27). In rekordbox's Chorus also under a voice and
   with a bass that rests between its notes (over 0.6): 39226353 bars 73-89. **The light moves with the
@@ -114,7 +118,10 @@ stems (drums, bass, vocals, other).
   songs can end up next to each other. The DJ chose this over fit.
 - **Effects from the whole catalog** (about 250), picked by what the role needs, then by
   how few songs (the last generated ones first) use them. Variants of one effect (In, Out,
-  Fade, Mix, Duo, Spread, Hue...) count as the same effect.
+  Fade, Mix, Duo, Spread, Hue...) count as the same effect. The DJ wants more complex ones (2026-12-29):
+  story effects that tell something over several beats, and combinations of them (`fest-stories.ts`).
+- **An effect may come back, its look may not**: every song plays it with slider settings of its own, and
+  what the DJ picked in Versions comes more often (2026-12-29). *Awaiting the DJ's verdict.*
 - **Structure from the song's own patterns, no template** (the DJ, 2026-12-23: "don't keep
   the structure, re-invent based on the patterns in the music"). Looks change where the
   music's pattern changes (its motif, 2-4 bar units, a call and its answer); accents land
@@ -122,7 +129,8 @@ stems (drums, bass, vocals, other).
   grows with what really rises in it. *Awaiting the DJ's verdict.*
 - **Parts that sound alike share looks.** Compare stem and band levels, not labels.
 - **The song's patterns on more than brightness** (the DJ, 2026-12-27): a look's size follows
-  the voice, the lead's or the bass's notes. *Awaiting the DJ's verdict.*
+  the voice, the lead's or the bass's notes, or a bar shows as many shapes as the riff has notes in it.
+  *Awaiting the DJ's verdict.*
 - **Never one look for a long stretch** (a 28-bar groove on one look was "too lazy"); a long
   intro is the exception, and neighbors on the very same look are one region. After 32 bars
   a break or groove takes another look, then comes back (193442525 stood 73 bars of break on one).
@@ -136,11 +144,16 @@ stems (drums, bass, vocals, other).
   new alternatives"). Every drop, also one straight out of the intro, gets a lead-in instead (see Builds).
 - **Calm, not hectic**, except where the music asks for punch (drops, the heartbeat).
 - **Light on the beat, not between** (39226353: "I need to show red light on the beat").
-  A look that pulses must peak on the beat; a Swell peaks halfway and is out. The DJ
+  A look that pulses must peak on the beat; a Swell peaks halfway and is out. Others that peak
+  between the beats start at their peak, so they land on it (a third more effects for drops and
+  grooves; *awaiting the DJ's verdict*). The DJ
   prefers a new effect over an app-side switch when no existing look does the job.
 - **Quiet parts show what plays** ("when nothing is happening, pulsating is bad"). Breaks
-  and synth-led or kickless grooves take still looks, never a pulse of their own, their
-  brightness following how loud the music bed plays. *Awaiting the DJ's verdict.*
+  and synth-led or kickless grooves take still looks or slow glides with soft edges, never a pulse of their own,
+  their brightness following how loud the music bed plays (a dim steady light, not black, where only
+  drums, bass or a voice play). *Awaiting the DJ's verdict.* Tide, Flood, Curtains and Kaleido were made
+  for breaks (one slow wave or drift over 8 beats); the stories that hit or burst (Crash, Echo, Firework,
+  Supernova, Storm, Shockwave, Big Bang) stay out of them.
 - Rules must not depend on the DJ's room (green walls, 4 wall segments): it is a test rig.
 
 ## Brightness
@@ -182,6 +195,8 @@ No shimmer on the hats (see "Few effects at once").
 - **Must clearly feel like a buildup**: something growing from empty to full by the drop (Stripes
   get thicker, from nearly dark to full, whatever the riser does: the DJ, 2026-12-28), getting
   brighter, its color moving to the drop's. No glitter on top (see "Few effects at once").
+  Sixteen effects do that with one slider (`openings.json`, measured), where it was five and nearly half
+  the songs had Spotlight. *Awaiting the DJ's verdict.*
 - **One region for the whole build**; only silent fills and the last fill cut it. A build is
   the climb, 16 bars at most: a longer "Up" is a verse first, shown by what plays (102289054
   had 29 bars of one build look over voice, groove and roll). *Awaiting the DJ's verdict.*
@@ -218,7 +233,7 @@ bar looks randomly placed.
   colors of the drop look before it, never a solid flash.
 - Outside a drop, where the beat stops: flash on the playing beats; on the others a dim light that
   follows the synth, black only in real silence (the DJ, 2026-12-28; 208483693 bar 8).
-- No silence: a calm rise over the fill's last 2 beats, no strobe.
+- No silence: a calm rise over the fill's last 2 beats, no strobe; never of one beat (the DJ's edit of 104536927).
 
 ### Vocals
 - A soft glow on its own layer, **only where the voice really sings** (a glow over the
@@ -231,7 +246,10 @@ bar looks randomly placed.
   shorter than 2 bars.
 
 ### Outro
-Fades down over the whole outro to the song's end: no dead last bar, no closing strobe.
+Fades down over the whole outro to the song's end: no dead last bar, no closing strobe. Where the beat
+stops before the song does, the last fade starts there and ends with the last sound.
+A song that is over before its beat grid is: the light goes out with the last sound, over a bar at most, and stays
+dark in the silence. *Awaiting the DJ's verdict.*
 
 ## Open questions for the DJ
 - Fest Heartbeat is the same in every song: a signature to keep, or should it vary too?

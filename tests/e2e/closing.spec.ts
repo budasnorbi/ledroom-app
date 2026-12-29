@@ -6,11 +6,15 @@ import path from "path";
 test("closing the window ends LEDroom, though a hidden window is left", async () => {
   test.skip(process.platform === "darwin", "macOS apps stay open");
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), "ledroom-e2e-"));
-  const env = { ...process.env } as Record<string, string>;
+  // no rekordbox library: nothing of the real one is opened
+  const env = { ...process.env, LEDROOM_REKORDBOX_DB: path.join(userData, "none.db") } as Record<
+    string,
+    string
+  >;
   // VS Code runs Electron as Node for its tools
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({
-    args: [".", `--user-data-dir=${userData}`],
+    args: [".", "--mute-audio", `--user-data-dir=${userData}`],
     cwd: path.resolve(__dirname, "../.."),
     env
   });

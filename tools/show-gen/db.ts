@@ -9,13 +9,19 @@
  *                                           taste: {name: added minus removed by the DJ},
  *                                           recent: {name: last generated songs using it, the
  *                                                    latest weighing 1, then 1/2, 1/3, ...},
- *                                           recentSongs: [[names] of each, latest first]}
+ *                                           recentSongs: [[names] of each, latest first],
+ *                                           settings: {"effect|ix c1 c2 c3": songs},
+ *                                           picks: {song: the DJ's picks in Versions}};
+ *                                          with --again the song's own last shows count as the
+ *                                          song before: none of their effects comes again
  *   db.cjs <timeline.db> write <show.json> replaces the song's regions, sets its colors,
  *                                          keeps the show as generated (song data generatedShows)
  *                                          and the DJ's edited one it replaces (showCorrections);
  *                                          refuses a show that breaks the editor's region rules;
  *                                          with --if-empty a song that has regions is left alone,
- *                                          with --if-untouched one that `untouched` does not name
+ *                                          with --if-untouched one that `untouched` does not name,
+ *                                          with --again the parts the DJ changed or picked stay,
+ *                                          with --marked all but the parts they marked as off
  *   db.cjs <timeline.db> shows <out.json>  writes every song's regions as they are now, with the
  *                                          generator's reasons and whether the DJ edited them
  *   db.cjs <timeline.db> untouched        prints the songs whose generated show the DJ has neither
@@ -26,13 +32,18 @@
  */
 import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
 import { roundAutomation } from "../../src/backend/nest/features/led/automation";
-import type { GeneratedShow } from "../../src/backend/nest/features/led/show-example";
+import { showBehind, type GeneratedShow } from "../../src/backend/nest/features/led/show-example";
 import { StagesSchema, StoredRegionSchema } from "../../src/backend/nest/features/led/led.schemas";
 import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.constants";
 import type { Region } from "../../src/backend/nest/features/led/led.types";
 import { clashes, packLayers } from "../../src/frontend/utils/region-clash";
 import { recolorRegions } from "../../src/frontend/utils/recolor";
 import { NO_GRID, resolveRegions } from "../../src/backend/nest/features/led/region-links";
+import type { OffMark } from "../../src/backend/nest/features/led/off-marks";
+import type { VersionPick } from "../../src/backend/nest/features/led/version-picks";
+import { djSpans, keepSpans, played, unmarkedSpans } from "./keep";
+import { tempoOf, type Tempo } from "../../src/backend/nest/features/led/tempo";
+import path from "path";
 import Database from "better-sqlite3";
 import fs from "fs";
 
@@ -54,6 +65,24 @@ function ruleBreaks(regions: Region[]): string[] {
 }
 
 type Generated = Record<string, GeneratedShow>;
+
+/** The song's tempo, from what run.mjs read of it into the folder of its show. */
+function tempoBeside(show: string): Tempo | null {
+  const song = path.join(path.dirname(show), "song.json");
+  if (!fs.existsSync(song)) return null;
+  const { bpm, beats } = JSON.parse(fs.readFileSync(song, "utf8")) as {
+    bpm: number;
+    beats: { ms: number }[];
+  };
+  return tempoOf({ bpm, beats: beats.map((b) => ({ offsetMs: b.ms })), encoderDelayMs: 0 });
+}
+
+/** Only the parts the DJ marked as off (M key) get other looks. */
+const marked = process.argv.includes("--marked");
+/** Another show of a song: none of its last ones over again, but what the DJ made of them stays. */
+const again = marked || process.argv.includes("--again");
+/** How many of a song's last shows its next one avoids. */
+const TAKES = 3;
 
 /** How many of the last generated songs a new show avoids the effects of first. */
 const RECENT_SONGS = 12;
@@ -161,7 +190,13 @@ interface Correction {
 const [dbPath, command, file] = process.argv.slice(2);
 const repo = SqliteTimelineRepository.tryOpen(dbPath);
 if (!repo) throw new Error(`Cannot open ${dbPath}`);
-const allGenerated = () => Object.fromEntries(repo.listSongData("generatedShows")) as Generated;
+const allGenerated = (): Generated =>
+  Object.fromEntries(
+    (repo.listSongData("generatedShows") as [string, GeneratedShow][]).map(([id, show]) => [
+      id,
+      showBehind(show, repo.listRegions(id))
+    ])
+  );
 
 if (command === "devices") {
   // the stage's first strip is the one the app reads effect numbers by (LedService.showDevice)
@@ -176,12 +211,31 @@ if (command === "devices") {
   const used: Record<string, number> = {};
   /** The look each song opens with: every song gets an intro of its own. */
   const intros: Record<string, number> = {};
+  /** How many other songs play an effect with these very sliders. */
+  const settings: Record<string, number> = {};
+  /** "Build|effect" -> how many other songs play it in that kind of part. */
+  const jobs: Record<string, number> = {};
   for (const other of Object.keys(repo.countRegionsBySong())) {
     if (other === songId) continue;
     const names = new Set(
       repo.listRegions(other).map((r) => ("effect" in r ? r.effect.fxName : undefined))
     );
     for (const name of names) if (name) used[name] = (used[name] ?? 0) + 1;
+    const looks = new Set(
+      repo.listRegions(other).map((r) => {
+        if (!("effect" in r) || !r.effect.fxName) return "";
+        const { fxName, ix, c1, c2, c3 } = r.effect;
+        return `${fxName}|${ix} ${c1} ${c2} ${c3}`;
+      })
+    );
+    for (const look of looks) if (look) settings[look] = (settings[look] ?? 0) + 1;
+    const kinds = new Set(
+      repo.listRegions(other).map((r) => {
+        if (!("effect" in r) || !r.effect.fxName || !r.label?.includes(":")) return "";
+        return `${r.label.split(":")[0]}|${r.effect.fxName}`;
+      })
+    );
+    for (const kind of kinds) if (kind) jobs[kind] = (jobs[kind] ?? 0) + 1;
     const opening = repo
       .listRegions(other)
       .filter((r) => !r.layer && !r.hidden)
@@ -208,10 +262,37 @@ if (command === "devices") {
     .map(([other]) => [...effectsOf(repo.listRegions(other))])
     .filter((names) => names.length) // an arrangement in plain colors has none
     .slice(0, RECENT_SONGS);
+  if (again) {
+    const mine = new Set(effectsOf(repo.listRegions(songId)));
+    // also those of a show taken back with Ctrl+Z
+    const stored = repo.getSongData("generatedShows", songId) as GeneratedShow | null;
+    for (const name of [...effectsOf(stored?.regions ?? []), ...(stored?.takes ?? []).flat()])
+      mine.add(name);
+    recentSongs.unshift([...mine]);
+  }
   recentSongs.forEach((names, i) => {
     for (const name of names) recent[name] = (recent[name] ?? 0) + 1 / (i + 1);
   });
-  console.log(JSON.stringify({ effects: used, intros, palettes, taste, recent, recentSongs }));
+  // without the parts LEDroom picked for the DJ: those say nothing about their taste
+  const picks = Object.fromEntries(
+    (repo.listSongData("versionPicks") as [string, { auto?: boolean }[]][]).map(([id, all]) => [
+      id,
+      all.filter((p) => !p.auto)
+    ])
+  );
+  console.log(
+    JSON.stringify({
+      effects: used,
+      intros,
+      palettes,
+      taste,
+      recent,
+      recentSongs,
+      settings,
+      jobs,
+      picks
+    })
+  );
 } else if (command === "untouched") {
   const generated = allGenerated();
   const songs = Object.keys(repo.countRegionsBySong());
@@ -251,9 +332,11 @@ if (command === "devices") {
   const saved = repo.inTransaction(() => {
     const before = repo.listRegions(show.songId);
     if (ifEmpty && before.length) return null;
-    const last = (repo.getSongData("generatedShows", show.songId) ?? undefined) as
+    const stored = (repo.getSongData("generatedShows", show.songId) ?? undefined) as
       GeneratedShow | undefined;
+    const last = stored && showBehind(stored, before);
     if (ifUntouched && !untouched(show.songId, last, before)) return null;
+    if (again && before.length && !last) return null; // made by hand: all of it is the DJ's
     if (before.length && !ifEmpty && (!last || edited(last, before))) {
       // the DJ's edits are what the generator learns from: kept before they are replaced
       const corrections = (repo.getAppData("showCorrections") ?? []) as Correction[];
@@ -269,7 +352,7 @@ if (command === "devices") {
     const settings = repo.getSongSettings(show.songId);
     // colors the DJ picked before the show came: it is made in them
     const picked = ifEmpty || !last || !!(last.design as { djColors?: true } | undefined)?.djColors;
-    if (picked && settings?.palette) {
+    if ((picked || again) && settings?.palette) {
       const looks = (show.regions as Region[]).filter((r) => r.effect);
       const colored = recolorRegions(
         Object.fromEntries(looks.map((r) => [r.id, r])),
@@ -278,14 +361,57 @@ if (command === "devices") {
       );
       show.regions = (show.regions as Region[]).map((r) => colored[r.id] ?? r);
       show.palette = settings.palette;
-      show.design = { ...show.design, djColors: true }; // the next show is made in them too
+      if (picked) show.design = { ...show.design, djColors: true }; // the next show is made in them too
+    }
+    let written = show.regions as Region[];
+    if (again && last) {
+      const now = played(before);
+      const picks = (repo.getSongData("versionPicks", show.songId) ?? []) as VersionPick[];
+      const liked = picks.filter((p) => p.picked === "now" && !p.auto).map((p) => p.regionId);
+      const asMade = played(packed(last.regions.map(asStored)));
+      const mine = djSpans(asMade, played(packed(before)), new Set(liked), canonical);
+      const marks = (repo.getSongData("offMarks", show.songId) ?? []) as OffMark[];
+      const off = marks.flatMap((m) => m.regions.filter((r) => r.layer === 1).map((r) => r.id));
+      const spans = marked ? unmarkedSpans(now, new Set(off)) : mine;
+      if (marked && !now.some((r) => off.includes(r.id))) return null; // dealt with already
+      if (spans.length) {
+        const { kept, fresh } = keepSpans(now, played(written), spans, tempoBeside(file));
+        written = [...fresh, ...kept].map((f) => f.region);
+        const broken = ruleBreaks(written);
+        if (broken.length)
+          throw new Error(
+            `Not written, the DJ's parts don't fit the new show:\n${broken.join("\n")}`
+          );
+        // without the DJ's parts: they still count as theirs next time
+        const own = ({ region: r }: { region: Region }) =>
+          !mine.some(([from, to]) => r.startMs < to && r.endMs > from);
+        const reasonOf = new Map(last.regions.map((r, i) => [(r as Region).id, last.reasons?.[i]]));
+        const old = kept.filter(own);
+        show.regions = [...fresh, ...old].map((f) => f.region);
+        show.reasons = [
+          ...fresh.map((f) => show.reasons?.[f.from] ?? null),
+          ...old.map((f) => reasonOf.get(now[f.from].id) ?? null)
+        ];
+        console.log(`${show.songId}: ${spans.length} stretches kept`);
+      }
     }
     // kept for the show log: the generator's version next to what the DJ makes of it
     const made: GeneratedShow = {
       at: new Date().toISOString(),
       regions: show.regions,
       reasons: show.reasons,
-      design: show.design
+      design: show.design,
+      ...(again &&
+        stored && {
+          // also of the one taken back, if the last was: the DJ didn't want it
+          takes: [effectsOf(before), ...(stored === last ? [] : [effectsOf(stored.regions)])]
+            .map((names) => [...names])
+            .concat(stored.takes ?? [])
+            .slice(0, TAKES),
+          earlier: [stored, ...(stored.earlier ?? [])]
+            .slice(0, TAKES)
+            .map(({ at, regions, reasons, design }) => ({ at, regions, reasons, design }))
+        })
     };
     repo.saveSongData("generatedShows", show.songId, made);
     const doubts = ((show.doubts ?? []) as string[]).filter((d) => d.startsWith("arrangement "));
@@ -297,12 +423,12 @@ if (command === "devices") {
       palette: show.palette,
       review: null
     });
-    return { before, after: repo.replaceRegions(show.songId, show.regions) };
+    return { before, after: repo.replaceRegions(show.songId, written) };
   });
   console.log(
     saved
       ? `${show.songId}: ${saved.before.length} regions replaced by ${saved.after.length}`
-      : `${show.songId}: not written, the song has a show of the DJ's`
+      : `${show.songId}: not written, ${marked ? "no part of the show is marked as off" : "the song has a show of the DJ's"}`
   );
 } else {
   throw new Error(`Unknown command ${command}`);

@@ -34,7 +34,7 @@ import {
   WledDeviceInput,
   WledEffect
 } from "./led.types";
-import type { GeneratedShow, ShowExample } from "./show-example";
+import { showBehind, type GeneratedShow, type ShowExample } from "./show-example";
 import { offMarkOf, type OffMark } from "./off-marks";
 import type { VersionPick } from "./version-picks";
 import { LayerSegments } from "./layer-segments";
@@ -495,8 +495,9 @@ export class LedService implements OnModuleDestroy {
   getGeneratedShow(
     songId: string
   ): { at: string; regions: Region[]; why: Record<string, string> } | null {
-    const show = this.timeline.getSongData("generatedShows", songId) as GeneratedShow | null;
-    if (!show || !Array.isArray(show.regions)) return null;
+    const stored = this.timeline.getSongData("generatedShows", songId) as GeneratedShow | null;
+    if (!stored || !Array.isArray(stored.regions)) return null;
+    const show = showBehind(stored, this.timeline.listRegions(songId));
     const grid = songId === this.songId ? this.grid : NO_GRID;
     // the generator's file is outside data: regions that do not parse are left out
     const regions: StoredRegion[] = [];

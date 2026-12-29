@@ -135,13 +135,20 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    Drops aim 15% over their planned light (`SHOW_GEN_DROP_LIFT`): fit's pulsing drop looks dip
    between the kicks, and at the plan 7 of 9 drops came out a hair under their builds. The
    calm roles (flow, break, vocal, hats, glitter; not the build) skip a look that _looks_ like
-   one already in the show or the song before: profiles closer than `SHOW_GEN_SIMILAR` (0.5)
-   by light curve, movement curve, motion and dip. In a simulated batch of the Christmas
+   one already in the show or the song before: profiles closer than `SHOW_GEN_SIMILAR` (0.25)
+   by their shapes, light curve, movement curve, motion and dip, with the sliders they get. In a simulated batch of the Christmas
    playlist this put looks within a song 28% further apart and to the song before 67%.
-   Of those it takes the one the fewest of the last 12 generated songs use (the song just
-   before weighing most, so a playlist batch does not repeat itself), then the one the fewest
-   other songs in LEDroom use (`db.ts used`, written to `used.json`), and the drop picks first.
-   Generate a playlist in its order, one song after the other. The recent songs weigh 1,
+   **Another look of the same effect in every song.** `light.ts` also tries 60 slider settings of each effect
+   and keeps those that look clearly different (`ownSettings`; 1,100 looks from 244 effects). A role plays the
+   setting the fewest other songs play (`settings` of `db.ts used`), so an effect may come back without the
+   look coming back. In simulated libraries of 32 songs 14% of the drop looks looked like one of another song,
+   not 90%; grooves 12%, not 51%; breaks 38%, not 97% (few effects are calm enough for them; 2026-12-29).
+   `SHOW_GEN_OWN=0` turns it off. It takes no effect of the song before if it can, then a look no song has yet,
+   then what the DJ picked in LEDroom's Versions for that kind of part (`PICK`: like six songs fewer; an effect
+   they picked is always allowed there, one they refused is not held against it) and what few songs use.
+   **Shapes by the riff.** Where a drop or bass groove look has Copies and no size curve, each bar shows as many
+   shapes as the riff has notes in it (`count_curve`, off with `SHOW_GEN_COUNT=0`): changed on bar lines only.
+   Generate a playlist in its order, one song after the other. The last 12 songs weigh 1,
    1/2, 1/3, ... from the latest; once a show takes a look from one of them, that song's
    other looks weigh four times, so a show never brings back an earlier song's whole look. A song seed breaks ties, so a re-run on an
    unchanged library gives the same show. The DJ's edits count too
@@ -173,6 +180,13 @@ python -m venv --system-site-packages .venv-showgen   # reuses an installed CUDA
 allin1 runs on the GPU (`device="cuda"` in `deep_analyse.py`); about 30 s a song on
 an RTX 4060, plus a one-time model download.
 
+## The sliders of Versions
+
+LEDroom's Versions give an effect other sliders in every song too, from `src/frontend/utils/own-settings.ts`.
+After new firmware or a change to how the app draws effects, make it again: run the generator once for any
+song, then `node <work folder>/light.cjs settings %TEMP%/ledroom-show-gen/profiles-<hash>.json
+src/frontend/utils/own-settings.ts` (with `NODE_PATH` set to the repo's `node_modules`) and format it with Prettier.
+
 ## Show report
 
 `--report` runs the timing check on every show as it is in LEDroom now, the DJ's edits included,
@@ -181,6 +195,17 @@ and changes none of them. It prints the 15 weakest and writes every finding to
 their build and looks off the beat most, then long stretches without a change, then music changes
 the light misses. It uses the analyses of earlier runs: a song without one is listed as not checked.
 A score says where to look first, not whether the DJ will like the show.
+
+## Another show of a song
+
+`node tools/show-gen/run.mjs <songId> --write --again`, or "Another show" in LEDroom's Versions: a new
+show on the same parts of the song, without the effects of its last three. It takes seconds when the
+analysis is still there. The stretches the DJ worked on stay as they are (`keep.ts`): where a region or
+what lies over it is no longer as generated, and the looks they picked again in Versions ("now"). A
+show made by hand is never replaced. In LEDroom it comes as one undo step.
+
+`--marked` instead of `--again`, or "Change them" beside the off marks: the other way round. Only the
+parts the DJ marked as off (M key), and those with the same look, get other effects.
 
 ## Making all shows again
 

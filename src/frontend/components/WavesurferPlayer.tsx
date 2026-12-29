@@ -1604,7 +1604,7 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
         !show.length
           ? "This song's show was removed outside the editor"
           : had
-            ? "This song got a new show, made outside the editor"
+            ? "This song got a new show"
             : "This song got a generated show",
         { action: { label: "Undo", onClick: undoAction() } }
       );
