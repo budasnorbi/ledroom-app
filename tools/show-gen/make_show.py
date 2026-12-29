@@ -44,7 +44,9 @@ def choose(pool, used, taken, seed, taste={}, recent={}, beside=()):
     return order[0] if order else None
 
 
-PICK = float(os.environ.get("SHOW_GEN_PICK", 6))  # a look the DJ likes ranks as if this many fewer songs used it
+# a look the DJ likes ranks as if this many fewer songs used it. With 6 the same few came back in every
+# third song (Spotlight, Drift, Counter Waves); every song its own goes first
+PICK = float(os.environ.get("SHOW_GEN_PICK", 2))
 
 
 def liked_in(picks):
