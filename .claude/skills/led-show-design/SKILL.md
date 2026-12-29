@@ -116,7 +116,7 @@ stems (drums, bass, vocals, other).
 ## Every song its own show
 - **Every song unique across the whole library**, effect-wise and in structure: any two
   songs can end up next to each other. The DJ chose this over fit.
-- **Effects from the whole catalog** (about 250), picked by what the role needs, then by
+- **Effects from the whole catalog** (about 250), in any kind of part, picked by
   how few songs (the last generated ones first) use them. Variants of one effect (In, Out,
   Fade, Mix, Duo, Spread, Hue...) count as the same effect. The DJ wants more complex ones (2026-12-29):
   story effects that tell something over several beats, and combinations of them (`fest-stories.ts`).
@@ -146,14 +146,16 @@ stems (drums, bass, vocals, other).
 - **Light on the beat, not between** (39226353: "I need to show red light on the beat").
   A look that pulses must peak on the beat; a Swell peaks halfway and is out. Others that peak
   between the beats start at their peak, so they land on it (a third more effects for drops and
-  grooves; *awaiting the DJ's verdict*). The DJ
+  grooves; *awaiting the DJ's verdict*). Not a look that lights up at once at its cycle's start, like
+  Pulse Wave: that is its hit, and shifted it came before every beat and again just before the region's
+  end (162075258, the DJ 2026-12-29). The DJ
   prefers a new effect over an app-side switch when no existing look does the job.
-- **Quiet parts show what plays** ("when nothing is happening, pulsating is bad"). Breaks
-  and synth-led or kickless grooves take still looks or slow glides with soft edges, never a pulse of their own,
-  their brightness following how loud the music bed plays (a dim steady light, not black, where only
-  drums, bass or a voice play). *Awaiting the DJ's verdict.* Tide, Flood, Curtains and Kaleido were made
-  for breaks (one slow wave or drift over 8 beats); the stories that hit or burst (Crash, Echo, Firework,
-  Supernova, Storm, Shockwave, Big Bang) stay out of them.
+- **Any effect may play in any kind of part** (the DJ, 2026-12-29, who took back the limits on what plays where):
+  no effect is kept for breaks or out of them, and quiet parts may pulse and burst. Still out everywhere:
+  strobes, looks that peak between the beats, looks that stand still. Builds, fills and the heartbeat keep
+  their short lists, as those looks must climb or hit.
+- **Quiet parts follow the music in brightness:** how loud the music bed plays (a dim steady light, not black,
+  where only drums, bass or a voice play). *Awaiting the DJ's verdict.*
 - Rules must not depend on the DJ's room (green walls, 4 wall segments): it is a test rig.
 
 ## Brightness
@@ -167,7 +169,7 @@ the same brightness value. *Awaiting the DJ's verdict.*
 - `node tools/show-gen/run.mjs <songId>` prints the light per phrase: check it.
 
 ## Colors
-- **Two colors per song**, saved as its palette. The family from the song's energy against
+- **Two colors per song**, saved as its palette, **a pair no other song has** (the DJ, 2026-12-29). The family from the song's energy against
   the library: calm blues, mid magentas, high reds. The DJ called the energy-moved colors
   "great" (2026-12-21); the family now comes from library energy, as rekordbox's mood put
   76 of 80 songs in one family. *The energy family awaits the DJ's verdict.*
@@ -266,6 +268,8 @@ dark in the silence. *Awaiting the DJ's verdict.*
   renders black.
 - Linked copies (`parentId`) of another length get the parent's curves cut or held at the end,
   not stretched: a curve that must reach its end, or follow its own music, cannot be linked.
+- A region that plays the very same look, curves and length as an earlier one is a linked copy
+  of it (the DJ, 2026-12-29), so one edit changes them all. `link_alike` in `make_show.py` does it.
 - Write with `node tools/show-gen/run.mjs <songId> --write` (`db.ts` does the writing): it replaces the song's regions and palette, is safe
   while LEDroom runs, and refuses a show that breaks the editor's region rules (no overlap
   on a layer, layers 0-2): fix the generator, not the check.

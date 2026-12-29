@@ -425,7 +425,8 @@ export function timingCheck(
       if (max < 0.02 || 1 - Math.min(...f) / max < 0.25) continue;
       pulsing++;
       const k = f.indexOf(max);
-      if (k > 1 && k < PER_BEAT - 1) off++;
+      // lighting up at once on the beat is a hit there, however much it grows after
+      if (k > 1 && k < PER_BEAT - 1 && f[0] - f[PER_BEAT - 1] < 0.25 * max) off++;
     }
     if (pulsing >= 4 && off / pulsing > 0.5) {
       offRegions++;

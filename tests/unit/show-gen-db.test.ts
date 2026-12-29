@@ -131,6 +131,38 @@ describe("tools/show-gen/db.ts", () => {
     expect(JSON.parse(await db("used", "s")).jobs).toEqual({});
   });
 
+  it("learns from the songs the DJ approved: their looks are liked, not used up", async () => {
+    const look = (fxName: string) => ({ ...effect, fxName });
+    const at = (i: number) => ({ songId: "s", startMs: i * 8000, endMs: (i + 1) * 8000 });
+    const add = (id: string, i: number, label: string, fx: string) =>
+      repo.upsertRegion({ id, ...at(i), label, effect: look(fx) } as never);
+    add("a", 0, "Drop: Rope", "Fest Rope");
+    add("b", 1, "4 Drop", "Fest Rope");
+    add("c", 2, "3 Build", "Fest Note Dots");
+    add("d", 3, "Region 7", "Fest Drift"); // the DJ's own, without a name: by the music there
+    add("e", 4, "Region 8", "Solid");
+    const played = (kind: string, name: string) => ({ kind, look: { effect: name } });
+    const regions = [
+      played("calm", "Fest Drift"),
+      played("drop", "Fest Gone"),
+      played("drop", "Solid")
+    ];
+    repo.saveSongData("showExamples", "s", { songId: "s", regions });
+    const used = async (song: string) => JSON.parse(await db("used", song));
+    // not approved yet: only used
+    expect(await used("t")).toMatchObject({ approved: {}, effects: { "Fest Rope": 1 } });
+    repo.saveSongSettings({ songId: "s", review: "approved" } as never);
+    const after = await used("t");
+    expect(after.approved).toEqual({
+      "Drop|Fest Rope": 1,
+      "Build|Fest Note Dots": 1,
+      "Break|Fest Drift": 1
+    });
+    expect([after.effects, after.jobs, after.settings]).toEqual([{}, {}, {}]);
+    expect(after.intros).toEqual({ "Fest Rope": 1 }); // every song still opens its own way
+    expect((await used("s")).approved).toEqual({}); // a song does not learn from itself
+  });
+
   it("tells the sliders other songs play an effect with, and the DJ's picks in Versions", async () => {
     await db("write", file);
     const pick = { at: "1", regionId: "r", kind: "Drop", picked: "now", offers: [] };
@@ -305,6 +337,24 @@ describe("tools/show-gen/db.ts", () => {
     three("Fest Ends");
     expect(await db("write", file, "--arranged")).toContain("not written");
     expect(plays().join()).not.toContain("Ends");
+  });
+
+  it("another show leaves no plain color of an arrangement the DJ moved, only effects they put on it", async () => {
+    const plain = { ...DEFAULT_WLED_EFFECT, fx: 0, fxName: "Solid" };
+    const [part] = show.regions;
+    const regions = [{ ...part, label: "1 Break", endMs: 16000, effect: plain }];
+    fs.writeFileSync(file, JSON.stringify({ ...show, regions, reasons: [] }));
+    await db("write", file);
+    const mine = { ...effect, fxName: "Fest Mine" };
+    repo.replaceRegions("s", [
+      { ...regions[0], endMs: 8000 },
+      { ...regions[0], id: "y", label: "Mine", startMs: 8000, effect: mine }
+    ] as never);
+    three("Fest Ends");
+    await db("write", file, "--again");
+    expect(plays().join()).not.toContain("Solid");
+    expect(plays()).toContain("Fest Ends 0: 0-8");
+    expect(plays()).toContain("Fest Mine 0: 8-16");
   });
 
   it("another show never replaces one made by hand", async () => {

@@ -11,7 +11,10 @@
  *                                                    latest weighing 1, then 1/2, 1/3, ...},
  *                                           recentSongs: [[names] of each, latest first],
  *                                           settings: {"effect|ix c1 c2 c3": songs},
- *                                           picks: {song: the DJ's picks in Versions}};
+ *                                           picks: {song: the DJ's picks in Versions},
+ *                                           approved: {"Build|effect": approved songs playing it in
+ *                                                      that kind of part; they are left out of
+ *                                                      effects, settings and jobs}};
  *                                          with --again the song's own last shows count as the
  *                                          song before: none of their effects comes again;
  *                                          with --arranged also `parts`: the arrangement's regions
@@ -35,7 +38,11 @@
  */
 import { SqliteTimelineRepository } from "../../src/backend/nest/features/led/timeline.sqlite";
 import { roundAutomation } from "../../src/backend/nest/features/led/automation";
-import { showBehind, type GeneratedShow } from "../../src/backend/nest/features/led/show-example";
+import {
+  showBehind,
+  type GeneratedShow,
+  type ShowExample
+} from "../../src/backend/nest/features/led/show-example";
 import { StagesSchema, StoredRegionSchema } from "../../src/backend/nest/features/led/led.schemas";
 import { MAX_REGION_LAYER } from "../../src/backend/nest/features/led/led.constants";
 import type { Region } from "../../src/backend/nest/features/led/led.types";
@@ -184,6 +191,31 @@ function djTaste(generated: Generated): Record<string, number> {
   return taste;
 }
 
+/** The generator's kind of part for what the music does there, for regions the DJ did not name. */
+const PART_OF: Record<string, string> = {
+  drop: "Drop",
+  build: "Build",
+  break: "Break",
+  calm: "Break"
+};
+
+/** What an approved song plays where, as "Build|effect": by its regions' names, else by the music there. */
+function approvedLooks(songId: string): Set<string> {
+  const looks = new Set<string>();
+  const unnamed = new Set<string>();
+  for (const r of repo!.listRegions(songId)) {
+    if (!("effect" in r) || r.hidden || !r.effect.fxName || r.effect.fxName === "Solid") continue;
+    // "Drop: Rope", or "4 Drop" from the arrangement
+    const kind = (r.label ?? "").split(":")[0].replace(/^\d+ /, "");
+    if (!kind || /^Region\b/.test(kind)) unnamed.add(r.effect.fxName);
+    else looks.add(`${kind}|${r.effect.fxName}`);
+  }
+  const example = repo!.getSongData("showExamples", songId) as ShowExample | null;
+  for (const { kind, look } of example?.regions ?? [])
+    if (PART_OF[kind] && unnamed.has(look.effect)) looks.add(`${PART_OF[kind]}|${look.effect}`);
+  return looks;
+}
+
 /** A generated show and the DJ's version of it, kept when a new show replaces both. */
 interface Correction {
   songId: string;
@@ -220,8 +252,20 @@ if (command === "devices") {
   const settings: Record<string, number> = {};
   /** "Build|effect" -> how many other songs play it in that kind of part. */
   const jobs: Record<string, number> = {};
+  /** The same in the songs the DJ approved: looks to learn from, not used up. */
+  const approved: Record<string, number> = {};
   for (const other of Object.keys(repo.countRegionsBySong())) {
     if (other === songId) continue;
+    const opening = repo
+      .listRegions(other)
+      .filter((r) => !r.layer && !r.hidden)
+      .sort((a, b) => a.startMs - b.startMs)[0];
+    const first = opening && "effect" in opening ? opening.effect.fxName : undefined;
+    if (first) intros[first] = (intros[first] ?? 0) + 1;
+    if (repo.getSongSettings(other)?.review === "approved") {
+      for (const look of approvedLooks(other)) approved[look] = (approved[look] ?? 0) + 1;
+      continue;
+    }
     const names = new Set(
       repo.listRegions(other).map((r) => ("effect" in r ? r.effect.fxName : undefined))
     );
@@ -241,12 +285,6 @@ if (command === "devices") {
       })
     );
     for (const kind of kinds) if (kind) jobs[kind] = (jobs[kind] ?? 0) + 1;
-    const opening = repo
-      .listRegions(other)
-      .filter((r) => !r.layer && !r.hidden)
-      .sort((a, b) => a.startMs - b.startMs)[0];
-    const name = opening && "effect" in opening ? opening.effect.fxName : undefined;
-    if (name) intros[name] = (intros[name] ?? 0) + 1;
   }
   const palettes: Record<string, number> = {};
   for (const { songId: other, palette } of repo.listSongSettings())
@@ -301,6 +339,7 @@ if (command === "devices") {
       recentSongs,
       settings,
       jobs,
+      approved,
       picks
     })
   );

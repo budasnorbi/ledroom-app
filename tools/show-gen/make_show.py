@@ -17,6 +17,7 @@ import sys
 import uuid
 import zlib
 from bisect import bisect_left, bisect_right
+import song_colors
 
 # never: the DJ finds strobes disturbing (Flash, Gate, Blink and Theater looks strobe too);
 # rainbows ignore the song's colors (the DJ is happy with the colors)
@@ -320,11 +321,47 @@ def twins(kinds, likeness):
     return out
 
 
+def link_alike(regions):
+    """A region that plays the very same look and curves as an earlier one becomes its linked copy (the DJ,
+    2026-12-29): one edit changes them all. Curves of their own music or another length stay their own."""
+    near = lambda x, y: abs(x - y) <= 2  # ms: beats are rounded, the light is the same
+    length = lambda r: r["endMs"] - r["startMs"]
+
+    def same(q, r):
+        a, b = q.get("automation") or {}, r.get("automation") or {}
+        return q["label"] == r["label"] and q["effect"] == r["effect"] and a.keys() == b.keys() \
+            and (not a or near(length(q), length(r))) \
+            and all(len(a[k]) == len(b[k]) and all(near(x["t"], y["t"]) and dict(x, t=0) == dict(y, t=0)
+                                                   for x, y in zip(a[k], b[k])) for k in a)
+
+    originals, now = [], {}
+    for r in regions:
+        if "parentId" in r:
+            continue
+        q = next((q for q in originals if same(q, r)), None)
+        if not q:
+            originals.append(r)
+            continue
+        now[r["id"]] = r["parentId"] = q["id"]
+        for k in ("label", "effect", "automation"):
+            r.pop(k, None)
+    for r in regions:
+        if r.get("parentId") in now:  # a copy of what is a copy now
+            r["parentId"] = now[r["parentId"]]
+
+
 if sys.argv[1:] == ["--selfcheck"]:
     like = {(0, 3): 0.95, (1, 2): 0.8, (0, 1): 0.99, (0, 4): 0.79}
     assert twins(["intro", "up", "up", "outro", "outro"], lambda j, i: like.get((j, i), 0)) \
         == [None, None, (1, 0.8), (0, 0.95), None]
     assert twins(["chorus", "dip", "chorus"], lambda j, i: 1) == [None, None, (0, 1)]
+    one = lambda i, ms, *vs, **k: dict(id=i, startMs=0, endMs=ms, label="Drop", effect={"fx": 1},
+                                       automation={"bri": [dict(t=ms * n, v=v, bend=0) for n, v in enumerate(vs)]}, **k)
+    show = [one("a", 900, 0, 9), one("b", 901, 0, 9), one("c", 900, 0, 8), one("d", 1800, 0, 9),
+            dict(id="e", startMs=0, endMs=901, parentId="b")]
+    link_alike(show)
+    assert [r.get("parentId") for r in show] == [None, "a", None, None, "a"]
+    assert show[1].keys() == {"id", "startMs", "endMs", "parentId"}
     assert keep([1, 1, 0, 1, 1], 2) == [1] * 5 and keep([1, 1, 0, 0, 1, 1], 2) == [1, 1, 0, 0, 1, 1]
     assert keep([1, 1, 0, 1, 0, 0], 2) == [1, 1, 1, 1, 0, 0]
     assert best_cuts([0] * 8, 16) == [0] and best_cuts([0], 16) == [0]
@@ -402,6 +439,7 @@ if sys.argv[1:] == ["--selfcheck"]:
     assert drop_start(kicks, loud, late, lambda x: {0: 0.6, 4: 0.05}[x], 0, 4) == 0
     assert drop_start(kicks, loud, late, lambda x: {0: 0.1, 4: 0.3}[x], 0, 4) == 4  # the music changes later
     assert drop_start(kicks, loud, [0.8] * 32, lambda x: {0: 0.6, 12: 0.05}.get(x, 0), 0, 16) == 16  # 236069467
+    song_colors.selfcheck()
     print("selfcheck ok")
     sys.exit(0)
 
@@ -460,6 +498,10 @@ for _picks in USED.get("picks", {}).values():
     for _pick in _picks:
         BY_KIND.setdefault(_pick["kind"], []).append(_pick)
 LIKED = {k: liked_in(p) for k, p in BY_KIND.items()}
+for _look, _songs in USED.get("approved", {}).items():  # what approved songs play there, like a pick
+    _kind, _name = _look.split("|")
+    for _k in (_name, "~" + fx_family(_name)):
+        LIKED.setdefault(_kind, {})[_k] = LIKED.get(_kind, {}).get(_k, 0) + _songs
 PICKED = {k: picked_in(p) for k, p in BY_KIND.items()}
 USED_SETTINGS = USED.get("settings", {})  # "effect|ix c1 c2 c3" -> how many other songs play it so
 JOBS = USED.get("jobs", {})  # "Build|effect" -> how many other songs play it in that kind of part
@@ -521,15 +563,7 @@ HAT = [float(FACTS["hits"]["hat"][4 * i + 2] > 0.4) for i in range(N)]
 
 # Colors: main and accent. The family by how energetic the song is among the DJ's analysed
 # songs (more energy, redder; calmer, bluer), as rekordbox calls nearly every song's mood
-# "high". Within the family the pair the fewest other songs use. No red with green.
-PALETTES = [
-    [([0, 90, 255], [150, 0, 255]), ([0, 200, 255], [70, 0, 255]), ([80, 0, 255], [255, 60, 170]),
-     ([0, 60, 255], [0, 230, 255])],  # calm: blues and violets
-    [([255, 0, 110], [0, 140, 255]), ([170, 0, 255], [0, 210, 255]), ([255, 60, 170], [110, 0, 255]),
-     ([150, 0, 255], [255, 110, 0])],  # mid: magentas and violets
-    [([255, 0, 40], [170, 0, 255]), ([255, 40, 0], [255, 170, 0]), ([255, 0, 90], [255, 120, 0]),
-     ([255, 0, 40], [0, 100, 255])],  # high: reds
-]
+# "high". Within the family a pair no other song has (song_colors.py).
 MOOD = SONG["phrases"].get("mood") or "mid"
 
 
@@ -552,10 +586,7 @@ ENERGY = sum(m < OWN for m in MEANS) / len(MEANS) if len(MEANS) >= 10 else 0.5
 level = min(2, int(ENERGY * 3))
 if MOOD == "low":
     level = max(0, level - 1)
-family = PALETTES[level]
-first = SEED % len(family)
-M, A = min(family[first:] + family[:first],
-           key=lambda pair: USED_COLORS.get(json.dumps(pair, separators=(",", ":")), 0))
+M, A = song_colors.pick(level, [json.loads(pair) for pair in USED_COLORS], SEED)
 W, K = [255, 255, 255], [0, 0, 0]
 
 
@@ -1593,11 +1624,6 @@ SETTINGS = {"stock": {}, "copies": dict(c3=31), "wide": dict(ix=200), "full": di
             "tuned": dict(ix=112, c1=255, c2=255, c3=31)}
 # On the beat, or it looks late: a Swell is dark on the beat and peaks halfway to the next
 BEAT_ROLES = ("pulse", "motion", "accent", "drop_base", "drop_half", "drop_overlay")
-# looks made to move on the beat, and the Fade/Swell envelopes: never in quiet parts
-BEAT_MOTION = re.compile(r"\b(Sweep|Swing|Bounce|Sway|Jump|Glide|Orbit|Rush|Pulse|Chase|Scan|Wipe|Running|Odd Even"
-                         r"|Step|Bump|Accent|Collide|Laser|Fade|Swell)\b|^Beat (?!Dynamic)")
-# one even movement a cycle, no steps and no envelope
-SLOW_GLIDE = re.compile(r"^Fest \w+ (Sweep|Sway|Orbit)( (In|Out|Mix|Duo|Spread|Hue))*$")
 picked, taken = {}, set()
 
 
@@ -1671,51 +1697,25 @@ def off_beat(peak, period):
 
 def start_at(role, name, setting_name, period):
     """Where in its cycle a look starts, so that its peak lands on the beat; None: at its start."""
-    if not SHIFT or role not in BEAT_ROLES or not period or name not in PROFILES:
+    if not SHIFT or role not in LIGHT or not period or name not in PROFILES:
         return None
     pulses, peak = pulsing(role, name, setting_name)
     return round(peak, 3) if pulses and off_beat(peak, period) else None
 
 
-# stories that hit or burst: only where the music does. The water and the drifting cloths were drawn for
-# the breaks and shown to the DJ as such (2026-12-29): one slow wave over 8 beats is no pulse
-BURSTS = ("Fest Crash", "Fest Echo", "Fest Firework", "Fest Supernova", "Fest Storm", "Fest Shockwave", "Fest Big Bang")
-FOR_BREAKS = ("Fest Tide", "Fest Flood", "Fest Curtains", "Fest Kaleido")
-
-
 def suits(role, name, found):
-    """The effect does `role`'s job with this setting."""
-    if role in ("flow", "break", "vocal") and name in BURSTS or role in BEAT_ROLES and name in FOR_BREAKS:
-        return False
-    if role in ("flow", "break") and name in FOR_BREAKS:
-        return True
-    if role in BEAT_ROLES and "Swell" in name:
-        return False
+    """The effect works with this setting. Any effect may play in any kind of part (the DJ, 2026-12-29):
+    only what lands between the beats or stands still is left out."""
     # Swing with a Fade envelope peaks between the beats in the song's colors though its white
     # profile peaks on them (the timing check: 57081165, 39226353, 49043902, 265787543)
-    if role in BEAT_ROLES and re.search(r"\bSwing\b.*\bFade\b", name):
+    if role in BEAT_ROLES and ("Swell" in name or re.search(r"\bSwing\b.*\bFade\b", name)):
         return False
     p = PROFILES[name][found]
     pulses, peak = pulsing(role, name, found)
-    moves = p["motion"] >= ALIVE
     # a look that pulses must peak on the beat, as the Swell rule says, within one frame of the
     # timing check (1/12 beat) at the role's own period (Laser peaks at 0.6 of its cycle: 19
     # looks between the beats on 39226353)
     if role in BEAT_ROLES and pulses and off_beat(peak, ROLES[role][1]) and not SHIFT:
-        return False
-    # quiet parts show what plays, never a pulse of their own (no Fade or Swell variant even
-    # where a milder setting hides it); the vocal glow is soft: slow breathing, little motion
-    # Nor beat-locked motion: a jump once a cycle measures as near still (Dots Jump: 0.25)
-    # but gliding slowly with soft edges is calm (sliders of light.ts ownSettings): 17 effects for the
-    # breaks of 1050 songs, nearly every one the same as another song's. Awaiting the DJ's verdict
-    calm = role != "vocal" and SLOW_GLIDE.search(name) and p.get("sharp", 1) <= 0.25
-    if role in ("flow", "break", "vocal") and BEAT_MOTION.search(name) and not calm:
-        return False
-    if role in ("flow", "break") and pulses:
-        return False
-    if role == "vocal" and (p["motion"] > 1 or p["depth"] > 0.4):  # Glow breathes at 0.37
-        return False
-    if role == "pulse" and not pulses or role in ("motion", "drop_base", "drop_half") and not moves:
         return False
     # in quiet parts the light follows the music: a slow drift is alive enough
     return max(p["motion"], p["depth"]) >= (ALIVE / 2 if role in ("flow", "break") else ALIVE)
@@ -1937,16 +1937,23 @@ def two_colors(role):
     return len(ROLES[role][2]) > 1
 
 
+def hits_at(p, colors=""):
+    """Where in its cycle a look hits: at its start if it lights up at once there, however much it grows
+    after (Pulse Wave: started at its peak, each wave came before its beat, 162075258), else its peak."""
+    env = p.get("env" + colors) or [0]
+    return 0 if env[0] - env[-1] >= 0.25 else p["peak" + colors]
+
+
 def pulsing(role, name, setting_name):
     """(the look pulses, where in its cycle it peaks), measured in as many colors as `role` plays it. A Fade or Swell variant pulses whatever
     its setting: drawn in white its dense settings hardly dip, but in the song's two colors the
     envelope shows (Beams Swing In Fade Mix, reversed, peaked between the beats on 57081165)."""
     p = PROFILES[name][setting_name]
     if two_colors(role) and "peak2" in p:
-        return p["depth2"] >= ALIVE or bool(re.search(r"\b(Fade|Swell)\b", name)), p["peak2"]
+        return p["depth2"] >= ALIVE or bool(re.search(r"\b(Fade|Swell)\b", name)), hits_at(p, "2")
     if re.search(r"\b(Fade|Swell)\b", name):
-        return True, PROFILES[name]["stock"]["peak"]
-    return p["depth"] >= ALIVE, p["peak"]
+        return True, hits_at(PROFILES[name]["stock"])
+    return p["depth"] >= ALIVE, hits_at(p)
 
 
 def can_turn(key, role):
@@ -2713,6 +2720,7 @@ def end_with_sound():
 
 
 end_with_sound()
+link_alike(regions)
 design = {"mood": MOOD, "energy": round(ENERGY, 3), "effects": picked,
           "settings": {f"{r} {n}": f for (r, n), f in settings_of.items() if n in taken and f}}
 json.dump({"songId": SONG["id"], "palette": [M, A], "regions": regions, "reasons": reasons, "design": design,

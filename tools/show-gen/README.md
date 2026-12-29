@@ -113,7 +113,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    (build, glitter, fills) from short lists; no Strobe, Flash, Gate, Blink or rainbow
    looks. Variants of one effect count as one. Looks the timing check finds between the beats
    are left out and the show made again (up to 8 times).
-   Only effects that suit the role count: `light.ts` draws every effect with the app's own
+   Any effect may play in any kind of part; only its light and timing are checked: `light.ts` draws every effect with the app's own
    renderer and writes `profiles.json` (light, movement), and an effect must come near the
    role's light (`LIGHT` in `make_show.py`), move or pulse, and on beat-driven roles not be
    a Swell (dark on the beat) or go on and off more than 1.5 times a beat (`blinks` in
@@ -143,10 +143,12 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    and keeps those that look clearly different (`ownSettings`; 1,100 looks from 244 effects). A role plays the
    setting the fewest other songs play (`settings` of `db.ts used`), so an effect may come back without the
    look coming back. In simulated libraries of 32 songs 14% of the drop looks looked like one of another song,
-   not 90%; grooves 12%, not 51%; breaks 38%, not 97% (few effects are calm enough for them; 2026-12-29).
+   not 90%; grooves 12%, not 51%; breaks 38%, not 97% (2026-12-29, when only calm effects played in breaks).
    `SHOW_GEN_OWN=0` turns it off. It takes no effect of the song before if it can, then a look no song has yet,
    then what the DJ picked in LEDroom's Versions for that kind of part (`PICK`: like six songs fewer; an effect
-   they picked is always allowed there, one they refused is not held against it) and what few songs use.
+   they picked is always allowed there, one they refused is not held against it) and what few songs use. The effects of every approved song count like
+   picks for the kind of part they play in (`approved` of `db.ts used`; parts without a name go by the music
+   under them), and not as used up. Read anew for every show, so each song approved teaches the next one.
    **Shapes by the riff.** Where a drop or bass groove look has Copies and no size curve, each bar shows as many
    shapes as the riff has notes in it (`count_curve`, off with `SHOW_GEN_COUNT=0`): changed on bar lines only.
    Generate a playlist in its order, one song after the other. The last 12 songs weigh 1,
@@ -157,7 +159,7 @@ The separated stems and spectrograms (200 MB a song) are deleted after the analy
    did). The two colors come from the song's energy (tempo, brightness of the sound, drum
    hits, share of loud parts) ranked among all analysed songs
    (`show-gen-library.json` in LEDroom's data folder): the calmest third blues, the middle
-   magentas, the top reds, and in each the pair the fewest songs use.
+   magentas, the top reds, and in each a pair no other song has, as far from theirs as it gets (`song_colors.py`).
    `show.json`'s `design` lists every pick.
    `DOUBT` lines name drops and beat grids the analyses disagree on: look there first.
    After the plan, `light.ts show` prints how much light each phrase really gets.

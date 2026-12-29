@@ -42,7 +42,10 @@ export function djSpans(
     form(over(all, span).map((r) => ({ ...r, id: 0, parentId: 0, groupId: 0 })));
   const likedLooks = new Set(now.filter((r) => liked.has(r.id)).map(lookOf));
   // the generated ones too: where the DJ took one out, it stays dark
-  const bases = [...now, ...generated].filter((r) => !r.layer);
+  let bases = [...now, ...generated].filter((r) => !r.layer);
+  // on a plain-color arrangement a moved edge is no look to keep: only the effects put on it are
+  if (generated.length && generated.every((r) => r.effect.fx === 0))
+    bases = bases.filter((r) => r.effect.fx !== 0);
   const touched = bases.filter((r) => {
     const span: Span = [r.startMs, r.endMs];
     return likedLooks.has(lookOf(r)) || during(generated, span) !== during(now, span);
