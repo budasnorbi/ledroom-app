@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createSongRequestServer,
   expandHome,
+  lanIps,
   type RequestAlert,
   type SongCatalog,
   type SongRequestServer,
@@ -676,4 +677,18 @@ describe("song request server", () => {
     const info = await (await fetch(`${base()}/api/info`, { headers: { cookie: c } })).json();
     expect(info).toEqual({ paused: false, perGuest: 3, windowMin: 15 });
   });
+});
+
+it("the QR code gets the WiFi address, not the one of WSL's adapter, which no phone reaches", () => {
+  const card = (address: string, mac: string, more = {}) =>
+    [{ address, mac, family: "IPv4", internal: false, ...more }] as os.NetworkInterfaceInfo[];
+  expect(
+    lanIps({
+      Tailscale: card("100.98.85.7", "00:00:00:00:00:00"),
+      "vEthernet (WSL)": card("172.19.144.1", "00:15:5D:12:34:56"),
+      "Wi-Fi": card("192.168.50.62", "e8:65:38:12:34:56"),
+      Loopback: card("127.0.0.1", "00:00:00:00:00:00", { internal: true }),
+      gone: undefined
+    })
+  ).toEqual(["192.168.50.62", "100.98.85.7", "172.19.144.1"]);
 });
