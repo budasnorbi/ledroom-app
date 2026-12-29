@@ -2573,8 +2573,10 @@ def join_alike():
             shift = r["startMs"] - q["startMs"]
             q.pop("parentId", None)
             q.update(label=a[0], effect=a[1], automation={
-                k: keys + [dict(p, t=round(p["t"] + shift, 3)) for p in b[2][k]
-                           if p["t"] > 0 or p["v"] != keys[-1]["v"]] for k, keys in a[2].items()})
+                # a copy may be up to 1 ms shorter than its original: no point after the next one's first
+                k: [dict(p, t=min(p["t"], round(shift, 3))) for p in keys]
+                   + [dict(p, t=round(p["t"] + shift, 3)) for p in b[2][k]
+                      if p["t"] > 0 or p["v"] != keys[-1]["v"]] for k, keys in a[2].items()})
         q["endMs"] = r["endMs"]
         why = reasons[j]
         why.update(beats=[why["beats"][0], reasons[i]["beats"][1]], bars=[why["bars"][0], reasons[i]["bars"][1]])
