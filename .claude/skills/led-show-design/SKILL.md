@@ -217,6 +217,12 @@ No shimmer on the hats (see "Few effects at once").
 - No vocal glow over a drop unless the voice leads it.
 - Drop runs that sound alike get the same looks; a different-sounding run gets others.
 - A drop repeats its unit; the last 32 beats of a long one bring in something gently rising.
+- **Alike bars inside a part make a pattern** (the DJ's own edit of 153295592, 2026-12-29, "almost perfection"):
+  find where the lead's riff comes back, and put another look there each time, on top of the base look that runs on.
+  Drop at bar 25: Kaleido runs on; on beats 3-4 of every second bar, where the riff's answer ends, Flood plays a
+  beat forward and a beat in reverse. Where only the answer repeats (bars 31-32) Flood comes every beat, and the last
+  beat stays free. Flood is also the look of the break (bars 49-56) that plays this riff alone, a bar each way.
+  The drop at bar 73 takes the pattern over with another ending. *Read from one song: awaiting the DJ's yes.*
 - **After 32 beats a drop changes, but not to another effect** (the DJ, 2026-12-29): the same look with
   other curve values, the other way or in other colors. (On 2026-12-21 they called a switch to a completely
   different look halfway bad.) A second effect only after 16 bars, *awaiting the DJ's verdict*; sung drops
