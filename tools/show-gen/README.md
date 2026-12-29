@@ -178,6 +178,13 @@ python -m venv --system-site-packages .venv-showgen   # reuses an installed CUDA
 allin1 runs on the GPU (`device="cuda"` in `deep_analyse.py`); about 30 s a song on
 an RTX 4060, plus a one-time model download.
 
+## The sliders of Versions
+
+LEDroom's Versions give an effect other sliders in every song too, from `src/frontend/utils/own-settings.ts`.
+After new firmware or a change to how the app draws effects, make it again: run the generator once for any
+song, then `node <work folder>/light.cjs settings %TEMP%/ledroom-show-gen/profiles-<hash>.json
+src/frontend/utils/own-settings.ts` (with `NODE_PATH` set to the repo's `node_modules`) and format it with Prettier.
+
 ## Show report
 
 `--report` runs the timing check on every show as it is in LEDroom now, the DJ's edits included,

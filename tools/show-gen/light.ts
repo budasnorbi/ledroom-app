@@ -3,6 +3,8 @@
  *   light.cjs profiles <catalog.json> <out.json> [part parts]
  *       every effect the app can draw over a cycle, for each of VARIANTS: light, beat position, movement;
  *       and the slider settings that make another look of it (ownSettings)
+ *   light.cjs settings <profiles.json> <own-settings.ts>
+ *       the table LEDroom's Versions take a song's own sliders from (src/frontend/utils/own-settings.ts)
  *   light.cjs show <catalog.json> <song.json> <show.json> [out.json]
  *       a show's light, all layers together: printed per rekordbox phrase, per beat in out.json
  *   light.cjs check <catalog.json> <song.json> <show.json> <deep.json>
@@ -199,7 +201,8 @@ function ownSettings(name: string, sliders: string, stock: WledEffect, known: Pr
       // a step no two sliders share fills their space evenly
       const at = ((n + 1) * [0.618034, 0.754878, 0.819173, 0.856675][i]) % 1;
       // a look has at most 6 copies; other counts (steps, zones) go up to 16 or 31
-      const count = has[4] === "Copies" ? 1 + Math.floor(at * MAX_LOOK_COPIES) : Math.round(at * 31);
+      const count =
+        has[4] === "Copies" ? 1 + Math.floor(at * MAX_LOOK_COPIES) : Math.round(at * 31);
       set[param] = param === "c3" ? count : Math.round(16 + at * 224);
     });
     return { set, p: profile(name, { ...stock, ...set }, true) };
@@ -244,6 +247,38 @@ function profiles(catalog: WledCatalog, part = 0, parts = 1) {
       out[name][`own ${Object.entries(own.set).flat().join(" ")}`] = own;
   });
   return out;
+}
+
+/**
+ * The settings of ownSettings() that may stand in for an effect's stock ones anywhere: about as bright,
+ * brightest at the same place of the cycle, no more blinking.
+ */
+function safeSettings(all: Record<string, Record<string, Profile & { set?: object }>>) {
+  const rows = Object.entries(all).flatMap(([name, { stock, ...rest }]) => {
+    const safe = Object.values(rest).filter((p) => {
+      const shift = Math.abs(p.peak - stock.peak);
+      return (
+        p.set &&
+        p.light >= 0.8 * stock.light &&
+        p.blinks <= Math.max(1, stock.blinks) &&
+        p.swing >= 0.8 * Math.min(stock.swing, 0.5) &&
+        (p.depth < 0.3 || (stock.depth >= 0.3 && Math.min(shift, 1 - shift) <= 1 / STEPS))
+      );
+    });
+    return safe.length
+      ? [`  ${JSON.stringify(name)}: ${JSON.stringify(safe.map((p) => p.set))}`]
+      : [];
+  });
+  return `// Generated (tools/show-gen/light.ts settings, see its README) - do not edit.
+import type { WledEffect } from "@backend/nest/features/led/led.types";
+
+type Sliders = Partial<Pick<WledEffect, "ix" | "c1" | "c2" | "c3">>;
+
+/** Slider settings that make another look of an effect, as bright and on the beat as its stock ones. */
+export const OWN_SETTINGS: Record<string, Sliders[]> = {
+${rows.join(",\n")}
+};
+`;
 }
 
 /** The usual beat length (ms). */
@@ -527,7 +562,7 @@ export function timingCheck(
 
 const [command, catalogPath, ...files] = process.argv.slice(2);
 const read = (path: string) => JSON.parse(fs.readFileSync(path, "utf8"));
-const catalog = read(catalogPath) as WledCatalog;
+const catalog = read(catalogPath) as WledCatalog; // `settings`: the profiles
 /** The tempo the app plays the song's cycles at. Analyses before 2026-12-24 lack the bpm. */
 const songTempo = (song: { bpm?: number }, beats: number[]) =>
   tempoOf({
@@ -540,7 +575,12 @@ const usualBeat = (beats: number[]) => {
   const mean = (beats[beats.length - 1] - beats[0]) / (beats.length - 1);
   return Math.abs(mean - median(beats)) < 1 ? mean : median(beats);
 };
-if (command === "profiles") fs.writeFileSync(files[0], JSON.stringify(profiles(catalog, Number(files[1] ?? 0), Number(files[2] ?? 1))));
+if (command === "profiles")
+  fs.writeFileSync(
+    files[0],
+    JSON.stringify(profiles(catalog, Number(files[1] ?? 0), Number(files[2] ?? 1)))
+  );
+else if (command === "settings") fs.writeFileSync(files[0], safeSettings(read(catalogPath)));
 else if (command === "show") {
   const song = read(files[0]);
   const beats = (song.beats as { ms: number }[]).map((b) => b.ms);

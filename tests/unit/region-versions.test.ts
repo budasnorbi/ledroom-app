@@ -299,13 +299,31 @@ it("learns what the DJ likes in a kind of part, from other songs too", () => {
     ]
   });
   const first = (picks: VersionPick[]) => parts(show, picks)[0].versions.find((v) => v.favourite)!;
-  expect(first([pick("Drop", "x")])).toMatchObject({
-    favourite: "dj",
-    look: ["Fest Shutter", 1]
-  });
+  const best = first([pick("Drop", "x")]);
+  expect(best.favourite).toBe("dj");
+  expect(best.look?.slice(0, 2)).toEqual(["Fest Shutter", 1]); // with the song's own sliders
   expect(first([pick("Drop", "y")]).look?.[0]).toBe("Fest Laser");
   // liked in a break says nothing about drops; refused ones go last
   expect(first([pick("Break", "x")])).toEqual(first([]));
   const refused = parts(show, [pick("Drop", "none")])[0].versions.map((v) => v.look?.[0]);
   expect(refused).not.toContain("Fest Shutter");
+});
+
+it("plays an effect with other sliders in other songs, the same ones each time in one song", () => {
+  const all = { ...catalog, effects: [...effects, "Fest Clouds Fade Mix"] } as WledCatalog;
+  const setIn = (songId: string) => {
+    const part = partsOf(byId({ ...region("a", "Drop: Meteor", 0), songId }), all, [BLUE, CYAN])[0];
+    const rounds: Part["versions"] = [...part.versions];
+    for (let i = 0; i < 9; i++)
+      rounds.push(...moreVersions({ ...part, versions: rounds }, all, [BLUE, CYAN]));
+    const { look } = rounds.find((v) => v.look?.[0] === "Fest Clouds Fade Mix")!;
+    return JSON.stringify(look![2]);
+  };
+  const songs = Array.from({ length: 12 }, (_, i) => `song ${i}`);
+  expect(new Set(songs.map(setIn)).size).toBeGreaterThan(2);
+  expect(songs.map(setIn)).toEqual(songs.map(setIn));
+  // a build keeps the sliders it opens with
+  const build = partsOf(byId(region("b", "Build: Meteor", 0)), all, [BLUE, CYAN])[0];
+  const spot = build.versions.find((v) => v.look?.[0] === "Fest Spotlight");
+  if (spot) expect(spot.look![2]).toEqual({ c3: 16 });
 });

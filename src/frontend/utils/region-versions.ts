@@ -7,6 +7,7 @@ import type { VersionPick } from "@backend/nest/features/led/version-picks";
 import { canRenderInApp, paletteLut, renderFest } from "./fest-render";
 import { isNeutral, recolorRegions } from "./recolor";
 import { splitRegion } from "./region-split";
+import { OWN_SETTINGS } from "./own-settings";
 import { freeLayer } from "./region-clash";
 import { reversePixels, screenOver } from "./stage-frames";
 
@@ -306,6 +307,17 @@ export function partsOf(
   });
 }
 
+/**
+ * An effect with sliders of the song's own: picked in many songs with its stock ones, the DJ's
+ * favourites looked the same in all of them. Builds and short fills keep theirs: those open or fade.
+ */
+function ownLook(look: Look, songId: string): Look {
+  const [name, period, set] = look;
+  const own = OWN_SETTINGS[name] ?? [];
+  const mine = own[hash(`${songId}${name}`) % (own.length + 1)]; // one in so many keeps the stock ones
+  return set || !mine ? look : [name, period, mine];
+}
+
 /** Every look the strip has for this kind of part besides the one it plays now. */
 function looksFor(base: LedRegion, catalog: Pick<WledCatalog, "effects">): Look[] {
   const { looks, more, bold } = tasteFor(kindOf(base));
@@ -317,9 +329,10 @@ function looksFor(base: LedRegion, catalog: Pick<WledCatalog, "effects">): Look[
       : more;
   const all = new Map([...others, ...looks].map((look) => [look[0], look]));
   all.delete(catalog.effects[base.effect.fx]);
-  return [...all.values()].filter(
+  const drawn = [...all.values()].filter(
     ([name]) => catalog.effects.includes(name) && canRenderInApp(name)
   );
+  return typeof more === "number" ? drawn.map((look) => ownLook(look, base.songId)) : drawn;
 }
 
 /**
