@@ -254,6 +254,30 @@ it("adds a curve that follows the voice, one undo step, and offers to analyse an
   await waitFor(() => expect(backend.upsert).toHaveBeenCalled());
 });
 
+it("the curve from the music window clears the lane's curve, and offers that only with one", async () => {
+  backend.music = {
+    patterns: [{ id: "voice", label: "Voice", kind: "level", values: [0, 1, 0] }],
+    complete: true,
+    analysis: { available: true, running: false, error: null }
+  };
+  const ix = [k(0, 10), k(4000, 90)];
+  load([region("a", 0, 4000, { automation: { bri: [k(0, 0), k(4000, 200)], ix } })], "a");
+  const { container } = render(<AutomationLanes />);
+  fireEvent.click(
+    lane(container, "bri").parentElement!.querySelector(
+      'button[aria-label="Curve from the music"]'
+    )!
+  );
+  fireEvent.click(screen.getByText("Voice"));
+  expect(document.querySelector("polyline[stroke-dasharray]")).not.toBeNull();
+  fireEvent.click(screen.getByText("Clear curve"));
+  expect(stored().a.automation).toEqual({ ix }); // the other lane keeps its curve
+  expect(document.querySelector("polyline[stroke-dasharray]")).toBeNull();
+  expect(screen.queryByText("Clear curve")).toBeNull();
+  expect(screen.getByText("Voice")).toBeTruthy(); // still open, for another sound
+  await waitFor(() => expect(backend.upsert).toHaveBeenCalled());
+});
+
 it("a curve edit undone, or its region deleted, right before the song closes stays so", async () => {
   for (const then of ["undone", "deleted"]) {
     const bri = [k(0, 0), k(2000, 100), k(4000, 0)];

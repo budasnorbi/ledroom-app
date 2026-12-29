@@ -57,7 +57,9 @@ export const MusicCurvePopover: FC<{
   region: LedRegion;
   onPreview: (keys: Keyframe[] | null) => void;
   onAdd: (keys: Keyframe[]) => void;
-}> = ({ param, region, onPreview, onAdd }) => {
+  /** Takes the lane's curve off; missing while it has none. */
+  onClear?: () => void;
+}> = ({ param, region, onPreview, onAdd, onClear }) => {
   const [open, setOpen] = useState(false);
   const [more, setMore] = useState(false);
   const [pickedId, setPickedId] = useState<string | null>(null);
@@ -224,6 +226,19 @@ export const MusicCurvePopover: FC<{
                 Add as curve
               </Button>
             </>
+          )}
+          {onClear && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                onClear();
+                // the picked sound's preview would look like a curve still there
+                setPickedId(null);
+              }}
+            >
+              Clear curve
+            </Button>
           )}
           {data && !data.complete && analysis?.available && (
             <div className="flex flex-col gap-1.5 pt-2 border-t">

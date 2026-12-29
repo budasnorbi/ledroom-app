@@ -348,6 +348,7 @@ const LaneRow: FC<{
                 region={own.region}
                 onPreview={setOffered}
                 onAdd={own.onChange}
+                onClear={own.curved ? own.onRemove : undefined}
               />
             )}
           </div>
