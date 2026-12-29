@@ -15,7 +15,9 @@ const spawn = vi.hoisted(() => vi.fn());
 vi.mock("child_process", async (original) => ({ ...(await original<object>()), spawn }));
 const killTree = vi.hoisted(() => vi.fn());
 vi.mock("@backend/nest/features/dependencies/kill-tree", () => ({ killTree }));
-vi.mock("electron", () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }));
+vi.mock("electron", () => ({
+  app: { isPackaged: false, getAppPath: () => process.cwd(), getPath: () => "the data folder" }
+}));
 
 /** No music: rekordbox closed, LEDroom's own player still. */
 const quiet = () => [{ getDecks: () => [] }, { isPlaying: () => false }] as never as [never, never];
@@ -167,6 +169,8 @@ describe("songsToGenerate (background shows for new tracks)", () => {
       service.onModuleInit();
       await service.analyse("a");
       expect(spawn.mock.calls[0][1].slice(1)).toEqual(["a", "--analyse"]);
+      // its own guess would be the usual folder: a test's app wrote shows into the DJ's
+      expect(spawn.mock.calls[0][2].env.LEDROOM_USER_DATA).toBe("the data folder");
       await vi.advanceTimersByTimeAsync(3 * 60_000);
       await service.analyse("a"); // pressed twice
       await expect(service.analyse("b")).rejects.toThrow("Another song");

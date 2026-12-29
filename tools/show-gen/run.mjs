@@ -42,10 +42,12 @@ const venvPython = path.join(
 );
 const python = process.env.SHOW_GEN_PYTHON ?? venvPython;
 if (!fs.existsSync(python)) throw new Error(`No Python at ${python}: set it up (README.md)`);
+// set when LEDroom starts this: it may run on another data folder than the usual one
 const userData =
-  process.platform === "win32"
+  process.env.LEDROOM_USER_DATA ??
+  (process.platform === "win32"
     ? path.join(process.env.APPDATA, "LEDroom")
-    : path.join(os.homedir(), "Library", "Application Support", "LEDroom");
+    : path.join(os.homedir(), "Library", "Application Support", "LEDroom"));
 const timelineDb = path.join(userData, "ledroom-timeline.db");
 const work = path.join(os.tmpdir(), "ledroom-show-gen", songId);
 fs.mkdirSync(work, { recursive: true });

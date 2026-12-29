@@ -323,7 +323,11 @@ export class ShowAutoGenService implements OnModuleInit, OnModuleDestroy {
   private start(args: string[], onOutput: (text: string) => void): ChildProcess {
     const child = spawn(process.execPath, [showGenScript()!, ...args], {
       cwd: app.getAppPath(),
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        LEDROOM_USER_DATA: app.getPath("userData")
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true
     });
