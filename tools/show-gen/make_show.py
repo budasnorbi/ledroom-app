@@ -1625,7 +1625,7 @@ def start_at(role, name, setting_name, period):
     """Where in its cycle a look starts, so that its peak lands on the beat; None: at its start."""
     if not SHIFT or role not in BEAT_ROLES or not period or name not in PROFILES:
         return None
-    pulses, peak = pulsing(name, setting_name)
+    pulses, peak = pulsing(role, name, setting_name)
     return round(peak, 3) if pulses and off_beat(peak, period) else None
 
 
@@ -1638,7 +1638,7 @@ def suits(role, name, found):
     if role in BEAT_ROLES and re.search(r"\bSwing\b.*\bFade\b", name):
         return False
     p = PROFILES[name][found]
-    pulses, peak = pulsing(name, found)
+    pulses, peak = pulsing(role, name, found)
     moves = p["motion"] >= ALIVE
     # a look that pulses must peak on the beat, as the Swell rule says, within one frame of the
     # timing check (1/12 beat) at the role's own period (Laser peaks at 0.6 of its cycle: 19
@@ -1732,7 +1732,7 @@ span = None  # the beats [a, b) the look being picked is first used over (use())
 period_of = {}  # key -> the period fit chose
 
 
-def fit(name, setting_name, period, a, b, start=0):
+def fit(role, name, setting_name, period, a, b, start=0):
     """Correlation of the look's light with the kick over beats [a, b), None when unknown."""
     prof = PROFILES.get(name, {}).get(setting_name, {})
     if "env" not in prof or b - a < 4:
@@ -1742,7 +1742,8 @@ def fit(name, setting_name, period, a, b, start=0):
     # its light, or for a steady look its movement (on the beat when it steps on the beat); a
     # pulsing one by its light alone: Bars Swing Out Fade Spread steps on the beat but its Fade
     # envelope peaks between them (13 kick pulses off the kick on 57081165)
-    curves = (prof["env"],) if pulsing(name, setting_name)[0] else (prof["env"], prof.get("flux"))
+    env = prof.get("env2", prof["env"]) if two_colors(role) else prof["env"]
+    curves = (env,) if pulsing(role, name, setting_name)[0] else (env, prof.get("flux"))
     for curve in curves:
         if not curve:
             continue
@@ -1757,9 +1758,9 @@ def fit(name, setting_name, period, a, b, start=0):
     return out
 
 
-def on_beat(name, setting_name, period):
+def on_beat(role, name, setting_name, period):
     """A pulsing look's peak lands within 1/12 beat of the beat at this period (role_setting's rule)."""
-    pulses, peak = pulsing(name, setting_name)
+    pulses, peak = pulsing(role, name, setting_name)
     return not pulses or not off_beat(peak, period)
 
 
@@ -1779,9 +1780,9 @@ def best_fit(order, role, key):
             continue
         for period in FIT_PERIODS[role]:
             start = start_at(role, name, found, period) if found else None
-            if not found or start is None and not on_beat(name, found, period):
+            if not found or start is None and not on_beat(role, name, found, period):
                 continue
-            f = fit(name, found, period, a, b, start or 0)
+            f = fit(role, name, found, period, a, b, start or 0)
             if f is not None:
                 scored.append((f, -rank, name, period))
     if os.environ.get("SHOW_GEN_DEBUG"):
@@ -1874,11 +1875,17 @@ def colors(spec):
     return [c[spec[0]], K, c[spec[1]] if len(spec) > 1 else K]
 
 
-def pulsing(name, setting_name):
-    """(the look pulses, where in its cycle it peaks). A Fade or Swell variant pulses whatever
+def two_colors(role):
+    return len(ROLES[role][2]) > 1
+
+
+def pulsing(role, name, setting_name):
+    """(the look pulses, where in its cycle it peaks), measured in as many colors as `role` plays it. A Fade or Swell variant pulses whatever
     its setting: drawn in white its dense settings hardly dip, but in the song's two colors the
     envelope shows (Beams Swing In Fade Mix, reversed, peaked between the beats on 57081165)."""
     p = PROFILES[name][setting_name]
+    if two_colors(role) and "peak2" in p:
+        return p["depth2"] >= ALIVE or bool(re.search(r"\b(Fade|Swell)\b", name)), p["peak2"]
     if re.search(r"\b(Fade|Swell)\b", name):
         return True, PROFILES[name]["stock"]["peak"]
     return p["depth"] >= ALIVE, p["peak"]
@@ -1891,7 +1898,7 @@ def can_turn(key, role):
     if re.match(r"Fest (Aurora|Noise|Clouds)\b", name):
         return False
     found = role_setting(role, name)
-    return name in PROFILES and found in PROFILES[name] and not pulsing(name, found)[0]
+    return name in PROFILES and found in PROFILES[name] and not pulsing(role, name, found)[0]
 
 
 def answer(role):

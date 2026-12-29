@@ -67,7 +67,8 @@ const round = (v: number) => Math.round(v * 1000) / 1000;
  * In two colors, as shows play it. `blinks`: how often an LED goes on and off over a cycle (the
  * strip's mean): a whole strip of fast ones reads as a strobe; one color turning into the other
  * blinks too. `swing`: how far an LED goes between its brightest and darkest (the strip's mean,
- * 0-1): copies melting into one wall hardly change, however much moves within it.
+ * 0-1): copies melting into one wall hardly change, however much moves within it. `peak2`, `depth2` and
+ * `env2`: profile()'s peak, depth and env in these colors (Dots Sway Hue peaks half a cycle later than in white).
  */
 function inColors(name: string, white: WledEffect) {
   const col: WledEffect["col"] = [[255, 0, 0], [0, 0, 0], [0, 0, 255]]; // prettier-ignore
@@ -78,10 +79,13 @@ function inColors(name: string, white: WledEffect) {
   const turns = [0, 0, 0];
   const low = new Uint8Array(LEDS * 3).fill(255);
   const high = new Uint8Array(LEDS * 3);
+  const perStep = new Array<number>(STEPS).fill(0);
   for (let f = 0; f < CYCLES * STEPS; f++) {
     const at = { cycle: Math.floor(f / STEPS), frac: (f % STEPS) / STEPS };
     const input = { name, effect, len: LEDS, ...at, palette: null, newCycle: f % STEPS === 0 };
-    renderFest(input)?.forEach((v, i) => {
+    const rgb = renderFest(input);
+    if (rgb) perStep[f % STEPS] += light(rgb) / CYCLES;
+    rgb?.forEach((v, i) => {
       low[i] = Math.min(low[i], v);
       high[i] = Math.max(high[i], v);
       const d = v / 255 - extreme[i];
@@ -95,7 +99,14 @@ function inColors(name: string, white: WledEffect) {
   let swing = 0;
   for (let i = 0; i < high.length; i += 3)
     swing += Math.max(...[0, 1, 2].map((c) => high[i + c] - low[i + c])) / 255 / LEDS;
-  return { blinks: round(Math.max(...turns) / 2 / CYCLES / LEDS), swing: round(swing) };
+  const max = Math.max(...perStep);
+  return {
+    blinks: round(Math.max(...turns) / 2 / CYCLES / LEDS),
+    swing: round(swing),
+    peak2: round(perStep.indexOf(max) / STEPS),
+    depth2: round(max ? 1 - Math.min(...perStep) / max : 0),
+    env2: perStep.map((v) => Math.round((max ? v / max : 0) * 100) / 100)
+  };
 }
 
 /** The light when the third color slot is lit too, as most looks play it: Beat Chase doubles. Fest looks
@@ -256,13 +267,16 @@ function profiles(catalog: WledCatalog, part = 0, parts = 1) {
 function safeSettings(all: Record<string, Record<string, Profile & { set?: object }>>) {
   const rows = Object.entries(all).flatMap(([name, { stock, ...rest }]) => {
     const safe = Object.values(rest).filter((p) => {
-      const shift = Math.abs(p.peak - stock.peak);
+      const sits = (depth: number, usual: number, by: number) =>
+        depth < 0.3 || (usual >= 0.3 && Math.min(Math.abs(by), 1 - Math.abs(by)) <= 1 / STEPS);
       return (
         p.set &&
         p.light >= 0.8 * stock.light &&
         p.blinks <= Math.max(1, stock.blinks) &&
         p.swing >= 0.8 * Math.min(stock.swing, 0.5) &&
-        (p.depth < 0.3 || (stock.depth >= 0.3 && Math.min(shift, 1 - shift) <= 1 / STEPS))
+        // in white and in the song's two colors
+        sits(p.depth, stock.depth, p.peak - stock.peak) &&
+        sits(p.depth2, stock.depth2, p.peak2 - stock.peak2)
       );
     });
     return safe.length

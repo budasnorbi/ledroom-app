@@ -22,10 +22,7 @@ export const OWN_SETTINGS: Record<string, Sliders[]> = {
     { ix: 52, c1: 106, c3: 3 },
     { ix: 44, c1: 148, c3: 5 },
     { ix: 137, c1: 161, c3: 4 },
-    { ix: 235, c1: 207, c3: 2 },
-    { ix: 97, c1: 38, c3: 3 },
-    { ix: 67, c1: 22, c3: 5 },
-    { ix: 39, c1: 115, c3: 6 }
+    { ix: 235, c1: 207, c3: 2 }
   ],
   "Fest Bars Jump In Spread": [
     { ix: 44, c1: 148, c3: 5 },
@@ -116,18 +113,12 @@ export const OWN_SETTINGS: Record<string, Sliders[]> = {
   ],
   "Fest Beams Swing Flash": [{ ix: 24, c1: 198, c3: 4 }],
   "Fest Beams Glide Flash": [{ ix: 24, c1: 198, c3: 4 }],
-  "Fest Dots Sway In Duo": [
-    { ix: 122, c3: 1 },
-    { ix: 120, c3: 4 }
-  ],
+  "Fest Dots Sway In Duo": [{ ix: 122, c3: 1 }],
   "Fest Dots Jump Out Swell Mix": [
     { ix: 122, c3: 1 },
     { ix: 69, c3: 4 }
   ],
-  "Fest Dots Rush Swell Spread": [
-    { ix: 153, c3: 2 },
-    { ix: 34, c3: 2 }
-  ],
+  "Fest Dots Rush Swell Spread": [{ ix: 153, c3: 2 }],
   "Fest Strobe": [{ ix: 109, c1: 29 }],
   "Fest Fills Rush Flash Duo": [{ c1: 238, c3: 4 }],
   "Fest Fills Sway In": [{ c1: 109, c3: 1 }],
@@ -184,16 +175,12 @@ export const OWN_SETTINGS: Record<string, Sliders[]> = {
     { ix: 80, c2: 238, c3: 1 },
     { ix: 205, c2: 191, c3: 4 }
   ],
-  "Fest Beams Swing In Fade Mix": [
-    { ix: 24, c1: 198, c3: 4 },
-    { ix: 230, c1: 174, c3: 3 }
-  ],
+  "Fest Beams Swing In Fade Mix": [{ ix: 230, c1: 174, c3: 3 }],
   "Fest Beams Glide In Fade Mix": [
     { ix: 84, c1: 47, c3: 6 },
     { ix: 27, c1: 123, c3: 4 }
   ],
   "Fest Dots Swing": [{ ix: 120, c3: 4 }],
-  "Fest Dots Orbit Out Gate Spread": [{ ix: 31, c3: 4 }],
   "Fest Dots Pulse Swell": [
     { ix: 190, c3: 1 },
     { ix: 69, c3: 4 }
@@ -223,11 +210,7 @@ export const OWN_SETTINGS: Record<string, Sliders[]> = {
     { ix: 185, c1: 18, c2: 109 },
     { ix: 69, c1: 130, c2: 159 }
   ],
-  "Fest Waves Fade Duo": [
-    { ix: 230, c2: 174, c3: 3 },
-    { ix: 52, c2: 106, c3: 3 },
-    { ix: 207, c2: 75, c3: 3 }
-  ],
+  "Fest Waves Fade Duo": [{ ix: 230, c2: 174, c3: 3 }],
   "Fest Waves Out Hue": [{ ix: 238, c2: 132, c3: 1 }],
   "Fest Clouds": [
     { ix: 142, c2: 194, c3: 3 },
@@ -245,7 +228,6 @@ export const OWN_SETTINGS: Record<string, Sliders[]> = {
   ],
   "Fest Beams Swing In Flash Spread": [{ ix: 24, c1: 198, c3: 4 }],
   "Fest Dots Swing Swell Duo": [{ ix: 137, c3: 4 }],
-  "Fest Dots Sway Out Fade Hue": [{ ix: 238, c3: 4 }],
   "Fest Dots Jump Fade Mix": [{ ix: 185, c3: 1 }],
   "Fest Dots Pulse In Fade Spread": [
     { ix: 153, c3: 2 },
@@ -331,7 +313,6 @@ export const OWN_SETTINGS: Record<string, Sliders[]> = {
   ],
   "Fest Bars Pulse Fade Spread": [{ ix: 47, c1: 73, c3: 4 }],
   "Fest Beams Swing Out Flash Hue": [{ ix: 24, c1: 198, c3: 4 }],
-  "Fest Beams Bounce Out Fade Spread": [{ ix: 122, c1: 20, c3: 2 }],
   "Fest Beams Sway Out Fade Spread": [
     { ix: 165, c1: 68, c3: 2 },
     { ix: 157, c1: 110, c3: 5 }
@@ -360,7 +341,6 @@ export const OWN_SETTINGS: Record<string, Sliders[]> = {
   "Fest Fire": [{ ix: 185, c1: 18 }],
   "Fest Note Build": [{ ix: 238, c1: 132, c3: 2 }],
   "Fest Waves Gate Hue": [{ ix: 228, c2: 25, c3: 4 }],
-  "Fest Waves Out Gate Spread": [{ ix: 235, c2: 207, c3: 2 }],
   "Fest Drift": [
     { ix: 36, c1: 189 },
     { ix: 228, c1: 25 },
