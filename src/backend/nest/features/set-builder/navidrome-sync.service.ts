@@ -275,9 +275,15 @@ export class NavidromeSyncService implements OnApplicationBootstrap, OnModuleDes
     paths: Map<string, string>
   ): Promise<number> {
     if (!server.password) throw new LoginRefused("no password saved");
-    const { result: password, shouldReEncrypt } = await safeStorage.decryptStringAsync(
-      Buffer.from(server.password, "base64")
-    );
+    const { result: password, shouldReEncrypt } = await safeStorage
+      .decryptStringAsync(Buffer.from(server.password, "base64"))
+      .catch((error: Error) => {
+        // app data from another computer: its key store encrypted the password
+        this.logger.warn(`Reading the saved Navidrome password failed: ${error.message}`);
+        throw new LoginRefused(
+          "the saved password can't be read on this computer, type it again in the Navidrome servers"
+        );
+      });
     // the OS key was rotated: store it under the new key (tick() saves after each server)
     if (shouldReEncrypt)
       server.password = (await safeStorage.encryptStringAsync(password)).toString("base64");

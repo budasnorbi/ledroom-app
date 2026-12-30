@@ -1,3 +1,4 @@
+import { safeStorage } from "electron";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -13,6 +14,7 @@ vi.mock("electron", () => ({
     encryptStringAsync: async (s: string) => Buffer.from(`${env.key}:${s}`),
     decryptStringAsync: async (b: Buffer) => {
       const [key, ...rest] = b.toString().split(":");
+      if (key === "other-computer") throw new Error("Error while decrypting the ciphertext");
       return { result: rest.join(":"), shouldReEncrypt: key !== env.key };
     }
   }
@@ -581,6 +583,26 @@ describe("NavidromeSyncService", () => {
     expect(await settled(service)).toMatchObject({ state: "synced" });
     const file = fs.readFileSync(path.join(env.userData, "navidrome.json"), "utf8");
     expect(file).toContain(Buffer.from("enc2:secret").toString("base64"));
+  });
+
+  it("asks for the password again when another computer encrypted it", async () => {
+    vi.useFakeTimers();
+    sets.create("Friday");
+    const nd = server("http://nd1");
+    env.key = "other-computer";
+    const service = makeService();
+    await service.saveServers([input(nd)]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(service.getStatus().error).toMatch(/type it again/);
+    const decrypt = vi.spyOn(safeStorage, "decryptStringAsync");
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(decrypt).not.toHaveBeenCalled(); // trying again can't help
+
+    env.key = "enc";
+    const [{ id }] = service.listServers();
+    await service.saveServers([{ ...input(nd), id }]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(service.getStatus().state).toBe("synced");
   });
 
   it("refuses to save a password without the OS key store", async () => {
