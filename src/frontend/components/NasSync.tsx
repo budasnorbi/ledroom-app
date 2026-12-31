@@ -11,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from "./ui/alert-dialog";
+import { SettingsSection } from "./SettingsSection";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Segmented } from "./ui/segmented";
@@ -117,19 +118,14 @@ export const NasSync: FC = () => {
   const problem = connect.error?.message ?? disconnect.error?.message ?? error;
 
   return (
-    <div className="flex flex-col gap-1.5" data-nas-sync>
-      <span className="font-medium">Sync between computers</span>
-      <span className="text-muted-foreground">
-        Shows, song colors, the effect bank, strips, stages and DJ sets stay the same on every
-        computer connected to the LEDroom sync on your NAS. Stems are not synced.
-      </span>
+    <SettingsSection
+      title="Sync between computers"
+      description="Shows, song colors, the effect bank, strips, stages and DJ sets stay the same on every computer connected to the LEDroom sync on your NAS. Stems are not synced."
+      error={problem}
+      data-nas-sync
+    >
       {state === "choose" && (
         <span>A backup was restored: connect again to pick which shows to keep.</span>
-      )}
-      {problem && (
-        <span role="alert" className="text-destructive">
-          {problem}
-        </span>
       )}
       {joined ? (
         <>
@@ -200,6 +196,6 @@ export const NasSync: FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </SettingsSection>
   );
 };

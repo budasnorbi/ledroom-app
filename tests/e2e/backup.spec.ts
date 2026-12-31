@@ -51,6 +51,7 @@ test("a show deleted by mistake comes back with a backup restored in Settings", 
     expect(await shows(win)).toEqual([]);
 
     await win.getByRole("button", { name: "Settings" }).click();
+    await win.getByRole("button", { name: "Backups" }).click();
     const withShow = win.locator("[data-backups] li", { hasText: "1 song with a show" });
     await withShow.getByRole("button").click();
     const closed = app.waitForEvent("close");

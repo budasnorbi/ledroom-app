@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FC } from "react";
 import { queryClient, trpc } from "../utils/trpc";
+import { SettingsSection } from "./SettingsSection";
 import { Switch } from "./ui/switch";
 
 /** Every plugin with its switch (Settings). */
@@ -16,8 +17,7 @@ export const PluginList: FC = () => {
   );
   if (!plugins.data) return null;
   return (
-    <div className="flex flex-col gap-1.5" data-plugins>
-      <span className="font-medium">Plugins</span>
+    <SettingsSection title="Plugins" error={set.error?.message} data-plugins>
       <ul className="flex flex-col gap-2">
         {plugins.data.map((p) => (
           <li key={p.id}>
@@ -37,11 +37,6 @@ export const PluginList: FC = () => {
           </li>
         ))}
       </ul>
-      {set.error && (
-        <span role="alert" className="text-destructive">
-          {set.error.message}
-        </span>
-      )}
-    </div>
+    </SettingsSection>
   );
 };

@@ -471,3 +471,39 @@ it("the song box is empty once the open song is gone from rekordbox, and follows
   await settle(300);
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Alpha", "Bravo"]);
 }, 15_000);
+
+it("Settings cover the open page, whose keys rest, and Escape or a tab goes back", async () => {
+  const { default: App } = await import("@render/App");
+  const song = (ID: string, Title: string) => ({ ID, Title, Artist: "", ImagePath: null });
+  api.appConfigStatus = () => ({
+    ...{ rekordbox: true, requests: true, firstLaunch: false, preview: false },
+    folders: { rekordboxDir: "C:\\rb" }
+  });
+  api.getSongsList = () => [song("1", "Alpha"), song("2", "Bravo")];
+  api.getPlaylists = () => [];
+  localStorage.setItem("ledroom.page", "show");
+  localStorage.removeItem("ledroom.lastSong");
+  await show(<App />);
+  await userEvent.click(screen.getByRole("option", { name: /Alpha/ }));
+  const list = screen.getByRole("option", { name: /Alpha/ });
+  const gear = screen.getByRole("button", { name: "Settings" });
+  const page = () => document.querySelector("[data-settings-page]");
+
+  await userEvent.click(gear);
+  expect(page()).toHaveTextContent("Theme");
+  expect(list).toBeInTheDocument(); // still loaded behind: music and lights go on
+  expect(list.closest("[inert]")).not.toBeNull();
+  await userEvent.keyboard("{ArrowDown}");
+  expect(screen.getByTestId("song-title")).toHaveTextContent("Alpha");
+
+  await userEvent.click(screen.getByRole("button", { name: "Plugins" }));
+  expect(page()).not.toHaveTextContent("Theme");
+  await userEvent.keyboard("{Escape}");
+  expect(page()).toBeNull();
+  expect(gear).toHaveFocus();
+  expect(list.closest("[inert]")).toBeNull();
+
+  await userEvent.click(gear);
+  await userEvent.click(screen.getByRole("radio", { name: "LED Show" }));
+  expect(page()).toBeNull();
+}, 15_000);

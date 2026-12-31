@@ -97,7 +97,8 @@ export function keepListKeys(root: Document = document): () => void {
   const onKeyDown = (e: globalThis.KeyboardEvent) => {
     if (!LIST_MOVE_KEYS.has(e.key) || e.defaultPrevented) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (!lastList?.isConnected || ownsArrows(e.target)) return;
+    // inert: the list is behind the Settings page
+    if (!lastList?.isConnected || lastList.closest("[inert]") || ownsArrows(e.target)) return;
     e.preventDefault();
     lastList.focus({ preventScroll: true });
     lastList.dispatchEvent(

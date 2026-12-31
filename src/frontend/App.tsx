@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { SongsList } from "@backend/nest/features/rekordbox-db/table.types";
 import { LucideAudioWaveform, LucideCopy, LucideMusic, LucideSettings } from "lucide-react";
@@ -32,7 +32,7 @@ import { BarRuler } from "./components/BarRuler";
 import { SongCover, SongList } from "./components/SongList";
 import { LoopBand } from "./components/LoopBand";
 import { SelectedRegionEditor } from "./components/RegionEditor";
-import { SettingsDialog } from "./components/SettingsDialog";
+import { SettingsPage } from "./components/SettingsPage";
 import { SetupCard, WelcomeScreen } from "./components/setup/Setup";
 import { VolumeControl } from "./components/VolumeControl";
 import { SetBuilderPage } from "./components/set-builder/SetBuilderPage";
@@ -40,7 +40,6 @@ import { AskAboutLibrary } from "./components/set-builder/SetPanel";
 import { SongRequestsPage } from "./components/song-requests/SongRequestsPage";
 import { Segmented } from "./components/ui/segmented";
 import { Button } from "./components/ui/button";
-import { Dialog, DialogContent, DialogTrigger } from "./components/ui/dialog";
 import { Toaster } from "./components/ui/sonner";
 import { EqualizerLoader, LoadError } from "./components/ui/loading";
 import { WavesurferPlayer } from "./components/WavesurferPlayer";
@@ -108,7 +107,15 @@ function App() {
   const welcome =
     config.data?.firstLaunch === true && (storedPage === null || (config.data.preview && !picked));
   const page: Page = storedPage ?? "show";
+  /** Settings lie over the open page, which stays loaded: music and lights go on. */
+  const [settings, setSettings] = useState(false);
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const closeSettings = useCallback(() => {
+    setSettings(false);
+    settingsButton.current?.focus();
+  }, []);
   const setPage = (next: Page) => {
+    setSettings(false);
     if (welcome) welcomeSeen.mutate();
     setPicked(true);
     setPageState(next);
@@ -271,8 +278,8 @@ function App() {
           LEDroom
         </div>
         <Segmented
-          // nothing chosen yet on the welcome screen
-          value={welcome ? ("" as Page) : page}
+          // nothing chosen yet on the welcome screen; in Settings a click goes back to a page
+          value={welcome || settings ? ("" as Page) : page}
           onChange={setPage}
           aria-label="Page"
           options={[
@@ -320,16 +327,17 @@ function App() {
               <PreviewModeSwitch />
             </>
           )}
-          <Dialog>
-            <DialogTrigger asChild>
-              <Button variant="ghost" size="icon-sm" title="Settings" aria-label="Settings">
-                <LucideSettings />
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="p-0 sm:max-w-2xl">
-              <SettingsDialog />
-            </DialogContent>
-          </Dialog>
+          <Button
+            ref={settingsButton}
+            variant={settings ? "secondary" : "ghost"}
+            size="icon-sm"
+            title="Settings"
+            aria-label="Settings"
+            aria-pressed={settings}
+            onClick={() => setSettings(!settings)}
+          >
+            <LucideSettings />
+          </Button>
         </div>
       </header>
       <RekordboxVersion />
@@ -338,140 +346,148 @@ function App() {
         Editor layout: songs and stage side by side; under them the timeline (waveform,
         curves), the selected region's settings in its toolbar.
       */}
-      {welcome ? (
-        <WelcomeScreen onPick={setPage} />
-      ) : page === "sets" ? (
-        rekordboxReady ? (
-          <SetBuilderPage />
-        ) : (
-          <SetupCard tab="sets" />
-        )
-      ) : page === "requests" ? (
-        config.data?.requests ? (
-          <SongRequestsPage />
-        ) : (
-          <SetupCard tab="requests" />
-        )
-      ) : !rekordboxReady ? (
-        <SetupCard tab="show" />
-      ) : songsList.isLoading ? (
-        <StartupScreen />
-      ) : songsList.isError && !songsList.data ? (
-        <div className="flex items-center justify-center flex-1">
-          <LoadError
-            className="h-auto"
-            title="Could not read your rekordbox library"
-            detail={
-              `${songsList.error.message || "The rekordbox database could not be opened"}. ` +
-              "Check the rekordbox folder in Settings, and MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY in .env."
-            }
-            onRetry={() => void songsList.refetch()}
-          />
-        </div>
-      ) : (
-        <main ref={mainRef} className="flex flex-col flex-1 min-h-0 bg-card text-card-foreground">
-          <div
-            className="grid shrink-0 grid-cols-[clamp(180px,16vw,280px)_minmax(0,1fr)]"
-            // a height saved in a bigger window must not squeeze the timeline out of a smaller one
-            style={{
-              height: stageHeight,
-              maxHeight: `calc(100% - ${MIN_TIMELINE_HEIGHT + SPLITTER_SIZE}px)`
-            }}
-          >
-            <SongList
-              songs={songsList.data ?? []}
-              open={selectedSong}
-              onOpen={(song) => {
-                selectSong(song);
-                focusPlayer();
-              }}
-            />
-            <section aria-label="Stage" className="min-h-0 overflow-y-auto border-l">
-              <LedStageEditor />
-            </section>
-          </div>
-
-          <LayoutSplitter
-            size={stageHeight}
-            total={() => (mainRef.current?.clientHeight ?? 0) - SPLITTER_SIZE}
-            onResize={setStageHeight}
-            onDone={saveStageHeight}
-          />
-
-          {/* timeline: song tools, waveform, minimap, curve lanes; lane names in the left column */}
-          {selectedSong ? (
-            <div className="flex flex-1 min-h-0">
-              <section
-                aria-label="Timeline"
-                className="flex flex-col flex-1 min-w-0 min-h-0 overflow-y-auto [--gutter:124px]"
-              >
-                {/* the song's tools, and between them the selected region's settings */}
-                <div className="flex items-end gap-2 px-3 py-1.5 shrink-0">
-                  <SongStructure songId={selectedSong.ID} />
-                  <SongPalette songId={selectedSong.ID} />
-                  {!arrangement && (
-                    <>
-                      <EffectBank songId={selectedSong.ID} />
-                      <CurveHelp />
-                    </>
-                  )}
-                  <section aria-label="Region settings" className="flex-1 min-w-0 px-2">
-                    <SelectedRegionEditor arrangement={arrangement} />
-                  </section>
-                  <PluginSlot
-                    slot="song"
-                    props={{ songId: selectedSong.ID, title: selectedSong.Title ?? "" }}
-                  />
-                  <ShowFileButtons
-                    key={selectedSong.ID}
-                    songId={selectedSong.ID}
-                    title={selectedSong.Title ?? ""}
-                    artist={selectedSong.Artist ?? ""}
-                  />
-                  {/* with the plugin on it is at the end of "Pick looks" */}
-                  {arrangement ? (
-                    <ArrangementOkButton songId={selectedSong.ID} />
-                  ) : (
-                    !feedback && <ApproveButton songId={selectedSong.ID} />
-                  )}
-                </div>
-                {/* focusable, so the player's keyboard shortcuts work after picking a song or effect */}
-                <div
-                  id={PLAYER_FOCUS_ID}
-                  tabIndex={-1}
-                  className="flex flex-col flex-1 min-h-0 pr-3 outline-none"
-                >
-                  <div className="relative ml-(--gutter) shrink-0">
-                    <GutterLabel className="top-0 h-5 leading-5">Bar</GutterLabel>
-                    <GutterLabel className="top-7">Regions</GutterLabel>
-                    <GutterLabel className="bottom-3.5">Whole song</GutterLabel>
-                    <BarRuler />
-                    <WavesurferPlayer key={selectedSong.ID} songId={selectedSong.ID} />
-                    <LoopBand />
-                  </div>
-                  {/* only the lanes scroll; the thin scrollbar sits in the right padding so the lanes keep the waveform's width.
-                    At least 160 px: in a short window the whole timeline scrolls instead of the lanes vanishing */}
-                  <div className="flex-1 min-h-40 pl-(--gutter) -mr-3 overflow-x-hidden overflow-y-auto [scrollbar-width:thin]">
-                    {arrangement ? (
-                      <p className="pt-3 text-xs text-muted-foreground">
-                        Check where the regions start and end, then press Arrangement OK to get the
-                        show made on them.
-                      </p>
-                    ) : (
-                      <AutomationLanes />
-                    )}
-                  </div>
-                </div>
-              </section>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div inert={settings} className="isolate flex min-h-0 flex-1 flex-col">
+          {welcome ? (
+            <WelcomeScreen onPick={setPage} />
+          ) : page === "sets" ? (
+            rekordboxReady ? (
+              <SetBuilderPage />
+            ) : (
+              <SetupCard tab="sets" />
+            )
+          ) : page === "requests" ? (
+            config.data?.requests ? (
+              <SongRequestsPage />
+            ) : (
+              <SetupCard tab="requests" />
+            )
+          ) : !rekordboxReady ? (
+            <SetupCard tab="show" />
+          ) : songsList.isLoading ? (
+            <StartupScreen />
+          ) : songsList.isError && !songsList.data ? (
+            <div className="flex items-center justify-center flex-1">
+              <LoadError
+                className="h-auto"
+                title="Could not read your rekordbox library"
+                detail={
+                  `${songsList.error.message || "The rekordbox database could not be opened"}. ` +
+                  "Check the rekordbox folder in Settings, and MAIN_VITE_REKORDBOX_DB_DECRYPT_KEY in .env."
+                }
+                onRetry={() => void songsList.refetch()}
+              />
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center flex-1 gap-2 text-muted-foreground">
-              <LucideMusic className="size-6" />
-              Pick a song from the list to start
-            </div>
+            <main
+              ref={mainRef}
+              className="flex flex-col flex-1 min-h-0 bg-card text-card-foreground"
+            >
+              <div
+                className="grid shrink-0 grid-cols-[clamp(180px,16vw,280px)_minmax(0,1fr)]"
+                // a height saved in a bigger window must not squeeze the timeline out of a smaller one
+                style={{
+                  height: stageHeight,
+                  maxHeight: `calc(100% - ${MIN_TIMELINE_HEIGHT + SPLITTER_SIZE}px)`
+                }}
+              >
+                <SongList
+                  songs={songsList.data ?? []}
+                  open={selectedSong}
+                  onOpen={(song) => {
+                    selectSong(song);
+                    focusPlayer();
+                  }}
+                />
+                <section aria-label="Stage" className="min-h-0 overflow-y-auto border-l">
+                  <LedStageEditor />
+                </section>
+              </div>
+
+              <LayoutSplitter
+                size={stageHeight}
+                total={() => (mainRef.current?.clientHeight ?? 0) - SPLITTER_SIZE}
+                onResize={setStageHeight}
+                onDone={saveStageHeight}
+              />
+
+              {/* timeline: song tools, waveform, minimap, curve lanes; lane names in the left column */}
+              {selectedSong ? (
+                <div className="flex flex-1 min-h-0">
+                  <section
+                    aria-label="Timeline"
+                    className="flex flex-col flex-1 min-w-0 min-h-0 overflow-y-auto [--gutter:124px]"
+                  >
+                    {/* the song's tools, and between them the selected region's settings */}
+                    <div className="flex items-end gap-2 px-3 py-1.5 shrink-0">
+                      <SongStructure songId={selectedSong.ID} />
+                      <SongPalette songId={selectedSong.ID} />
+                      {!arrangement && (
+                        <>
+                          <EffectBank songId={selectedSong.ID} />
+                          <CurveHelp />
+                        </>
+                      )}
+                      <section aria-label="Region settings" className="flex-1 min-w-0 px-2">
+                        <SelectedRegionEditor arrangement={arrangement} />
+                      </section>
+                      <PluginSlot
+                        slot="song"
+                        props={{ songId: selectedSong.ID, title: selectedSong.Title ?? "" }}
+                      />
+                      <ShowFileButtons
+                        key={selectedSong.ID}
+                        songId={selectedSong.ID}
+                        title={selectedSong.Title ?? ""}
+                        artist={selectedSong.Artist ?? ""}
+                      />
+                      {/* with the plugin on it is at the end of "Pick looks" */}
+                      {arrangement ? (
+                        <ArrangementOkButton songId={selectedSong.ID} />
+                      ) : (
+                        !feedback && <ApproveButton songId={selectedSong.ID} />
+                      )}
+                    </div>
+                    {/* focusable, so the player's keyboard shortcuts work after picking a song or effect */}
+                    <div
+                      id={PLAYER_FOCUS_ID}
+                      tabIndex={-1}
+                      className="flex flex-col flex-1 min-h-0 pr-3 outline-none"
+                    >
+                      <div className="relative ml-(--gutter) shrink-0">
+                        <GutterLabel className="top-0 h-5 leading-5">Bar</GutterLabel>
+                        <GutterLabel className="top-7">Regions</GutterLabel>
+                        <GutterLabel className="bottom-3.5">Whole song</GutterLabel>
+                        <BarRuler />
+                        <WavesurferPlayer key={selectedSong.ID} songId={selectedSong.ID} />
+                        <LoopBand />
+                      </div>
+                      {/* only the lanes scroll; the thin scrollbar sits in the right padding so the lanes keep the waveform's width.
+                    At least 160 px: in a short window the whole timeline scrolls instead of the lanes vanishing */}
+                      <div className="flex-1 min-h-40 pl-(--gutter) -mr-3 overflow-x-hidden overflow-y-auto [scrollbar-width:thin]">
+                        {arrangement ? (
+                          <p className="pt-3 text-xs text-muted-foreground">
+                            Check where the regions start and end, then press Arrangement OK to get
+                            the show made on them.
+                          </p>
+                        ) : (
+                          <AutomationLanes />
+                        )}
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center flex-1 gap-2 text-muted-foreground">
+                  <LucideMusic className="size-6" />
+                  Pick a song from the list to start
+                </div>
+              )}
+            </main>
           )}
-        </main>
-      )}
+        </div>
+        {settings && <SettingsPage onClose={closeSettings} />}
+      </div>
     </div>
   );
 }

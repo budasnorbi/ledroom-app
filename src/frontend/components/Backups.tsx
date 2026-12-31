@@ -11,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from "./ui/alert-dialog";
+import { SettingsSection } from "./SettingsSection";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 
@@ -34,19 +35,23 @@ export const Backups: FC = () => {
   const busy = now.isPending || restore.isPending || restore.isSuccess;
 
   return (
-    <div className="flex flex-col gap-1.5" data-backups>
-      <span className="font-medium">Backups</span>
-      <span className="text-muted-foreground">
-        Shows, strips, settings and DJ sets are backed up on this computer when LEDroom starts, and
-        every hour they changed.
-      </span>
-      {error && (
-        <span role="alert" className="text-destructive">
-          {error}
-        </span>
-      )}
+    <SettingsSection
+      title="Backups"
+      description="Shows, strips, settings and DJ sets are backed up on this computer when LEDroom starts, and every hour they changed."
+      error={error}
+      data-backups
+    >
+      <Button
+        size="xs"
+        variant="outline"
+        className="self-start"
+        disabled={busy}
+        onClick={() => now.mutate()}
+      >
+        {now.isPending ? "Backing up…" : "Back up now"}
+      </Button>
       {backups.length ? (
-        <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+        <ul className="flex flex-col gap-1">
           {backups.map((b) => (
             <li key={b.name} className="flex items-center gap-2">
               <span className="min-w-0 flex-1 tabular-nums">
@@ -74,15 +79,6 @@ export const Backups: FC = () => {
       ) : (
         <span className="text-xs text-muted-foreground">No backup yet.</span>
       )}
-      <Button
-        size="xs"
-        variant="ghost"
-        className="self-start"
-        disabled={busy}
-        onClick={() => now.mutate()}
-      >
-        {now.isPending ? "Backing up…" : "Back up now"}
-      </Button>
 
       <AlertDialog open={!!picked} onOpenChange={(open) => !open && setPicked(null)}>
         <AlertDialogContent>
@@ -119,6 +115,6 @@ export const Backups: FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </SettingsSection>
   );
 };

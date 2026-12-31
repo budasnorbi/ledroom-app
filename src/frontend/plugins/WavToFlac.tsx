@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FC, useState } from "react";
 import { queryClient, trpc } from "../utils/trpc";
+import { SettingsSection } from "../components/SettingsSection";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 
@@ -43,15 +44,14 @@ export const WavToFlac: FC = () => {
   const error = convert.error ?? pick.error ?? songs.error;
 
   return (
-    <div className="flex flex-col gap-1.5" data-wav-to-flac>
-      <span className="font-medium">WAV to FLAC</span>
-      <span className="text-muted-foreground">
-        rekordbox reads no energy tag from a WAV. The FLAC sounds the same and is put next to the
-        WAV, which stays. A song in rekordbox keeps its beat grid, hot cues, playlists and show: its
-        entry plays the FLAC from then on. Close rekordbox first.
-      </span>
+    <SettingsSection
+      title="WAV to FLAC"
+      description="rekordbox reads no energy tag from a WAV. The FLAC sounds the same and is put next to the WAV, which stays. A song in rekordbox keeps its beat grid, hot cues, playlists and show: its entry plays the FLAC from then on. Close rekordbox first."
+      error={error?.message}
+      data-wav-to-flac
+    >
       {rows.length ? (
-        <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+        <ul className="flex max-h-80 flex-col gap-1 overflow-y-auto">
           {rows.map((r) => (
             <li key={r.path}>
               <label className="flex items-center gap-2" title={r.path}>
@@ -96,11 +96,6 @@ export const WavToFlac: FC = () => {
           Add WAV files…
         </Button>
       </div>
-      {error && (
-        <span role="alert" className="text-destructive">
-          {error.message}
-        </span>
-      )}
       {convert.data && (
         <ul role="status" className="flex max-h-40 flex-col gap-1 overflow-y-auto text-xs">
           {convert.data.map((r) => (
@@ -116,6 +111,6 @@ export const WavToFlac: FC = () => {
           ))}
         </ul>
       )}
-    </div>
+    </SettingsSection>
   );
 };

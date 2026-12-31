@@ -20,13 +20,15 @@ export const isPicking = (target: Element | null): boolean => {
  *  - text fields and controls that use Space / arrow keys themselves (incl. ARIA
  *    widgets like Radix sliders);
  *  - anything inside an open dialog: its keys (Escape closes it, Space presses
- *    its buttons) must not also edit the show behind it.
+ *    its buttons) must not also edit the show behind it;
+ *  - anything while the Settings page covers the show.
  */
 export const isTypingTarget = (target: EventTarget | null): boolean =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable ||
-    ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName) ||
-    !!target.closest(
-      '[role="slider"], [role="combobox"], [role="listbox"], [role="menu"], [role="textbox"], ' +
-        '[role="dialog"], [role="alertdialog"]'
-    ));
+  !!document.querySelector("[data-settings-page]") ||
+  (target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName) ||
+      !!target.closest(
+        '[role="slider"], [role="combobox"], [role="listbox"], [role="menu"], [role="textbox"], ' +
+          '[role="dialog"], [role="alertdialog"]'
+      )));

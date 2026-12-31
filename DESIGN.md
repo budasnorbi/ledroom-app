@@ -86,6 +86,7 @@ Token values live in `src/frontend/style.css`, dark and light; the frontmatter l
 
 - **LED Show:** header (song, play and time, light output); song list and stage side by side; a drag bar; the timeline across the full width, with the picked region's settings in its toolbar. Lane names and values stand in a 124 px column left of the timeline.
 - **Set Builder and Song Requests:** two columns of panels split by seams.
+- **Settings:** opened by the gear, over the open page; a list of parts on the left, one part at a time on the right, 672 px wide at most.
 - Page tabs are centred at the bottom of the window.
 - Below 400 px the timeline does not shrink; it scrolls.
 
