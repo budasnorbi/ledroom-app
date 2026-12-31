@@ -65,6 +65,8 @@ export interface MergeResult {
   doubles: number;
   /** share folders of songs that stay as they are here. */
   skipped: Set<string>;
+  /** Compared only (`files` off): the other's songs in another place than here, as "ID path". */
+  apart: string[];
 }
 
 function most(counts: Map<string, number>): { to: string; count: number } {
@@ -132,6 +134,10 @@ export interface MergeOptions {
   files?: boolean;
   /** Undefined: the leader's version always counts. */
   both?: BothWays;
+  /** Of `apart`: those known before, which are no difference. */
+  settled?: string[];
+  /** Both libraries are this computer's: a path that differs is a song that moved. */
+  samePaths?: boolean;
 }
 
 /**
@@ -269,7 +275,7 @@ async function merge(
           had: await ids("SELECT ID FROM base.djmdContent WHERE rb_local_deleted = 0")
         }
       : null;
-  const { missing, held, doubles, skipped } = await planSongs(db, options, edits);
+  const { missing, held, doubles, skipped, apart } = await planSongs(db, options, edits);
   for (const table of SHARED) {
     await keep(table);
     await pick(table, "l.ID NOT IN (SELECT id FROM sync_keep)");
@@ -438,7 +444,7 @@ async function merge(
   await run(db, "UPDATE main.agentRegistry SET int_1 = ? WHERE registry_id = 'localUpdateCount'", [
     usn
   ]);
-  return { changed, missing, held, doubles, skipped };
+  return { changed, missing, held, doubles, skipped, apart };
 }
 
 /**
@@ -505,7 +511,7 @@ export const songFolders = (song: {
  */
 async function planSongs(
   db: sqlite3.Database,
-  { files = true, both }: MergeOptions,
+  { files = true, both, settled, samePaths }: MergeOptions,
   edits: { mine: Set<string>; theirs: Set<string>; had: Set<string> } | null
 ): Promise<Omit<MergeResult, "changed">> {
   const songs = (schema: string) =>
@@ -529,12 +535,16 @@ async function planSongs(
   const plain = (file: string) => file.normalize().toLowerCase();
   const taken = new Set([...here.values()].filter((f) => f !== null).map(plain));
   const heldBefore = new Set(both?.held);
-  const result = { missing: 0, held: [] as string[], doubles: 0, skipped: new Set<string>() };
+  const result = {
+    ...{ missing: 0, doubles: 0, held: [] as string[], apart: [] as string[] },
+    skipped: new Set<string>()
+  };
+  const settledPlaces = new Set(settled);
   for (const song of lead) {
     const { ID, FolderPath } = song;
     const own = here.get(ID);
     const known = here.has(ID);
-    const mapped = FolderPath && mapPath(FolderPath, folders);
+    const mapped = samePaths ? FolderPath : FolderPath && mapPath(FolderPath, folders);
     let take = true;
     if (both && known)
       take = edits ? !edits.mine.has(ID) || (edits.theirs.has(ID) && !both.wins) : !both.wins;
@@ -549,6 +559,11 @@ async function planSongs(
     if (files ? !file && mapped && mapped !== target : !both && mapped) {
       const there = await fileOf(mapped);
       if (there || !files) [target, file] = [mapped, there];
+    }
+    if (!files && known && own !== target) {
+      const place = `${ID} ${FolderPath}`;
+      result.apart.push(place);
+      if (!samePaths && settledPlaces.has(place)) target = own ?? null;
     }
     // streamed songs have no file
     const local = !!FolderPath && /^(\/|[a-z]:\/)/i.test(FolderPath);

@@ -17,7 +17,7 @@ import {
 import { SetBuilderService } from "../set-builder/set-builder.service";
 import { writeFileAtomic } from "../song-analysis/data-dir";
 import { HubClient, HubError, sha256 } from "./hub-client";
-import { mergeLibrary, songFolders } from "./rekordbox-merge";
+import { mergeLibrary, MergeOptions, MergeResult, songFolders } from "./rekordbox-merge";
 
 /** The hub's document of the leading library. */
 export const REKORDBOX_KEY = "rekordbox";
@@ -74,6 +74,13 @@ interface State {
   /** Both ways: see MergeResult. */
   doubles?: number;
   held?: string[];
+  /**
+   * Both ways: songs that are in another place here than on the other computer (MergeResult.apart).
+   * Sent once: counted every time, the computers would send to each other without end.
+   */
+  apart?: string[];
+  /** RekordboxShare.id of the computer that sent this version. */
+  by?: string;
   /** rekordbox's change counter then: a lower one is an older library, put back from a backup. */
   counter?: number;
   /** master.db when it was last sent or found to be like the hub's (size and time). */
@@ -190,14 +197,16 @@ export class RekordboxShareService {
     );
   }
 
-  /** Whether `copy` has anything the hub's version has not. */
-  private async differs(copy: string): Promise<boolean> {
+  /** What `copy` has that the hub's version has not. */
+  private async compare(
+    copy: string,
+    options: Pick<MergeOptions, "settled" | "samePaths">
+  ): Promise<MergeResult> {
     const theirs = this.at("compare.db");
     await fs.promises.copyFile(this.at("base.db"), theirs);
-    const { changed } = await this.withFile(theirs, (db) =>
-      mergeLibrary(db, copy, this.at("base.db"), { files: false, rehearse: true })
+    return this.withFile(theirs, (db) =>
+      mergeLibrary(db, copy, this.at("base.db"), { files: false, rehearse: true, ...options })
     );
-    return changed > 0;
   }
 
   /** The analysis and artwork files of the version both had last. */
@@ -270,10 +279,16 @@ export class RekordboxShareService {
       }
     }
     hashes.save();
-    const done = { missing: state?.missing ?? 0, doubles: state?.doubles, held: state?.held };
-    if (both && state?.rev && Object.entries(files).every(([to, hash]) => known[to] === hash))
-      if (!(await this.differs(copy)))
-        return this.save({ ...state, ...done, counter, sent: stamp });
+    const done = {
+      ...{ missing: state?.missing ?? 0, doubles: state?.doubles, held: state?.held },
+      apart: state?.apart
+    };
+    if (both && state?.rev && Object.entries(files).every(([to, hash]) => known[to] === hash)) {
+      const samePaths = state.by === id;
+      const { changed, apart } = await this.compare(copy, { settled: state.apart, samePaths });
+      if (!samePaths) done.apart = apart;
+      if (!changed) return this.save({ ...state, ...done, counter, sent: stamp });
+    }
     const database = new Uint8Array(await fs.promises.readFile(copy));
     const library = sha256(database);
     const where = new Map<string, string>();
@@ -300,7 +315,7 @@ export class RekordboxShareService {
       await fs.promises.rename(copy, this.at("base.db"));
       writeFileAtomic(this.at("base-files.json"), JSON.stringify(files));
     }
-    this.save({ ...done, rev: sent, at, source, sent: stamp, counter, file });
+    this.save({ ...done, by: id, rev: sent, at, source, sent: stamp, counter, file });
     this.logger.log(`rekordbox library sent (${missing.length} new files)`);
   }
 
@@ -355,7 +370,7 @@ export class RekordboxShareService {
       return;
     }
     const { doc, rev: newest } = await hub.get(REKORDBOX_KEY);
-    const { library, files, at, source } = LibraryDocSchema.parse(doc);
+    const { id: by, library, files, at, source } = LibraryDocSchema.parse(doc);
     this.behind = newest !== state?.rev;
 
     // never synced in this role: nothing to tell a delete from, so nothing is deleted
@@ -423,7 +438,8 @@ export class RekordboxShareService {
     const { missing, doubles, held } = plan;
     const counter = await this.rekordbox.withOwnConnection(counterOf);
     this.behind = false;
-    this.save({ rev: newest, at, source, missing, doubles, held, counter, file });
+    const { apart } = state ?? {};
+    this.save({ rev: newest, at, source, missing, doubles, held, apart, by, counter, file });
     if (!plan.changed && !wanted.length) return;
     // the pages show the new library, and the sets' playlists get the songs that are here now
     await this.library.refresh().catch(() => undefined);

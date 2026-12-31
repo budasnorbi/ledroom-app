@@ -495,6 +495,34 @@ describe("RekordboxShareService", () => {
     const cue = async (lib: Library, id: string) =>
       (await lib.rows<{ InMsec: number }>(`SELECT InMsec FROM djmdCue WHERE ContentID = '${id}'`)).map((r) => r.InMsec); // prettier-ignore
 
+    it("a song kept in another folder on each computer is not sent back and forth", async () => {
+      const { win, mac, client } = await setup();
+      const apps = { win: app(win, client, "both", "win"), mac: app(mac, client, "both", "mac") };
+      const both = { win, mac, client, apps };
+      const move = async (lib: Library, id: string, from: string, to: string) => {
+        fs.mkdirSync(path.dirname(lib.at(to)), { recursive: true });
+        fs.renameSync(lib.at(from), lib.at(to));
+        await lib.sql(`UPDATE djmdContent SET FolderPath = '${lib.at(to)}' WHERE ID = '${id}'`);
+      };
+      const place = async (lib: Library, id: string) =>
+        (await lib.rows(`SELECT FolderPath FROM djmdContent WHERE ID = '${id}'`))[0].FolderPath;
+      // stays in place: tells which folder is which
+      await win.song("c", "House/c.mp3");
+      fs.writeFileSync(mac.at("House/c.mp3"), "c");
+      await move(win, "a", "House/a.mp3", "Exports/a.flac");
+      await settle(both);
+      expect(await place(win, "a")).toBe(win.at("Exports/a.flac"));
+      expect(await place(mac, "a")).toBe(mac.at("House/a.mp3"));
+
+      // one moved on purpose still goes over
+      await move(win, "b", "House/b.mp3", "Peak/b.mp3");
+      fs.mkdirSync(mac.at("Peak"), { recursive: true });
+      fs.renameSync(mac.at("House/b.mp3"), mac.at("Peak/b.mp3"));
+      await settle(both);
+      expect(await place(mac, "b")).toBe(mac.at("Peak/b.mp3"));
+      expect(await place(mac, "a")).toBe(mac.at("House/a.mp3"));
+    });
+
     it("the first time everything comes together, and Windows counts where they differ", async () => {
       const { win, mac } = await pair();
       for (const lib of [win, mac]) {
