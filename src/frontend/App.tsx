@@ -22,6 +22,7 @@ import { ShowFileButtons } from "./components/ShowFileButtons";
 import { ApproveButton } from "./components/ApproveButton";
 import { ArrangementOkButton } from "./components/ArrangementOkButton";
 import { OutOfSync } from "./components/OutOfSync";
+import { ShowConflicts } from "./components/ShowConflicts";
 import { NoShowNote } from "./components/NoShowNote";
 import { RekordboxVersion } from "./components/RekordboxVersion";
 import { PluginSlot } from "./plugins";
@@ -258,6 +259,7 @@ function App() {
   return (
     <div className="flex flex-col w-full h-full">
       <OutOfSync />
+      <ShowConflicts />
       <Toaster position="bottom-right" />
       <AskAboutLibrary />
 

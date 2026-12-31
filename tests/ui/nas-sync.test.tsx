@@ -37,6 +37,7 @@ const status = {
   error: null,
   waiting: 0,
   syncedAt: null,
+  conflicts: [],
   rekordbox: null
 };
 beforeEach(() => {

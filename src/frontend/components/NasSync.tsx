@@ -18,11 +18,13 @@ import { Segmented } from "./ui/segmented";
 const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-function stateText({ state, waiting, syncedAt }: NasSyncStatus): string {
+function stateText({ state, waiting, syncedAt, conflicts }: NasSyncStatus): string {
   const left = waiting ? ` ${waiting} ${waiting === 1 ? "change" : "changes"} to send.` : "";
   if (state === "paused") return `Paused while music plays or DJ mode is on.${left}`;
   if (state === "syncing") return `Syncing…${left}`;
   if (state === "error") return `Tried again every half minute.${left}`;
+  if (conflicts.length)
+    return `Changed on two computers, waiting for you to pick a version: ${conflicts.length} ${conflicts.length === 1 ? "show" : "shows"}.`;
   return syncedAt
     ? `In step with the NAS, last checked ${when(syncedAt)}.${left}`
     : `Waiting.${left}`;

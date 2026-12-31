@@ -164,9 +164,9 @@ computer on the others.
 
 Changes go over every half minute, never while music plays or in DJ mode. When a computer stays out of
 step (rekordbox is open while a newer library waits, or changes cannot be sent), LEDroom shows a dialog with
-"Sync now". A song changed on two
-computers between syncs keeps the version that arrives last (but a show the DJ edited or approved
-wins over a generated one). The other stays on the NAS: `docker compose exec ledroom-sync node
+"Sync now". When a show was changed on two
+computers between syncs, LEDroom asks on the second one which version stays; until then each keeps its own.
+Of anything else (strips and stages, a DJ set) the version that arrives last counts. Older versions stay on the NAS: `docker compose exec ledroom-sync node
 /app/server.mjs versions song:<id>` lists the versions, `... restore <number>` brings one back on
 every computer. After restoring a backup LEDroom asks again whose shows to keep. The stage picked
 and the strips' addresses stay each computer's own; stems, folders and passwords are not

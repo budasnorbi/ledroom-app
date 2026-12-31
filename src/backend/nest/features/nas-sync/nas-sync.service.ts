@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@ne
 import { randomUUID } from "crypto";
 import { app, safeStorage } from "electron";
 import path from "path";
+import { isDeepStrictEqual } from "util";
 import z from "zod";
 import { NAS_SYNC_KEY, SETS_DB, SHOWS_DB } from "../backup/backup-files";
 import { BackupService } from "../backup/backup.service";
@@ -55,6 +56,16 @@ export interface NasContent {
   source: string;
 }
 
+/** A show changed here and on another computer since both had the same: the DJ picks one. */
+export interface ShowConflict {
+  songId: string;
+  /** Regions in this computer's version, and in the other's. */
+  mine: number;
+  theirs: number;
+  /** The hub's version it is about. */
+  rev: number;
+}
+
 export interface NasSyncStatus {
   state: "off" | "choose" | "paused" | "syncing" | "synced" | "error";
   url: string | null;
@@ -63,15 +74,17 @@ export interface NasSyncStatus {
   waiting: number;
   /** When it last was in step with the NAS (ms since 1970). */
   syncedAt: number | null;
+  /** Not synced until the DJ picked a version (resolve). */
+  conflicts: ShowConflict[];
   rekordbox: (RekordboxShareStatus & { role: RekordboxRole }) | null;
 }
 
 /**
  * Keeps the shows, the effect bank, the stages and the DJ sets the same on the DJ's computers
  * through a hub on their NAS (sync-hub/server.mjs), and brings the rekordbox library of one to the
- * others. Every computer works on its own data, also without the hub. Changed on both, the last to
- * arrive counts (a DJ's show always over a generated one); the hub keeps the other as an older
- * version. Nothing is synced while music plays or in DJ mode.
+ * others. Every computer works on its own data, also without the hub. A show changed on both waits
+ * for the DJ to pick one; of anything else the last to arrive counts, and the hub keeps the other
+ * as an older version. Nothing is synced while music plays or in DJ mode.
  */
 @Injectable()
 export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -84,6 +97,8 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
   private run = 0;
   private error: string | null = null;
   private syncedAt: number | null = null;
+  private readonly conflicts = new Map<string, ShowConflict>();
+  private readonly picked = new Map<string, { rev: number; keep: "mine" | "theirs" }>();
 
   constructor(
     private readonly led: LedService,
@@ -132,6 +147,7 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
       error: this.error,
       waiting: rows.filter((r) => r.dirty).length,
       syncedAt: this.syncedAt,
+      conflicts: [...this.conflicts.values()],
       rekordbox: config?.rekordbox
         ? { role: config.rekordbox.role, ...this.library.status() }
         : null
@@ -193,6 +209,8 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
     this.busy = false;
     this.error = null;
     this.syncedAt = null;
+    this.conflicts.clear();
+    this.picked.clear();
     if (config) void this.sync();
   }
 
@@ -200,6 +218,14 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
   async syncNow(): Promise<void> {
     while (this.busy) await new Promise((r) => setTimeout(r, 100)); // that one may have begun before
     await this.sync();
+  }
+
+  /** The DJ's pick for a show changed on two computers. A newer version of the other asks again. */
+  async resolve(songId: string, keep: "mine" | "theirs"): Promise<void> {
+    const conflict = this.conflicts.get(songId);
+    if (!conflict) return;
+    this.picked.set(songId, { rev: conflict.rev, keep });
+    await this.syncNow();
   }
 
   /** One pass over everything that differs from the hub. */
@@ -266,7 +292,10 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
     if (listed > rev) {
       const theirs = await hub.get(key);
       if (!go()) return;
-      if (!dirty || (isDjs(theirs.doc) && !isDjs(docs.read(key).doc))) {
+      const keep = dirty ? await this.whose(key, rev, docs.read(key).doc, theirs) : "theirs";
+      if (!keep || !go()) return;
+      this.conflicts.delete(songOf(key) ?? "");
+      if (keep === "theirs") {
         if (docs.take(key, theirs.doc, theirs.rev, dirty)) this.show(key);
         return;
       }
@@ -277,6 +306,32 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
     const sent = await hub.put(key, base, mine.doc);
     // null: another computer was first, the next sync sees its version
     if (sent !== null && run === this.run) docs.sent(key, sent, mine.dirty);
+  }
+
+  /** Which version of a document changed on both counts; null: the DJ is to say. */
+  private async whose(
+    key: string,
+    rev: number,
+    mine: unknown,
+    theirs: { doc: unknown; rev: number }
+  ): Promise<"mine" | "theirs" | null> {
+    const songId = songOf(key);
+    // never the same before (a new song, a show made on both): nobody's edit of the other's show
+    if (songId === null || !rev) return isDjs(theirs.doc) && !isDjs(mine) ? "theirs" : "mine";
+    if (isDeepStrictEqual(JSON.parse(JSON.stringify(mine)), theirs.doc)) return "theirs";
+    const pick = this.picked.get(songId);
+    this.picked.delete(songId);
+    if (pick?.rev === theirs.rev) {
+      // this computer's version was never on the hub: it can be put back from the backup
+      if (pick.keep === "theirs") await this.backup.create();
+      return pick.keep;
+    }
+    const regions = (doc: unknown) => (doc as { regions?: unknown[] }).regions?.length ?? 0;
+    this.conflicts.set(songId, {
+      ...{ songId, rev: theirs.rev },
+      ...{ mine: regions(mine), theirs: regions(theirs.doc) }
+    });
+    return null;
   }
 
   /** What was taken from the hub shows in the app. */

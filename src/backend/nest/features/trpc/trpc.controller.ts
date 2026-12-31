@@ -116,6 +116,9 @@ export class TrpcControllerService {
       .input(z.object({ role: z.enum(["lead", "follow", "both"]).nullable() }))
       .mutation(({ input }) => this.nasSync.setRekordbox(input.role)),
     nasSyncNow: this.trpc.procedure.mutation(() => this.nasSync.syncNow()),
+    nasSyncResolve: this.trpc.procedure
+      .input(z.object({ songId: z.string(), keep: z.enum(["mine", "theirs"]) }))
+      .mutation(({ input }) => this.nasSync.resolve(input.songId, input.keep)),
     nasSyncDisconnect: this.trpc.procedure.mutation(() => this.nasSync.disconnect()),
     // --- Plugins (Settings) ---
     plugins: this.trpc.procedure.query(() => this.pluginList()),

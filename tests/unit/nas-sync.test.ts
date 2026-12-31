@@ -118,6 +118,8 @@ function computer(dir = path.join(root, `pc${n++}`)) {
       expect(service.status().error).toBeNull();
     },
     trySync: () => here(() => service.sync()),
+    conflicts: () => service.status().conflicts,
+    resolve: (keep: "mine" | "theirs") => here(() => service.resolve("s", keep)),
     async connect(keep?: "nas" | "mine") {
       const answer = await here(() => service.connect({ url, password: PASSWORD, keep }));
       if (!answer.has) await vi.waitFor(() => expect(service.status().state).toBe("synced"));
@@ -216,13 +218,22 @@ describe("NAS sync", () => {
     expect(mac.repo.getRegion("r1")).toMatchObject({ effect: { fxName: "Wipe" } });
   });
 
-  it("changed on both: the last to arrive counts, the NAS can bring the other back", async () => {
+  it("changed on both: nothing is replaced until the DJ picks; the NAS can bring the other back", async () => {
     const { windows, mac } = await pair();
     windows.repo.upsertRegion(region("r1", 200));
     mac.repo.upsertRegion(region("r1", 300));
+    mac.repo.upsertRegion(region("r2", 900));
+    mac.repo.deleteRegion("r2");
     await windows.sync();
     const rev = versions().at(-1)!.rev;
     await mac.sync();
+    await mac.sync();
+    await windows.sync();
+    expect(mac.conflicts()).toEqual([{ songId: "s", rev, mine: 1, theirs: 1 }]);
+    expect(windows.conflicts()).toEqual([]);
+    expect([windows.starts(), mac.starts()]).toEqual([[200], [300]]);
+    await mac.resolve("mine");
+    expect(mac.conflicts()).toEqual([]);
     await windows.sync();
     expect([windows.starts(), mac.starts()]).toEqual([[300], [300]]);
     restoreVersion(hub, rev);
@@ -231,14 +242,56 @@ describe("NAS sync", () => {
     expect([windows.starts(), mac.starts()]).toEqual([[200], [200]]);
   });
 
-  it("changed on both: a DJ's show is not lost to one only generated", async () => {
+  it("changed on both: the other's version can be taken, this one's goes to the backups", async () => {
     const { windows, mac } = await pair();
     windows.repo.upsertRegion(region("r1", 200));
-    windows.repo.saveSongSettings({ songId: "s", review: "edited" });
-    mac.repo.replaceRegions("s", [region("made", 900)]);
+    windows.repo.saveSongSettings({ songId: "s", review: "approved" });
+    mac.repo.upsertRegion(region("r1", 300)); // an edit that is not approved is one too
     await windows.sync();
     await mac.sync();
+    expect(mac.starts()).toEqual([300]);
+    const before = listBackups(mac.dir).length;
+    await mac.resolve("theirs");
     expect(mac.starts()).toEqual([200]);
+    expect(mac.shown).toContain("s");
+    expect(mac.conflicts()).toEqual([]);
+    expect(mac.status().waiting).toBe(0);
+    expect(listBackups(mac.dir).length).toBe(before + 1);
+  });
+
+  it("changed on both: asks again when the other changed once more before the pick", async () => {
+    const { windows, mac } = await pair();
+    windows.repo.upsertRegion(region("r1", 200));
+    mac.repo.upsertRegion(region("r1", 300));
+    await windows.sync();
+    await mac.sync();
+    windows.repo.upsertRegion(region("r1", 250));
+    await windows.sync();
+    await mac.resolve("theirs");
+    expect(mac.starts()).toEqual([300]);
+    expect(mac.conflicts()).toHaveLength(1);
+    await mac.resolve("theirs");
+    expect(mac.starts()).toEqual([250]);
+  });
+
+  it("changed on both to the same: nothing to ask", async () => {
+    const { windows, mac } = await pair();
+    for (const { repo } of [windows, mac]) repo.upsertRegion(region("r1", 200));
+    await windows.sync();
+    await mac.sync();
+    expect(mac.conflicts()).toEqual([]);
+    expect(mac.status().waiting).toBe(0);
+  });
+
+  it("a new song's show made on both is not asked about; a DJ's is not lost to a generated one", async () => {
+    const { windows, mac } = await pair();
+    windows.repo.upsertRegion({ ...region("n1", 200), songId: "new" });
+    windows.repo.saveSongSettings({ songId: "new", review: "approved" });
+    mac.repo.upsertRegion({ ...region("n2", 900), songId: "new" });
+    await windows.sync();
+    await mac.sync();
+    expect(mac.conflicts()).toEqual([]);
+    expect(mac.repo.listRegions("new")).toMatchObject([{ startMs: 200 }]);
   });
 
   it("an edit made while the show is on its way from the NAS is kept", async () => {
@@ -257,6 +310,7 @@ describe("NAS sync", () => {
     await mac.sync();
     expect(mac.starts()).toEqual([300]);
     await mac.sync();
+    await mac.resolve("mine");
     await windows.sync();
     expect(windows.starts()).toEqual([300]);
   });
