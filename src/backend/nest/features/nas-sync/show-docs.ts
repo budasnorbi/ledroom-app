@@ -50,10 +50,12 @@ const SAVED = "(SELECT data FROM app_settings WHERE key = NEW.key)";
  * plays on.
  */
 export class ShowDocs extends SyncDocs {
-  protected readonly triggers = {
-    sync_region_insert: `AFTER INSERT ON regions BEGIN ${touch("'song:' || NEW.songId")} END`,
-    sync_region_delete: `AFTER DELETE ON regions BEGIN ${touch("'song:' || OLD.songId")} END`,
-    sync_region_update: `AFTER UPDATE ON regions
+  // a getter: the build (swc) puts a field with a value before super(), which throws
+  protected get triggers() {
+    return {
+      sync_region_insert: `AFTER INSERT ON regions BEGIN ${touch("'song:' || NEW.songId")} END`,
+      sync_region_delete: `AFTER DELETE ON regions BEGIN ${touch("'song:' || OLD.songId")} END`,
+      sync_region_update: `AFTER UPDATE ON regions
       WHEN ${each("NEW", REGION_COLUMNS)} IS NOT ${each("OLD", REGION_COLUMNS)}
         OR CASE WHEN json_valid(OLD.effect) AND json_valid(NEW.effect) THEN
           ${look("NEW")} IS NOT ${look("OLD")} OR
@@ -61,10 +63,10 @@ export class ShowDocs extends SyncDocs {
                ELSE ${fx("NEW", "fxName")} IS NOT ${fx("OLD", "fxName")} END
           ELSE 1 END
       BEGIN ${touch("'song:' || OLD.songId")} ${touch("'song:' || NEW.songId")} END`,
-    sync_song_settings: `BEFORE INSERT ON song_settings
+      sync_song_settings: `BEFORE INSERT ON song_settings
       WHEN NEW.data IS NOT (SELECT data FROM song_settings WHERE songId = NEW.songId)
       BEGIN ${touch("'song:' || NEW.songId")} END`,
-    sync_app_settings: `BEFORE INSERT ON app_settings
+      sync_app_settings: `BEFORE INSERT ON app_settings
       WHEN CASE
         WHEN NEW.key = 'stages' THEN
           CASE WHEN json_valid(NEW.data) AND json_valid(${SAVED})
@@ -74,14 +76,15 @@ export class ShowDocs extends SyncDocs {
           THEN NEW.data IS NOT coalesce(${SAVED}, 'null')
         ELSE 0 END
       BEGIN ${touch(`CASE NEW.key WHEN 'stages' THEN '${STAGE}' ELSE NEW.key END`)} END`,
-    sync_device_insert: `AFTER INSERT ON devices BEGIN ${touch(`'${STAGE}'`)} END`,
-    sync_device_delete: `AFTER DELETE ON devices BEGIN ${touch(`'${STAGE}'`)} END`,
-    sync_device_update: `AFTER UPDATE ON devices
+      sync_device_insert: `AFTER INSERT ON devices BEGIN ${touch(`'${STAGE}'`)} END`,
+      sync_device_delete: `AFTER DELETE ON devices BEGIN ${touch(`'${STAGE}'`)} END`,
+      sync_device_update: `AFTER UPDATE ON devices
       WHEN ${each("NEW", DEVICE_COLUMNS)} IS NOT ${each("OLD", DEVICE_COLUMNS)}
         OR (NEW.mac IS NULL AND NEW.host IS NOT OLD.host)
         OR (OLD.mac IS NOT NULL AND NEW.mac IS NOT OLD.mac)
       BEGIN ${touch(`'${STAGE}'`)} END`
-  };
+    };
+  }
 
   /** `named`: a region from another computer as it is saved here (LedService.namedRegion). */
   constructor(

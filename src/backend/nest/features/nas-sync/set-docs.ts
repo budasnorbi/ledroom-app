@@ -17,15 +17,18 @@ export const isSet = (key: string) => key.startsWith(SET);
 
 /** The DJ sets, one document each, on a connection of its own (`repo`). */
 export class SetDocs extends SyncDocs {
-  protected readonly triggers = {
-    sync_set_insert: `AFTER INSERT ON sets BEGIN ${touch("'set:' || NEW.id")} END`,
-    sync_set_delete: `AFTER DELETE ON sets BEGIN ${touch("'set:' || OLD.id")} END`,
-    sync_set_update: `AFTER UPDATE ON sets
+  // a getter: the build (swc) puts a field with a value before super(), which throws
+  protected get triggers() {
+    return {
+      sync_set_insert: `AFTER INSERT ON sets BEGIN ${touch("'set:' || NEW.id")} END`,
+      sync_set_delete: `AFTER DELETE ON sets BEGIN ${touch("'set:' || OLD.id")} END`,
+      sync_set_update: `AFTER UPDATE ON sets
       WHEN (NEW.name, NEW.createdAt, NEW.target) IS NOT (OLD.name, OLD.createdAt, OLD.target)
       BEGIN ${touch("'set:' || NEW.id")} END`,
-    sync_track_insert: `AFTER INSERT ON set_tracks BEGIN ${touch("'set:' || NEW.setId")} END`,
-    sync_track_delete: `AFTER DELETE ON set_tracks BEGIN ${touch("'set:' || OLD.setId")} END`
-  };
+      sync_track_insert: `AFTER INSERT ON set_tracks BEGIN ${touch("'set:' || NEW.setId")} END`,
+      sync_track_delete: `AFTER DELETE ON set_tracks BEGIN ${touch("'set:' || OLD.setId")} END`
+    };
+  }
 
   constructor(private readonly repo: SqliteSetRepository) {
     super(repo.db);
