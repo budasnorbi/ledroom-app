@@ -45,6 +45,14 @@ const FILE_COLUMNS = [
   "SampleRate"
 ];
 
+/**
+ * Songs guests asked for, and their playlist, stay on the computer that got them.
+ * shortcut: the default names only; send the names with the library when someone changes them in
+ * the Song Requests settings.
+ */
+export const PARTY_SONG = "FolderPath LIKE '%/PartyRequests/%'";
+const PARTY_PLAYLIST = "Attribute = 0 AND Name = 'Party Requests'";
+
 /** So many songs may always be deleted at once. */
 const FEW_SONGS = 10;
 
@@ -157,7 +165,7 @@ export interface MergeOptions {
  * their cues, tags and artwork, and its playlists. `leader` and `base` are files: the leader's
  * library now, and the version both had last (null: never). What is only here stays, unless it was
  * in `base`: then it was deleted on the leader. The LedRoom Sets folder is each computer's own
- * (RekordboxSyncService), and so is the play history. With `both`, what changed only here since
+ * (RekordboxSyncService), and so are the party requests and the play history. With `both`, what changed only here since
  * `base` stays too, song by song and playlist by playlist; an edit counts over a delete. All in one
  * transaction.
  */
@@ -266,6 +274,8 @@ async function merge(
     changed += n;
   };
 
+  const partySongs = await leaveOutParty(db, hasBase);
+
   // --- songs
   const fileColumns = FILE_COLUMNS.filter((c) => columns.djmdContent.includes(c));
   /** Songs `schema` changed since the last common version, with all that belongs to them. */
@@ -296,6 +306,7 @@ async function merge(
         }
       : null;
   const { missing, held, doubles, skipped, apart } = await planSongs(db, options, edits);
+  for (const song of partySongs) for (const folder of songFolders(song)) skipped.add(folder);
   for (const table of SHARED) {
     await keep(table);
     await pick(table, "l.ID NOT IN (SELECT id FROM sync_keep)");
@@ -482,6 +493,37 @@ async function merge(
     usn
   ]);
   return { changed, missing, held, doubles, skipped, apart };
+}
+
+/**
+ * Takes the party requests out of the other library and the last common version: those here count as
+ * only here, so they stay, and the other's are not seen. A song that was moved out of the folder is
+ * a new one for the others. Returns the songs.
+ */
+async function leaveOutParty(
+  db: sqlite3.Database,
+  hasBase: boolean
+): Promise<Pick<Song, "AnalysisDataPath" | "ImagePath">[]> {
+  const schemas = hasBase ? ["main", "lead", "base"] : ["main", "lead"];
+  const from = (table: string, columns: string, where: string) =>
+    schemas.map((s) => `SELECT ${columns} FROM ${s}.${table} WHERE ${where}`).join(" UNION ");
+  const songs = await all<Pick<Song, "AnalysisDataPath" | "ImagePath">>(
+    db,
+    from("djmdContent", "ID, AnalysisDataPath, ImagePath", PARTY_SONG)
+  );
+  // base first: it goes by what the leader's still says
+  for (const schema of hasBase ? ["base", "lead"] : ["lead"]) {
+    const ids = (table: string, where: string) =>
+      schema === "base" ? from(table, "ID", where) : `SELECT ID FROM lead.${table} WHERE ${where}`;
+    const [party, lists] = [ids("djmdContent", PARTY_SONG), ids("djmdPlaylist", PARTY_PLAYLIST)];
+    await run(
+      db,
+      `DELETE FROM ${schema}.djmdSongPlaylist WHERE ContentID IN (${party}) OR PlaylistID IN (${lists})`
+    );
+    await run(db, `DELETE FROM ${schema}.djmdContent WHERE ID IN (${party})`);
+    await run(db, `DELETE FROM ${schema}.djmdPlaylist WHERE ID IN (${lists})`);
+  }
+  return songs;
 }
 
 /**

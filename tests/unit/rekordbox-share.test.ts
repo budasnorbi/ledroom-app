@@ -792,6 +792,67 @@ describe("RekordboxShareService", () => {
       for (const lib of [win, mac]) expect(await songs(lib)).toContain("late");
     });
 
+    it("party requests stay on the computer that got them, until moved to another folder", async () => {
+      const both = await pair();
+      const { win, mac, client } = both;
+      const sent = async () => (await client.list()).docs[REKORDBOX_KEY];
+      const before = await sent();
+      await mac.song("wish", "PartyRequests/wish.mp3");
+      await win.song("asked", "PartyRequests/asked.mp3");
+      await mac.playlist("P", ["wish", "a"], "root", "Party Requests");
+      await mac.sql(
+        "INSERT INTO djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo) VALUES ('w', 'Mine', 'wish', 3)"
+      );
+      await settle(both);
+      expect(await sent()).toBe(before);
+
+      // other changes go on, and take nothing of them away
+      await win.sql("UPDATE djmdCue SET InMsec = 77 WHERE ContentID = 'b'");
+      await settle(both);
+      await mac.sql("UPDATE djmdCue SET InMsec = 88 WHERE ContentID = 'c'");
+      await settle(both);
+      expect([await cue(mac, "b"), await cue(win, "c")]).toEqual([[77], [88]]);
+      expect(await songs(win)).toEqual(["a", "asked", "b", "c", "usb"]);
+      expect(await songs(mac)).toEqual(["a", "b", "c", "usb", "wish"]);
+      expect(await win.rows("SELECT ID FROM djmdPlaylist WHERE ID = 'P'")).toEqual([]);
+      expect(await mac.tracks("P")).toEqual(["wish", "a"]);
+      expect(await mac.tracks("Mine")).toEqual(["usb", "a", "wish"]);
+      expect(await win.tracks("Mine")).toEqual(["usb", "a"]);
+      expect(fs.existsSync(path.join(win.share, "PIONEER/USBANLZ/wish"))).toBe(false);
+      expect(both.apps.win.service.status().missing).toBe(0);
+
+      // kept for good
+      for (const lib of [win, mac]) fs.writeFileSync(lib.at("House/wish.mp3"), "wish");
+      await mac.sql(
+        `UPDATE djmdContent SET FolderPath = '${mac.at("House/wish.mp3")}' WHERE ID = 'wish'`
+      );
+      await settle(both);
+      expect(await songs(win)).toContain("wish");
+    });
+
+    it("party requests both had before are not deleted on either", async () => {
+      const both = await pair();
+      const { win, mac } = both;
+      // synced as other songs, then the folder got its name: what an older LEDroom left behind
+      for (const lib of [win, mac]) {
+        await lib.song("old", "Requests/old.mp3");
+        await lib.playlist("P", ["old"], "root", "Party Requests");
+      }
+      await settle(both);
+      fs.mkdirSync(path.dirname(mac.at("PartyRequests/old.mp3")), { recursive: true });
+      fs.writeFileSync(mac.at("PartyRequests/old.mp3"), "old");
+      await mac.sql(
+        `UPDATE djmdContent SET FolderPath = '${mac.at("PartyRequests/old.mp3")}' WHERE ID = 'old'`
+      );
+      await win.sql(
+        "DELETE FROM djmdContent WHERE ID = 'old'; DELETE FROM djmdSongPlaylist WHERE ContentID = 'old'; UPDATE djmdCue SET InMsec = 5 WHERE ContentID = 'b'"
+      );
+      await settle(both);
+      expect(await cue(mac, "b")).toEqual([5]);
+      expect(await songs(mac)).toContain("old");
+      expect(await mac.tracks("P")).toEqual(["old"]);
+    });
+
     it("a library that lost many songs is neither sent nor taken", async () => {
       const both = await pair();
       const { win, mac, apps } = both;

@@ -17,7 +17,13 @@ import {
 import { SetBuilderService } from "../set-builder/set-builder.service";
 import { writeFileAtomic } from "../song-analysis/data-dir";
 import { HubClient, HubError, sha256 } from "./hub-client";
-import { mergeLibrary, MergeOptions, MergeResult, songFolders } from "./rekordbox-merge";
+import {
+  mergeLibrary,
+  PARTY_SONG,
+  MergeOptions,
+  MergeResult,
+  songFolders
+} from "./rekordbox-merge";
 
 /** The hub's document of the leading library. */
 export const REKORDBOX_KEY = "rekordbox";
@@ -274,7 +280,8 @@ export class RekordboxShareService {
     const songs = await this.withFile(copy, (db) =>
       all<{ AnalysisDataPath: string | null; ImagePath: string | null }>(
         db,
-        "SELECT AnalysisDataPath, ImagePath FROM djmdContent WHERE rb_local_deleted = 0"
+        `SELECT AnalysisDataPath, ImagePath FROM djmdContent
+         WHERE rb_local_deleted = 0 AND (FolderPath IS NULL OR NOT ${PARTY_SONG})`
       )
     );
     const folders = new Set(
