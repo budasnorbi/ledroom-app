@@ -222,15 +222,21 @@ export class LedService implements OnModuleDestroy {
     this.outsideListeners.add(listener);
   }
 
-  /** Playback takes the open song's show if another program replaced it; true when it did. */
-  takeOutsideShow(): boolean {
+  /**
+   * Playback takes the open song's show if another program replaced it; true when it did.
+   * `songId`: a song whose show was replaced, maybe with regions of the same ids.
+   */
+  takeOutsideShow(songId?: string): boolean {
     if (!this.timeline.changedOutside()) return false;
     const before = this.regions;
     this.refreshRegions();
     const ids = new Set(this.regions.map((r) => r.id));
     const gone = before.filter((r) => !ids.has(r.id));
     for (const r of gone) this.replaced.add(r.id);
-    const taken = gone.length > 0 || ids.size !== before.length;
+    const taken =
+      gone.length > 0 ||
+      ids.size !== before.length ||
+      (songId !== undefined && songId === this.songId);
     for (const listener of this.outsideListeners) listener(taken ? this.songId : null);
     return taken;
   }
@@ -336,6 +342,18 @@ export class LedService implements OnModuleDestroy {
     const stages = this.readStages();
     change(stages);
     this.timeline.saveAppData("stages", StagesSchema.parse(stages));
+    this.takeStages();
+    return stages;
+  }
+
+  /** Another program (the NAS sync) changed the strips, the stages or the effect bank. */
+  takeOutsideSetup(): void {
+    this.takeStages();
+    for (const listener of this.deviceListeners) listener();
+  }
+
+  /** Plays on the active stage's strips as they are saved now. */
+  private takeStages(): void {
     const before = this.showDevice()?.id;
     this.refreshDevices();
     const now = this.showDevice();
@@ -345,7 +363,6 @@ export class LedService implements OnModuleDestroy {
       if (names) this.syncEffectNames(names);
       for (const listener of this.catalogListeners) listener(now.id);
     }
-    return stages;
   }
 
   /**
@@ -563,7 +580,7 @@ export class LedService implements OnModuleDestroy {
     const stored = this.timeline.inTransaction(() => {
       this.refuseReplaced(inputs, deleteIds);
       for (const id of deleteIds) this.timeline.deleteRegion(id);
-      return inputs.map((r) => this.timeline.upsertRegion(isChild(r) ? r : this.namedEffect(r)));
+      return inputs.map((r) => this.timeline.upsertRegion(this.namedRegion(r)));
     });
     // without reading the whole song again
     const regions = new Map<string, StoredRegion | Region>(this.regions.map((r) => [r.id, r]));
@@ -742,6 +759,11 @@ export class LedService implements OnModuleDestroy {
     const catalog = await this.wled.getCatalog(this.requireDevice(deviceId), refresh);
     if (deviceId === this.showDevice()?.id) this.syncEffectNames(catalog.effects);
     return catalog;
+  }
+
+  /** A region from another computer, as it is saved here. */
+  namedRegion(region: RegionInput): RegionInput {
+    return isChild(region) ? region : this.namedEffect(region);
   }
 
   /**

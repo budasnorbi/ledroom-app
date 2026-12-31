@@ -1,0 +1,18 @@
+# Keeps the LEDroom shows of several computers the same: docker compose up -d
+# The password goes in a file .env beside this one: SYNC_PASSWORD=...
+services:
+  ledroom-sync:
+    image: node:24-alpine
+    command: node /app/server.mjs
+    init: true
+    restart: unless-stopped
+    # who the data belongs to: `id -u` and `id -g`
+    user: "${PUID:-0}:${PGID:-0}"
+    ports:
+      # BIND: the NAS's Tailscale address, to answer there only
+      - "${BIND:-0.0.0.0}:8787:8787"
+    environment:
+      SYNC_PASSWORD: ${SYNC_PASSWORD:?set SYNC_PASSWORD in .env}
+    volumes:
+      - ./server.mjs:/app/server.mjs:ro
+      - ./data:/data

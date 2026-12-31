@@ -12,6 +12,7 @@ import { DeckReaderService } from "../led/deck-reader.service";
 import { LedService } from "../led/led.service";
 import { ShowAutoGenService, showGenScript } from "../led/show-auto-gen.service";
 import { TimelineRepository } from "../led/timeline.repository";
+import { NasSyncInputSchema, NasSyncService } from "../nas-sync/nas-sync.service";
 import { PLUGIN_IDS, PLUGINS, pluginEnabled, setPlugin } from "../plugins/plugins";
 import {
   ExampleRegionSchema,
@@ -57,6 +58,7 @@ export class TrpcControllerService {
     private songRequests: SongRequestService,
     private appConfig: AppConfigService,
     private backup: BackupService,
+    private nasSync: NasSyncService,
     private wavToFlac: WavToFlacService,
     private store: TimelineRepository,
     private showAutoGen: ShowAutoGenService
@@ -105,6 +107,16 @@ export class TrpcControllerService {
     restoreBackup: this.trpc.procedure
       .input(z.object({ name: z.string().max(40), sets: z.boolean() }))
       .mutation(({ input }) => this.backup.restore(input.name, input.sets)),
+    // --- Sync with the DJ's other computers through their NAS (Settings) ---
+    nasSyncStatus: this.trpc.procedure.query(() => this.nasSync.status()),
+    nasSyncConnect: this.trpc.procedure
+      .input(NasSyncInputSchema)
+      .mutation(({ input }) => this.nasSync.connect(input)),
+    nasSyncRekordbox: this.trpc.procedure
+      .input(z.object({ role: z.enum(["lead", "follow", "both"]).nullable() }))
+      .mutation(({ input }) => this.nasSync.setRekordbox(input.role)),
+    nasSyncNow: this.trpc.procedure.mutation(() => this.nasSync.syncNow()),
+    nasSyncDisconnect: this.trpc.procedure.mutation(() => this.nasSync.disconnect()),
     // --- Plugins (Settings) ---
     plugins: this.trpc.procedure.query(() => this.pluginList()),
     setPlugin: this.trpc.procedure

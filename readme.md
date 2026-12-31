@@ -148,11 +148,58 @@ itself asks `pluginEnabled()` first.
 - Shows, strips, settings and DJ sets are backed up to `backups/` in that folder, at start and
   every hour they changed; Settings > Backups puts one back.
 
+## Sync between computers
+
+Shows, song colors and reviews, the effect bank, strips, stages and DJ sets can stay the same on several
+computers through a small service on a NAS (`sync-hub/`, Docker). Each computer keeps its own
+full copy and works without the NAS. The song ids must match: restore the rekordbox library of one
+computer on the others.
+
+1. Copy `sync-hub/` to the NAS. Put `SYNC_PASSWORD=...` (8 characters or more) in a file `.env`
+   there; `BIND=<Tailscale address>` too, to answer on Tailscale only. The connection itself is
+   not encrypted: do not open the port to the internet.
+2. `docker compose up -d`.
+3. In LEDroom, Settings > Sync between computers: `http://<nas>:8787` and the password. Connect
+   the computer with the newest shows first; the next ones are asked whose shows to keep.
+
+Changes go over every half minute, never while music plays or in DJ mode. When a computer stays out of
+step (rekordbox is open while a newer library waits, or changes cannot be sent), LEDroom shows a dialog with
+"Sync now". A song changed on two
+computers between syncs keeps the version that arrives last (but a show the DJ edited or approved
+wins over a generated one). The other stays on the NAS: `docker compose exec ledroom-sync node
+/app/server.mjs versions song:<id>` lists the versions, `... restore <number>` brings one back on
+every computer. After restoring a backup LEDroom asks again whose shows to keep. The stage picked
+and the strips' addresses stay each computer's own; stems, folders and passwords are not
+synced.
+
+The rekordbox library can go along too, set in the same place. In one direction, one computer leads and
+the others follow the NAS. The followers get its songs, beat grids, cues, tags, artwork and
+playlists; on songs both have, their own cues and grids are replaced. Songs and playlists only a
+follower has stay, and so do its play history and its `LedRoom Sets` playlists (each computer
+writes those from the synced sets). What the leader deletes goes on the followers too.
+
+With "Both ways" on every computer, edits, new songs, playlists and deletes on any of them go to the
+others. A song changed on two of them keeps the Windows version; in a playlist changed on two, songs added on
+either stay and the order is Windows'. An edit counts over a delete. The first time, and after an
+older library was put back from a backup, nothing is deleted. A new song is left out until its file is there. When more
+than a fifth of the songs are gone at once, nothing is synced and Settings says so.
+
+- Once, before: restore a rekordbox backup of the leader on each other computer. Another library is refused,
+  and so is another rekordbox version.
+- rekordbox has to be closed, both to send and to take.
+- The music files are not sent: bring them with Syncthing or the like, in the same subfolders
+  (both ways: Syncthing too, and new songs inside the shared music folder).
+  Settings says how many are still missing.
+- LEDroom backs the library up to `rekordbox-backups/` in the app data before each change (the last
+  20 are kept).
+- Hot cue banks, related tracks and rekordbox's settings are not synced.
+
 ## Repository layout
 
 - `src/`: LEDroom (Electron + NestJS backend + React frontend): LED Show, Set Builder and Song Requests tabs.
 - `rekordbox/`: StemMixer (rekordbox stem faders, proxy `version.dll`) and its deck-state reader `rekordbox/node` (workspace package `rekordbox-reader`, which LEDroom's DJ mode reads). Merged from custom-rekordbox with history; see `rekordbox/README.md`, `rekordbox/AGENTS.md` and run its tools from `rekordbox/`.
 - `song-request/`: the party song request server (`song-request`) and its guest page (`song-request/web`, `song-request-web`), run by the Song Requests tab. Merged from request-song with history; see `song-request/README.md`.
+- `sync-hub/`: the service on a NAS that keeps several computers' shows, sets and rekordbox library the same (see above).
 - `firmware/`: the strip firmware as it ships: `ledroom.patch` on top of official WLED, built by `build.mjs` (`pnpm firmware`, needs PlatformIO; the installer builds run it).
 - `firmware/WLED/`: where the firmware is developed: a local clone of a WLED fork with the `festival_fx` usermod (custom "Fest" effects and the UDP stream). Gitignored, its own repo; `tests/unit/firmware-parity.test.ts` keeps the app's effect tables in sync with it.
 - `hardware/tube-and-box/`: the LED tube and box: hardware plan and 3D model source files (copies, see its README).

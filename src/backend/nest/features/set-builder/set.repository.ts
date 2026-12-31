@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import type { SqliteDatabase } from "../led/timeline.sqlite";
 import type { FolderPlaylist } from "./rekordbox-playlists";
 import type { DjSet, DjSetSummary } from "./set-builder.schemas";
 
@@ -144,17 +145,6 @@ export class InMemorySetRepository extends SetRepository {
   }
 }
 
-interface SqliteStatement {
-  run(...params: unknown[]): unknown;
-  get(...params: unknown[]): unknown;
-  all(...params: unknown[]): unknown[];
-}
-interface SqliteDatabase {
-  prepare(sql: string): SqliteStatement;
-  exec(sql: string): void;
-  pragma(source: string, options?: { simple: boolean }): unknown;
-  transaction<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void;
-}
 type SqliteConstructor = new (path: string) => SqliteDatabase;
 
 interface SetRow {
@@ -166,7 +156,8 @@ interface SetRow {
 
 /** Sets in their own SQLite file next to the show database. */
 export class SqliteSetRepository extends SetRepository {
-  private constructor(private readonly db: SqliteDatabase) {
+  /** `sets` and `set_tracks` have triggers while the NAS sync is on (nas-sync/set-docs.ts). */
+  private constructor(readonly db: SqliteDatabase) {
     super();
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");

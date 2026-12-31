@@ -60,6 +60,7 @@ import { stripPlace } from "@backend/nest/features/led/canvas";
 import { DEFAULT_WLED_EFFECT } from "@backend/nest/features/led/effect-defaults";
 import { LayerSegments } from "@backend/nest/features/led/layer-segments";
 import { LedService } from "@backend/nest/features/led/led.service";
+import type { RegionInput } from "@backend/nest/features/led/led.types";
 import { InMemoryTimelineRepository } from "@backend/nest/features/led/timeline.repository";
 import { SqliteTimelineRepository } from "@backend/nest/features/led/timeline.sqlite";
 import { TransportService } from "@backend/nest/features/led/transport.service";
@@ -369,13 +370,10 @@ async function openWritten() {
   const saves = vi.fn((e: any) => void led.saveRegions(e.regions, e.deleteIds));
   h.api.ledSaveRegions = saves;
   const other = SqliteTimelineRepository.tryOpen(file)!;
-  const write = (...ids: string[]) =>
-    other.replaceRegions(
-      "s",
-      ids.map((id, i) => (i ? later(id) : region(id)))
-    );
+  const writeAll = (regions: RegionInput[]) => other.replaceRegions("s", regions);
+  const write = (...ids: string[]) => writeAll(ids.map((id, i) => (i ? later(id) : region(id))));
   const stored = () => repo.listRegions("s").map((r) => r.id);
-  return { led, write, stored, saves };
+  return { led, write, writeAll, stored, saves };
 }
 const later = (id: string) => ({ ...region(id), startMs: 6000, endMs: 8000 });
 const inEditor = () => Object.keys(store().ledRegions).sort();
@@ -411,6 +409,24 @@ it.skipIf(!sqlite)(
     expect(inEditor()).toEqual(["new1", "new2"]);
   }
 );
+
+it.skipIf(!sqlite)("the NAS sync's edit of a region is drawn, and undo takes it back", async () => {
+  const { led, writeAll, stored } = await openWritten();
+  writeAll([{ ...region("old1"), startMs: 3000, endMs: 5000 }, later("old2")]);
+  act(() => void led.takeOutsideShow("s"));
+  await wait(100);
+  expect(store().ledRegions.old1.startMs).toBe(3000);
+  expect(
+    store()
+      .regionsPlugin!.getRegions()
+      .map((r) => r.start)
+  ).toContain(3);
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await wait(600);
+  expect(store().ledRegions.old1.startMs).toBe(region("old1").startMs);
+  expect(led.listRegions("s")[0].startMs).toBe(region("old1").startMs);
+  expect(stored()).toEqual(["old1", "old2"]);
+});
 
 it.skipIf(!sqlite)("a region held while the show is replaced is put down first", async () => {
   const { led, write, stored } = await openWritten();

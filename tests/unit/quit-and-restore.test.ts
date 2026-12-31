@@ -703,7 +703,7 @@ describe("copies of master.db before a sync", () => {
   it("failed ones do not push the good ones out", async () => {
     const { db, rekordbox } = await rekordboxInMemory();
     const backups = file("rekordbox-backups");
-    for (let d = 10; d < 15; d++) {
+    for (let d = 10; d < 30; d++) {
       const dir = path.join(backups, `2026-12-${d}T10-00-00-000Z`);
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "master.db"), "good");
@@ -723,6 +723,6 @@ describe("copies of master.db before a sync", () => {
     const usable = fs
       .readdirSync(backups)
       .filter((d) => fs.existsSync(path.join(backups, d, "master.db")));
-    expect(usable).toHaveLength(5);
+    expect(usable).toHaveLength(20);
   });
 });

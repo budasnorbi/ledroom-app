@@ -76,7 +76,12 @@ export function outsideShows(
     // edited or undone meanwhile: `show` may be from before that, and is read again
     const current = useWavesurferStore.getState().ledRegions === ledRegions;
     // loaded with it
-    if (current && show?.length === had && show.every((r) => ledRegions[r.id])) return release();
+    if (
+      current &&
+      show?.length === had &&
+      show.every((r) => JSON.stringify(r) === JSON.stringify(ledRegions[r.id]))
+    )
+      return release();
     // a region in the hand is put down first: undo brings it back as it was left
     if (!show || !current || isHeld()) {
       setTimeout(() => takeShow(nth).catch(takeFailed), HISTORY_RESAVE_MS);

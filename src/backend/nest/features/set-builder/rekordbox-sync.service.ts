@@ -25,7 +25,7 @@ import { isTestCopy } from "./test-copy";
 const DEBOUNCE_MS = 2000;
 /** How often to look whether rekordbox has quit. */
 const POLL_MS = 3000;
-const KEEP_BACKUPS = 5;
+const KEEP_BACKUPS = 20;
 /** A failed start-up or sync (database locked, not there yet) tries again after this. */
 const RETRY_MS = 30_000;
 
@@ -46,8 +46,11 @@ export interface SyncStatus {
 export function rekordboxRunning(platform = process.platform): Promise<boolean> {
   return new Promise((res) => {
     if (platform === "win32") {
-      execFile("tasklist", ["/FI", "IMAGENAME eq rekordbox.exe", "/NH"], { windowsHide: true }, (error, out) =>
-        res(!!error || /rekordbox\.exe/i.test(out))
+      execFile(
+        "tasklist",
+        ["/FI", "IMAGENAME eq rekordbox.exe", "/NH"],
+        { windowsHide: true },
+        (error, out) => res(!!error || /rekordbox\.exe/i.test(out))
       );
     } else {
       // pgrep exits 1 when nothing matches
@@ -158,6 +161,12 @@ export class RekordboxSyncService implements OnApplicationBootstrap, OnModuleDes
   private setsChanged() {
     this.status = { ...this.status, setsVersion: this.status.setsVersion + 1 };
     this.navidrome?.request();
+  }
+
+  /** Another computer's sets or library came in (the NAS sync): the page and the playlists follow. */
+  changedOutside() {
+    this.setsChanged();
+    this.request();
   }
 
   getStatus(): SyncStatus {

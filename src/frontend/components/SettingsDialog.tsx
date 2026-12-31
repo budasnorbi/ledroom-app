@@ -4,6 +4,7 @@ import { ThemePreference, useThemeStore } from "../store/theme.store";
 import { Backups } from "./Backups";
 import { DependencyList, StemMixerCheck, StripFirmware } from "./setup/Dependencies";
 import { FoldersForm } from "./setup/Setup";
+import { NasSync } from "./NasSync";
 import { Segmented } from "./ui/segmented";
 import { PluginSlot } from "../plugins";
 import { PluginList } from "./PluginList";
@@ -65,6 +66,7 @@ export const SettingsDialog: FC = () => {
       </div>
       <PluginList />
       <PluginSlot slot="settings" props={{}} />
+      <NasSync />
       <Backups />
       <p className="text-muted-foreground">
         WLED controllers are added on the Stage: every strip there is one device.

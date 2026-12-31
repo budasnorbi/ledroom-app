@@ -21,6 +21,7 @@ import { SongPalette } from "./components/SongPalette";
 import { ShowFileButtons } from "./components/ShowFileButtons";
 import { ApproveButton } from "./components/ApproveButton";
 import { ArrangementOkButton } from "./components/ArrangementOkButton";
+import { OutOfSync } from "./components/OutOfSync";
 import { NoShowNote } from "./components/NoShowNote";
 import { RekordboxVersion } from "./components/RekordboxVersion";
 import { PluginSlot } from "./plugins";
@@ -152,9 +153,20 @@ function App() {
   // optional: after a hot reload the preload may still be the one from before this channel
   useEffect(
     () =>
-      window.electron.onWledDevices?.(() =>
-        queryClient.invalidateQueries(trpc.wledListDevices.queryFilter())
-      ),
+      window.electron.onWledDevices?.(() => {
+        // with what the NAS sync may have changed: stages, looks, the rekordbox library
+        for (const { queryKey } of [
+          trpc.wledListDevices.queryFilter(),
+          trpc.stageList.queryFilter(),
+          trpc.stageObjects.queryFilter(),
+          trpc.stripGroups.queryFilter(),
+          trpc.looks.queryFilter(),
+          trpc.getSongsList.queryFilter(),
+          trpc.getPlaylists.queryFilter(),
+          trpc.setsLibrary.queryFilter()
+        ])
+          void queryClient.invalidateQueries({ queryKey });
+      }),
     []
   );
   // a strip came back with another effect list (new firmware): every picker reloads it
@@ -245,6 +257,7 @@ function App() {
 
   return (
     <div className="flex flex-col w-full h-full">
+      <OutOfSync />
       <Toaster position="bottom-right" />
       <AskAboutLibrary />
 

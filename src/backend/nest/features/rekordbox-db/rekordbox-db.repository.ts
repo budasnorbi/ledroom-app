@@ -114,7 +114,7 @@ export async function mapInBatches<T, R>(items: readonly T[], fn: (item: T) => R
 }
 
 /** Opens master.db and unlocks it; rejects (nothing left open) on a missing key or a bad file. */
-async function openMasterDb(file: string): Promise<sqlite3.Database> {
+export async function openMasterDb(file: string): Promise<sqlite3.Database> {
   const key = rekordboxDbKey(); // before opening: a missing key leaves no file open
   const db = await new Promise<sqlite3.Database>((res, rej) => {
     // OPEN_READWRITE without OPEN_CREATE: a wrong folder must not leave an empty master.db behind

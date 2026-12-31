@@ -402,6 +402,32 @@ describe.skipIf(!sqliteAvailable)(
       expect(repo.getRegion("new1")?.startMs).toBe(100);
     });
 
+    it("the NAS sync's edit of the open show, with the same region ids, is told and played", () => {
+      const { other, told, ids, shownFx } = open();
+      led.play(500);
+      other.replaceRegions("s", [region("old1", 0, 2), region("old2", 2000, 1), copy]);
+      led.takeOutsideShow("s");
+      other.upsertRegion({ ...region("x", 0, 1), songId: "t" });
+      led.takeOutsideShow("t");
+      expect(told).toEqual(["s", null]);
+      led.sync(600);
+      led.play(600);
+      expect(shownFx()).toBe(2);
+      led.saveRegions([region("old2", 2500, 1)]);
+      expect(ids()).toEqual(["old1", "old2", "copy"]);
+    });
+
+    it("the NAS sync's strips and stages are taken over, and the window is told", () => {
+      const { other } = open();
+      const told = vi.fn();
+      led.onDevicesChanged(told);
+      const [strip] = led.listDevices();
+      other.upsertDevice({ ...strip, name: "renamed" });
+      led.takeOutsideSetup();
+      expect(led.listDevices().map((d) => d.name)).toEqual(["renamed"]);
+      expect(told).toHaveBeenCalledOnce();
+    });
+
     it("a show cleared outside: playback goes dark on it, undo brings it back", () => {
       const { other, told, ids } = open();
       other.clearSong("s");

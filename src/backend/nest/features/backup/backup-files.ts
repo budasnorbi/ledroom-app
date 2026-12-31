@@ -6,6 +6,8 @@ import { z } from "zod";
 /** LEDroom's own databases: shows, strips and settings, and the DJ sets. */
 export const SHOWS_DB = "ledroom-timeline.db";
 export const SETS_DB = "ledroom-sets.db";
+/** appData: the NAS sync's settings (nas-sync.service.ts). */
+export const NAS_SYNC_KEY = "nasSync";
 
 /** The newest copies always kept, and the days whose last copy is kept besides. */
 const KEEP_NEWEST = 5;
@@ -290,8 +292,13 @@ function keepSyncState(userData: string, file: string): void {
     return db;
   };
   try {
-    const now = open(file, true);
     const restored = open(`${file}.restoring`, false);
+    // else the NAS would put back at once what the restore is to undo: the DJ connects again
+    if (file === SHOWS_DB)
+      restored
+        .prepare("UPDATE app_settings SET data = json_remove(data, '$.hubId') WHERE key = ?")
+        .run(NAS_SYNC_KEY);
+    const now = open(file, true);
     if (file === SHOWS_DB) {
       const row = now
         .prepare("SELECT data FROM app_settings WHERE key = 'navidromeServers'")

@@ -13,7 +13,7 @@ interface SqliteStatement {
   get(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
 }
-interface SqliteDatabase {
+export interface SqliteDatabase {
   prepare(sql: string): SqliteStatement;
   exec(sql: string): void;
   pragma(source: string, options?: { simple: boolean }): unknown;
@@ -56,7 +56,8 @@ export class SqliteTimelineRepository extends TimelineRepository {
   private dataVersion: unknown;
 
   private constructor(
-    private readonly db: SqliteDatabase,
+    /** Its tables have triggers while the NAS sync is on (nas-sync/show-docs.ts): a new column goes there too. */
+    readonly db: SqliteDatabase,
     dbPath: string
   ) {
     super();
