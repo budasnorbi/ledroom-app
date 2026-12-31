@@ -2,6 +2,7 @@ import type sqlite3 from "@journeyapps/sqlcipher";
 import fs from "fs";
 import path from "path";
 import { rekordboxDbKey } from "../rekordbox-db/rekordbox-db.repository";
+import { shareDir } from "../rekordbox-db/rekordbox-paths";
 import { all, get, now, run, sameTracks, SYNC_FOLDER } from "../set-builder/rekordbox-playlists";
 
 /** Rows that belong to one song. */
@@ -33,6 +34,16 @@ const TABLES = [
 const BOOKKEEPING = /^(rb_|usn$|updated_at$|created_at$)/;
 /** A song's columns that are each computer's own; the path is mapped (targetPaths). */
 const OWN_SONG_COLUMNS = ["FolderPath", "DJPlayCount", "TrackInfoUpdated", "DeviceID"];
+/** What a song's row says about its file: goes with the path, not with the edits. */
+const FILE_COLUMNS = [
+  "FileNameL",
+  "FileNameS",
+  "FileType",
+  "FileSize",
+  "BitRate",
+  "BitDepth",
+  "SampleRate"
+];
 
 /** So many songs may always be deleted at once. */
 const FEW_SONGS = 10;
@@ -42,6 +53,7 @@ interface Song {
   FolderPath: string | null;
   AnalysisDataPath: string | null;
   ImagePath: string | null;
+  FileSize: number | null;
 }
 interface Track {
   ID: string;
@@ -86,7 +98,7 @@ export function folderMap(pairs: [theirs: string, ours: string][]): Map<string, 
       a.pop();
       b.pop();
     }
-    const [from, to] = [a.join("/"), b.join("/")];
+    const [from, to] = [a.join("/").normalize(), b.join("/")];
     const counts = votes.get(from) ?? new Map<string, number>();
     counts.set(to, (counts.get(to) ?? 0) + 1);
     votes.set(from, counts);
@@ -105,7 +117,7 @@ export function folderMap(pairs: [theirs: string, ours: string][]): Map<string, 
 export function mapPath(file: string, folders: Map<string, string>): string | null {
   for (let dir = file; dir.includes("/");) {
     dir = dir.slice(0, dir.lastIndexOf("/"));
-    const to = folders.get(dir);
+    const to = folders.get(dir.normalize());
     if (to !== undefined) return to + file.slice(dir.length);
   }
   return null;
@@ -161,7 +173,7 @@ export async function mergeLibrary(
   await run(db, "CREATE TEMP TABLE sync_ids (n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE)");
   await run(
     db,
-    "CREATE TEMP TABLE sync_songs (id TEXT PRIMARY KEY, path TEXT, file TEXT, moved INTEGER, take INTEGER)"
+    "CREATE TEMP TABLE sync_songs (id TEXT PRIMARY KEY, path TEXT, file TEXT, moved INTEGER, take INTEGER, other INTEGER)"
   );
   await run(db, "CREATE TEMP TABLE sync_playlists (id TEXT PRIMARY KEY)");
   await run(db, "CREATE TEMP TABLE sync_keep (id TEXT PRIMARY KEY)");
@@ -255,9 +267,17 @@ async function merge(
   };
 
   // --- songs
+  const fileColumns = FILE_COLUMNS.filter((c) => columns.djmdContent.includes(c));
   /** Songs `schema` changed since the last common version, with all that belongs to them. */
   const editedSongs = async (schema: string, folders: Set<string>) => {
-    const songs = await edited(schema, "djmdContent", OWN_SONG_COLUMNS);
+    const songs = await edited(schema, "djmdContent", [...OWN_SONG_COLUMNS, ...fileColumns]);
+    // another file is no edit, the same one written to is
+    const written = await ids(
+      `SELECT s.ID FROM ${schema}.djmdContent s JOIN base.djmdContent b ON b.ID = s.ID
+       WHERE s.rb_local_deleted = 0 AND b.rb_local_deleted = 0 AND s.FileNameL IS b.FileNameL
+         AND (${of("s", fileColumns)}) IS NOT (${of("b", fileColumns)})`
+    );
+    for (const id of written) songs.add(id);
     for (const table of PER_SONG)
       for (const id of await edited(schema, table, [], "ContentID")) songs.add(id);
     const paths = await all<Song>(
@@ -281,8 +301,15 @@ async function merge(
     await pick(table, "l.ID NOT IN (SELECT id FROM sync_keep)");
     await copy(table);
   }
-  await pick("djmdContent", "s.take", "s.moved", OWN_SONG_COLUMNS);
+  const otherFile = `(${of("l", fileColumns)}) IS NOT (${of("m", fileColumns)})`;
+  await pick("djmdContent", "s.take", `s.moved OR (NOT s.other AND ${otherFile})`, [
+    ...OWN_SONG_COLUMNS,
+    ...fileColumns
+  ]);
   await copy("djmdContent", {
+    ...Object.fromEntries(
+      fileColumns.map((c) => [c, `CASE WHEN s.other THEN m."${c}" ELSE l."${c}" END`])
+    ),
     FolderPath: "s.path",
     rb_file_id: "s.file",
     DJPlayCount: "MAX(COALESCE(l.DJPlayCount, 0), COALESCE(m.DJPlayCount, 0))",
@@ -296,7 +323,9 @@ async function merge(
     await run(
       db,
       `UPDATE main.djmdContent SET rb_local_usn = ?, updated_at = ?,
-         (FolderPath, rb_file_id) = (SELECT path, file FROM sync_songs s WHERE s.id = djmdContent.ID)
+         (FolderPath, rb_file_id, ${quoted(fileColumns)}) =
+           (SELECT s.path, s.file, ${of("l", fileColumns)} FROM sync_songs s
+            JOIN lead.djmdContent l ON l.ID = s.id WHERE s.id = djmdContent.ID)
        WHERE ID IN ${moved}`,
       [++usn, at]
     );
@@ -312,6 +341,14 @@ async function merge(
     await pick(table, "l.ContentID IN (SELECT id FROM sync_songs WHERE take)");
     await copy(table);
   }
+  // where the analysis files are is each computer's own; not counted, it goes with the next change
+  if (options.files !== false)
+    await run(
+      db,
+      `UPDATE main.contentFile SET rb_local_path = ?1 || REPLACE(Path, '/', ?2)
+       WHERE rb_local_path <> ?1 || REPLACE(Path, '/', ?2)`,
+      [shareDir(), path.sep]
+    );
   if (hasBase) {
     const [had, gone] = [
       await count("SELECT COUNT(*) AS n FROM base.djmdContent WHERE rb_local_deleted = 0"),
@@ -506,7 +543,8 @@ export const songFolders = (song: {
 
 /**
  * Fills sync_songs: the leader's songs with the path and file number each has here, whether that is
- * a new one, and whether the song is taken. `edits`: the songs changed since the last common
+ * a new one, whether the song is taken, and whether its file here is another one than the leader's
+ * (converted on one side only). `edits`: the songs changed since the last common
  * version, here and by the other, and those it had.
  */
 async function planSongs(
@@ -517,7 +555,7 @@ async function planSongs(
   const songs = (schema: string) =>
     all<Song>(
       db,
-      `SELECT ID, FolderPath, AnalysisDataPath, ImagePath FROM ${schema}.djmdContent WHERE rb_local_deleted = 0`
+      `SELECT ID, FolderPath, AnalysisDataPath, ImagePath, FileSize FROM ${schema}.djmdContent WHERE rb_local_deleted = 0`
     );
   const lead = await songs("lead");
   if (!lead.length) throw new Error("The other computer's rekordbox library is empty: not taken");
@@ -528,10 +566,18 @@ async function planSongs(
       return FolderPath && own ? [[FolderPath, own] as [string, string]] : [];
     })
   );
-  const fileOf = async (file: string | null | undefined) =>
-    files && file && path.isAbsolute(file)
-      ? await fs.promises.stat(file, { bigint: true }).catch(() => null)
-      : null;
+  /**
+   * The file and the path it is found at: an accent may be written in two ways (NFC, NFD). With a
+   * size, one of another size is another recording that only has the same name.
+   */
+  const fileOf = async (file: string | null | undefined, size?: number | null) => {
+    if (!files || !file || !path.isAbsolute(file)) return null;
+    for (const at of new Set([file, file.normalize("NFC"), file.normalize("NFD")])) {
+      const stat = await fs.promises.stat(at, { bigint: true }).catch(() => null);
+      if (stat && (!size || Number(stat.size) === size)) return { at, ino: stat.ino };
+    }
+    return null;
+  };
   const plain = (file: string) => file.normalize().toLowerCase();
   const taken = new Set([...here.values()].filter((f) => f !== null).map(plain));
   const heldBefore = new Set(both?.held);
@@ -544,7 +590,8 @@ async function planSongs(
     const { ID, FolderPath } = song;
     const own = here.get(ID);
     const known = here.has(ID);
-    const mapped = samePaths ? FolderPath : FolderPath && mapPath(FolderPath, folders);
+    let mapped = samePaths ? FolderPath : FolderPath && mapPath(FolderPath, folders);
+    if (own && mapped?.normalize() === own.normalize()) mapped = own;
     let take = true;
     if (both && known)
       take = edits ? !edits.mine.has(ID) || (edits.theirs.has(ID) && !both.wins) : !both.wins;
@@ -555,9 +602,11 @@ async function planSongs(
 
     // a song whose file is where it was stays there
     let target = own ?? mapped ?? FolderPath;
-    let file = await fileOf(target);
+    let file = await fileOf(target, known ? null : song.FileSize);
+    if (file && !known) target = file.at;
     if (files ? !file && mapped && mapped !== target : !both && mapped) {
-      const there = await fileOf(mapped);
+      const there = await fileOf(mapped, song.FileSize);
+      if (there) mapped = there.at;
       if (there || !files) [target, file] = [mapped, there];
     }
     if (!files && known && own !== target) {
@@ -578,11 +627,20 @@ async function planSongs(
         take = false;
       }
     }
+    const name = (place: string | null) => place?.normalize().split("/").at(-1);
+    const other = !!own && own === target && name(own) !== name(FolderPath);
     await run(
       db,
-      `INSERT INTO sync_songs (id, path, file, moved, take) VALUES (?1, ?2,
-         COALESCE(?3, (SELECT rb_file_id FROM main.djmdContent WHERE ID = ?1)), ?4, ?5)`,
-      [ID, target, file ? String(file.ino) : null, known && own !== target ? 1 : 0, take ? 1 : 0]
+      `INSERT INTO sync_songs (id, path, file, moved, take, other) VALUES (?1, ?2,
+         COALESCE(?3, (SELECT rb_file_id FROM main.djmdContent WHERE ID = ?1)), ?4, ?5, ?6)`,
+      [
+        ID,
+        target,
+        file ? String(file.ino) : null,
+        known && own !== target ? 1 : 0,
+        take ? 1 : 0,
+        other ? 1 : 0
+      ]
     );
   }
   return result;

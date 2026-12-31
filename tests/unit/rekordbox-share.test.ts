@@ -45,6 +45,7 @@ import {
   RekordboxShareService
 } from "@backend/nest/features/nas-sync/rekordbox-share.service";
 import { openMasterDb } from "@backend/nest/features/rekordbox-db/rekordbox-db.repository";
+import { shareDir } from "@backend/nest/features/rekordbox-db/rekordbox-paths";
 import { all, run } from "@backend/nest/features/set-builder/rekordbox-playlists";
 // @ts-expect-error plain JavaScript: it runs on the NAS as it is
 import { createHub, openHub } from "../../sync-hub/server.mjs";
@@ -72,13 +73,13 @@ afterAll(() => {
 
 const SYNC = `UUID TEXT, rb_data_status INTEGER DEFAULT 0, rb_local_data_status INTEGER DEFAULT 0, rb_local_deleted TINYINT DEFAULT 0, rb_local_synced TINYINT DEFAULT 0, usn BIGINT, rb_local_usn BIGINT, created_at DATETIME, updated_at DATETIME`;
 const TABLES: Record<string, string> = {
-  djmdContent: `FolderPath TEXT, FileNameL TEXT, Title TEXT, ArtistID TEXT, DJPlayCount INTEGER, TrackInfoUpdated TEXT, DeviceID TEXT, AnalysisDataPath TEXT, ImagePath TEXT, rb_file_id TEXT`,
+  djmdContent: `FolderPath TEXT, FileNameL TEXT, FileSize INTEGER, Title TEXT, ArtistID TEXT, DJPlayCount INTEGER, TrackInfoUpdated TEXT, DeviceID TEXT, AnalysisDataPath TEXT, ImagePath TEXT, rb_file_id TEXT`,
   djmdPlaylist: `Seq INTEGER, Name TEXT, ImagePath TEXT, Attribute INTEGER, ParentID TEXT, SmartList TEXT`,
   djmdSongPlaylist: `PlaylistID TEXT, ContentID TEXT, TrackNo INTEGER`,
   djmdCloudFilterPlaylist: `PlaylistUUID TEXT, Seq INTEGER, ParentID TEXT`,
   djmdCue: `ContentID TEXT, InMsec INTEGER, Kind INTEGER`,
   contentCue: `ContentID TEXT, Cues TEXT`,
-  contentFile: `ContentID TEXT, Path TEXT, Hash TEXT`,
+  contentFile: `ContentID TEXT, Path TEXT, Hash TEXT, rb_local_path TEXT`,
   contentActiveCensor: `ContentID TEXT`,
   djmdActiveCensor: `ContentID TEXT`,
   djmdMixerParam: `ContentID TEXT, GainHigh INTEGER`,
@@ -327,6 +328,43 @@ describe("mergeLibrary", () => {
     expect(await place()).toBe(mac.at("Peak/b.mp3"));
   });
 
+  it("a new song waits when the file in its place is another recording", async () => {
+    const { win, mac } = await copies();
+    await win.song("new", "Peak/track.mp3");
+    await win.sql("UPDATE djmdContent SET FileSize = 3 WHERE ID = 'new'");
+    fs.mkdirSync(mac.at("Peak"));
+    fs.writeFileSync(mac.at("Peak/track.mp3"), "another recording");
+    expect((await merge(win, mac)).missing).toBe(1);
+    fs.writeFileSync(mac.at("Peak/track.mp3"), "new");
+    expect((await merge(win, mac)).missing).toBe(0);
+  });
+
+  it("finds a file whose accents are written the other way", async () => {
+    const { win, mac } = await copies();
+    await win.song("new", "Bj\u00f6rk/\u00f6.mp3".normalize("NFD"));
+    const here = mac.at("Bj\u00f6rk/\u00f6.mp3".normalize("NFC"));
+    fs.mkdirSync(path.dirname(here));
+    fs.writeFileSync(here, "new");
+    expect((await merge(win, mac)).missing).toBe(0);
+    if (process.platform !== "darwin")
+      expect(await mac.rows("SELECT FolderPath FROM djmdContent WHERE ID = 'new'")).toEqual([
+        { FolderPath: here }
+      ]);
+    expect(await merge(win, mac)).toMatchObject({ changed: 0, missing: 0 });
+  });
+
+  it("the paths of analysis files are this computer's", async () => {
+    const { win, mac } = await copies();
+    await win.sql(
+      `INSERT INTO contentFile (ID, ContentID, Path, rb_local_path)
+       VALUES ('f', 'a', '/PIONEER/a.DAT', '/Users/dj/share/PIONEER/a.DAT')`
+    );
+    await merge(win, mac);
+    expect(await mac.rows("SELECT rb_local_path FROM contentFile")).toEqual([
+      { rb_local_path: path.join(shareDir(), "PIONEER", "a.DAT") }
+    ]);
+  });
+
   it("refuses a library that is no copy of this one, of another version, empty or mostly gone", async () => {
     const { win, mac } = await copies();
     const { base } = await merge(win, mac);
@@ -559,6 +597,46 @@ describe("RekordboxShareService", () => {
       await settle(both);
       expect(await place(mac, "b")).toBe(mac.at("Peak/b.mp3"));
       expect(await place(mac, "a")).toBe(mac.at("House/a.mp3"));
+    });
+
+    it("a song converted on one computer: each says of its own file what it is", async () => {
+      const both = await pair();
+      const { win, mac } = both;
+      fs.writeFileSync(win.at("House/a.flac"), "flac");
+      await win.sql(
+        `UPDATE djmdContent SET FolderPath = '${win.at("House/a.flac")}', FileNameL = 'a.flac', FileSize = 4 WHERE ID = 'a'`
+      );
+      const files = async () =>
+        Promise.all(
+          [win, mac].map(async (lib) => {
+            const [row] = await lib.rows<{ FolderPath: string; FileNameL: string }>(
+              "SELECT FolderPath, FileNameL FROM djmdContent WHERE ID = 'a'"
+            );
+            return [path.basename(row.FolderPath), row.FileNameL];
+          })
+        );
+      const apart = [
+        ["a.flac", "a.flac"],
+        ["a.mp3", "a.mp3"]
+      ];
+      await settle(both);
+      expect(await files()).toEqual(apart);
+      // edits still go both ways, and the older file does not come back
+      await mac.sql("UPDATE djmdCue SET InMsec = 33 WHERE ContentID = 'a'");
+      await settle(both, ["mac", "win"]);
+      expect(await cue(win, "a")).toEqual([33]);
+      await win.sql("UPDATE djmdCue SET InMsec = 44 WHERE ContentID = 'a'");
+      await settle(both);
+      expect(await cue(mac, "a")).toEqual([44]);
+      expect(await files()).toEqual(apart);
+      // the old file goes: the new one takes its place, with an edit made here meanwhile
+      fs.writeFileSync(mac.at("House/a.flac"), "flac");
+      fs.rmSync(mac.at("House/a.mp3"));
+      await mac.sql("UPDATE djmdCue SET InMsec = 55 WHERE ContentID = 'a'");
+      await win.sql("UPDATE djmdContent SET Title = 'b2' WHERE ID = 'b'");
+      await settle(both);
+      expect(await files()).toEqual([apart[0], apart[0]]);
+      expect(await cue(win, "a")).toEqual([55]);
     });
 
     it("the first time everything comes together, and Windows counts where they differ", async () => {
