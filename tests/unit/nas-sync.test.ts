@@ -351,6 +351,26 @@ describe("NAS sync", () => {
     expect(mac.starts()).toEqual([300]);
   });
 
+  it("a send whose answer got lost is no change made on another computer", async () => {
+    const { windows, mac } = await pair();
+    windows.repo.upsertRegion(region("r1", 200));
+    const real = fetch;
+    vi.stubGlobal("fetch", async (to: string, init: RequestInit) => {
+      const res = await real(to, init);
+      if (init.method !== "PUT") return res;
+      vi.unstubAllGlobals();
+      throw new Error("connection lost");
+    });
+    await windows.trySync();
+    expect(windows.status().error).toContain("No answer");
+    windows.repo.upsertRegion(region("r1", 300));
+    await windows.sync();
+    expect(windows.conflicts()).toEqual([]);
+    expect(windows.status().waiting).toBe(0);
+    await mac.sync();
+    expect(mac.starts()).toEqual([300]);
+  });
+
   it("leaves everything alone while music plays or in DJ mode, also what was on its way", async () => {
     const { windows, mac } = await pair();
     windows.repo.upsertRegion(region("r1", 200));

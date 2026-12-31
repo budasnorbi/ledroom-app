@@ -83,7 +83,8 @@ function fileStore(dir) {
     },
     /**
      * Gives which of `hashes` (the next version's) are missing. Drops what neither they nor
-     * `current` name (a day old: not one of an upload under way).
+     * `current` name (a day old: not one of an upload under way). Those of `hashes` count as new
+     * from here on: another computer may ask before the version that names them arrives.
      */
     keep(hashes, current) {
       const used = new Set([...hashes, ...current]);
@@ -91,7 +92,11 @@ function fileStore(dir) {
       for (const name of here)
         if (!used.has(name) && Date.now() - fs.statSync(at(name)).mtimeMs > DAY_MS)
           fs.rmSync(at(name));
-      return [...new Set(hashes)].filter((hash) => !here.has(hash));
+      const now = new Date();
+      return [...new Set(hashes)].filter((hash) => {
+        if (here.has(hash)) fs.utimesSync(at(hash), now, now);
+        return !here.has(hash);
+      });
     }
   };
 }

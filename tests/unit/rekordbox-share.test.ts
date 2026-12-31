@@ -492,6 +492,17 @@ describe("RekordboxShareService", () => {
     expect(await songs(mac)).toEqual(["a", "b", "new"]);
   });
 
+  it("a file the hub said it has is still there when another computer sends meanwhile", async () => {
+    const { files, client } = await setup();
+    const old = "2".repeat(64);
+    fs.writeFileSync(path.join(files, old), "of an older version");
+    const daysAgo = Date.now() / 1000 - 3 * 86_400;
+    fs.utimesSync(path.join(files, old), daysAgo, daysAgo);
+    expect(await client.missingFiles([old])).toEqual([]);
+    await client.missingFiles(["1".repeat(64)]);
+    expect(fs.existsSync(path.join(files, old))).toBe(true);
+  });
+
   it("another role picked during a sync: the old one leaves no state, the new one waits for it", async () => {
     const { client, lead } = await setup();
     const steps: string[] = [];
@@ -707,6 +718,29 @@ describe("RekordboxShareService", () => {
       for (const lib of [win, mac]) {
         expect(await songs(lib)).toEqual(["a", "b", "c", "usb"]);
         expect([await cue(lib, "usb"), await cue(lib, "c")]).toEqual([[5], [6]]);
+      }
+    });
+
+    it("a grid corrected in rekordbox while the other's version arrives is kept", async () => {
+      const both = await pair();
+      const { win, mac, client, apps } = both;
+      fs.writeFileSync(grid(mac, "a"), "grid from the mac");
+      await mac.sql("UPDATE djmdCue SET InMsec = 22 WHERE ContentID = 'a'");
+      await apps.mac.sync();
+      const getFile = client.getFile.bind(client);
+      const spy = vi.spyOn(client, "getFile").mockImplementation(async (hash) => {
+        const data = await getFile(hash);
+        if (Buffer.from(data).toString() === "grid from the mac") {
+          spy.mockRestore();
+          fs.writeFileSync(grid(win, "a"), "corrected here");
+          await win.sql("UPDATE djmdCue SET InMsec = 12 WHERE ContentID = 'a'");
+        }
+        return data;
+      });
+      await settle(both);
+      for (const lib of [win, mac]) {
+        expect(fs.readFileSync(grid(lib, "a"), "utf8")).toBe("corrected here");
+        expect(await cue(lib, "a")).toEqual([12]);
       }
     });
 

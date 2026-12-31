@@ -396,6 +396,8 @@ export class RekordboxShareService {
     const { id: by, library, files, at, source } = LibraryDocSchema.parse(doc);
     this.behind = newest !== state?.rev;
 
+    const file = this.rekordbox.databasePath;
+    const stamp = await this.stamp(file);
     // never synced in this role: nothing to tell a delete from, so nothing is deleted
     const base = state && fs.existsSync(this.at("base.db")) ? this.at("base.db") : null;
     const known = base ? this.baseFiles() : {};
@@ -432,7 +434,6 @@ export class RekordboxShareService {
     if (!same) await fetch(library);
     if (!go() || (this.waiting = await rekordboxRunning())) return;
 
-    const file = this.rekordbox.databasePath;
     const lead = this.at("lead.db");
     // a copy: opening it writes to it
     await fs.promises.copyFile(same ? base : path.join(incoming, library), lead);
@@ -444,6 +445,8 @@ export class RekordboxShareService {
     wanted = wanted.filter(([to]) => !plan.skipped.has(path.posix.dirname(to)));
     await forAll([...new Set(wanted.map(([, hash]) => hash))], fetch);
     if (!go() || (this.waiting = await rekordboxRunning())) return;
+    // edited in rekordbox meanwhile: the plan does not know, the next sync makes a new one
+    if ((await this.stamp(file)) !== stamp) return;
     if (plan.changed || wanted.length) {
       const backup = await backupRekordbox(file);
       for (const [to, hash] of wanted)

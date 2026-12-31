@@ -99,6 +99,8 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
   private syncedAt: number | null = null;
   private readonly conflicts = new Map<string, ShowConflict>();
   private readonly picked = new Map<string, { rev: number; keep: "mine" | "theirs" }>();
+  /** Documents sent without an answer: the hub may have them. */
+  private readonly unanswered = new Map<string, { json: string; dirty: number }>();
 
   constructor(
     private readonly led: LedService,
@@ -211,6 +213,7 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
     this.syncedAt = null;
     this.conflicts.clear();
     this.picked.clear();
+    this.unanswered.clear();
     if (config) void this.sync();
   }
 
@@ -286,24 +289,39 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
     run: number,
     go: () => boolean
   ): Promise<void> {
-    const { rev, dirty } = docs.row(key);
+    let { rev, dirty } = docs.row(key);
     let base = listed;
     // a lower number: the hub's disk was put back from a backup, and it gets this one again
     if (listed > rev) {
       const theirs = await hub.get(key);
       if (!go()) return;
-      const keep = dirty ? await this.whose(key, rev, docs.read(key).doc, theirs) : "theirs";
+      const lost = this.unanswered.get(key);
+      this.unanswered.delete(key);
+      if (lost?.json === JSON.stringify(theirs.doc)) {
+        docs.sent(key, theirs.rev, lost.dirty);
+        ({ rev, dirty } = docs.row(key));
+        if (!dirty) return;
+      }
+      const keep =
+        rev === theirs.rev
+          ? "mine"
+          : dirty
+            ? await this.whose(key, rev, docs.read(key).doc, theirs)
+            : "theirs";
       if (!keep || !go()) return;
       this.conflicts.delete(songOf(key) ?? "");
       if (keep === "theirs") {
         if (docs.take(key, theirs.doc, theirs.rev, dirty)) this.show(key);
         return;
       }
-      this.logger.log(`${key} changed here and on another computer: this one's counts`);
+      if (rev !== theirs.rev)
+        this.logger.log(`${key} changed here and on another computer: this one's counts`);
       base = theirs.rev;
     }
     const mine = docs.read(key);
+    this.unanswered.set(key, { json: JSON.stringify(mine.doc), dirty: mine.dirty });
     const sent = await hub.put(key, base, mine.doc);
+    this.unanswered.delete(key);
     // null: another computer was first, the next sync sees its version
     if (sent !== null && run === this.run) docs.sent(key, sent, mine.dirty);
   }
