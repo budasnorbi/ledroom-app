@@ -185,6 +185,8 @@ export async function mergeLibrary(
   );
   await run(db, "CREATE TEMP TABLE sync_playlists (id TEXT PRIMARY KEY)");
   await run(db, "CREATE TEMP TABLE sync_keep (id TEXT PRIMARY KEY)");
+  // a rehearsal that writes to the log, though rolled back, would look like an edit in rekordbox
+  if (options.rehearse) await run(db, "PRAGMA cache_spill = OFF");
   await run(db, "BEGIN IMMEDIATE");
   try {
     const result = await merge(db, !!base, options);

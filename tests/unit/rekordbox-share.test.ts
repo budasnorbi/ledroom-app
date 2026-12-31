@@ -353,6 +353,25 @@ describe("mergeLibrary", () => {
     expect(await merge(win, mac)).toMatchObject({ changed: 0, missing: 0 });
   });
 
+  it("a rehearsal of a big change leaves the database's files alone", async () => {
+    const { win, mac } = await copies();
+    await win.sql(
+      `WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
+       INSERT INTO djmdArtist (ID, Name) SELECT i, hex(zeroblob(200)) FROM n`
+    );
+    await mac.sql("PRAGMA journal_mode = WAL; UPDATE djmdContent SET DJPlayCount = 1");
+    const copy = path.join(root, `lead${n++}.db`);
+    fs.copyFileSync(win.file, copy);
+    const files = () => [mac.file, `${mac.file}-wal`].map((f) => fs.readFileSync(f));
+    const before = files();
+    const { changed } = await mac.own(async (db) => {
+      await run(db, "PRAGMA cache_size = 10"); // more than fits in memory, as with a real library
+      return mergeLibrary(db, copy, null, { rehearse: true });
+    });
+    expect(changed).toBeGreaterThanOrEqual(300);
+    expect(files().every((f, i) => f.equals(before[i]))).toBe(true);
+  });
+
   it("the paths of analysis files are this computer's", async () => {
     const { win, mac } = await copies();
     await win.sql(
