@@ -294,6 +294,23 @@ describe("NAS sync", () => {
     expect(mac.repo.listRegions("new")).toMatchObject([{ startMs: 200 }]);
   });
 
+  it("a new song's show the DJ made on both is asked about: neither is lost", async () => {
+    const { windows, mac } = await pair();
+    for (const [pc, startMs] of [
+      [windows, 200],
+      [mac, 900]
+    ] as const) {
+      pc.repo.upsertRegion({ ...region(`n${startMs}`, startMs), songId: "new" });
+      pc.repo.saveSongSettings({ songId: "new", review: "edited" });
+    }
+    await windows.sync();
+    await mac.sync();
+    expect(mac.conflicts()).toMatchObject([{ songId: "new", mine: 1, theirs: 1 }]);
+    await windows.sync();
+    expect(windows.repo.listRegions("new")).toMatchObject([{ startMs: 200 }]);
+    expect(mac.repo.listRegions("new")).toMatchObject([{ startMs: 900 }]);
+  });
+
   it("an edit made while the show is on its way from the NAS is kept", async () => {
     const { windows, mac } = await pair();
     windows.repo.upsertRegion(region("r1", 200));

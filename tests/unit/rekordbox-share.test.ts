@@ -373,6 +373,7 @@ describe("RekordboxShareService", () => {
     };
     return {
       told,
+      service,
       async sync(go = () => true) {
         await service.sync(client, { role, id }, await here(), go);
         return service.status();
@@ -437,6 +438,43 @@ describe("RekordboxShareService", () => {
     expect(await songs(mac)).toEqual(["a", "b"]);
     expect(await follow.sync()).toMatchObject({ waiting: false, behind: false, error: null });
     expect(await songs(mac)).toEqual(["a", "b", "new"]);
+  });
+
+  it("a send that was not finished takes no files from the version the others still get", async () => {
+    const { mac, win, files, client, lead, follow } = await setup();
+    await win.song("new");
+    await lead.sync();
+    const unused = path.join(files, "0".repeat(64));
+    fs.writeFileSync(unused, "of an older version");
+    const daysAgo = Date.now() / 1000 - 3 * 86_400;
+    for (const name of fs.readdirSync(files)) fs.utimesSync(path.join(files, name), daysAgo, daysAgo); // prettier-ignore
+    await client.missingFiles(["1".repeat(64)]); // the next version's; then the music starts
+    expect(fs.existsSync(unused)).toBe(false);
+    expect(await follow.sync()).toMatchObject({ error: null });
+    expect(await songs(mac)).toEqual(["a", "b", "new"]);
+  });
+
+  it("another role picked during a sync: the old one leaves no state, the new one waits for it", async () => {
+    const { client, lead } = await setup();
+    const steps: string[] = [];
+    const put = client.put.bind(client);
+    let second: Promise<unknown> | undefined;
+    vi.spyOn(client, "put").mockImplementation(async (...args) => {
+      const rev = await put(...args);
+      if (second) return rev;
+      lead.service.reset();
+      second = lead.sync().then(() => steps.push("second"));
+      await new Promise((r) => setTimeout(r, 300));
+      steps.push("first");
+      return rev;
+    });
+    const list = vi.spyOn(client, "missingFiles");
+    await lead.sync(() => !second);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(lead.service.status().at).toBeNull();
+    await second;
+    expect(steps).toEqual(["first", "second"]);
+    expect(lead.service.status()).toMatchObject({ error: null, at: expect.any(Number) });
   });
 
   it("a second computer that leads takes over: the first one stops and says so", async () => {

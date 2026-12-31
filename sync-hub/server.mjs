@@ -9,6 +9,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
@@ -16,6 +17,10 @@ const MAX_BYTES = 20 * 1024 * 1024;
 /** A file: the biggest is the rekordbox database. */
 const MAX_FILE_BYTES = 500 * 1024 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/;
+/** The document that names files, by their hashes. */
+const LIBRARY_KEY = "rekordbox";
+/** For one request, body and all: the biggest file over a slow connection (Node's own: 5 minutes). */
+const REQUEST_MS = 15 * 60_000;
 /** Kept of each document: the newest versions, and each computer's last one of a day. */
 const KEEP_NEWEST = 10;
 const KEEP_DAILY = 30;
@@ -76,14 +81,17 @@ function fileStore(dir) {
       fs.renameSync(part, at(hash));
       return true;
     },
-    /** Drops what is not in use (a day old: not one of an upload under way); gives what is missing. */
-    keep(hashes) {
-      const used = new Set(hashes);
+    /**
+     * Gives which of `hashes` (the next version's) are missing. Drops what neither they nor
+     * `current` name (a day old: not one of an upload under way).
+     */
+    keep(hashes, current) {
+      const used = new Set([...hashes, ...current]);
       const here = new Set(fs.readdirSync(dir));
       for (const name of here)
         if (!used.has(name) && Date.now() - fs.statSync(at(name)).mtimeMs > DAY_MS)
           fs.rmSync(at(name));
-      return [...used].filter((hash) => !here.has(hash));
+      return [...new Set(hashes)].filter((hash) => !here.has(hash));
     }
   };
 }
@@ -105,6 +113,16 @@ export function createHub(db, password, filesDir) {
       AND rev NOT IN (SELECT MAX(rev) FROM versions WHERE key = :key
                       GROUP BY at / ${DAY_MS}, source ORDER BY 1 DESC LIMIT ${KEEP_DAILY})`);
 
+  /** The files of the version the other computers get until the next one is whole. */
+  const currentFiles = () => {
+    const doc = newest.get(LIBRARY_KEY);
+    return doc
+      ? (gunzipSync(doc.body)
+          .toString()
+          .match(/[0-9a-f]{64}/g) ?? [])
+      : [];
+  };
+
   const handle = async (req, res) => {
     const send = (status, body = {}) =>
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -124,7 +142,7 @@ export function createHub(db, password, filesDir) {
     if (req.method === "POST" && url.pathname === "/files") {
       const hashes = JSON.parse((await readBody(req)) ?? "null");
       if (!Array.isArray(hashes) || !hashes.every((h) => SHA256.test(h))) return send(400);
-      return send(200, files.keep(hashes));
+      return send(200, files.keep(hashes, currentFiles()));
     }
     if (url.pathname.startsWith("/files/")) {
       const name = url.pathname.slice("/files/".length);
@@ -166,7 +184,7 @@ export function createHub(db, password, filesDir) {
     prune.run({ key });
     return send(200, { rev: Number(lastInsertRowid) });
   };
-  return createServer((req, res) => {
+  return createServer({ requestTimeout: REQUEST_MS }, (req, res) => {
     handle(req, res).catch((error) => {
       console.error(error);
       if (res.headersSent) res.destroy();

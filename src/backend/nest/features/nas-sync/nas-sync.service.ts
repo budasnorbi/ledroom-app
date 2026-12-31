@@ -316,8 +316,9 @@ export class NasSyncService implements OnApplicationBootstrap, OnModuleDestroy {
     theirs: { doc: unknown; rev: number }
   ): Promise<"mine" | "theirs" | null> {
     const songId = songOf(key);
-    // never the same before (a new song, a show made on both): nobody's edit of the other's show
-    if (songId === null || !rev) return isDjs(theirs.doc) && !isDjs(mine) ? "theirs" : "mine";
+    if (songId === null) return "mine";
+    // never the same before (a new song, a show made on both): one only generated gives way
+    if (!rev && !(isDjs(theirs.doc) && isDjs(mine))) return isDjs(theirs.doc) ? "theirs" : "mine";
     if (isDeepStrictEqual(JSON.parse(JSON.stringify(mine)), theirs.doc)) return "theirs";
     const pick = this.picked.get(songId);
     this.picked.delete(songId);

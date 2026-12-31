@@ -119,6 +119,11 @@ export class RekordboxShareService {
   private behind = false;
   private error: string | null = null;
   private lookedAt = 0;
+  /** The sync under way: the next one waits for it, both use the same files. */
+  private running: Promise<unknown> = Promise.resolve();
+  /** Counts resets: a sync from before one saves nothing. */
+  private resets = 0;
+  private startedAt = 0;
 
   constructor(
     private readonly rekordbox: RekordboxDBService,
@@ -142,6 +147,11 @@ export class RekordboxShareService {
 
   /** Another role, hub or none: starts over, and nothing counts as deleted. */
   reset(): void {
+    this.resets++;
+    this.forget();
+  }
+
+  private forget(): void {
     this.waiting = false;
     this.behind = false;
     this.error = null;
@@ -150,7 +160,20 @@ export class RekordboxShareService {
   }
 
   /** Sends or takes what is new. `rev`: the hub's version; `go`: false once it has to stop. */
-  async sync(hub: HubClient, share: RekordboxShare, rev: number, go: () => boolean): Promise<void> {
+  sync(hub: HubClient, share: RekordboxShare, rev: number, go: () => boolean): Promise<void> {
+    const next = this.running.then(() => this.pass(hub, share, rev, go));
+    this.running = next.catch(() => undefined);
+    return next;
+  }
+
+  private async pass(
+    hub: HubClient,
+    share: RekordboxShare,
+    rev: number,
+    go: () => boolean
+  ): Promise<void> {
+    if (!go()) return;
+    this.startedAt = this.resets;
     try {
       await fs.promises.mkdir(this.at(""), { recursive: true });
       if (share.role === "lead") await this.send(hub, share.id, rev, go);
@@ -176,10 +199,10 @@ export class RekordboxShareService {
     const file = this.rekordbox.databasePath;
     const last = this.state();
     // an older library, here or on the hub, put back from a backup: what it lacks is not deleted
-    if (last && rev < last.rev) this.reset();
+    if (last && rev < last.rev) this.forget();
     else if (last && (await this.stamp(file)) !== last.sent) {
       const counter = await this.rekordbox.withOwnConnection(counterOf);
-      if (counter < (last.counter ?? 0)) this.reset();
+      if (counter < (last.counter ?? 0)) this.forget();
     }
     await this.take(hub, rev, go, true);
     const state = this.state();
@@ -464,6 +487,7 @@ export class RekordboxShareService {
   }
 
   private save(state: State): void {
+    if (this.startedAt !== this.resets) return;
     writeFileAtomic(this.at("state.json"), JSON.stringify(state));
   }
 }
