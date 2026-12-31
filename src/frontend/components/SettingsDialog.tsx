@@ -14,7 +14,7 @@ export const SettingsDialog: FC = () => {
   const { preference, setPreference } = useThemeStore();
 
   return (
-    <div className="flex flex-col gap-4 p-5 text-sm">
+    <div className="flex min-w-0 flex-col gap-4 p-5 text-sm">
       <h2 className="text-base font-semibold">Settings</h2>
       <div className="flex flex-col gap-1.5">
         <span className="font-medium">Theme</span>

@@ -324,7 +324,7 @@ function App() {
                 <LucideSettings />
               </Button>
             </DialogTrigger>
-            <DialogContent className="p-0 sm:max-w-md">
+            <DialogContent className="p-0 sm:max-w-2xl">
               <SettingsDialog />
             </DialogContent>
           </Dialog>
