@@ -123,7 +123,12 @@ function computer(dir = path.join(root, `pc${n++}`)) {
       if (!answer.has) await vi.waitFor(() => expect(service.status().state).toBe("synced"));
       return answer;
     },
-    disconnect: () => here(() => service.disconnect())
+    disconnect: () => here(() => service.disconnect()),
+    /** As when LEDroom quits: Windows moves no open database. */
+    quit() {
+      const { docs } = service as unknown as { docs: { db: unknown }[] | null };
+      for (const { db } of [repo, sets, ...(docs ?? [])]) (db as { close(): void }).close();
+    }
   };
 }
 /** Two computers in step, with a show of the song "s". */
@@ -305,6 +310,7 @@ describe("NAS sync", () => {
     windows.repo.upsertRegion(region("r1", 900));
     await windows.sync();
     requestRestore(windows.dir, listBackups(windows.dir)[0].name, false);
+    windows.quit();
     applyRestore(windows.dir);
     const restored = computer(windows.dir);
     await restored.trySync();

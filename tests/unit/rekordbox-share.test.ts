@@ -125,7 +125,8 @@ async function library(device: string) {
        INSERT INTO agentRegistry VALUES ('localUpdateCount', 1000);
        INSERT INTO djmdProperty VALUES ('db', '${device}');`
   );
-  const at = (name: string) => path.join(music, name);
+  // rekordbox writes / on Windows too
+  const at = (name: string) => path.join(music, name).replaceAll("\\", "/");
   return {
     ...{ dir, music, data, share, file, own, sql, at },
     rows: <T = Record<string, unknown>>(q: string) => use((db) => all<T>(db, q)),
