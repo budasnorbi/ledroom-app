@@ -199,7 +199,7 @@ export const LibraryPanel: FC<{
 
   return (
     <div className="flex flex-col min-h-0 h-full">
-      <div className="flex items-center gap-1.5 p-2 border-b">
+      <div className="flex items-center gap-1.5 px-3 py-2 border-b">
         <div className="relative flex-1 min-w-0">
           <LucideSearch className="absolute left-2 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
           <Input
@@ -221,7 +221,7 @@ export const LibraryPanel: FC<{
           <LucideRefreshCw className={cn(refreshing && "animate-spin")} />
         </Button>
       </div>
-      <div className="flex items-center gap-1 px-2 py-1.5 border-b">
+      <div className="flex items-center gap-1 px-3 py-1.5 border-b">
         {phasesOn && (
           <ToggleGroup
             type="single"
@@ -252,7 +252,7 @@ export const LibraryPanel: FC<{
         </Toggle>
       </div>
       {keysOpen && (
-        <div className="px-2 py-2 border-b">
+        <div className="px-3 py-2 border-b">
           <CamelotPicker
             picked={keys}
             onChange={(libraryKeys) => setPrefs({ libraryKeys })}
@@ -265,7 +265,7 @@ export const LibraryPanel: FC<{
           />
         </div>
       )}
-      <div className="flex items-center gap-2 px-2 py-1 border-b">
+      <div className="flex items-center gap-2 px-3 py-1 border-b">
         <SortBar
           sort={sort}
           onChange={(librarySort) => setPrefs({ librarySort })}
@@ -357,7 +357,7 @@ export const LibraryPanel: FC<{
           );
         })}
         <div style={{ height: view.padBottom }} aria-hidden />
-        {!rows.length && <p className="p-4 text-sm text-muted-foreground">No tracks found.</p>}
+        {!rows.length && <p className="p-3 text-sm text-muted-foreground">No tracks found.</p>}
       </div>
     </div>
   );

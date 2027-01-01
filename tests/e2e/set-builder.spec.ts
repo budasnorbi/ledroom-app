@@ -100,7 +100,7 @@ test.describe.serial("Set Builder", () => {
     await expect(list(win, "Library")).toBeVisible({ timeout: 60_000 });
     library = await call<LibraryTrack[]>(win, "setsLibrary");
     expect(library.length).toBeGreaterThan(0);
-    await expect(win.getByText(`Library (${library.length})`)).toBeVisible();
+    await expect(win.getByText(`${library.length} tracks`, { exact: true })).toBeVisible();
 
     // the collection's own data made it through
     expect(library.some((t) => t.camelot && /^\d{1,2}[AB]$/.test(t.camelot))).toBe(true);
@@ -476,7 +476,7 @@ test.describe.serial("Set Builder", () => {
 
     await win.getByRole("button", { name: "Delete set" }).click();
     await win.getByRole("alertdialog").getByRole("button", { name: "Delete set" }).click();
-    await expect(win.getByText("Create a set with + to start.")).toBeVisible();
+    await expect(win.getByText("Press New set to start.")).toBeVisible();
     expect(await call<unknown[]>(win, "setsList")).toEqual([]);
   });
 });

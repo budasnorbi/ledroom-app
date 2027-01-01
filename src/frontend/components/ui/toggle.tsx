@@ -6,7 +6,7 @@ import * as React from "react";
 import { cn } from "../../utils/cn";
 
 const toggleVariants = cva(
-  "inline-flex items-center justify-center gap-1 rounded-md text-sm font-medium whitespace-nowrap transition-colors outline-none cursor-pointer " +
+  "inline-flex items-center justify-center gap-1 rounded-full text-sm font-medium whitespace-nowrap transition-colors outline-none cursor-pointer " +
     "hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 " +
     "focus-visible:ring-3 focus-visible:ring-ring/50 " +
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",

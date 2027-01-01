@@ -121,22 +121,24 @@ export const ShowFileButtons: FC<Props> = ({ songId, title, artist }) => {
     <>
       <Button
         variant="outline"
-        size="icon-sm"
+        size="sm"
         disabled={empty}
         onClick={save}
         title="Save this show to a file, for another DJ with the same song"
         aria-label="Save show to a file"
       >
         <LucideDownload aria-hidden />
+        Save
       </Button>
       <Button
         variant="outline"
-        size="icon-sm"
+        size="sm"
         onClick={() => input.current?.click()}
         title="Load a show from a file onto this song (replaces its show)"
         aria-label="Load show from a file"
       >
         <LucideUpload aria-hidden />
+        Load
       </Button>
       <input
         ref={input}

@@ -33,7 +33,6 @@ export const ArrangementOkButton: FC<{ songId: string }> = ({ songId }) => {
   };
   return (
     <Button
-      variant="outline"
       size="sm"
       onClick={accept}
       disabled={!plugins || show.isPending}

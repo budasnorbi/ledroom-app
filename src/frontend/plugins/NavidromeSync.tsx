@@ -60,13 +60,11 @@ export const NavidromeSyncButton: FC = () => {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <button
-          type="button"
+        <Button
+          variant="outline"
+          size="xs"
           title={`Navidrome servers mirror these sets as playlists “LedRoom Sets / name”. Click to set them up.${status.data?.error ? `\n${status.data.error}` : ""}`}
-          className={cn(
-            "flex shrink-0 items-center gap-1 px-2 py-1 rounded-md border text-foreground whitespace-nowrap",
-            state === "error" && "border-destructive text-destructive"
-          )}
+          className={cn(state === "error" && "border-destructive text-destructive")}
         >
           {state === "synced" ? (
             <LucideCheck className="size-3.5" />
@@ -78,7 +76,7 @@ export const NavidromeSyncButton: FC = () => {
             <LucideRefreshCw className="size-3.5 animate-spin" />
           )}
           {LABEL[state]}
-        </button>
+        </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-xl">
         {open && <ServersForm onDone={() => setOpen(false)} />}

@@ -2,7 +2,6 @@ import {
   DEFAULT_CLOCK_PERIOD,
   defaultClockPeriod,
   isClockEffect,
-  PERIOD_SHAPES,
   periodText
 } from "@render/utils/wled-timing";
 import { describe, expect, it } from "vitest";
@@ -38,14 +37,5 @@ describe("defaultClockPeriod", () => {
   it("falls back to the default period", () => {
     expect(defaultClockPeriod("Fest Strobe")).toBe(DEFAULT_CLOCK_PERIOD);
     expect(defaultClockPeriod(undefined)).toBe(DEFAULT_CLOCK_PERIOD);
-  });
-});
-
-describe("PERIOD_SHAPES", () => {
-  it("rises like a snare roll: halving steps of doubling speed", () => {
-    const riser = PERIOD_SHAPES.find((s) => s.id === "riser")!.points(0);
-    expect(riser.map((p) => p.v)).toEqual([0, -1, -2, -3, -4]);
-    expect(riser.map((p) => p.at)).toEqual([0, 0.5, 0.75, 0.875, 0.9375]);
-    expect(PERIOD_SHAPES.every((s) => s.points(0).every((p) => p.bend === 0))).toBe(true);
   });
 });

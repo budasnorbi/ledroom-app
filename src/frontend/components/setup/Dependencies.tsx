@@ -67,7 +67,7 @@ export const DependencyList: FC<{ only?: ToolId[]; missingOnly?: boolean }> = ({
       <Button
         type="button"
         size="xs"
-        variant="ghost"
+        variant="outline"
         className="self-start"
         disabled={status.isFetching}
         onClick={() => void status.refetch()}

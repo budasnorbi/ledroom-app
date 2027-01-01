@@ -159,10 +159,10 @@ function LedStripShape({
       <Text
         x={0}
         y={STRIP_THICKNESS + 4}
-        text={`${device.name} · ${catalog ? `${ledCount} LEDs` : "offline"}`}
+        text={catalog ? `${device.name} · ${ledCount} LEDs` : device.name}
         fontSize={12}
         fill={isSelected ? colors.primary : colors.stageMuted}
-        fontFamily="monospace"
+        fontFamily="Nunito"
         listening={false}
       />
     </Group>
@@ -273,7 +273,7 @@ function StageObjectShape({
         text={object.name}
         fontSize={12}
         fill={isSelected ? colors.primary : colors.stageMuted}
-        fontFamily="monospace"
+        fontFamily="Nunito"
         listening={false}
       />
     </Group>
@@ -768,7 +768,7 @@ export function LedStageEditor() {
   return (
     <div data-area="stage" className="flex flex-col min-h-full">
       {/* toolbar: add form, or the selected strip's settings inline */}
-      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         {!adding && (
           <>
             <StageSelector editing={setup} />
@@ -913,7 +913,7 @@ export function LedStageEditor() {
       </div>
 
       {/* the selected strip's or object's settings */}
-      <div className="flex flex-wrap items-center gap-2 px-2 pb-1.5 empty:hidden">
+      <div className="flex flex-wrap items-center gap-2 px-3 pb-2 empty:hidden">
         {selected && !adding && (
           <>
             <Input

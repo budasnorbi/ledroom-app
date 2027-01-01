@@ -144,13 +144,7 @@ export const AutomationLanes: FC = () => {
    * nothing and is not shown.
    */
   const shows = (r: LedRegion, p: AutomationParam) => info.get(r.id)!.params.includes(p);
-  if (!selected) {
-    return (
-      <div className="pt-3 pb-1 text-xs text-muted-foreground">
-        Select a region to see and edit its curves.
-      </div>
-    );
-  }
+  if (!selected) return null; // the toolbar says to select one
   const lanes = ALL_PARAMS.filter((p) => shows(selected, p));
 
   // quarter beats: the snap grid when zoomed in far enough to aim at them, else beats

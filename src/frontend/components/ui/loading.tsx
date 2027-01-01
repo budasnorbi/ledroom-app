@@ -1,4 +1,5 @@
 import { cn } from "@renderer/utils/cn";
+import { Button } from "./button";
 import { LucideTriangleAlert } from "lucide-react";
 import { FC } from "react";
 
@@ -24,13 +25,9 @@ export const LoadError: FC<{
       <div className="max-w-xl text-xs text-center break-words text-muted-foreground">{detail}</div>
     )}
     {onRetry && (
-      <button
-        type="button"
-        onClick={onRetry}
-        className="h-7 px-3 mt-1 text-xs border rounded-md cursor-pointer hover:bg-muted"
-      >
+      <Button variant="outline" size="sm" onClick={onRetry} className="mt-1">
         Try again
-      </button>
+      </Button>
     )}
   </div>
 );

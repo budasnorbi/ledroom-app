@@ -372,7 +372,7 @@ describe("SetPanel", () => {
 
   it("invites to create a set when there is none", () => {
     render(<SetPanel {...props()} sets={[]} activeSetId={null} tracks={[]} />);
-    expect(screen.getByText("Create a set with + to start.")).toBeInTheDocument();
+    expect(screen.getByText("Press New set to start.")).toBeInTheDocument();
   });
 
   it("marks where new tracks go in: after the picked track, mid-set only", () => {

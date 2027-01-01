@@ -2,20 +2,20 @@
 @import "tw-animate-css";
 
 @font-face {
-  font-family: "Roboto";
-  font-weight: 400 700;
+  font-family: "Nunito";
+  font-weight: 400 800;
   font-display: block;
-  src: url("./assets/fonts/roboto-latin-ext.woff2") format("woff2");
+  src: url("./assets/fonts/nunito-latin-ext.woff2") format("woff2");
   unicode-range:
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
     U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F,
     U+A720-A7FF;
 }
 @font-face {
-  font-family: "Roboto";
-  font-weight: 400 700;
+  font-family: "Nunito";
+  font-weight: 400 800;
   font-display: block;
-  src: url("./assets/fonts/roboto-latin.woff2") format("woff2");
+  src: url("./assets/fonts/nunito-latin.woff2") format("woff2");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
@@ -26,54 +26,50 @@
 
 /*
  * Theme tokens (shadcn/ui v4 style): full color values, mapped to Tailwind colors in
- * @theme inline below. App tokens (toolbar, waveform, grid, stage…) are also read from
+ * @theme inline below. App tokens (waveform, grid, stage…) are also read from
  * JS via utils/theme.ts readThemeColors() for canvas / wavesurfer / Konva.
  */
 :root {
-  --radius: 4px;
+  --radius: 12px;
 
-  --background: #dfe0e3;
-  --foreground: #1c1d20;
-  --card: #eff0f1;
-  --card-foreground: #1c1d20;
-  --popover: #fafafa;
-  --popover-foreground: #1c1d20;
+  --background: #e8e2f3;
+  --foreground: #2e2740;
+  --card: #fdfcff;
+  --card-foreground: #2e2740;
+  --popover: #ffffff;
+  --popover-foreground: #2e2740;
   /* the main action, curves and focus; nothing decorative */
-  --primary: #b34a12;
+  --primary: #c04a17;
   --primary-foreground: #ffffff;
-  --secondary: #dcdde0;
-  --secondary-foreground: #1c1d20;
-  --muted: #dcdde0;
-  --muted-foreground: #55575d;
-  /* a picked tab, row or toggle: grey, so the orange stays for actions */
-  --accent: #c6c8cc;
-  --accent-foreground: #111214;
-  --destructive: #c02626;
-  --border: #c3c5c9;
-  --input: #b5b7bc;
-  --ring: #b34a12;
+  --secondary: #efeaf8;
+  --secondary-foreground: #2e2740;
+  --muted: #f1edf8;
+  --muted-foreground: #574d70;
+  /* a picked tab, row or toggle: lilac, so the orange stays for actions */
+  --accent: #dacdf5;
+  --accent-foreground: #33225f;
+  --destructive: #c2263b;
+  --border: #e4ddf0;
+  --input: #cdc2e0;
+  --ring: #c04a17;
   /* text fields and selects are sunk into the panel */
-  --field: #ffffff;
+  --field: #f7f4fc;
 
-  --toolbar: #e6e7e9;
-  --toolbar-foreground: #1c1d20;
-  --warning: #855c00;
-  --success: #1d7a45;
+  --warning: #7d5600;
+  --success: #1a7442;
 
-  /* waveform: vertical gradient top → bottom; played part is dimmed */
-  --waveform-top: #3f4147;
-  --waveform-bottom: #3f4147;
-  --waveform-progress-top: #85878d;
-  --waveform-progress-bottom: #85878d;
-  --playhead: #111214;
-  --minimap-overlay: rgba(28, 29, 32, 0.12);
-  --minimap-overlay-border: rgba(28, 29, 32, 0.7);
+  /* the played part of the waveform is dimmed */
+  --waveform: #4a4161;
+  --waveform-progress: #958bab;
+  --playhead: #2e2740;
+  --minimap-overlay: rgba(46, 39, 64, 0.12);
+  --minimap-overlay-border: rgba(46, 39, 64, 0.7);
   /* grid lines stay light so the waveform reads first */
-  --grid-bar: rgba(17, 18, 20, 0.2);
-  --grid-beat: rgba(17, 18, 20, 0.07);
-  --region-ring: #111214;
+  --grid-bar: rgba(46, 39, 64, 0.2);
+  --grid-beat: rgba(46, 39, 64, 0.07);
+  --region-ring: #2e2740;
   /* the strip with a region's name, over the waveform */
-  --region-head: #d3d5d9;
+  --region-head: #e4dcf2;
   --stage-bg: #0f1012;
   --led-off: #26272a;
   /* the stage is dark in both themes, so is what its texts are read on */
@@ -81,53 +77,53 @@
 }
 
 .dark {
-  --background: #1f2023;
-  --foreground: #dfdfe1;
-  --card: #2a2b2f;
-  --card-foreground: #dfdfe1;
-  --popover: #323338;
-  --popover-foreground: #e6e6e8;
-  --primary: #e8743b;
-  --primary-foreground: #1a1310;
-  --secondary: #3a3b40;
-  --secondary-foreground: #e6e6e8;
-  --muted: #35363b;
-  --muted-foreground: #a3a4a9;
-  --accent: #4a4c52;
+  --background: #1c1826;
+  --foreground: #f0ecf8;
+  --card: #2a2538;
+  --card-foreground: #f0ecf8;
+  --popover: #352f47;
+  --popover-foreground: #f0ecf8;
+  --primary: #ff9263;
+  --primary-foreground: #34150a;
+  --secondary: #3c3552;
+  --secondary-foreground: #f0ecf8;
+  --muted: #352e47;
+  --muted-foreground: #bfb6d3;
+  --accent: #4d4273;
   --accent-foreground: #ffffff;
-  --destructive: #f26d6d;
-  --border: #17181a;
-  --input: #17181a;
-  --ring: #e8743b;
-  --field: #1d1e21;
+  --destructive: #ff8a8a;
+  --border: #3a334d;
+  --input: #463e5e;
+  --ring: #ff9263;
+  --field: #201b2c;
 
-  --toolbar: #2a2b2f;
-  --toolbar-foreground: #dfdfe1;
-  --warning: #f0c244;
-  --success: #4fb878;
+  --warning: #ffd166;
+  --success: #6fd69a;
 
-  --waveform-top: #c2c3c7;
-  --waveform-bottom: #c2c3c7;
-  --waveform-progress-top: #7c7e84;
-  --waveform-progress-bottom: #7c7e84;
+  --waveform: #cfc8de;
+  --waveform-progress: #857b9c;
   --playhead: #ffffff;
   --minimap-overlay: rgba(255, 255, 255, 0.12);
   --minimap-overlay-border: rgba(255, 255, 255, 0.75);
   --grid-bar: rgba(255, 255, 255, 0.16);
   --grid-beat: rgba(255, 255, 255, 0.06);
   --region-ring: #ffffff;
-  --region-head: #3a3b40;
-  --stage-bg: #0f1012;
-  --led-off: #26272a;
+  --region-head: #403857;
 }
 
 @theme inline {
-  --radius-sm: 2px;
-  --radius-md: 3px;
+  --radius-sm: 6px;
+  --radius-md: 9px;
   --radius-lg: var(--radius);
-  --radius-xl: 5px;
+  --radius-xl: 18px;
 
-  --font-sans: "Roboto", "Segoe UI", sans-serif;
+  /* Nunito is light: every step one heavier */
+  --font-weight-normal: 500;
+  --font-weight-medium: 600;
+  --font-weight-semibold: 700;
+  --font-weight-bold: 800;
+
+  --font-sans: "Nunito", "Segoe UI", sans-serif;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -148,8 +144,6 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-field: var(--field);
-  --color-toolbar: var(--toolbar);
-  --color-toolbar-foreground: var(--toolbar-foreground);
   --color-warning: var(--warning);
   --color-success: var(--success);
   --color-stage: var(--stage-bg);
@@ -230,7 +224,8 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
-    font-size: 13px;
+    font-size: 14px;
+    font-weight: 500;
     overflow: hidden;
   }
   ::selection {

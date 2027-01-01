@@ -1,5 +1,6 @@
 import { LucideVolume1, LucideVolume2, LucideVolumeX } from "lucide-react";
 import { FC, useEffect, useState } from "react";
+import { Button } from "./ui/button";
 import { Slider } from "./ui/slider";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 
@@ -37,16 +38,17 @@ export const VolumeControl: FC = () => {
   const Icon = muted || volume === 0 ? LucideVolumeX : volume < 0.5 ? LucideVolume1 : LucideVolume2;
   return (
     <div className="flex items-center gap-1.5 shrink-0">
-      <button
-        type="button"
-        className="inline-flex items-center justify-center rounded-md cursor-pointer size-7 text-muted-foreground hover:bg-muted hover:text-foreground"
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="text-muted-foreground"
         title={muted ? "Unmute" : "Mute"}
         aria-label="Mute"
         aria-pressed={muted}
         onClick={() => setState({ volume, muted: !muted })}
       >
         <Icon className="size-4" />
-      </button>
+      </Button>
       <Slider
         aria-label="Volume"
         title={`Volume ${Math.round(volume * 100)} %`}

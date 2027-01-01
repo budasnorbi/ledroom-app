@@ -105,8 +105,11 @@ export const SongList: FC<{
   };
 
   return (
-    <section aria-label="Songs" className="flex flex-col h-full min-h-0">
-      <div className="flex flex-col gap-1.5 p-2 border-b">
+    <section
+      aria-label="Songs"
+      className="flex flex-col h-full min-h-0 overflow-hidden rounded-xl bg-card"
+    >
+      <div className="flex flex-col gap-2 p-3 border-b">
         <Select value={playlist ? playlistId : ALL_SONGS} onValueChange={pickPlaylist}>
           <SelectTrigger aria-label="Playlist" title={playlist?.name} className="w-full">
             <SelectValue />
@@ -182,7 +185,7 @@ export const SongList: FC<{
               title={[song.Title, song.Artist].filter(Boolean).join("\n")}
               onClick={() => onOpen(song)}
               className={cn(
-                "flex items-center h-11 gap-2 px-2 cursor-pointer",
+                "flex items-center h-11 gap-2 mx-1 px-2 cursor-pointer rounded-lg",
                 isOpen ? "bg-accent text-accent-foreground" : "hover:bg-muted",
                 row === active && "ring-1 ring-inset ring-ring"
               )}

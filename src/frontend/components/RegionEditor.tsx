@@ -35,6 +35,7 @@ import { focusPlayer } from "../utils/player-focus";
 import { isPicking } from "../utils/shortcut-target";
 import { clashes } from "../utils/region-clash";
 import { linkTo, unlinkAllCopies } from "../utils/region-link-actions";
+import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Spinner } from "./ui/spinner";
@@ -257,7 +258,12 @@ export const RegionEditor: FC<{
 
       {!arrangement && catalog.isLoading && <Spinner className="size-5" />}
       {!arrangement && catalog.isError && (
-        <div className="text-destructive">Strip unreachable: {catalog.error.message}</div>
+        <div
+          className="flex h-8 items-center text-destructive"
+          title="Turn the strip on and check its WiFi to change the effect"
+        >
+          Strip offline
+        </div>
       )}
 
       {!arrangement && catalog.data && (
@@ -311,17 +317,18 @@ export const RegionEditor: FC<{
               Options
               <Popover.Root>
                 <Popover.Trigger asChild>
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="icon"
                     title="Effect options"
-                    className="relative inline-flex items-center justify-center rounded-md cursor-pointer size-8 text-muted-foreground hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
+                    className="relative text-muted-foreground"
                   >
                     <LucideSlidersHorizontal className="size-4" />
                     {/* dot: at least one option is on */}
                     {options.some(({ key }) => region.effect[key]) && (
                       <span className="absolute rounded-full top-1 right-1 size-1.5 bg-primary" />
                     )}
-                  </button>
+                  </Button>
                 </Popover.Trigger>
                 <Popover.Portal>
                   <Popover.Content
@@ -489,17 +496,21 @@ export const SelectedRegionEditor: FC<{ arrangement?: boolean }> = ({ arrangemen
     localStorage.setItem(EDITOR_HEIGHT_KEY, String(height));
   });
 
+  const hint = arrangement
+    ? "Check where the regions start and end, then press Arrangement OK to get the show."
+    : "Select a region to edit it.";
+
   return region ? (
     <div ref={editor}>
       <RegionEditor region={region} arrangement={arrangement} />
     </div>
   ) : (
     <div
-      className="flex items-end pb-1 text-sm truncate text-muted-foreground"
+      className="flex items-end pb-1.5 text-sm text-muted-foreground"
       style={{ minHeight: lastEditorHeight }}
-      title="Select a region to edit it."
+      title={hint}
     >
-      Select a region to edit it.
+      {hint}
     </div>
   );
 };
@@ -576,14 +587,12 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
     selectedIds.length === members.length &&
     members.every((r) => selectedIds.includes(r.id));
 
-  const button =
-    "inline-flex items-center gap-1 px-2 border rounded-md cursor-pointer h-8 shrink-0 text-sm hover:bg-muted disabled:opacity-50 disabled:cursor-default";
   return (
     <div className="flex flex-wrap items-end gap-2 empty:hidden">
       {wholeGroup ? (
-        <button
-          type="button"
-          className={button}
+        <Button
+          variant="outline"
+
           title="The regions are no longer selected and moved as one"
           onClick={() =>
             apply(
@@ -594,12 +603,12 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
         >
           <LucideUngroup className="size-4" />
           Ungroup {members.length}
-        </button>
+        </Button>
       ) : (
         others.length > 0 && (
-          <button
-            type="button"
-            className={button}
+          <Button
+            variant="outline"
+
             title="A click on one selects them all, they move and copy as one (Alt + click: just one)"
             onClick={() => {
               const id = crypto.randomUUID();
@@ -613,13 +622,13 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
           >
             <LucideGroup className="size-4" />
             Group {others.length + 1}
-          </button>
+          </Button>
         )
       )}
       {others.length > 0 && (
-        <button
-          type="button"
-          className={button}
+        <Button
+          variant="outline"
+
           title={`The other selected regions become linked copies of "${region.label}" and take its look`}
           onClick={() =>
             apply(
@@ -630,12 +639,12 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
         >
           <LucideLink className="size-4" />
           Link {others.length}
-        </button>
+        </Button>
       )}
       {copies > 0 && others.length === 0 && (
-        <button
-          type="button"
-          className={button}
+        <Button
+          variant="outline"
+
           title="Every linked copy gets its own look (the one it shows now)"
           onClick={() =>
             apply(unlinkAllCopies(ledRegions, region.id), "Copies unlinked: each keeps its look")
@@ -643,7 +652,7 @@ const RegionActions: FC<{ region: LedRegion }> = ({ region }) => {
         >
           <LucideUnlink className="size-4" />
           Unlink {copies} cop{copies > 1 ? "ies" : "y"}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -664,21 +673,22 @@ const LinkedCopyNote: FC<{
       <span className="truncate" title="Its look follows the original">
         of &quot;{originalLabel}&quot;
       </span>
-      <button
-        type="button"
-        className="px-2 rounded-md cursor-pointer h-7 shrink-0 bg-primary text-primary-foreground hover:opacity-90"
+      <Button
+        size="sm"
+
         onClick={onEditOriginal}
       >
         Edit original
-      </button>
-      <button
-        type="button"
-        className="px-2 border rounded-md cursor-pointer h-7 shrink-0 hover:bg-muted"
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+
         title="This copy gets its own look (the one it shows now)"
         onClick={onUnlink}
       >
         Unlink
-      </button>
+      </Button>
     </div>
   </div>
 );

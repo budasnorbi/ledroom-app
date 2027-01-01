@@ -35,7 +35,7 @@ export const regionColor = (id: string, selected = false) => {
   return `rgba(${light ?? NO_COLOR}, ${selected ? 0.42 : 0.2})`;
 };
 
-/** The strip a region's name is on: grey over a line in its light's color, filled with it when selected. */
+/** The strip a region's name is on: lilac over a line in its light's color, filled with it when selected. */
 export const paintHead = (region: Region, selected: boolean) => {
   if (!region.element) return;
   const light = lightColor(useWavesurferStore.getState().ledRegions[region.id]) ?? NO_COLOR;

@@ -16,7 +16,7 @@ const Theme: FC = () => {
   return (
     <SettingsSection
       title="Theme"
-      description="System follows the Windows light/dark setting and switches with it."
+      description="System follows this computer's light/dark setting and switches with it."
     >
       <Segmented<ThemePreference>
         aria-label="Theme"
@@ -71,9 +71,9 @@ const PARTS: { name: string; content: FC }[] = [
     )
   },
   {
-    name: "Dependencies",
+    name: "Programs and firmware",
     content: () => (
-      <SettingsSection title="Dependencies">
+      <SettingsSection title="Programs and firmware">
         <StemMixerCheck />
         <StripFirmware />
         <DependencyList />
@@ -110,11 +110,11 @@ export const SettingsPage: FC<{ onClose: () => void }> = ({ onClose }) => {
   return (
     <main
       data-settings-page
-      className="absolute inset-0 z-10 flex gap-px bg-border text-sm text-card-foreground"
+      className="absolute inset-0 z-10 flex gap-2 bg-background px-2 pb-2 text-sm text-card-foreground"
     >
       <nav
         aria-label="Settings"
-        className="flex w-52 shrink-0 flex-col gap-0.5 overflow-y-auto bg-card p-2"
+        className="flex w-52 shrink-0 flex-col gap-0.5 overflow-y-auto rounded-xl bg-card p-2"
       >
         <Button variant="ghost" className="mb-2 justify-start" onClick={onClose}>
           <LucideArrowLeft /> Back
@@ -132,7 +132,7 @@ export const SettingsPage: FC<{ onClose: () => void }> = ({ onClose }) => {
           </Button>
         ))}
       </nav>
-      <div key={open.name} className="min-w-0 flex-1 overflow-y-auto bg-card">
+      <div key={open.name} className="min-w-0 flex-1 overflow-y-auto rounded-xl bg-card">
         <div className="flex max-w-2xl flex-col gap-8 px-6 py-5">
           <Content />
         </div>

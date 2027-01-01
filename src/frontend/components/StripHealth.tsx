@@ -39,6 +39,7 @@ export const StripHealth: FC = () => {
   }
 
   if (!health.data?.length) return null;
+  const down = health.data.filter((h) => !h.connected && !h.streaming).length;
   return (
     <div className="flex flex-wrap items-center gap-x-3">
       {health.data.map((h) => {
@@ -54,7 +55,7 @@ export const StripHealth: FC = () => {
             )}
           >
             <span className={cn("size-2 rounded-full shrink-0", DOT[view.level])} />
-            <span className="max-w-24 truncate">{h.name}</span>
+            <span className="max-w-28 truncate">{h.name}</span>
             <span className={cn(view.level === "warn" && "text-warning")}>{view.text}</span>
             {h.unknownEffectCount > 0 && (
               <LucideTriangleAlert className="size-3.5 text-destructive shrink-0" />
@@ -62,6 +63,11 @@ export const StripHealth: FC = () => {
           </span>
         );
       })}
+      {down > 0 && (
+        <span className="text-xs text-muted-foreground">
+          Check {down === 1 ? "its" : "their"} power and WiFi
+        </span>
+      )}
     </div>
   );
 };

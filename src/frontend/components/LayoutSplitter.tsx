@@ -5,8 +5,8 @@ const KEY = "ledroom.upperHeight";
 const MIN = 200;
 /** The timeline below keeps at least this much (px). */
 export const MIN_TIMELINE_HEIGHT = 400;
-/** Thickness of the splitter bar itself (px, `h-1.5`). */
-export const SPLITTER_SIZE = 6;
+/** Thickness of the splitter bar itself (px, `h-2`). */
+export const SPLITTER_SIZE = 8;
 /** Arrow keys on the focused splitter resize by this much (px); with Shift, four times. */
 const KEY_STEP = 16;
 
@@ -56,7 +56,7 @@ export const LayoutSplitter: FC<{
       aria-valuemin={MIN}
       tabIndex={0}
       title="Drag to resize (or focus it and use the up / down arrows). Double-click: default height"
-      className="h-1.5 shrink-0 cursor-row-resize touch-none outline-none bg-border transition-colors hover:bg-accent focus-visible:bg-ring"
+      className="mx-auto h-2 w-full shrink-0 cursor-row-resize touch-none outline-none rounded-full border-y-2 border-transparent bg-clip-padding transition-colors hover:bg-accent focus-visible:bg-ring"
       onKeyDown={(e) => {
         if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home") return;
         e.preventDefault();

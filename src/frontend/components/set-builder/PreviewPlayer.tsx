@@ -170,8 +170,8 @@ export const PreviewPlayer: FC<{
     const abort = new AbortController();
     const ws = WaveSurfer.create({
       container: containerRef.current,
-      waveColor: [theme.waveformTop, theme.waveformBottom],
-      progressColor: [theme.waveformProgressTop, theme.waveformProgressBottom],
+      waveColor: theme.waveform,
+      progressColor: theme.waveformProgress,
       cursorColor: theme.playhead,
       cursorWidth: 2,
       barHeight: 0.8,

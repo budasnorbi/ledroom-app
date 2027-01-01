@@ -115,8 +115,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
     let theme = readThemeColors();
     const ws = WaveSurfer.create({
       container: containerRef.current,
-      waveColor: [theme.waveformTop, theme.waveformBottom],
-      progressColor: [theme.waveformProgressTop, theme.waveformProgressBottom],
+      waveColor: theme.waveform,
+      progressColor: theme.waveformProgress,
       cursorColor: theme.playhead,
       cursorWidth: 2,
       // Continuous wave (no bars: thin bars alias into a flickering stripe pattern) at
@@ -203,8 +203,8 @@ export const WavesurferPlayer: FC<Props> = ({ songId }) => {
       theme = readThemeColors();
       minimap.applyTheme(theme);
       ws.setOptions({
-        waveColor: [theme.waveformTop, theme.waveformBottom],
-        progressColor: [theme.waveformProgressTop, theme.waveformProgressBottom],
+        waveColor: theme.waveform,
+        progressColor: theme.waveformProgress,
         cursorColor: theme.playhead
       });
       refadeBeatLines();

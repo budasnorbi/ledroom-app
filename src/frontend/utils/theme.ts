@@ -31,10 +31,8 @@ export interface ThemeColors {
   mutedForeground: string;
   primary: string;
   warning: string;
-  waveformTop: string;
-  waveformBottom: string;
-  waveformProgressTop: string;
-  waveformProgressBottom: string;
+  waveform: string;
+  waveformProgress: string;
   playhead: string;
   minimapOverlay: string;
   minimapOverlayBorder: string;
@@ -55,10 +53,8 @@ const TOKENS: Record<keyof ThemeColors, string> = {
   mutedForeground: "--muted-foreground",
   primary: "--primary",
   warning: "--warning",
-  waveformTop: "--waveform-top",
-  waveformBottom: "--waveform-bottom",
-  waveformProgressTop: "--waveform-progress-top",
-  waveformProgressBottom: "--waveform-progress-bottom",
+  waveform: "--waveform",
+  waveformProgress: "--waveform-progress",
   playhead: "--playhead",
   minimapOverlay: "--minimap-overlay",
   minimapOverlayBorder: "--minimap-overlay-border",

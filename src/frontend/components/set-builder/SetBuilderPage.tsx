@@ -1,29 +1,16 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { FC, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { FC, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useSetBuilderStore } from "../../store/set-builder.store";
-import { cn } from "../../utils/cn";
 import { keepListKeys } from "../../utils/list-nav";
 import { insertTrack, takenIds, visibleRows } from "../../utils/set-order";
 import { queryClient, trpc } from "../../utils/trpc";
 import { EqualizerLoader, LoadError } from "../ui/loading";
+import { Card } from "../Card";
 import { EnergyCurve } from "./EnergyCurve";
 import { LibraryPanel } from "./LibraryPanel";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { SetPanel } from "./SetPanel";
-
-const Card: FC<{ title: ReactNode; className?: string; children: ReactNode }> = ({
-  title,
-  className,
-  children
-}) => (
-  <section
-    className={cn("flex flex-col min-h-0 bg-card text-card-foreground overflow-hidden", className)}
-  >
-    <header className="px-3 py-2 font-semibold border-b">{title}</header>
-    <div className="flex-1 min-h-0">{children}</div>
-  </section>
-);
 
 const NO_TRACKS: string[] = [];
 
@@ -318,8 +305,8 @@ export const SetBuilderPage: FC = () => {
   }
 
   return (
-    <main className="flex flex-col flex-1 min-h-0 gap-px bg-border">
-      <div className="grid flex-1 min-h-0 gap-px grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+    <main className="flex flex-col flex-1 min-h-0 gap-2 mx-2 mb-2">
+      <div className="grid flex-1 min-h-0 gap-2 grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <Card title="Set">
           <SetPanel
             sets={set.sets}
@@ -356,7 +343,7 @@ export const SetBuilderPage: FC = () => {
             }}
           />
         </Card>
-        <Card title={`Library (${library.data?.length ?? 0})`}>
+        <Card title="Library">
           <LibraryPanel
             library={library.data ?? []}
             last={from}
@@ -371,7 +358,7 @@ export const SetBuilderPage: FC = () => {
         </Card>
       </div>
 
-      <div className="grid shrink-0 gap-px grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+      <div className="grid shrink-0 gap-2 grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <Card
           title={
             <span className="flex gap-3">

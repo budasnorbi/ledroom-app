@@ -28,7 +28,7 @@ export function Segmented<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex items-center w-fit gap-0.5 rounded-lg border border-input bg-field p-px",
+        "inline-flex items-center w-fit gap-0.5 rounded-full border border-input bg-field p-px",
         className
       )}
     >
@@ -41,7 +41,7 @@ export function Segmented<T extends string>({
           title={o.title}
           onClick={() => onChange(o.value)}
           className={cn(
-            "inline-flex h-6.5 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-sm transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "inline-flex h-6.5 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-sm transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
             value === o.value
               ? "bg-accent text-accent-foreground font-medium"
               : "text-muted-foreground hover:text-foreground"

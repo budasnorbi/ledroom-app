@@ -75,14 +75,14 @@ const readPage = (): Page | null => {
   }
 };
 
-/** The song's rekordbox ID; a click copies it. */
+/** Copies the song's rekordbox ID; the number is in the tooltip, the title needs the room. */
 function SongId({ id }: { id: string }) {
   return (
     <Button
       variant="ghost"
-      size="xs"
-      className="h-5 px-1 font-normal shrink-0 text-muted-foreground tabular-nums"
-      title="Copy song ID"
+      size="icon-xs"
+      className="size-5 shrink-0 text-muted-foreground"
+      title={`Copy song ID ${id}`}
       aria-label={`Copy song ID ${id}`}
       onClick={() =>
         navigator.clipboard
@@ -91,7 +91,6 @@ function SongId({ id }: { id: string }) {
           .catch(() => toast.error("Could not copy the song ID"))
       }
     >
-      {id}
       <LucideCopy className="size-3" />
     </Button>
   );
@@ -272,8 +271,8 @@ function App() {
 
       {/* top bar: the pages, the open song, its transport, where the show goes.
           In DJ mode the decks take a row of their own below (DjDecks) */}
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 border-b min-h-12 shrink-0 bg-toolbar text-toolbar-foreground">
-        <div className="flex items-center gap-2 text-sm font-bold shrink-0">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1.5 min-h-13 shrink-0">
+        <div className="flex items-center gap-2 pl-3 text-sm font-bold shrink-0">
           <LucideAudioWaveform className="size-4.5" />
           LEDroom
         </div>
@@ -290,7 +289,7 @@ function App() {
         />
         {showOpen && selectedSong ? (
           <>
-            <div className="flex items-center flex-1 min-w-0 gap-2.5 pl-3 border-l basis-48">
+            <div className="flex items-center flex-1 min-w-0 gap-2.5 pl-3 border-l border-input basis-36">
               <SongCover src={selectedSong.ImagePath} className="size-9" />
               <div className="min-w-0 leading-tight">
                 <div className="flex items-center gap-1">
@@ -318,7 +317,6 @@ function App() {
         ) : (
           <div className="flex-1" />
         )}
-        {showOpen && <div className="flex-1" />}
         <DjDecks />
         <div className="ml-auto flex items-center gap-2">
           {showOpen && (
@@ -381,10 +379,10 @@ function App() {
           ) : (
             <main
               ref={mainRef}
-              className="flex flex-col flex-1 min-h-0 bg-card text-card-foreground"
+              className="flex flex-col flex-1 min-h-0 mx-2 mb-2 text-card-foreground"
             >
               <div
-                className="grid shrink-0 grid-cols-[clamp(180px,16vw,280px)_minmax(0,1fr)]"
+                className="grid shrink-0 gap-2 grid-cols-[clamp(180px,16vw,280px)_minmax(0,1fr)]"
                 // a height saved in a bigger window must not squeeze the timeline out of a smaller one
                 style={{
                   height: stageHeight,
@@ -399,7 +397,7 @@ function App() {
                     focusPlayer();
                   }}
                 />
-                <section aria-label="Stage" className="min-h-0 overflow-y-auto border-l">
+                <section aria-label="Stage" className="min-h-0 overflow-y-auto rounded-xl bg-card">
                   <LedStageEditor />
                 </section>
               </div>
@@ -413,13 +411,13 @@ function App() {
 
               {/* timeline: song tools, waveform, minimap, curve lanes; lane names in the left column */}
               {selectedSong ? (
-                <div className="flex flex-1 min-h-0">
+                <div className="flex flex-1 min-h-0 overflow-hidden rounded-xl bg-card">
                   <section
                     aria-label="Timeline"
-                    className="flex flex-col flex-1 min-w-0 min-h-0 overflow-y-auto [--gutter:124px]"
+                    className="flex flex-col flex-1 min-w-0 min-h-0 overflow-y-auto [--gutter:140px]"
                   >
-                    {/* the song's tools, and between them the selected region's settings */}
-                    <div className="flex items-end gap-2 px-3 py-1.5 shrink-0">
+                    {/* the song's tools, and between them the selected region's settings: buttons as high as its fields */}
+                    <div className="flex items-end gap-2 px-3 py-2 shrink-0 [&>button]:h-8">
                       <SongStructure songId={selectedSong.ID} />
                       <SongPalette songId={selectedSong.ID} />
                       {!arrangement && (
@@ -456,7 +454,7 @@ function App() {
                     >
                       <div className="relative ml-(--gutter) shrink-0">
                         <GutterLabel className="top-0 h-5 leading-5">Bar</GutterLabel>
-                        <GutterLabel className="top-7">Regions</GutterLabel>
+                        <GutterLabel className="top-5 h-5 leading-5">Regions</GutterLabel>
                         <GutterLabel className="bottom-3.5">Whole song</GutterLabel>
                         <BarRuler />
                         <WavesurferPlayer key={selectedSong.ID} songId={selectedSong.ID} />
@@ -465,22 +463,21 @@ function App() {
                       {/* only the lanes scroll; the thin scrollbar sits in the right padding so the lanes keep the waveform's width.
                     At least 160 px: in a short window the whole timeline scrolls instead of the lanes vanishing */}
                       <div className="flex-1 min-h-40 pl-(--gutter) -mr-3 overflow-x-hidden overflow-y-auto [scrollbar-width:thin]">
-                        {arrangement ? (
-                          <p className="pt-3 text-xs text-muted-foreground">
-                            Check where the regions start and end, then press Arrangement OK to get
-                            the show made on them.
-                          </p>
-                        ) : (
-                          <AutomationLanes />
-                        )}
+                        {!arrangement && <AutomationLanes />}
                       </div>
                     </div>
                   </section>
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center flex-1 gap-2 text-muted-foreground">
+                <div className="flex flex-col items-center justify-center flex-1 gap-3 p-4 rounded-xl bg-card text-sm text-muted-foreground">
                   <LucideMusic className="size-6" />
-                  Pick a song from the list to start
+                  <ol className="flex flex-col gap-1 pl-5 list-decimal">
+                    <li>Pick a song from the list to start.</li>
+                    <li>
+                      New song: check where its regions start and end, then press Arrangement OK.
+                    </li>
+                    <li>Play it, and select a region to change its effect.</li>
+                  </ol>
                 </div>
               )}
             </main>

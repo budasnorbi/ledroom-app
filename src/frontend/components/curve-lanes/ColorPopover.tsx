@@ -8,6 +8,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { HexColorInput } from "react-colorful";
 import { useWavesurferStore } from "../../store/wavesurfer.store";
 import { showColors, usedColors } from "../../utils/recolor";
+import { Button } from "../ui/button";
 
 /**
  * Delay before a color picked in the picker is applied, so dragging in it doesn't
@@ -168,9 +169,10 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
             className="h-8 px-2 font-mono text-sm uppercase border rounded-md border-input bg-field"
           />
           {target.whole && (
-            <button
-              type="button"
-              className="h-8 px-2 text-xs border rounded-md border-input hover:bg-accent"
+            <Button
+              variant="outline"
+              size="sm"
+
               title="Remove the color curve: this color over the whole region"
               disabled={value.length !== 7}
               onClick={() => {
@@ -179,7 +181,7 @@ export const ColorPopover: FC<{ target: ColorTarget; onClose: () => void }> = ({
               }}
             >
               Whole region in this color
-            </button>
+            </Button>
           )}
         </Popover.Content>
       </Popover.Portal>

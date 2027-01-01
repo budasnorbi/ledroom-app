@@ -34,7 +34,7 @@ stops the last look stays, frozen; Home Assistant gets its strips back once DJ m
   of its window when 7.2.20 is not installed or another version is open (Windows).
 - **WLED** on ESP32 strips, ideally with LEDroom's own firmware (the `festival_fx` usermod
   and a UDP state stream; standard WLED also works over HTTP/WebSocket with less
-  precision). It ships with the app: Settings > Dependencies > Open firmware folder. How to
+  precision). It ships with the app: Settings > Programs and firmware > Open firmware folder. How to
   put it on a controller: `firmware/README.md`.
 - Song Requests needs `yt-dlp` and `ffmpeg` on PATH; Tailscale is optional (public
   guest page over mobile data through Tailscale Funnel).
@@ -98,7 +98,7 @@ matching). Run `pnpm test` after changes.
   dmg to send yourself; unsigned apps can't update themselves.
 - The apps are unsigned. Windows: SmartScreen "More info > Run anyway". macOS:
   right-click the app > Open the first time.
-- Each install carries a StemMixer folder (Settings > Dependencies > Open StemMixer
+- Each install carries a StemMixer folder (Settings > Programs and firmware > Open StemMixer
   folder): Windows "Install StemMixer.cmd" (asks for admin rights for Program Files),
   macOS `sh mac/install.sh` in Terminal (needs Apple's command line tools).
 

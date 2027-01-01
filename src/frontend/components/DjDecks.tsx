@@ -5,6 +5,7 @@ import { FC, useEffect, useMemo, useRef } from "react";
 import { deckTimeMs, useDjStore } from "../store/dj.store";
 import { useWavesurferStore } from "../store/wavesurfer.store";
 import { cn } from "../utils/cn";
+import { Button } from "./ui/button";
 
 /** Deck time as m:ss.t */
 const clock = (ms: number) => {
@@ -111,8 +112,9 @@ export const DjDecks: FC = () => {
 
   return (
     <>
-      <button
-        type="button"
+      <Button
+        variant={enabled ? "default" : "outline"}
+        size="sm"
         onClick={toggle}
         aria-pressed={enabled}
         title={
@@ -120,16 +122,12 @@ export const DjDecks: FC = () => {
             ? "DJ mode: the strips follow both rekordbox decks, mixed by the channel faders"
             : "rekordbox is not running (or this version is not supported)"
         }
-        className={cn(
-          "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-xs cursor-pointer shrink-0",
-          enabled ? "bg-primary text-primary-foreground border-primary" : "hover:bg-muted"
-        )}
       >
         <LucideDisc3
           className={cn("size-3.5", enabled && connected && "animate-spin [animation-duration:3s]")}
         />
         DJ mode
-      </button>
+      </Button>
       {enabled && !connected && (
         <span className="text-xs text-muted-foreground">waiting for rekordbox…</span>
       )}

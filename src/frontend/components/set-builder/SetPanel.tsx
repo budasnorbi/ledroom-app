@@ -125,7 +125,7 @@ export const SetPanel: FC<{
 
   return (
     <div className="flex flex-col min-h-0 h-full">
-      <div className="flex items-center gap-1.5 p-2 border-b">
+      <div className="flex items-center gap-1.5 px-3 py-2 border-b">
         {naming ? (
           <>
             <Input
@@ -170,16 +170,15 @@ export const SetPanel: FC<{
               </SelectContent>
             </Select>
             <Button
-              size="icon-sm"
+              size="sm"
               variant="ghost"
-              title="New set"
-              aria-label="New set"
               onClick={() => {
                 setName("");
                 setNaming("new");
               }}
             >
               <LucidePlus />
+              New set
             </Button>
             <Button
               size="icon-sm"
@@ -285,9 +284,9 @@ export const SetPanel: FC<{
         className="flex-1 min-h-0 overflow-y-auto p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
       >
         {!activeSetId ? (
-          <p className="p-4 text-sm text-muted-foreground">Create a set with + to start.</p>
+          <p className="p-3 text-sm text-muted-foreground">Press New set to start.</p>
         ) : !tracks.length ? (
-          <p className="p-4 text-sm text-muted-foreground">
+          <p className="p-3 text-sm text-muted-foreground">
             Add a first track from the library (double-click or +). New tracks go in right after the
             track picked here (else the last one).
           </p>
@@ -436,12 +435,12 @@ const RekordboxSyncButton: FC = () => {
   }, [status.data]);
 
   const button = (
-    <button
-      type="button"
+    <Button
+      variant="outline"
+      size="xs"
       onClick={state === "asking" ? undefined : () => syncNow.mutate()}
       title={`The rekordbox folder “LedRoom Sets” mirrors these sets, one playlist each (tracks changed there come back into the set, names are overwritten). Click to back up the library and sync now.${status.data?.error ? `\n${status.data.error}` : ""}`}
       className={cn(
-        "flex shrink-0 items-center gap-1 px-2 py-1 rounded-md border text-foreground whitespace-nowrap",
         state === "waiting" && "animate-pulse border-amber-500/60",
         state === "asking" && "border-amber-500/60",
         state === "error" && "border-destructive text-destructive"
@@ -455,7 +454,7 @@ const RekordboxSyncButton: FC = () => {
         <LucideRefreshCw className={cn("size-3.5", busy && "animate-spin")} />
       )}
       {SYNC_LABEL[state]}
-    </button>
+    </Button>
   );
   return state === "asking" ? <LibraryQuestion trigger={button} /> : button;
 };

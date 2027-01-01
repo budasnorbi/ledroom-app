@@ -124,14 +124,13 @@ export const SongPalette: FC<{ songId: string }> = ({ songId }) => {
           title={picked ? "The song's own colors" : "The song's colors (automatic)"}
           aria-label="Song colors"
         >
-          {shown ? (
+          {shown && (
             <>
               <Swatch color={shown[0]} />
               <Swatch color={shown[1]} />
             </>
-          ) : (
-            "Colors"
           )}
+          Colors
         </Button>
       </Popover.Trigger>
       <Popover.Portal>

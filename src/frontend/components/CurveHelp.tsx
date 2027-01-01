@@ -1,6 +1,7 @@
 import { LucideCircleHelp } from "lucide-react";
 import { Popover } from "radix-ui";
 import { FC, ReactNode } from "react";
+import { Button } from "./ui/button";
 
 const Key: FC<{ children: ReactNode }> = ({ children }) => (
   <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
@@ -138,13 +139,9 @@ const SHORTCUTS: { keys: ReactNode; action: string }[] = [
 export const CurveHelp: FC = () => (
   <Popover.Root>
     <Popover.Trigger asChild>
-      <button
-        type="button"
-        title="Editing help"
-        className="inline-flex items-center justify-center rounded-md size-7 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
-      >
+      <Button variant="ghost" size="icon" title="Editing help" className="text-muted-foreground">
         <LucideCircleHelp className="size-4" />
-      </button>
+      </Button>
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content

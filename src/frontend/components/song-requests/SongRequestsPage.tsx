@@ -15,7 +15,7 @@ import {
   LucideWifi
 } from "lucide-react";
 import QRCode from "qrcode";
-import { FC, ReactNode, useEffect, useRef, useState } from "react";
+import { FC, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "../../utils/cn";
 import { queryClient, trpc } from "../../utils/trpc";
@@ -30,6 +30,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger
 } from "../ui/alert-dialog";
+import { Card } from "../Card";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "../ui/dialog";
 import { LoadError } from "../ui/loading";
@@ -55,24 +56,6 @@ const STATUS_STYLE: Record<Request["status"], string> = {
   done: "bg-success/15 text-success",
   failed: "bg-destructive/15 text-destructive"
 };
-
-const Card: FC<{
-  title: ReactNode;
-  actions?: ReactNode;
-  className?: string;
-  children: ReactNode;
-}> = ({ title, actions, className, children }) => (
-  <section
-    className={cn("flex flex-col min-h-0 bg-card text-card-foreground overflow-hidden", className)}
-  >
-    <header className="flex items-center gap-2 px-3 py-2 border-b min-h-10">
-      <span className="font-semibold">{title}</span>
-      <div className="flex-1" />
-      {actions}
-    </header>
-    <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
-  </section>
-);
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -167,9 +150,9 @@ export const SongRequestsPage: FC = () => {
   const shown = [...requests].sort((a, b) => Number(!!a.played) - Number(!!b.played));
 
   return (
-    <main className="grid flex-1 min-h-0 gap-px bg-border grid-cols-[minmax(400px,32%)_1fr]">
+    <main className="grid flex-1 min-h-0 gap-2 mx-2 mb-2 grid-cols-[minmax(400px,32%)_1fr]">
       {/* the column scrolls as a whole: cards keep their full height instead of scrolling inside */}
-      <div className="flex flex-col min-h-0 gap-px bg-card overflow-y-auto [&>section]:shrink-0">
+      <div className="flex flex-col min-h-0 gap-2 overflow-y-auto [&>section]:shrink-0">
         <Card
           title="Server"
           actions={
@@ -233,7 +216,7 @@ export const SongRequestsPage: FC = () => {
           {running ? (
             <QrPanel ip={ip} setIp={setIp} />
           ) : (
-            <p className="p-4 text-sm text-muted-foreground">
+            <p className="p-3 text-sm text-muted-foreground">
               Start the server to show the QR code.
             </p>
           )}
@@ -364,9 +347,9 @@ interface QrAddress {
 function QrPanel({ ip, setIp, big = false }: QrAddress & { big?: boolean }) {
   // picks up a new key without a reload
   const qr = useQuery(trpc.songRequestQr.queryOptions({ ip }, { refetchInterval: 10_000 }));
-  if (qr.isPending) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>;
+  if (qr.isPending) return <p className="p-3 text-sm text-muted-foreground">Loading…</p>;
   if (qr.isError || !qr.data) {
-    return <p className="p-4 text-sm text-destructive">{qr.error?.message ?? "No QR code."}</p>;
+    return <p className="p-3 text-sm text-destructive">{qr.error?.message ?? "No QR code."}</p>;
   }
   const d = qr.data;
   const code = (
